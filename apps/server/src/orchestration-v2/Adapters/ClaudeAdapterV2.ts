@@ -5268,7 +5268,12 @@ function providerFailureFromResult(
 }
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
-  const errorName = message.error.replaceAll("_", " ");
+  const errorName =
+    message.error !== "unknown"
+      ? message.error.replaceAll("_", " ")
+      : message.error_status === null
+        ? "request failed without a response"
+        : `request failed (HTTP ${Math.trunc(message.error_status)})`;
   return makeProviderFailure({
     message: `Claude API ${errorName}.`,
     code:

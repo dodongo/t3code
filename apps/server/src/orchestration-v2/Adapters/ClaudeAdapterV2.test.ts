@@ -13612,6 +13612,59 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("describes an API retry that got no response", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-api-retry-no-response"),
+          text: "Open github.com.",
+          attachments: [],
+        }),
+      );
+
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 10,
+          retry_delay_ms: 600,
+          error_status: null,
+          error: "unknown",
+          uuid: "00000000-0000-4000-8000-000000000211",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const retryItems = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "error"
+            ? [event.turnItem]
+            : [],
+        );
+      yield* harness.until(() => retryItems().length > 0);
+      assert.deepInclude(retryItems()[0]?.failure, {
+        message: "Claude API request failed without a response.",
+        code: "unknown",
+        class: "transport_error",
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   const offerApiRetry = (harness: Effect.Success<typeof makeWakeHarness>, uuid: string) =>
     Effect.gen(function* () {
       yield* Queue.offer(
