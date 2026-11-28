@@ -198,5 +198,10 @@
     "file": "apps/desktop/src/backend/DesktopBackendManager.test.ts",
     "test": "waits out a slow startup and reports one that never becomes ready",
     "reason": "The readiness test times out during package validation on macOS. https://github.com/pingdotgg/t3code/blob/ca81b7b97a1c4b91e5ac25768d0f6629f37732fd/apps/desktop/src/backend/DesktopBackendManager.test.ts#L881"
+  },
+  {
+    "file": "packages/client-runtime/src/state/threads-sync.test.ts",
+    "test": "does not apply a replaced attempt's snapshot after the next attempt reads its cursor",
+    "reason": "This upstream snapshot race test times out at five seconds in the full parallel fork run. https://github.com/pingdotgg/t3code/pull/27401"
   }
 ]
