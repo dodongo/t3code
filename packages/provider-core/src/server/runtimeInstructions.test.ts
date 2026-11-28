@@ -18,6 +18,15 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(instructions, "<pull_request_linking>");
   });
 
+  it("keeps Mermaid labels plain, since the mobile app overlaps mixed-style label lines", () => {
+    const instructions = buildRuntimeInstructions({ harness: "Codex" });
+
+    assert.include(
+      instructions,
+      "In mermaid blocks, use plain-text labels with no HTML or Markdown, at most two short lines per node.",
+    );
+  });
+
   it("links PRs the agent creates, takes over, or pushes to, and no others", () => {
     const instructions = buildRuntimeInstructions({ harness: "Codex" });
 
