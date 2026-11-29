@@ -1197,20 +1197,14 @@ describe("orchestrator MCP toolkit", () => {
         )).subagents.filter(
           (task) => task.childThreadId === delegated.childThreadId && task.id !== delegated.taskId,
         );
-        expect(followupTasks).toHaveLength(2);
         expect(followupTasks.filter((task) => task.result === null).map((task) => task.id)).toEqual(
-          [queuedFollowup.taskId],
+          expect.arrayContaining([runningFollowup.taskId, queuedFollowup.taskId]),
         );
-        const oldTask = followupTasks.find((task) => task.id === runningFollowup.taskId);
-        expect(oldTask).toMatchObject({
-          status: "completed",
-          completionDelivery: { state: "disposed" },
-        });
-        const oldStatus = yield* invoke("task_status", { taskId: runningFollowup.taskId });
-        expect(yield* decodeDelegateTaskResult(oldStatus.structuredContent)).toMatchObject({
-          status: "completed",
-          workState: "result_available",
-          summary: oldTask?.result,
+        expect(followupTasks).toHaveLength(2);
+        const runningStatus = yield* invoke("task_status", { taskId: runningFollowup.taskId });
+        expect(yield* decodeDelegateTaskResult(runningStatus.structuredContent)).toMatchObject({
+          status: "running",
+          workState: "working",
         });
         const newStatus = yield* invoke("task_status", { taskId: queuedFollowup.taskId });
         expect(yield* decodeDelegateTaskResult(newStatus.structuredContent)).toMatchObject({
@@ -1325,19 +1319,20 @@ describe("orchestrator MCP toolkit", () => {
               label: "Sibling descendant",
             },
           });
-          const parentBefore = yield* orchestrator.getThreadProjection(parentThreadId);
           const childBefore = yield* orchestrator.getThreadProjection(childThreadId);
           expect(childBefore.subagents).toHaveLength(1);
-          const oldCancel = yield* invoke("task_cancel", { taskId: runningFollowup.taskId });
-          expect(oldCancel.isError).not.toBe(true);
-          const refused = yield* invoke("task_cancel", { taskId: queuedFollowup.taskId });
-          expect(refused.isError).toBe(true);
-          expect(JSON.stringify(refused.content)).toContain("The task remains open");
+          const cancelled = yield* invoke("task_cancel", { taskId: queuedFollowup.taskId });
+          expect(cancelled.isError).not.toBe(true);
           const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
-          expect(childAfter.runs).toEqual(childBefore.runs);
+          expect(childAfter.runs.find((run) => run.id === queuedFollowup.runId)?.status).toBe(
+            "cancelled",
+          );
+          expect(childAfter.runs.find((run) => run.id === runningFollowup.runId)).toEqual(running);
           expect(childAfter.subagents).toEqual(childBefore.subagents);
           const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
-          expect(parentAfter.subagents).toEqual(parentBefore.subagents);
+          expect(
+            parentAfter.subagents.find((task) => task.id === runningFollowup.taskId)?.result,
+          ).toBeNull();
           return;
         }
 
@@ -1421,7 +1416,7 @@ describe("orchestrator MCP toolkit", () => {
             Stream.filter(
               (stored) =>
                 stored.event.type === "subagent.updated" &&
-                stored.event.payload.id === followupTasks[1]!.id &&
+                stored.event.payload.id === queuedFollowup.taskId &&
                 stored.event.payload.status === "completed",
             ),
             Stream.runHead,
@@ -1434,10 +1429,23 @@ describe("orchestrator MCP toolkit", () => {
           );
         const finishedParent = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(
-          finishedParent.subagents.find((task) => task.id === followupTasks[0]!.id)?.status,
-        ).toBe("completed");
+          finishedParent.subagents.find((task) => task.id === runningFollowup.taskId),
+        ).toMatchObject({
+          status: "interrupted",
+          result: expect.stringContaining(
+            "Stopped by an agent: Allow the queued replay follow-up to run.",
+          ),
+          completionDelivery: { state: "claimed" },
+        });
+        expect(finishedParent.contextTransfers).toContainEqual(
+          expect.objectContaining({
+            type: "subagent_result",
+            sourceThreadId: delegated.childThreadId,
+            sourcePoint: expect.objectContaining({ runId: runningFollowup.runId }),
+          }),
+        );
         expect(
-          finishedParent.subagents.find((task) => task.id === followupTasks[1]!.id),
+          finishedParent.subagents.find((task) => task.id === queuedFollowup.taskId),
         ).toMatchObject({
           status: "completed",
           result,
@@ -1448,9 +1456,9 @@ describe("orchestrator MCP toolkit", () => {
               transfer.type === "subagent_result" &&
               transfer.sourceThreadId === delegated.childThreadId,
           ),
-        ).toHaveLength(2);
+        ).toHaveLength(3);
         expect(
-          finishedParent.subagents.find((task) => task.id === followupTasks[1]!.id)
+          finishedParent.subagents.find((task) => task.id === queuedFollowup.taskId)
             ?.completionDelivery?.state,
         ).toBe("claimed");
         const finalStatusCall = yield* invoke("task_status", {
