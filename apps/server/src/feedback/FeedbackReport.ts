@@ -176,6 +176,8 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 workflow store delete",
   "t3 up",
   "t3 status",
+  "t3 settings",
+  "t3 settings check",
   "t3 service",
   "t3 service install",
   "t3 service restart",

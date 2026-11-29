@@ -522,10 +522,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as(
-          (input.mode === "queue"
-            ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
-            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
+        Effect.andThen(projectionOf(input.threadId)),
+        Effect.map(
+          (projection) =>
+            (input.mode === "queue"
+              ? { projection, run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
+              : {
+                  projection,
+                  run: { id: boxLaterRunId, status: "running" },
+                  delivery: "started",
+                }) as never,
         ),
       ),
   });
