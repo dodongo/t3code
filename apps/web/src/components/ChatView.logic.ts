@@ -1457,7 +1457,6 @@ export function planComposerTurn(input: {
   /** The server launches a No project worktree request at its root, so it needs no base. */
   readonly isScratchProject: boolean;
   readonly resumeCompactionTokens: number | null;
-  readonly keepFullHistory: boolean;
   readonly phase: SessionPhase;
   readonly dispatchMode: ComposerDispatchMode;
   /** The turn starts a new provider session, so it neither compacts first nor steers. */
@@ -1473,7 +1472,6 @@ export function planComposerTurn(input: {
   const compactBeforeSend =
     !input.freshContext &&
     input.resumeCompactionTokens !== null &&
-    !input.keepFullHistory &&
     !COMPACT_COMMAND_PATTERN.test(input.messageText);
   const dispatchMode =
     input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")
