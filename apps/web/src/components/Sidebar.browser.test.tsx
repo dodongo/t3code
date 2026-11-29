@@ -310,11 +310,20 @@ describe("sidebar render isolation", () => {
 
     using _timers = fakeTimers();
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    const sendModifier = (type: "keydown" | "keyup") =>
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent(type, {
+          key: modifier,
+          bubbles: true,
+          metaKey: type === "keydown" && modifier === "Meta",
+          ctrlKey: type === "keydown" && modifier === "Control",
+        }),
+      );
     const beforeShortcut = rowRenders();
-    await userEvent.keyboard(`{${modifier}>}`);
+    await act(() => sendModifier("keydown"));
     await act(() => useTerminalUiStateStore.getState().setTerminalOpen(routeThreadRef, true));
     await act(() => terminalInput.focus());
-    await userEvent.keyboard(`{/${modifier}}`);
+    await act(() => sendModifier("keyup"));
     await act(() => terminalInput.blur());
     expect(
       rowRenders() - beforeShortcut,
@@ -328,11 +337,11 @@ describe("sidebar render isolation", () => {
         .map(([props]) => props.jumpLabel)
         .filter((label) => label !== null);
     const beforeHold = rowRenders();
-    await userEvent.keyboard(`{${modifier}>}`);
+    await act(() => sendModifier("keydown"));
     await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
     expect(jumpLabelsSince(beforeHold), "holding Mod showed no jump hints").toHaveLength(2);
     const beforeRelease = rowRenders();
-    await userEvent.keyboard(`{/${modifier}}`);
+    await act(() => sendModifier("keyup"));
     expect(rowRenders()).toBeGreaterThan(beforeRelease);
     expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
