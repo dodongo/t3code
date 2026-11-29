@@ -568,8 +568,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   message: OrchestratorMcpPrompt,
   title: Schema.optional(
     OrchestratorMcpTitle.annotate({
-      description:
-        "Name the child thread for the task this send starts. Ignored when steering, restarting, or queuing behind a running turn.",
+      description: "Thread name for the fresh task this send starts.",
     }),
   ),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
