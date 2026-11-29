@@ -10404,6 +10404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     childThreadId: ThreadId,
     previousTasks: ReadonlyArray<OrchestrationV2Subagent>,
     now: DateTime.Utc,
+    settledContinuationOf?: RunId,
   ) {
     const closed: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
     const superseded = new Set<NodeId>();
@@ -10431,12 +10432,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const resultRun = delegatedTaskResultRun(runs);
       if (resultRun === undefined || delegatedTaskTerminalStatus(runOutcome(resultRun)) === null)
         continue;
-      const inherited = inheritedFollowupRuns(controls, inheritedByTask[index] ?? []);
       if (
-        !delegatedTaskAwaitsWork(runs, controls) &&
-        !followupAwaitsWork(inherited, controls) &&
-        !(yield* Effect.forEach(inherited, awaitsRestartContinuation)).includes(true) &&
-        !(yield* childAwaitsRestartContinuation(runs, resultRun))
+        !(yield* delegatedTaskHoldsCompletion(
+          controls,
+          runs,
+          resultRun,
+          inheritedFollowupRuns(controls, inheritedByTask[index] ?? []),
+          false,
+          settledContinuationOf,
+        ))
       )
         continue;
       superseded.add(prior.id);
@@ -10498,6 +10502,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     parentThreadId: ThreadId,
     childThreadId: ThreadId,
     open: ReadonlyArray<OrchestrationV2Subagent>,
+    settledContinuationOf?: RunId,
   ) {
     if (open.length < 2) return { owner: open[0], superseded: new Set<NodeId>() };
     const ids = new Set(open.map((task) => task.id));
@@ -10527,6 +10532,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       childThreadId,
       previous,
       now,
+      settledContinuationOf,
     );
     if (closed.length === 0) return { owner, superseded };
     yield* writeSystemEvents(
@@ -10613,14 +10619,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (command.notification !== undefined || command.usageLimitContinuationOfRunId !== undefined) {
       let taskId: NodeId | undefined;
-      if (command.notification !== undefined) {
-        const { owner } = yield* consolidateFollowups(parentThreadId, child.id, openFollowups);
-        if (owner?.cancelledRunId === undefined) taskId = owner?.id;
-      } else if (command.usageLimitContinuationOfRunId !== undefined) {
+      if (
+        command.notification === undefined &&
+        command.usageLimitContinuationOfRunId !== undefined
+      ) {
         const { runs } = yield* projectionStore.getThreadRecords(child.id, ["runs"], {
           runIds: [command.usageLimitContinuationOfRunId],
         });
-        taskId = runs[0]?.delegatedTaskId;
+        taskId = openFollowups.find(
+          (task) => task.id === runs[0]?.delegatedTaskId && task.cancelledRunId === undefined,
+        )?.id;
+      }
+      if (taskId === undefined) {
+        const { owner } = yield* consolidateFollowups(parentThreadId, child.id, openFollowups);
+        if (owner?.cancelledRunId === undefined) taskId = owner?.id;
       }
       if (taskId !== undefined) {
         yield* emit(
@@ -15613,6 +15625,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !(run.status === "queued" && run.queueHeld === true),
     );
 
+  const delegatedTaskHoldsCompletion = Effect.fnUntraced(function* (
+    childControls: DelegatedChildControls,
+    taskRuns: ReadonlyArray<OrchestrationV2Run>,
+    childRun: OrchestrationV2Run,
+    inheritedRuns: ReadonlyArray<OrchestrationV2Run>,
+    cancelled: boolean,
+    settledContinuationOf?: RunId,
+  ) {
+    if (
+      delegatedTaskAwaitsWork(
+        taskRuns,
+        cancelled ? { subagents: childControls.subagents, providerThreads: [] } : childControls,
+      )
+    )
+      return true;
+    if (followupAwaitsWork(inheritedRuns, childControls)) return true;
+    const inheritedRestart = yield* Effect.forEach(
+      inheritedRuns.filter((run) => run.id !== settledContinuationOf),
+      awaitsRestartContinuation,
+    );
+    return (
+      inheritedRestart.includes(true) ||
+      (yield* childAwaitsRestartContinuation(
+        taskRuns.length === 0 ? childControls.runs : taskRuns,
+        childRun,
+        settledContinuationOf,
+      ))
+    );
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -15705,31 +15747,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // A follow-up ends with the work it awaits, as the original task does. A cancelled task
       // does not wait for the background work its cancel is stopping.
+      const isCancelled = options.task.cancelledRunId !== undefined;
+      const inheritedRuns = isCancelled
+        ? []
+        : inheritedFollowupRuns(childControls, options.inheritedTaskIds ?? []);
       if (
-        delegatedTaskAwaitsWork(
+        yield* delegatedTaskHoldsCompletion(
+          childControls,
           taskRuns,
-          options.task.cancelledRunId === undefined
-            ? childControls
-            : { subagents: childControls.subagents, providerThreads: [] },
-        )
-      )
-        return;
-      const inheritedRuns =
-        options.task.cancelledRunId === undefined
-          ? inheritedFollowupRuns(childControls, options.inheritedTaskIds ?? [])
-          : [];
-      if (followupAwaitsWork(inheritedRuns, childControls)) return;
-      const inheritedRestart = yield* Effect.forEach(
-        inheritedRuns.filter((run) => run.id !== options.settledContinuationOf),
-        awaitsRestartContinuation,
-      );
-      if (
-        inheritedRestart.includes(true) ||
-        (yield* childAwaitsRestartContinuation(
-          taskRuns.length === 0 ? childControls.runs : taskRuns,
           childRun,
+          inheritedRuns,
+          isCancelled,
           options.settledContinuationOf,
-        ))
+        )
       )
         return;
 
@@ -16031,7 +16061,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (task.result === null || (task.id === forkedFrom.nodeId && !resultSent)),
     );
     const followups = openTasks.filter((task) => task.id !== forkedFrom.nodeId);
-    const { superseded } = yield* consolidateFollowups(parentThreadId, childThreadId, followups);
+    const { superseded } = yield* consolidateFollowups(
+      parentThreadId,
+      childThreadId,
+      followups,
+      options?.settledContinuationOf,
+    );
     const tasks = openTasks.filter((task) => !superseded.has(task.id));
     const inheritedByTask = yield* Effect.forEach(tasks, (task) =>
       projectionStore.getInheritedFollowupIds(childThreadId, task.id),
