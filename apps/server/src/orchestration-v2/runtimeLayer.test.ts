@@ -10089,20 +10089,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
             stopDescendants: () => Effect.die("A queued task must not stop the child thread."),
           });
-          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-          const task = parent.subagents.find((task) => task.id === limited.delegatedTaskId);
-          assert.equal(task?.status, "completed");
-          assert.equal(task?.result, "Replaced by a newer follow-up.");
-          const unchanged = yield* orchestrator.getThreadProjection(threadId);
-          assert.equal(unchanged.runs.find((run) => run.id === limited.id)?.status, "queued");
-          yield* orchestrator.dispatch({
-            type: "queued-run.cancel",
-            commandId: CommandId.make(`${threadId}:cancel-limited-run`),
-            threadId,
-            runId: limited.id,
-          });
           yield* TestClock.adjust(1);
           const after = yield* orchestrator.getThreadProjection(threadId);
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          const task = parent.subagents.find((task) => task.id === limited.delegatedTaskId);
+          assert.equal(task?.status, "cancelled");
+          assert.deepEqual(task?.completionDelivery, { state: "disposed", observedByRunId: null });
+          assert.equal(
+            parent.subagents.find((task) => task.id === available.delegatedTaskId)?.result,
+            null,
+          );
           assert.equal(after.runs.find((run) => run.id === limited.id)?.status, "cancelled");
           assert.equal(after.runs.find((run) => run.id === available.id)?.status, "queued");
           return;
