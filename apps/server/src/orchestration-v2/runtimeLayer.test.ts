@@ -9953,7 +9953,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
         }
         if (queue === "live queued delegate") {
-          const available = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          const [preceding, available] = before.runs.slice(-2);
+          assert.isDefined(preceding);
+          assert.isDefined(available);
           assert.equal(available.status, "queued");
           assert.isDefined(available.delegatedTaskId);
           yield* orchestrator.cancelDelegatedTask({
@@ -9968,6 +9971,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
           const child = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(child.runs.find((run) => run.id === available.id)?.status, "cancelled");
+          assert.equal(child.runs.find((run) => run.id === preceding.id)?.status, preceding.status);
           const parent = yield* orchestrator.getThreadProjection(parentThreadId);
           assert.equal(
             parent.subagents.find((task) => task.id === available.delegatedTaskId)?.status,
