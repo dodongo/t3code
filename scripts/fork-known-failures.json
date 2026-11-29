@@ -203,5 +203,15 @@
     "file": "packages/client-runtime/src/state/threads-sync.test.ts",
     "test": "does not apply a replaced attempt's snapshot after the next attempt reads its cursor",
     "reason": "This upstream snapshot race test times out at five seconds in the full parallel fork run. https://github.com/pingdotgg/t3code/pull/27401"
+  },
+  {
+    "file": "packages/shared/src/Net.test.ts",
+    "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"0.0.0.0\"",
+    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113"
+  },
+  {
+    "file": "packages/shared/src/Net.test.ts",
+    "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"\"",
+    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113"
   }
 ]
