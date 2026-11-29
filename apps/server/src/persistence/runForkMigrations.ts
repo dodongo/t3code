@@ -11,8 +11,8 @@ const createFollowupTables = Effect.gen(function* () {
     PRIMARY KEY (owner_task_id, source_task_id)
   ) WITHOUT ROWID`;
   yield* sql`CREATE TABLE fork_report_sequences (
-    message_id TEXT UNIQUE REFERENCES orchestration_v2_projection_messages(message_id) ON DELETE CASCADE,
-    turn_item_id TEXT UNIQUE REFERENCES orchestration_v2_projection_turn_items(turn_item_id) ON DELETE CASCADE,
+    message_id TEXT UNIQUE,
+    turn_item_id TEXT UNIQUE,
     report_sequence INTEGER NOT NULL,
     CHECK ((message_id IS NULL) <> (turn_item_id IS NULL))
   )`;
@@ -79,4 +79,21 @@ export const reconcileLegacyForkMigration = Effect.fn("reconcileLegacyForkMigrat
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 118 AND name = ${followupOwnership}`;
     }),
   );
+});
+
+export const sweepForkReportSequences = Effect.fn("sweepForkReportSequences")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN (
+    'fork_report_sequences', 'orchestration_v2_projection_messages', 'orchestration_v2_projection_turn_items'
+  )`;
+  if (tables.length !== 3) return;
+  const stale = sql`(message_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_messages AS messages
+    WHERE messages.message_id = fork_report_sequences.message_id
+  )) OR (turn_item_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+    WHERE items.turn_item_id = fork_report_sequences.turn_item_id
+  ))`;
+  const rows = yield* sql`SELECT 1 FROM fork_report_sequences WHERE ${stale} LIMIT 1`;
+  if (rows.length > 0) yield* sql`DELETE FROM fork_report_sequences WHERE ${stale}`;
 });

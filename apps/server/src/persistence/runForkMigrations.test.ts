@@ -1,3 +1,4 @@
+import { sweepForkReportSequences } from "./runForkMigrations.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -70,9 +71,34 @@ const verifyUpgrade = (legacy: boolean) =>
     assert.deepEqual(yield* runMigrations(), []);
     assert.deepEqual(yield* sql`SELECT * FROM fork_sql_migrations`, ledger);
     yield* sql`PRAGMA foreign_keys = ON`;
-    yield* sql`DELETE FROM orchestration_v2_projection_messages`;
-    yield* sql`DELETE FROM orchestration_v2_projection_turn_items`;
-    assert.lengthOf(yield* sql`SELECT * FROM fork_report_sequences`, 0);
+    yield* sql`PRAGMA legacy_alter_table = ON`;
+    yield* sweepForkReportSequences();
+    assert.lengthOf(yield* sql`SELECT * FROM fork_report_sequences`, legacy ? 2 : 0);
+    for (const [table, key] of [
+      ["orchestration_v2_projection_messages", "message_id"],
+      ["orchestration_v2_projection_turn_items", "turn_item_id"],
+    ] as const) {
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`CREATE TABLE replacement AS SELECT * FROM ${sql(table)} WHERE 0`;
+          yield* sql`INSERT INTO replacement SELECT * FROM ${sql(table)}`;
+          yield* sql`DROP TABLE ${sql(table)}`;
+          yield* sweepForkReportSequences();
+          yield* sql`ALTER TABLE replacement RENAME TO ${sql(table)}`;
+        }),
+      );
+      yield* sweepForkReportSequences();
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM fork_report_sequences WHERE ${sql(key)} IS NOT NULL`,
+        legacy ? 1 : 0,
+      );
+      yield* sql`DELETE FROM ${sql(table)}`;
+      yield* sweepForkReportSequences();
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM fork_report_sequences WHERE ${sql(key)} IS NOT NULL`,
+        0,
+      );
+    }
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("runMigrations", () => {
