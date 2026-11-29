@@ -143,7 +143,7 @@ describe("DesktopUpdates", () => {
     { tag: "v1.3.0", availableVersion: "1.3.0" },
     { tag: "v1.2.3", availableVersion: null },
   ])(
-    "a build without a feed reports a newer stable release only: $tag",
+    "a build without a feed reports a newer stable release or that it is up to date: $tag",
     ({ tag, availableVersion }) => {
       const harness = makeHarness({
         env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
@@ -162,12 +162,13 @@ describe("DesktopUpdates", () => {
             "https://api.github.com/repos/pingdotgg/t3code/releases/latest",
           ]);
           assert.equal(state.enabled, false);
-          assert.equal(state.status, "disabled");
+          assert.equal(state.status, availableVersion === null ? "up-to-date" : "disabled");
+          assert.equal(state.checkedAt === null, availableVersion !== null);
           assert.equal(state.availableVersion, availableVersion);
           assert.equal(
             state.message,
             availableVersion === null
-              ? "Automatic updates are not available because no update feed is configured."
+              ? "This build is on T3 Code 1.2.3, the latest stable release."
               : "T3 Code 1.3.0 is out. This build does not update itself: rebase it onto v1.3.0 and rebuild.",
           );
           assert.equal(harness.checkCount(), 0);

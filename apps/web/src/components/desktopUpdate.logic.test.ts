@@ -184,6 +184,23 @@ describe("getDesktopUpdateIdleTooltip", () => {
     });
   });
 
+  it("says a build without updates is on the latest stable release", () => {
+    const current: DesktopUpdateState = {
+      ...selfUpdateOff,
+      status: "up-to-date",
+      availableVersion: null,
+      message: "This build is on T3 Code 1.0.0, the latest stable release.",
+    };
+    expect(getDesktopUpdateIdleTooltip(current)).toEqual({
+      title: "No updates available",
+      detail: current.message,
+    });
+    expect(getDesktopUpdateIdleTooltip(current, "Updates are managed.")).toEqual({
+      title: "Updates unavailable",
+      detail: "Updates are managed.",
+    });
+  });
+
   it("gives an administrator's denial precedence over the stable release", () => {
     expect(getDesktopUpdateIdleTooltip(selfUpdateOff, "Updates are managed.")).toEqual({
       title: "Updates unavailable",

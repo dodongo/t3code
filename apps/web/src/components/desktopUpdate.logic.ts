@@ -292,6 +292,9 @@ export function getDesktopUpdateIdleTooltip(
       detail: state?.message ?? null,
     };
   }
+  if (managedDenial === undefined && state?.enabled === false && state.status === "up-to-date") {
+    return { title: resolve(msg("No updates available")), detail: state.message };
+  }
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
   return disabledReason
     ? { title: resolve(msg("Updates unavailable")), detail: disabledReason }

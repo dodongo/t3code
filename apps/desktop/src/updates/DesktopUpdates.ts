@@ -1147,7 +1147,15 @@ export const make = Effect.gen(function* () {
               availableVersion: version,
               message: `T3 Code ${version} is out. This build does not update itself: rebase it onto v${version} and rebuild.`,
             }))
-          : Effect.void;
+          : Effect.flatMap(currentIsoTimestamp, (checkedAt) =>
+              updateState((state) => ({
+                ...state,
+                status: "up-to-date",
+                availableVersion: null,
+                checkedAt,
+                message: `This build is on T3 Code ${version}, the latest stable release.`,
+              })),
+            );
       }),
       Effect.catch((error) =>
         logUpdaterWarning(`could not look up the latest stable release: ${error.message}`, {
