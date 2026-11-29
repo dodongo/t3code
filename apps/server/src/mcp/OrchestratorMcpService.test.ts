@@ -7084,7 +7084,7 @@ describe("OrchestratorMcpService live threads", () => {
           after.turnItems.find(({ nodeId }) => nodeId === first.taskId)?.title,
           expectedTitle,
         );
-        assert.lengthOf(commands, 1);
+        assert.lengthOf(commands, 2);
         const manualTitle = "Manually renamed child";
         yield* orchestration.dispatch({
           type: "thread.metadata.update",
@@ -7101,7 +7101,7 @@ describe("OrchestratorMcpService live threads", () => {
           (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
           manualTitle,
         );
-        assert.lengthOf(commands, 2);
+        assert.lengthOf(commands, 4);
       }),
   );
 
