@@ -263,6 +263,11 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   const failures = readKnownFailures(
     NodeFS.readFileSync(NodePath.join(root, "scripts/fork-known-failures.json"), "utf8"),
   );
+  for (const { file } of failures) {
+    if (!NodeFS.statSync(NodePath.resolve(root, file), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Known failure names a missing test file: ${file}`);
+    }
+  }
   if (argv[0] === "--recheck") {
     for (const failure of failures) {
       const code = await runVitest([failure.file, "-t", escapeRegExp(failure.test)]);
