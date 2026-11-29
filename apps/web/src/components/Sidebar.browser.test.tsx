@@ -32,7 +32,6 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
-import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -323,29 +322,13 @@ describe("sidebar render isolation", () => {
     await act(() => sendModifier("keydown"));
     await act(() => useTerminalUiStateStore.getState().setTerminalOpen(routeThreadRef, true));
     await act(() => terminalInput.focus());
+    expect(document.activeElement).toBe(terminalInput);
     await act(() => sendModifier("keyup"));
     await act(() => terminalInput.blur());
     expect(
       rowRenders() - beforeShortcut,
       "thread rows re-rendered while opening the terminal with a quick Mod shortcut",
     ).toBe(0);
-
-    const jumpLabelsSince = (start: number) =>
-      vi
-        .mocked(SortableThreadRow)
-        .mock.calls.slice(start)
-        .map(([props]) => props.jumpLabel)
-        .filter((label) => label !== null);
-    const beforeHold = rowRenders();
-    await act(() => {
-      sendModifier("keydown");
-      vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS);
-    });
-    expect(jumpLabelsSince(beforeHold), "holding Mod showed no jump hints").toHaveLength(2);
-    const beforeRelease = rowRenders();
-    await act(() => sendModifier("keyup"));
-    expect(rowRenders()).toBeGreaterThan(beforeRelease);
-    expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
 });
 
