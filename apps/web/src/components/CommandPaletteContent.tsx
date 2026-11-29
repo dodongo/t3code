@@ -76,13 +76,6 @@ export function CommandPaletteContent({
               if (!input) return;
               restorePendingSelection(input, pendingSelectionRef);
               claimFocusInOpenDialog(input);
-              const frame = requestAnimationFrame(() => {
-                const dialog = input.closest('[role="dialog"]');
-                if (dialog !== null && input.ownerDocument.activeElement === dialog) {
-                  input.focus();
-                }
-              });
-              return () => cancelAnimationFrame(frame);
             }}
           />
           {inputAccessory}
