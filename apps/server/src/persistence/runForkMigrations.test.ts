@@ -1,3 +1,8 @@
+import * as Logger from "effect/Logger";
+import {
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+} from "@t3tools/shared/databaseMigrationLog";
 import { sweepForkReportSequences } from "./runForkMigrations.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -102,6 +107,54 @@ const verifyUpgrade = (legacy: boolean) =>
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("runMigrations", () => {
+  it.effect.each(["fork-only", "upstream-only", "both", "cleanup-only"] as const)(
+    "brackets %s work with desktop migration markers",
+    (scenario) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const cleanup = scenario === "cleanup-only";
+        if (scenario === "fork-only" || cleanup) {
+          yield* runMigrations({ toMigrationInclusive: 119 });
+        }
+        if (cleanup) {
+          yield* sql`ALTER TABLE orchestration_v2_projection_messages ADD COLUMN report_sequence INTEGER`;
+          yield* sql`ALTER TABLE orchestration_v2_projection_turn_items ADD COLUMN report_sequence INTEGER`;
+          yield* sql`CREATE TABLE orchestration_v2_followup_ownership (
+            owner_task_id TEXT, source_task_id TEXT, handoff_sequence INTEGER
+          )`;
+          yield* sql`UPDATE effect_sql_migrations SET name = 'DelegatedFollowupOwnership' WHERE migration_id = 118`;
+        }
+        const markers: string[] = [];
+        const log = Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              const line = String(message);
+              if (
+                line === DATABASE_MIGRATIONS_STARTED_MESSAGE ||
+                line === DATABASE_MIGRATIONS_FINISHED_MESSAGE
+              ) {
+                markers.push(line);
+              }
+            }),
+          ],
+          { mergeWithExisting: false },
+        );
+        const options = cleanup
+          ? { toMigrationInclusive: 117 }
+          : scenario === "upstream-only"
+            ? { toMigrationInclusive: 119 }
+            : {};
+        const ran = yield* runMigrations(options).pipe(Effect.provide(log));
+        assert.equal(ran.length > 0, scenario === "upstream-only" || scenario === "both");
+        assert.deepEqual(markers, [
+          DATABASE_MIGRATIONS_STARTED_MESSAGE,
+          DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+        ]);
+        markers.length = 0;
+        yield* runMigrations(options).pipe(Effect.provide(log));
+        assert.deepEqual(markers, []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect("keeps the upstream schema intact on a fresh database", () => verifyUpgrade(false));
   it.effect("preserves legacy follow-up data and removes side rows with projections", () =>
     verifyUpgrade(true),
