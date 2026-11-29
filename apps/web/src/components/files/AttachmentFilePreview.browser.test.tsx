@@ -1999,19 +1999,25 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
 });
 
 it("unwraps one text attachment without turning off the word wrap setting", async () => {
-  const file = new Blob(["a long line"], { type: "text/plain" });
-  await using screen = await render(
-    <AttachmentFilePreview
-      name="notes.txt"
-      mimeType={file.type}
-      sizeBytes={file.size}
-      file={file}
-    />,
-  );
-  await screen.getByRole("button", { name: "Disable word wrap" }).click();
-  await expect.element(screen.getByRole("button", { name: "Enable word wrap" })).toBeVisible();
-  expect(getClientSettings().wordWrap).toBe(true);
-  expect(screen.container.querySelector("pre")?.dataset.wordWrap).toBe("false");
+  const previousSettings = getClientSettings();
+  __setClientSettingsForTests({ ...previousSettings, wordWrap: true });
+  try {
+    const file = new Blob(["a long line"], { type: "text/plain" });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="notes.txt"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />,
+    );
+    await screen.getByRole("button", { name: "Disable word wrap" }).click();
+    await expect.element(screen.getByRole("button", { name: "Enable word wrap" })).toBeVisible();
+    expect(getClientSettings().wordWrap).toBe(true);
+    expect(screen.container.querySelector("pre")?.dataset.wordWrap).toBe("false");
+  } finally {
+    __setClientSettingsForTests(previousSettings);
+  }
 });
 
 it("mounts a bounded set of saved notebook outputs as the reader scrolls", async () => {
