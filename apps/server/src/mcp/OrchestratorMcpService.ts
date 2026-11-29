@@ -4672,6 +4672,12 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const delegatedTaskTitle = threadTitle({
+        title: input.title,
+        prompt: input.message,
+        parentTitle: parent?.thread.title ?? target.thread.title,
+        index: 1,
+      });
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4688,6 +4694,7 @@ const make = Effect.gen(function* () {
             : {}),
           messageId,
           text: input.message,
+          delegatedTaskTitle,
           attachments: [],
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
@@ -4705,29 +4712,7 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
-      const { delegationProfile, modelSelection } = result.projection.thread;
-      let title = result.projection.thread.title;
-      if (result.delivery === "started" && result.run.delegatedTaskId !== undefined) {
-        const taskTitle = threadTitle({
-          title: input.title,
-          prompt: input.message,
-          parentTitle: parent?.thread.title ?? title,
-          index: 1,
-        });
-        const rename = yield* threadManagement
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: stableCommandId({
-              scope,
-              requestKey: key,
-              operation: "thread-send-title",
-            }),
-            threadId: input.threadId,
-            title: taskTitle,
-          })
-          .pipe(Effect.mapError(threadManagementFailure));
-        if (!rename.replayed) title = taskTitle;
-      }
+      const { delegationProfile, modelSelection, title } = result.projection.thread;
       const profileNotice =
         delegationProfile == null
           ? undefined

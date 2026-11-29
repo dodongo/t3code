@@ -7016,7 +7016,7 @@ describe("OrchestratorMcpService live threads", () => {
       }),
   );
 
-  it.effect.each(["message", "explicit", "unchanged"] as const)(
+  it.effect.each(["message", "explicit"] as const)(
     "sendToThread: names a fresh delegated task from %s and replays the send",
     (scenario) =>
       Effect.gen(function* () {
@@ -7053,15 +7053,10 @@ describe("OrchestratorMcpService live threads", () => {
             },
           ],
         });
-        const expectedTitle =
-          scenario === "unchanged"
-            ? child.thread.title
-            : scenario === "explicit"
-              ? "Second review"
-              : `${"a".repeat(77)}...`;
+        const expectedTitle = scenario === "explicit" ? "Second review" : `${"a".repeat(77)}...`;
         const request = {
           threadId: childThreadId,
-          message: scenario === "unchanged" ? expectedTitle : "a".repeat(100),
+          message: "a".repeat(100),
           ...(scenario === "explicit" ? { title: expectedTitle } : {}),
           clientRequestId: "send-title-follow-up",
         };
@@ -7082,7 +7077,14 @@ describe("OrchestratorMcpService live threads", () => {
           (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
           expectedTitle,
         );
-        assert.lengthOf(commands, 2);
+        assert.equal(first.link, threadLinkFor(scope, childThreadId, expectedTitle));
+        const after = yield* orchestration.getThreadProjection(parentThreadId);
+        assert.equal(after.subagents.find(({ id }) => id === first.taskId)?.title, expectedTitle);
+        assert.equal(
+          after.turnItems.find(({ nodeId }) => nodeId === first.taskId)?.title,
+          expectedTitle,
+        );
+        assert.lengthOf(commands, 1);
         const manualTitle = "Manually renamed child";
         yield* orchestration.dispatch({
           type: "thread.metadata.update",
@@ -7099,7 +7101,7 @@ describe("OrchestratorMcpService live threads", () => {
           (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
           manualTitle,
         );
-        assert.lengthOf(commands, 4);
+        assert.lengthOf(commands, 2);
       }),
   );
 
