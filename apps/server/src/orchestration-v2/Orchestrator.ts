@@ -17722,6 +17722,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
             const child = yield* readChild();
             const taskRuns = delegatedTaskRuns(child, input.taskId);
+            const inherited = inheritedFollowupRuns(
+              child,
+              yield* projectionStore
+                .getInheritedFollowupIds(command.threadId, input.taskId)
+                .pipe(mapDispatchError(command)),
+            );
             const [onlyRun] = taskRuns;
             if (
               Option.isNone(receipt) &&
@@ -17739,7 +17745,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (isOrchestrationV2WorkActive(task.status) || task.status === "idle") &&
               taskRuns.length === 1 &&
               onlyRun?.status === "queued" &&
-              onlyRun.startedAt === null
+              onlyRun.startedAt === null &&
+              !delegatedTaskAwaitsWork([...taskRuns, ...inherited], child)
             ) {
               const cancelledTask = {
                 ...task,
@@ -17758,12 +17765,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
               return { task: cancelledTask };
             }
-            const inherited = inheritedFollowupRuns(
-              child,
-              yield* projectionStore
-                .getInheritedFollowupIds(command.threadId, input.taskId)
-                .pipe(mapDispatchError(command)),
-            );
             if (task !== undefined && followupAwaitsWork(inherited, child)) {
               const ownedRuns = new Set([...taskRuns, ...inherited].map((run) => run.id));
               const descendants = child.subagents.filter(
