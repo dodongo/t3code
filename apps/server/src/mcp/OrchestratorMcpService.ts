@@ -4706,6 +4706,30 @@ const make = Effect.gen(function* () {
           ),
         );
       const { delegationProfile, modelSelection } = result.projection.thread;
+      let title = result.projection.thread.title;
+      if (result.delivery === "started" && result.run.delegatedTaskId !== undefined) {
+        const taskTitle = threadTitle({
+          title: input.title,
+          prompt: input.message,
+          parentTitle: parent?.thread.title ?? title,
+          index: 1,
+        });
+        if (taskTitle !== title) {
+          yield* threadManagement
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: stableCommandId({
+                scope,
+                requestKey: key,
+                operation: "thread-send-title",
+              }),
+              threadId: input.threadId,
+              title: taskTitle,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          title = taskTitle;
+        }
+      }
       const profileNotice =
         delegationProfile == null
           ? undefined
@@ -4736,7 +4760,7 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.orElseSucceed(() => undefined));
       return {
         threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
+        link: threadLinkFor(scope, input.threadId, title),
         messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),

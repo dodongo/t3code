@@ -86,7 +86,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import type { McpInvocationScope } from "./McpInvocationContext.ts";
+import { type McpInvocationScope, threadLinkFor } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -6087,6 +6087,54 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
+  it.effect.each(["started", "steered", "queued", "restarted"] as const)(
+    "sendToThread: leaves the title alone for a top-level start or an active child delivery (%s)",
+    (delivery) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread:send-without-rename");
+        const shell = liveThreadShell(threadId);
+        const target =
+          delivery === "started"
+            ? shell
+            : {
+                ...shell,
+                lineage: {
+                  ...shell.lineage,
+                  parentThreadId: ThreadId.make("thread:send-parent"),
+                  relationshipToParent: "subagent" as const,
+                },
+              };
+        const sent = yield* Ref.make(0);
+        const result = yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* mcp.sendToThread(client, {
+            threadId,
+            message: "Follow up",
+            title: "Different title",
+          });
+        }).pipe(
+          Effect.provide(
+            service([target], sent, {
+              getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
+              sendToThread: () =>
+                Effect.succeed({
+                  projection: idleThreadProjection(target),
+                  run: {
+                    id: RunId.make("run:sent"),
+                    status: delivery === "queued" ? "queued" : "running",
+                    ...(delivery === "started" ? {} : { delegatedTaskId: "task:active" }),
+                  },
+                  delivery,
+                } as never),
+              dispatch: () => Effect.die("This send must not dispatch a rename."),
+            }),
+          ),
+        );
+        assert.equal(result.delivery, delivery);
+        assert.equal(result.link, threadLinkFor(client, threadId, target.title));
+      }),
+  );
+
   it.effect("records the linked environment's thread that sent a message", () =>
     Effect.gen(function* () {
       const target = liveThreadShell(ThreadId.make("thread:target"));
@@ -6965,6 +7013,79 @@ describe("OrchestratorMcpService live threads", () => {
           .pipe(Effect.withTracer(tracer), Effect.flip);
         assert.equal(current.message, hint.message);
         assert.deepEqual(commands, []);
+      }),
+  );
+
+  it.effect.each(["message", "explicit", "unchanged"] as const)(
+    "sendToThread: names a fresh delegated task from %s and replays the send",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { orchestration, scope, service, sink, worker } = yield* delegationFixture;
+        const { childThreadId, childRunId, taskId } = yield* service.delegateTask(scope, {
+          task: "Initial review",
+          profile: "advisor",
+        });
+        if (childThreadId === null) return yield* Effect.die("Expected a delegated child.");
+        yield* worker.drain();
+        const parentThreadId = scope.thread.threadId;
+        const parent = yield* orchestration.getThreadProjection(parentThreadId);
+        const child = yield* orchestration.getThreadProjection(childThreadId);
+        const task = parent.subagents.find(({ id }) => id === taskId)!;
+        const run = child.runs.find(({ id }) => id === childRunId)!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("send-title-run-completed"),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+            {
+              id: EventId.make("send-title-task-completed"),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: { ...task, status: "completed", result: "Reviewed.", completedAt: now },
+            },
+          ],
+        });
+        const expectedTitle =
+          scenario === "unchanged"
+            ? child.thread.title
+            : scenario === "explicit"
+              ? "Second review"
+              : `${"a".repeat(77)}...`;
+        const request = {
+          threadId: childThreadId,
+          message: scenario === "unchanged" ? expectedTitle : "a".repeat(100),
+          ...(scenario === "explicit" ? { title: expectedTitle } : {}),
+          clientRequestId: "send-title-follow-up",
+        };
+        const commands: string[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "orchestrationV2.dispatch.withReceipt")
+              commands.push(options.name);
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const send = service.sendToThread(scope, request).pipe(Effect.withTracer(tracer));
+        const first = yield* send;
+        assert.equal(first.delivery, "started");
+        assert.isDefined(first.taskId);
+        assert.notEqual(first.taskId, taskId);
+        assert.equal(
+          (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
+          expectedTitle,
+        );
+        assert.lengthOf(commands, scenario === "unchanged" ? 1 : 2);
+        const replay = yield* send;
+        assert.deepEqual(replay, first);
+        assert.lengthOf(commands, scenario === "unchanged" ? 2 : 3);
       }),
   );
 
