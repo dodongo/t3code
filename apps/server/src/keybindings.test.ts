@@ -302,6 +302,82 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("keeps a restored voice-off binding across later startups", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const old = { key: "ctrl+shift+b", command: "voice.off", when: "!terminalFocus" } as const;
+      const replacement = { ...old, key: "ctrl+alt+shift+v" };
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [old]);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.includeDeepMembers(yield* readKeybindingsConfig(keybindingsConfigPath), [replacement]);
+      yield* keybindings.upsertKeybindingRule({ ...old, replace: replacement });
+      for (let restart = 0; restart < 2; restart++) {
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.deepEqual(
+          (yield* readKeybindingsConfig(keybindingsConfigPath)).filter(
+            (rule) => rule.command === old.command,
+          ),
+          [old],
+        );
+      }
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("records voice retirement without rewriting current defaults", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, SharedKeybindings.DEFAULT_KEYBINDINGS);
+      const before = yield* fs.stat(keybindingsConfigPath);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual((yield* fs.stat(keybindingsConfigPath)).ino, before.ino);
+      assert.include(
+        yield* fs.readFileString(
+          path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+        ),
+        "retire:voice.off:ctrl+shift+b\n",
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("retries voice retirement when saving the config fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let rejectConfigRename = true;
+      const failingFileSystem = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) =>
+          fs.rename(
+            rejectConfigRename && to.endsWith("keybindings.json") ? `${from}.missing` : from,
+            to,
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const keybindings = yield* Keybindings.Keybindings;
+        const old = { key: "ctrl+shift+b", command: "voice.off", when: "!terminalFocus" } as const;
+        const ledger = path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations");
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [old]);
+        assert.equal(
+          (yield* keybindings.syncDefaultKeybindingsOnStartup.pipe(Effect.flip)).detail,
+          "failed to write keybindings config",
+        );
+        assert.isFalse(yield* fs.exists(ledger));
+        assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), [old]);
+        rejectConfigRename = false;
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.include(yield* fs.readFileString(ledger), "retire:voice.off:ctrl+shift+b\n");
+      }).pipe(
+        Effect.provide(layerKeybindings()),
+        Effect.provideService(FileSystem.FileSystem, failingFileSystem),
+      );
+    }),
+  );
+
   it.effect("adds a late default to an existing command once", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
