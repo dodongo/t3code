@@ -141,12 +141,14 @@ function SpendMeter({
     <Meter
       label={label}
       unit={unit}
-      fill={hardLimitUsd !== null ? (costUsd / hardLimitUsd) * 100 : null}
+      fill={hardLimitUsd === null ? null : hardLimitUsd > 0 ? (costUsd / hardLimitUsd) * 100 : 100}
       tone={tone}
       tick={
-        hardLimitUsd !== null && softLimitUsd !== null ? (softLimitUsd / hardLimitUsd) * 100 : null
+        hardLimitUsd !== null && hardLimitUsd > 0 && softLimitUsd !== null
+          ? (softLimitUsd / hardLimitUsd) * 100
+          : null
       }
-      hideBarWhenNarrow
+      barOnly={hardLimitUsd !== null}
       value={hardLimitUsd !== null ? `${cost}/${formatUsd(hardLimitUsd)}` : cost}
       tooltip={
         <>
@@ -179,14 +181,14 @@ function formatUsd(value: number): string {
   return `$${value.toFixed(value < 10 ? 2 : 0)}`;
 }
 
-/** A short bar, a value, and its unit; hovering or focusing it opens the details tooltip. */
+/** A short bar, a value, and its unit, or only the bar; hovering or focusing it opens the details tooltip. */
 function Meter({
   label,
   unit,
   fill,
   tone,
   tick = null,
-  hideBarWhenNarrow = false,
+  barOnly = false,
   value,
   ariaValue = value,
   tooltip,
@@ -196,7 +198,7 @@ function Meter({
   readonly fill: number | null;
   readonly tone: UsageTone;
   readonly tick?: number | null;
-  readonly hideBarWhenNarrow?: boolean;
+  readonly barOnly?: boolean;
   readonly value: string;
   readonly ariaValue?: string;
   readonly tooltip: ReactNode;
@@ -213,18 +215,16 @@ function Meter({
         }
       >
         {fill !== null ? (
-          <UsageBar
-            fill={fill}
-            tone={tone}
-            tick={tick}
-            muted
-            className={cn("w-5", hideBarWhenNarrow && "@max-[44rem]/composer-surface:hidden")}
-          />
+          <UsageBar fill={fill} tone={tone} tick={tick} muted className="w-5" />
         ) : null}
-        <span className={cn("tabular-nums", usageValueTone(tone, "text-muted-foreground"))}>
-          {value}
-        </span>
-        {unit !== undefined ? <span className="text-muted-foreground/60">{unit}</span> : null}
+        {barOnly ? null : (
+          <>
+            <span className={cn("tabular-nums", usageValueTone(tone, "text-muted-foreground"))}>
+              {value}
+            </span>
+            {unit !== undefined ? <span className="text-muted-foreground/60">{unit}</span> : null}
+          </>
+        )}
       </TooltipTrigger>
       <TooltipPopup side="top" sideOffset={8}>
         <div className="flex flex-col gap-0.5">{tooltip}</div>
