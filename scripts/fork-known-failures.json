@@ -37,12 +37,12 @@
   {
     "file": "packages/ssh/src/tunnel.test.ts",
     "test": "names missing gzip after verifying with sha256sum",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:4123."
   },
   {
     "file": "packages/ssh/src/tunnel.test.ts",
     "test": "names missing gzip after verifying with shasum",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:4546."
   },
   {
     "file": "apps/server/src/cli/invocation.test.ts",
@@ -177,12 +177,12 @@
   {
     "file": "packages/shared/src/Net.test.ts",
     "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"0.0.0.0\"",
-    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113"
+    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7465."
   },
   {
     "file": "packages/shared/src/Net.test.ts",
     "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"\"",
-    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113"
+    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7467."
   },
   {
     "file": "apps/web/src/components/CommandPalette.browser.test.tsx",
