@@ -276,6 +276,32 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect.each([false, true])(
+    "updates only the retired stock voice shortcut (custom: %s)",
+    (custom) =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const keybindings = yield* Keybindings.Keybindings;
+        const old = { key: "ctrl+shift+b", command: "voice.off", when: "!terminalFocus" } as const;
+        const rule = custom ? { ...old, when: "composerFocus" } : old;
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [rule]);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const saved = yield* readKeybindingsConfig(keybindingsConfigPath);
+        assert.deepEqual(
+          saved.filter((entry) => entry.command === "voice.off"),
+          [custom ? rule : { ...old, key: "ctrl+alt+shift+v" }],
+        );
+        assert.includeDeepMembers(saved, [
+          { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
+        ]);
+        const before = yield* fs.stat(keybindingsConfigPath);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), saved);
+        assert.deepEqual((yield* fs.stat(keybindingsConfigPath)).ino, before.ino);
+      }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("adds a late default to an existing command once", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
