@@ -7082,10 +7082,24 @@ describe("OrchestratorMcpService live threads", () => {
           (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
           expectedTitle,
         );
-        assert.lengthOf(commands, scenario === "unchanged" ? 1 : 2);
+        assert.lengthOf(commands, 2);
+        const manualTitle = "Manually renamed child";
+        yield* orchestration.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("send-title-manual-rename"),
+          threadId: childThreadId,
+          title: manualTitle,
+        });
         const replay = yield* send;
-        assert.deepEqual(replay, first);
-        assert.lengthOf(commands, scenario === "unchanged" ? 2 : 3);
+        assert.deepEqual(replay, {
+          ...first,
+          link: threadLinkFor(scope, childThreadId, manualTitle),
+        });
+        assert.equal(
+          (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
+          manualTitle,
+        );
+        assert.lengthOf(commands, 4);
       }),
   );
 

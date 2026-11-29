@@ -4714,21 +4714,19 @@ const make = Effect.gen(function* () {
           parentTitle: parent?.thread.title ?? title,
           index: 1,
         });
-        if (taskTitle !== title) {
-          yield* threadManagement
-            .dispatch({
-              type: "thread.metadata.update",
-              commandId: stableCommandId({
-                scope,
-                requestKey: key,
-                operation: "thread-send-title",
-              }),
-              threadId: input.threadId,
-              title: taskTitle,
-            })
-            .pipe(Effect.mapError(threadManagementFailure));
-          title = taskTitle;
-        }
+        const rename = yield* threadManagement
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "thread-send-title",
+            }),
+            threadId: input.threadId,
+            title: taskTitle,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (!rename.replayed) title = taskTitle;
       }
       const profileNotice =
         delegationProfile == null
