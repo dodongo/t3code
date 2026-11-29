@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ServerConfig from "./config.ts";
@@ -376,6 +377,58 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         Effect.provideService(FileSystem.FileSystem, failingFileSystem),
       );
     }),
+  );
+
+  it.effect.each(["permission denied", "corrupt"] as const)(
+    "does not retire a restored voice binding with a %s ledger",
+    (scenario) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const testedFileSystem = FileSystem.FileSystem.of({
+          ...fs,
+          readFileString: (file, encoding) =>
+            scenario === "permission denied" && file.endsWith("keybindings-migrations")
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: file,
+                  }),
+                )
+              : fs.readFileString(file, encoding),
+        });
+        yield* Effect.gen(function* () {
+          const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+          const path = yield* Path.Path;
+          const keybindings = yield* Keybindings.Keybindings;
+          const ledger = path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations");
+          const old = {
+            key: "ctrl+shift+b",
+            command: "voice.off",
+            when: "!terminalFocus",
+          } as const;
+          yield* writeKeybindingsConfig(
+            keybindingsConfigPath,
+            SharedKeybindings.DEFAULT_KEYBINDINGS.map((rule) =>
+              rule.command === old.command ? old : rule,
+            ),
+          );
+          yield* fs.writeFileString(
+            ledger,
+            scenario === "corrupt" ? "{broken ledger\n" : "retire:voice.off:ctrl+shift+b\n",
+          );
+          const configBefore = yield* fs.stat(keybindingsConfigPath);
+          const ledgerBefore = yield* fs.stat(ledger);
+          yield* keybindings.syncDefaultKeybindingsOnStartup;
+          assert.includeDeepMembers(yield* readKeybindingsConfig(keybindingsConfigPath), [old]);
+          assert.deepEqual((yield* fs.stat(keybindingsConfigPath)).ino, configBefore.ino);
+          assert.deepEqual((yield* fs.stat(ledger)).ino, ledgerBefore.ino);
+        }).pipe(
+          Effect.provide(layerKeybindings()),
+          Effect.provideService(FileSystem.FileSystem, testedFileSystem),
+        );
+      }),
   );
 
   it.effect("adds a late default to an existing command once", () =>

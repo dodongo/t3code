@@ -390,10 +390,7 @@ const make = Effect.gen(function* () {
     path.dirname(keybindingsConfigPath),
     "keybindings-migrations",
   );
-  const readAppliedMigrationIds = fs.readFileString(appliedMigrationsPath).pipe(
-    Effect.map((contents) => new Set(contents.split("\n").filter((line) => line.length > 0))),
-    Effect.orElseSucceed(() => new Set<string>()),
-  );
+  const readAppliedMigrations = fs.readFileString(appliedMigrationsPath).pipe(Effect.result);
   const recordAppliedMigrations = (ids: Iterable<string>) =>
     writeFileStringAtomically({
       filePath: appliedMigrationsPath,
@@ -476,15 +473,38 @@ const make = Effect.gen(function* () {
 
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const appliedMigrationIds = yield* readAppliedMigrationIds;
-      const retireVoiceOffDefault = !appliedMigrationIds.has(RETIRED_VOICE_OFF_DEFAULT.id);
+      const ledger = yield* readAppliedMigrations;
+      const appliedMigrationIds = new Set(
+        Result.isSuccess(ledger)
+          ? ledger.success.split("\n").filter((line) => line.length > 0)
+          : [],
+      );
+      const ledgerError = Result.isFailure(ledger)
+        ? ledger.failure.reason._tag === "NotFound"
+          ? null
+          : ledger.failure
+        : appliedMigrationIds.size === 0 ||
+            [...appliedMigrationIds].some((id) => !/^[\w.-]+(?::[\w.+-]+)+$/.test(id))
+          ? new Error("Invalid keybinding migration ledger format")
+          : null;
+      if (ledgerError !== null) {
+        yield* Effect.logWarning(
+          "skipping voice shortcut retirement because the migration ledger is unreadable",
+          {
+            path: appliedMigrationsPath,
+            error: ledgerError,
+          },
+        );
+      }
+      const retireVoiceOffDefault =
+        ledgerError === null && !appliedMigrationIds.has(RETIRED_VOICE_OFF_DEFAULT.id);
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
         (late) => !appliedMigrationIds.has(late.id),
       );
       const configExists = yield* readConfigExists;
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-        if (retireVoiceOffDefault || pendingLateDefaults.length > 0) {
+        if (ledgerError === null && (retireVoiceOffDefault || pendingLateDefaults.length > 0)) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
             ...pendingLateDefaults.map((late) => late.id),
@@ -594,7 +614,7 @@ const make = Effect.gen(function* () {
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),
       );
-      if (retireVoiceOffDefault || settledLateDefaults.length > 0) {
+      if (ledgerError === null && (retireVoiceOffDefault || settledLateDefaults.length > 0)) {
         yield* recordAppliedMigrations([
           ...appliedMigrationIds,
           ...settledLateDefaults.map((late) => late.id),
