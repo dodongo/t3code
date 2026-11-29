@@ -9858,7 +9858,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each(["ordinary queue", "delegated queue"] as const)(
+  it.effect.each(["ordinary queue", "superseded delegate", "live queued delegate"] as const)(
     "keeps queued user selections and pauses only the limited provider in a $0",
     (queue) =>
       Effect.gen(function* () {
@@ -9885,7 +9885,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           branch: null,
           worktreePath: process.cwd(),
         });
-        if (queue === "delegated queue") {
+        if (queue !== "ordinary queue") {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(`${parentThreadId}:send`),
@@ -9934,7 +9934,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             "completed",
           );
         }
-        const selections = [modelSelection, modelSelection, queuedSelection];
+        const selections =
+          queue === "live queued delegate"
+            ? [modelSelection, queuedSelection]
+            : [modelSelection, modelSelection, queuedSelection];
         for (const [index, selection] of selections.entries()) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -9948,6 +9951,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             modelSelection: selection,
             dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
           });
+        }
+        if (queue === "live queued delegate") {
+          const available = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          assert.equal(available.status, "queued");
+          assert.isDefined(available.delegatedTaskId);
+          yield* orchestrator.cancelDelegatedTask({
+            parentThreadId,
+            taskId: available.delegatedTaskId!,
+            command: {
+              type: "thread.stop",
+              commandId: CommandId.make(`${threadId}:cancel-live-task`),
+              threadId,
+            },
+            stopDescendants: () => Effect.die("A queued task must not stop the child thread."),
+          });
+          const child = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(child.runs.find((run) => run.id === available.id)?.status, "cancelled");
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.equal(
+            parent.subagents.find((task) => task.id === available.delegatedTaskId)?.status,
+            "cancelled",
+          );
+          return;
         }
         const [active, limited, available] = (yield* orchestrator.getThreadProjection(
           threadId,
@@ -10045,7 +10071,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId,
           modelSelection,
         });
-        if (queue === "delegated queue") {
+        if (queue !== "ordinary queue") {
           assert.notEqual(held.runs.find((run) => run.id === limited.id)?.queueHeld, true);
           assert.notEqual(held.runs.find((run) => run.id === available.id)?.queueHeld, true);
           assert.isDefined(limited.delegatedTaskId);

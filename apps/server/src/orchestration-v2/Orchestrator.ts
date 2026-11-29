@@ -17722,6 +17722,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
             const child = yield* readChild();
             const taskRuns = delegatedTaskRuns(child, input.taskId);
+            const [onlyRun] = taskRuns;
+            if (
+              Option.isNone(receipt) &&
+              task !== undefined &&
+              taskRuns.length === 1 &&
+              onlyRun?.status === "cancelled" &&
+              onlyRun.startedAt === null &&
+              task.cancelledRunId === onlyRun.id
+            ) {
+              return { task };
+            }
+            if (
+              Option.isNone(receipt) &&
+              task !== undefined &&
+              (isOrchestrationV2WorkActive(task.status) || task.status === "idle") &&
+              taskRuns.length === 1 &&
+              onlyRun?.status === "queued" &&
+              onlyRun.startedAt === null
+            ) {
+              const cancelledTask = {
+                ...task,
+                cancelledRunId: onlyRun.id,
+                updatedAt: yield* DateTime.now,
+              };
+              yield* dispatchWithReceiptEffect(
+                {
+                  type: "queued-run.cancel",
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  runId: onlyRun.id,
+                },
+                [],
+                cancelledTask,
+              );
+              return { task: cancelledTask };
+            }
             const inherited = inheritedFollowupRuns(
               child,
               yield* projectionStore
@@ -17803,42 +17839,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 ]).pipe(mapDispatchError(command));
               }
-              return { task: cancelledTask };
-            }
-            const [onlyRun] = taskRuns;
-            if (
-              Option.isNone(receipt) &&
-              task !== undefined &&
-              taskRuns.length === 1 &&
-              onlyRun?.status === "cancelled" &&
-              onlyRun.startedAt === null &&
-              task.cancelledRunId === onlyRun.id
-            ) {
-              return { task };
-            }
-            if (
-              Option.isNone(receipt) &&
-              task !== undefined &&
-              (isOrchestrationV2WorkActive(task.status) || task.status === "idle") &&
-              taskRuns.length === 1 &&
-              onlyRun?.status === "queued" &&
-              onlyRun.startedAt === null
-            ) {
-              const cancelledTask = {
-                ...task,
-                cancelledRunId: onlyRun.id,
-                updatedAt: yield* DateTime.now,
-              };
-              yield* dispatchWithReceiptEffect(
-                {
-                  type: "queued-run.cancel",
-                  commandId: command.commandId,
-                  threadId: command.threadId,
-                  runId: onlyRun.id,
-                },
-                [],
-                cancelledTask,
-              );
               return { task: cancelledTask };
             }
             const previousFollowUp = taskRuns
