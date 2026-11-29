@@ -22,17 +22,17 @@
   {
     "file": "packages/provider-fx/src/server/skills.test.ts",
     "test": "lists nothing from a linked ~/.fx/skills",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-skills.test-1.log:86."
   },
   {
     "file": "packages/provider-fx/src/server/skills.test.ts",
     "test": "offers the skill fx loads for each name",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-skills.test-1.log:84."
   },
   {
     "file": "packages/shared/src/shell.test.ts",
     "test": "captures values when the profile replaces PATH and a DEBUG trap echoes commands",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-shell.test-1.log:6."
   },
   {
     "file": "packages/ssh/src/tunnel.test.ts",
