@@ -522,14 +522,14 @@ const layerBase: Layer.Layer<
           task.status === "completed" &&
           task.completionDelivery?.state === "disposed"
         ) {
-          yield* sql`INSERT OR IGNORE INTO orchestration_v2_followup_ownership
+          yield* sql`INSERT OR IGNORE INTO fork_followup_ownership
             (owner_task_id, source_task_id, handoff_sequence)
-            SELECT ${owner.id}, source_task_id, ${handoffSequence} FROM orchestration_v2_followup_ownership
+            SELECT ${owner.id}, source_task_id, ${handoffSequence} FROM fork_followup_ownership
             WHERE owner_task_id = ${task.id}`;
-          yield* sql`INSERT OR IGNORE INTO orchestration_v2_followup_ownership
+          yield* sql`INSERT OR IGNORE INTO fork_followup_ownership
             (owner_task_id, source_task_id, handoff_sequence) VALUES (${owner.id}, ${task.id}, ${handoffSequence})`;
         }
-        yield* sql`DELETE FROM orchestration_v2_followup_ownership WHERE owner_task_id = ${task.id}`;
+        yield* sql`DELETE FROM fork_followup_ownership WHERE owner_task_id = ${task.id}`;
       }
     });
 

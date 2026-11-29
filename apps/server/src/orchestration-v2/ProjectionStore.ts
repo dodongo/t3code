@@ -3166,8 +3166,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 created_at,
                 updated_at,
                 payload_json,
-                search_text,
-                report_sequence
+                search_text
               )
               VALUES (
                 ${event.payload.id},
@@ -3179,8 +3178,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${createdAt},
                 ${updatedAt},
                 ${payloadJson},
-                ${readableSearchText(event.payload.text)},
-                ${event.payload.role === "assistant" ? (sequence ?? null) : null}
+                ${readableSearchText(event.payload.text)}
               )
               ON CONFLICT(message_id)
               DO UPDATE SET
@@ -3192,9 +3190,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
-                search_text = excluded.search_text,
-                report_sequence = excluded.report_sequence
+                search_text = excluded.search_text
             `;
+              if (sequence !== undefined && event.payload.role === "assistant") {
+                yield* sql`INSERT INTO fork_report_sequences (message_id, report_sequence)
+                  VALUES (${event.payload.id}, ${sequence})
+                  ON CONFLICT(message_id) DO UPDATE SET report_sequence = excluded.report_sequence`;
+              } else {
+                yield* sql`DELETE FROM fork_report_sequences WHERE message_id = ${event.payload.id}`;
+              }
               break;
             }
             case "plan.updated": {
@@ -3246,8 +3250,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 status,
                 updated_at,
                 payload_json,
-                inline_work_output,
-                report_sequence
+                inline_work_output
               )
               VALUES (
                 ${event.payload.id},
@@ -3262,8 +3265,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${event.payload.status},
                 ${updatedAt},
                 ${payloadJson},
-                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0},
-                ${SUBAGENT_RESULT_TURN_ITEM_TYPES.some((type) => type === event.payload.type) ? (sequence ?? null) : null}
+                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
               )
               ON CONFLICT(turn_item_id)
               DO UPDATE SET
@@ -3278,9 +3280,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 status = excluded.status,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
-                inline_work_output = excluded.inline_work_output,
-                report_sequence = excluded.report_sequence
+                inline_work_output = excluded.inline_work_output
             `;
+              if (
+                sequence !== undefined &&
+                SUBAGENT_RESULT_TURN_ITEM_TYPES.some((type) => type === event.payload.type)
+              ) {
+                yield* sql`INSERT INTO fork_report_sequences (turn_item_id, report_sequence)
+                  VALUES (${event.payload.id}, ${sequence})
+                  ON CONFLICT(turn_item_id) DO UPDATE SET report_sequence = excluded.report_sequence`;
+              } else {
+                yield* sql`DELETE FROM fork_report_sequences WHERE turn_item_id = ${event.payload.id}`;
+              }
               break;
             }
             case "checkpoint-scope.created": {
@@ -3858,12 +3869,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               `;
     });
 
-    const reportAfterHandoff = (taskId: NodeId | undefined) =>
+    const reportAfterHandoff = (taskId: NodeId | undefined, key: "message_id" | "turn_item_id") =>
       taskId === undefined
         ? sql``
         : sql`
-      AND report_sequence > (SELECT MAX(handoff_sequence) FROM orchestration_v2_followup_ownership
-        WHERE owner_task_id = ${taskId})`;
+      AND ${sql(key)} IN (SELECT ${sql(key)} FROM fork_report_sequences
+        WHERE report_sequence > (SELECT MAX(handoff_sequence) FROM fork_followup_ownership
+          WHERE owner_task_id = ${taskId}))`;
 
     const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => sql`
       ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
@@ -3872,7 +3884,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
         ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
         ${filter?.turnItemNodeIds === undefined ? sql`` : sql`AND node_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemNodeIds)}))`}
-        ${reportAfterHandoff(filter?.followupReportAfterHandoff)}
+        ${reportAfterHandoff(filter?.followupReportAfterHandoff, "turn_item_id")}
         ${filter?.turnItemRunIds === undefined ? sql`` : sql`AND (run_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRunIds.filter((id): id is RunId => id !== null))})) OR (${filter.turnItemRunIds.includes(null) ? 1 : 0} = 1 AND run_id IS NULL))`}
     `;
 
@@ -4608,7 +4620,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
-                  ${reportAfterHandoff(filter?.followupReportAfterHandoff)}
+                  ${reportAfterHandoff(filter?.followupReportAfterHandoff, "message_id")}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ORDER BY created_at ASC, message_id ASC
               `
@@ -6700,7 +6712,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       taskId,
     ) =>
       sql<{ readonly source_task_id: string }>`
-        SELECT source_task_id FROM orchestration_v2_followup_ownership
+        SELECT source_task_id FROM fork_followup_ownership
         WHERE owner_task_id = ${taskId}
       `.pipe(
         Effect.map((rows) => rows.map((row) => NodeId.make(row.source_task_id))),
