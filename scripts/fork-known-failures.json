@@ -132,7 +132,7 @@
   {
     "file": "apps/web/src/components/chat/ExpandedImageDialog.browser.test.tsx",
     "test": "scrolling pans the image while Ctrl+wheel zooms around the pointer",
-    "reason": "Upstream v0.1.12 Chromium also reports vertical movement on a horizontal wheel step."
+    "reason": "Upstream v0.1.12 Chromium also reports vertical movement on a horizontal wheel step. Clean v0.1.13 evidence: review-evidence/upstream-ExpandedImageDialog.browser.test-1.log:15."
   },
   {
     "file": "apps/server/src/environmentTheme.test.ts",
