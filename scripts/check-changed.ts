@@ -71,12 +71,26 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
   const admission = yield* Semaphore.make(1);
   const serial = yield* Semaphore.make(1);
+  const running = new Map<Step<R>, number>();
+  const progress = Effect.gen(function* () {
+    yield* Effect.sleep("20 seconds");
+    if (running.size === 0) return;
+    const now = yield* Clock.currentTimeMillis;
+    const labels = [...running].map(
+      ([step, started]) => `${step.name} (${Math.floor((now - started) / 1000)}s)`,
+    );
+    yield* Console.log(`check:changed: running ${labels.join(", ")}`);
+  }).pipe(Effect.forever);
   return yield* Effect.forEach(
     steps,
     (step) => {
       const timed = Effect.gen(function* () {
         const started = yield* Clock.currentTimeMillis;
-        const result = yield* Effect.timeoutOption(step.run, `${options.timeoutSeconds} seconds`);
+        running.set(step, started);
+        const result = yield* Effect.timeoutOption(
+          step.run,
+          `${options.timeoutSeconds} seconds`,
+        ).pipe(Effect.ensuring(Effect.sync(() => running.delete(step))));
         const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
         const outcome: Outcome = Option.match(result, {
           onNone: () => "TIMEOUT",
@@ -102,7 +116,10 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
       return step.serial ? serial.withPermit(limited) : limited;
     },
     { concurrency: "unbounded" },
-  ).pipe(Effect.catch((failed) => Effect.succeed([failed])));
+  ).pipe(
+    Effect.catch((failed) => Effect.succeed([failed])),
+    Effect.raceFirst(progress),
+  );
 });
 
 const CacheEntry = Schema.fromJsonString(

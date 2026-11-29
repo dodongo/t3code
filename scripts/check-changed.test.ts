@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Option from "effect/Option";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Sink from "effect/Sink";
@@ -109,6 +110,41 @@ describe("check:changed", () => {
         });
         assert.strictEqual(maxSerial, 1);
       }),
+  );
+
+  it.effect("reports running steps every 20 seconds and stops reporting when they finish", () =>
+    Effect.gen(function* () {
+      const logs: Array<string> = [];
+      const step = (name: string, seconds: number): Step<never> => ({
+        name,
+        run: Effect.sleep(`${seconds} seconds`).pipe(Effect.as({ ok: true, output: name })),
+      });
+      const run = yield* runSteps([step("test", 45), step("typecheck", 25), step("lint", 2)], {
+        concurrency: 2,
+        timeoutSeconds: 60,
+      }).pipe(
+        Effect.updateService(Console.Console, (console) => ({
+          ...console,
+          log: (...values) => logs.push(values.join(" ")),
+        })),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("19 seconds");
+      assert.deepStrictEqual(logs, []);
+      yield* TestClock.adjust("26 seconds");
+      yield* Fiber.join(run);
+      yield* TestClock.adjust("40 seconds");
+      assert.deepStrictEqual(logs, [
+        "check:changed: running test (20s), typecheck (20s)",
+        "\n> vp typecheck  pass  25.0s",
+        "typecheck",
+        "\n> vp lint  pass  2.0s",
+        "lint",
+        "check:changed: running test (40s)",
+        "\n> vp test  pass  45.0s",
+        "test",
+      ]);
+    }),
   );
 
   it.effect("stops the other steps when one fails and reports only the failure", () =>
