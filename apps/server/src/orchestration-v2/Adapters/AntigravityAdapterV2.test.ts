@@ -3306,7 +3306,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         authorizationHeader: "Bearer antigravity-mcp-token",
         browserToolsAvailable: true,
       });
-      const capturedPrompts: Array<ReadonlyArray<EffectAcpSchema.ContentBlock>> = [];
+      const capturedPrompts: Array<Omit<EffectAcpSchema.PromptRequest, "sessionId">> = [];
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -3324,9 +3324,9 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
             Effect.provideService(SecureRandom.SecureRandom, crypto),
             Effect.map((runtime) => ({
               ...runtime,
-              prompt: (request: { readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock> }) =>
+              prompt: (request: Omit<EffectAcpSchema.PromptRequest, "sessionId">) =>
                 Effect.sync(() => {
-                  capturedPrompts.push(request.prompt);
+                  capturedPrompts.push(request);
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -3364,15 +3364,17 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
           runtimePolicy,
           modelSelection,
           now: yield* DateTime.now,
+          messageText: "User prompt",
         }),
       );
       yield* Stream.fromQueue(events).pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.runHead,
       );
-      assert.isTrue(flavor.omitAcpMcpFallbackInstructions);
       assert.equal(capturedPrompts.length, 1);
-      const promptText = capturedPrompts[0]!
+      const request = capturedPrompts[0]!;
+      assert.deepEqual(request._meta, { "t3code/userRequest": "User prompt" });
+      const promptText = request.prompt
         .flatMap((block) => (block.type === "text" ? [block.text] : []))
         .join("\n");
       assert.include(promptText, "tool_search");

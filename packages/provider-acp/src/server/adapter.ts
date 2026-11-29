@@ -439,6 +439,8 @@ interface AcpPromptOutcomeFailure {
 }
 
 export interface AcpAdapterV2Flavor {
+  /** Include the original user text in ACP prompt metadata. */
+  readonly promptUserRequestMeta?: boolean;
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -10795,7 +10797,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () =>
+                        runtime.prompt(
+                          {
+                            prompt: promptParts!.prompt,
+                            ...(flavor.promptUserRequestMeta
+                              ? { _meta: { "t3code/userRequest": turnInput.message.text } }
+                              : {}),
+                          },
+                          promptOptions,
+                        ),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
@@ -10944,7 +10955,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         context,
                         () =>
                           runtime.prompt(
-                            { prompt: steerPrompt },
+                            {
+                              prompt: steerPrompt,
+                              ...(flavor.promptUserRequestMeta
+                                ? { _meta: { "t3code/userRequest": turnInput.message.text } }
+                                : {}),
+                            },
                             { dispatched, released: releasedForSteer },
                           ),
                         superseded,
