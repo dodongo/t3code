@@ -125,16 +125,6 @@
     "reason": "fails on upstream v0.1.11 too"
   },
   {
-    "file": "apps/server/src/keybindings.test.ts",
-    "test": "upserts missing default keybindings on startup without overriding existing command rules",
-    "reason": "fails on upstream v0.1.11 too"
-  },
-  {
-    "file": "apps/web/src/keybindings.test.ts",
-    "test": "toggles the thread panel by default without taking terminal keystrokes",
-    "reason": "fails on upstream v0.1.11 too"
-  },
-  {
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "test": "runs background Git in its own lane so user commands never queue behind it",
     "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
