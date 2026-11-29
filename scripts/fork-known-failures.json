@@ -145,16 +145,6 @@
     "reason": "Clean v0.1.12 also fails this file's timing-dependent watch tests on this macOS runner, a different test on each run. Clean v0.1.13 evidence: review-evidence/upstream-watchDirectoryReplacements.test-1.log:28."
   },
   {
-    "file": "apps/server/src/watchDirectoryReplacements.test.ts",
-    "test": "backs off stopped watches for an unchanged linked directory",
-    "reason": "Same timing-sensitive watcher file as the plain-directory backoff failure on clean v0.1.13. Clean v0.1.13 evidence: review-evidence/upstream-watchDirectoryReplacements.test-1.log."
-  },
-  {
-    "file": "apps/server/src/watchDirectoryReplacements.test.ts",
-    "test": "rebuilds when a probe sees a tree other than the one the watches were acquired on",
-    "reason": "Same timing-sensitive watcher file as the plain-directory backoff failure on clean v0.1.13. Clean v0.1.13 evidence: review-evidence/upstream-watchDirectoryReplacements.test-1.log."
-  },
-  {
     "file": "packages/shared/src/Net.test.ts",
     "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"0.0.0.0\"",
     "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7465."
