@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -29,7 +30,6 @@ import {
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
-import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
@@ -52,13 +52,13 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   /** Serve `fs/read_text_file` from T3 instead of the agent's native reader. */
   readonly clientFileReads?: boolean;
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
-  /** The installed version, known before `initialize`; it picks the client name. */
-  readonly runtimeVersion?: string | null;
+  /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
+  readonly sessionSystemPromptAppend?: string;
   readonly authMethod?: AntigravityAuthMethod;
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
   return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
@@ -71,7 +71,7 @@ function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<numbe
 }
 
 // `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
-const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
+export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
 
@@ -82,12 +82,28 @@ export const antigravitySteersWithPrompt = (
   return parsed !== undefined && compareVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
 };
 
-/** Older releases offer non-Gemini models only to allowlisted clients such as Zed. */
-export function antigravityClientInfo(version: string | null | undefined) {
+/** Whether a runtime that reported its version serves T3 Code, not only allowlisted editors. */
+export const antigravityServesT3Code = (version: string) => {
   const parsed = parseAntigravityVersion(version);
-  return parsed !== undefined && compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0
-    ? { name: "t3-code", title: "T3 Code", version: packageJson.version }
-    : { name: "zed", version: "0.0.0" };
+  return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
+};
+
+const antigravityAppendsSystemPrompt = (initializeResult: EffectAcpSchema.InitializeResponse) => {
+  const extension = initializeResult.agentCapabilities?._meta?.antigravity;
+  return (
+    Predicate.isObject(extension) &&
+    Predicate.isObject(extension.systemPrompt) &&
+    extension.systemPrompt.append === true
+  );
+};
+
+export function antigravitySessionMeta(
+  initializeResult: EffectAcpSchema.InitializeResponse,
+  systemPromptAppend?: string,
+): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
+  return systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+    ? { antigravity: { systemPrompt: { append: systemPromptAppend } } }
+    : undefined;
 }
 
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
@@ -104,7 +120,9 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
-      clientInfo: antigravityClientInfo(input.runtimeVersion),
+      clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
+      sessionMeta: (initializeResult) =>
+        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -248,34 +266,21 @@ function legacyAntigravityFamily(
     .toSorted((left, right) => right.length - left.length)[0];
 }
 
-const legacyThinkingSuffix = /-(low|medium|high)$/;
-
 function resolveAntigravityModel(input: {
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
   readonly model: string | null | undefined;
   readonly defaultModel?: string | undefined;
-  readonly profileThinking?: string | undefined;
 }): string | undefined {
   const modelConfig = input.configOptions.find((option) => option.id === "model");
   const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
   const options = antigravityModelOptions(input.configOptions);
-  const defaultVariant =
-    input.profileThinking !== undefined &&
-    input.defaultModel !== undefined &&
-    legacyThinkingSuffix.test(input.defaultModel)
-      ? input.defaultModel.replace(legacyThinkingSuffix, `-${input.profileThinking}`)
-      : undefined;
   return input.defaultModel &&
-    (options.some(
-      (option) => option.value === input.defaultModel || option.value === defaultVariant,
-    ) ||
+    (options.some((option) => option.value === input.defaultModel) ||
       legacyAntigravityFamily(input.configOptions, input.defaultModel) !== undefined)
     ? input.defaultModel
     : current;
 }
-
-export const ANTIGRAVITY_PROFILE_THINKING_OPTION = "t3:antigravity-profile-thinking";
 
 /** Never replace a saved selection with the default returned by a cold resume. */
 export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpModelSelection")(
@@ -286,7 +291,6 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     >;
     readonly model: string | null | undefined;
     readonly defaultModel?: string | undefined;
-    readonly profileThinking?: string | undefined;
     readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
   }): Effect.fn.Return<string | undefined, E> {
     const configOptions = yield* input.runtime.getConfigOptions;
@@ -296,85 +300,30 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       configOptions,
       model: input.model,
       defaultModel: input.defaultModel,
-      profileThinking: input.profileThinking,
     });
-    const desired = input.profileThinking;
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-    if (desired === undefined && (resolved === undefined || (!explicit && resolved === current))) {
-      return current;
-    }
-    const invalid = (message: string) =>
-      input.mapError(EffectAcpErrors.AcpRequestError.invalidParams(message));
-    const offered = new Set(antigravityModelOptions(configOptions).map((option) => option.value));
-    const legacyFamily =
-      resolved === undefined || offered.has(resolved)
-        ? undefined
-        : legacyAntigravityFamily(configOptions, resolved);
-    let model = resolved;
-    let encodedThinking = false;
-    if (desired === undefined && resolved !== undefined && legacyFamily !== undefined) {
+    if (resolved === undefined || (!explicit && resolved === current)) return current;
+    const options = antigravityModelOptions(configOptions);
+    const legacyFamily = options.some((option) => option.value === resolved)
+      ? undefined
+      : legacyAntigravityFamily(configOptions, resolved);
+    if (legacyFamily !== undefined) {
       yield* input.runtime
         .setConfigOption("model", resolved, { allowUnlistedValue: true })
         .pipe(Effect.mapError(input.mapError));
       return legacyFamily;
     }
-    if (desired !== undefined && resolved !== undefined) {
-      const suffix = legacyThinkingSuffix.exec(resolved);
-      const variantFamily = suffix ? resolved.slice(0, suffix.index) : resolved;
-      const variant =
-        !explicit || offered.has(resolved) || offered.has(`${variantFamily}-${desired}`)
-          ? suffix
-          : null;
-      const family = legacyFamily ?? (variant ? variantFamily : resolved);
-      const embedded =
-        variant?.[1] ??
-        (legacyFamily === undefined ? undefined : resolved.slice(legacyFamily.length + 1));
-      if (explicit && embedded !== undefined && embedded !== desired) {
-        return yield* Effect.fail(
-          invalid(
-            `Model ${resolved} specifies thinking ${embedded}, which conflicts with profile thinking ${desired}.`,
-          ),
-        );
-      }
-      const desiredVariant = `${family}-${desired}`;
-      if (explicit && variant !== null && offered.has(resolved)) {
-        encodedThinking = true;
-      } else if (offered.has(family)) {
-        model = family;
-      } else if (offered.has(desiredVariant)) {
-        model = desiredVariant;
-        encodedThinking = true;
-      } else if (embedded !== undefined) {
-        return yield* Effect.fail(
-          invalid(`Antigravity model '${family}' does not advertise thinking ${desired}.`),
-        );
-      }
-    }
-    if (model === undefined || !offered.has(model)) {
+    if (!options.some((option) => option.value === resolved)) {
       return yield* Effect.fail(
-        invalid(
-          `Antigravity model '${model ?? "default"}' is unavailable for this Google account. Select an available model.`,
+        input.mapError(
+          EffectAcpErrors.AcpRequestError.invalidParams(
+            `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
+          ),
         ),
       );
     }
-    if (explicit || model !== current) {
-      yield* input.runtime.setModel(model).pipe(Effect.mapError(input.mapError));
-    }
-    if (desired !== undefined && !encodedThinking) {
-      const thinking = antigravityThinkingConfig(yield* input.runtime.getConfigOptions);
-      if (
-        thinking === undefined ||
-        !flattenSelectChoices(thinking.options).some((choice) => choice.value === desired)
-      ) {
-        return yield* Effect.fail(
-          invalid(`Antigravity model '${model}' does not advertise thinking ${desired}.`),
-        );
-      }
-      yield* input.runtime
-        .setConfigOption(thinking.id, desired)
-        .pipe(Effect.mapError(input.mapError));
-    }
-    return model;
+    yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
+    return resolved;
   },
 );
 

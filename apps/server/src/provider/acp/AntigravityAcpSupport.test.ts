@@ -15,8 +15,9 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
-  antigravityClientInfo,
   antigravityPermissionDisposition,
+  antigravityServesT3Code,
+  antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
 } from "./AntigravityAcpSupport.ts";
@@ -41,32 +42,51 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
-  const setConfigOption = (
+  const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
     configId: string,
     value: string | boolean,
     options?: { readonly allowUnlistedValue?: boolean },
-  ) =>
-    Effect.sync(() => {
-      selections.push(
-        `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
-      );
-      return { configOptions };
-    }).pipe(Effect.withSpan("AntigravityAcpSupportTest.setConfigOption"));
+  ) {
+    selections.push(
+      `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
+    );
+    return { configOptions };
+  });
   return {
     runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },
     selections,
   };
 }
 
-describe("Antigravity release gates", () => {
+describe("antigravityServesT3Code", () => {
+  // The model manifest accepts the same `v` and `agy_acp_server_` prefixes.
   it.each([
-    { version: "1.5.0", ownName: false },
-    { version: "1.5.1", ownName: true },
-    { version: "1.5.7", ownName: true },
-    { version: undefined, ownName: false },
-    { version: "unknown", ownName: false },
-  ])("$version: own client name $ownName", ({ version, ownName }) => {
-    expect(antigravityClientInfo(version).name).toBe(ownName ? "t3-code" : "zed");
+    ["1.5.0", false],
+    ["v1.5.0", false],
+    ["agy_acp_server_1.5.0", false],
+    ["1.5.1", true],
+    ["agy_acp_server_1.5.12", true],
+    ["custom", true],
+  ] as const)("%s → %s", (version, serves) => {
+    expect(antigravityServesT3Code(version)).toBe(serves);
+  });
+});
+
+describe("Antigravity system prompt append", () => {
+  it.each([false, true])("advertised append %s", (advertisedAppend) => {
+    const initialize = {
+      protocolVersion: 1,
+      ...(advertisedAppend
+        ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+        : {}),
+    };
+    // Helpers send no append.
+    expect(antigravitySessionMeta(initialize)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize, "<pull_request_linking/>")).toEqual(
+      advertisedAppend
+        ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }
+        : undefined,
+    );
   });
 });
 
@@ -166,81 +186,6 @@ describe("Antigravity Auto", () => {
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
-  it.effect(
-    "uses the live thinking selector for the bundled high default with medium requested",
-    () =>
-      Effect.gen(function* () {
-        const { runtime, selections } = makeModelRuntime([
-          {
-            ...modelConfig,
-            options: [
-              ...modelConfig.options,
-              { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-            ],
-          },
-          {
-            id: "thinking_level",
-            name: "Thinking Level",
-            type: "select",
-            category: "thought_level",
-            currentValue: "high",
-            options: [
-              { value: "medium", name: "Medium" },
-              { value: "high", name: "High" },
-            ],
-          },
-        ]);
-        const model = yield* applyAntigravityAcpModelSelection({
-          runtime,
-          model: ANTIGRAVITY_DEFAULT_MODEL,
-          defaultModel: "gemini-3.8-flash-high",
-          profileThinking: "medium",
-          mapError: (cause) => cause,
-        });
-        expect(model).toBe("gemini-3.8-flash");
-        expect(selections).toEqual(["gemini-3.8-flash", "thinking_level=medium"]);
-      }),
-  );
-
-  it.effect.each([
-    { model: ANTIGRAVITY_DEFAULT_MODEL, thinking: "medium", expected: "gemini-3.8-flash-medium" },
-    { model: "gemini-3.8-flash-high", thinking: "high", expected: "gemini-3.8-flash-high" },
-    { model: "gemini-3.8-flash", thinking: "high", expected: "gemini-3.8-flash-high" },
-    { model: "gemini-3.8-flash-medium", thinking: "high", expected: undefined },
-  ])(
-    "resolves $model with $thinking when only runtime 1.5.12 variants are offered",
-    ({ model, thinking, expected }) =>
-      Effect.gen(function* () {
-        const { runtime, selections } = makeModelRuntime([
-          {
-            ...modelConfig,
-            currentValue: "gemini-3.8-flash-low",
-            options: [
-              { value: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
-              { value: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
-              { value: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
-            ],
-          },
-        ]);
-        const apply = applyAntigravityAcpModelSelection({
-          runtime,
-          model,
-          defaultModel: "gemini-3.8-flash-high",
-          profileThinking: thinking,
-          mapError: (cause) => cause,
-        });
-        if (expected === undefined) {
-          expect(yield* apply.pipe(Effect.flip)).toMatchObject({
-            errorMessage:
-              "Model gemini-3.8-flash-medium specifies thinking medium, which conflicts with profile thinking high.",
-          });
-          expect(selections).toEqual([]);
-        } else {
-          expect(yield* apply).toBe(expected);
-          expect(selections).toEqual([expected]);
-        }
-      }),
-  );
   it.effect("restores the saved model instead of the cold-resume default", () =>
     Effect.gen(function* () {
       const { runtime, selections } = makeModelRuntime();
