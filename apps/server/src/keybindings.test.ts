@@ -293,9 +293,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           saved.filter((entry) => entry.command === "voice.off"),
           [custom ? rule : { ...old, key: "ctrl+alt+shift+v" }],
         );
-        assert.includeDeepMembers(saved, [
-          { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
-        ]);
+        assert.includeDeepMembers(
+          [...saved],
+          [{ key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" }],
+        );
         const before = yield* fs.stat(keybindingsConfigPath);
         yield* keybindings.syncDefaultKeybindingsOnStartup;
         assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), saved);
@@ -311,7 +312,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const replacement = { ...old, key: "ctrl+alt+shift+v" };
       yield* writeKeybindingsConfig(keybindingsConfigPath, [old]);
       yield* keybindings.syncDefaultKeybindingsOnStartup;
-      assert.includeDeepMembers(yield* readKeybindingsConfig(keybindingsConfigPath), [replacement]);
+      assert.includeDeepMembers(
+        [...(yield* readKeybindingsConfig(keybindingsConfigPath))],
+        [replacement],
+      );
       yield* keybindings.upsertKeybindingRule({ ...old, replace: replacement });
       for (let restart = 0; restart < 2; restart++) {
         yield* keybindings.syncDefaultKeybindingsOnStartup;
@@ -421,7 +425,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           const configBefore = yield* fs.stat(keybindingsConfigPath);
           const ledgerBefore = yield* fs.stat(ledger);
           yield* keybindings.syncDefaultKeybindingsOnStartup;
-          assert.includeDeepMembers(yield* readKeybindingsConfig(keybindingsConfigPath), [old]);
+          assert.includeDeepMembers(
+            [...(yield* readKeybindingsConfig(keybindingsConfigPath))],
+            [old],
+          );
           assert.deepEqual((yield* fs.stat(keybindingsConfigPath)).ino, configBefore.ino);
           assert.deepEqual((yield* fs.stat(ledger)).ino, ledgerBefore.ino);
         }).pipe(
