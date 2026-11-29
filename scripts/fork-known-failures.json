@@ -97,32 +97,32 @@
   {
     "file": "apps/server/src/usage/UsageService.test.ts",
     "test": "discovers Pi history in its default home and directory overrides",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:53."
   },
   {
     "file": "apps/server/src/usage/UsageService.test.ts",
     "test": "retains Codex reconciliation and partial coverage through persisted restart, append and repair",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:90."
   },
   {
     "file": "apps/server/src/usage/UsageService.test.ts",
     "test": "returns other providers' usage while Muse home discovery is still pending",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:39."
   },
   {
     "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
     "test": "checkpoint bulk staging cleans operation-owned packs after interrupt and can retry",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:48."
   },
   {
     "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
     "test": "checkpoint bulk staging cleans operation-owned packs after success and can retry",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:116."
   },
   {
     "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
     "test": "checkpoint bulk staging cleans operation-owned packs after timeout and can retry",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:82."
   },
   {
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
@@ -137,12 +137,12 @@
   {
     "file": "apps/server/src/environmentTheme.test.ts",
     "test": "publishes themes when a linked theme directory's original grandparent is restored between probes",
-    "reason": "Also times out on clean v0.1.12 on this macOS runner."
+    "reason": "Also times out on clean v0.1.12 on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-environmentTheme.test-1.log:41."
   },
   {
     "file": "apps/server/src/watchDirectoryReplacements.test.ts",
     "test": "backs off stopped watches for an unchanged plain directory",
-    "reason": "Clean v0.1.12 also fails this file's timing-dependent watch tests on this macOS runner, a different test on each run."
+    "reason": "Clean v0.1.12 also fails this file's timing-dependent watch tests on this macOS runner, a different test on each run. Clean v0.1.13 evidence: review-evidence/upstream-watchDirectoryReplacements.test-1.log:28."
   },
   {
     "file": "apps/server/src/watchDirectoryReplacements.test.ts",
@@ -173,11 +173,6 @@
     "file": "apps/desktop/src/backend/DesktopBackendManager.test.ts",
     "test": "waits out a slow startup and reports one that never becomes ready",
     "reason": "The readiness test times out during package validation on macOS. https://github.com/pingdotgg/t3code/blob/ca81b7b97a1c4b91e5ac25768d0f6629f37732fd/apps/desktop/src/backend/DesktopBackendManager.test.ts#L881"
-  },
-  {
-    "file": "packages/client-runtime/src/state/threads-sync.test.ts",
-    "test": "does not apply a replaced attempt's snapshot after the next attempt reads its cursor",
-    "reason": "This upstream snapshot race test times out at five seconds in the full parallel fork run. https://github.com/pingdotgg/t3code/pull/27401"
   },
   {
     "file": "packages/shared/src/Net.test.ts",
