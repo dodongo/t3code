@@ -10732,28 +10732,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       result: null,
     };
     const emitEvent = emit(events, command);
-    if (taskTitle !== undefined) {
-      let thread = child;
-      for (const event of pending) {
-        if (
-          event.threadId === child.id &&
-          (event.type === "thread.metadata-updated" ||
-            event.type === "thread.unsettled" ||
-            event.type === "thread.unsnoozed" ||
-            event.type === "thread.model-selection-updated" ||
-            event.type === "thread.provider-switched")
-        ) {
-          thread = event.payload;
-        }
-      }
-      yield* emitEvent({
-        type: "thread.metadata-updated",
-        threadId: child.id,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: now,
-        payload: { ...thread, title, titleRenamed: true, updatedAt: now },
-      });
-    }
     const { closed } = yield* supersedeFollowupEvents(parentThreadId, child.id, openFollowups, now);
     for (const event of closed) {
       yield* emitEvent(event);

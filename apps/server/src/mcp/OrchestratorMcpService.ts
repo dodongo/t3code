@@ -4712,7 +4712,23 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
-      const { delegationProfile, modelSelection, title } = result.projection.thread;
+      const { delegationProfile, modelSelection } = result.projection.thread;
+      let title = result.projection.thread.title;
+      if (result.delivery === "started" && result.run.delegatedTaskId !== undefined) {
+        const rename = yield* threadManagement
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "thread-send-title",
+            }),
+            threadId: input.threadId,
+            title: delegatedTaskTitle,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (!rename.replayed) title = delegatedTaskTitle;
+      }
       const profileNotice =
         delegationProfile == null
           ? undefined
