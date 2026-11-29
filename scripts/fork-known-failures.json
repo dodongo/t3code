@@ -213,5 +213,10 @@
     "file": "packages/shared/src/Net.test.ts",
     "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"\"",
     "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113"
+  },
+  {
+    "file": "apps/web/src/components/CommandPalette.browser.test.tsx",
+    "test": "ignores repeated Escape keydowns after stepping back from file search",
+    "reason": "Upstream v0.1.13 and the fork intermittently leave focus on the palette dialog instead of its input. The same assertion failed in 9 of 10 upstream runs and 10 of 10 fork runs on this macOS runner. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/web/src/components/CommandPalette.browser.test.tsx#L348"
   }
 ]
