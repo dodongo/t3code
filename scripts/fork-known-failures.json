@@ -2,22 +2,22 @@
   {
     "file": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
     "test": "merges plugin enablement and selects installs in native registry order",
-    "reason": "macOS: the test keeps the /var temp path while the code resolves /private/var"
+    "reason": "macOS: the test keeps the /var temp path while the code resolves /private/var Clean v0.1.13 evidence: review-evidence/upstream-ClaudeSkills.test-1.log:29."
   },
   {
     "file": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
     "test": "gives a synced namespace to an installed plugin, then the first synced row",
-    "reason": "macOS: the case-insensitive file system cannot hold both pstack and PSTACK"
+    "reason": "macOS: the case-insensitive file system cannot hold both pstack and PSTACK Clean v0.1.13 evidence: review-evidence/upstream-ClaudeSkills.test-1.log:64."
   },
   {
     "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
     "test": "installs both app id spellings without creating an icon cache",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-DesktopLinuxUrlHandler.test-1.log:42."
   },
   {
     "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
     "test": "replaces same-length stale icons and refreshes an existing cache once",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-DesktopLinuxUrlHandler.test-1.log:44."
   },
   {
     "file": "packages/provider-fx/src/server/skills.test.ts",
@@ -47,52 +47,52 @@
   {
     "file": "apps/server/src/cli/invocation.test.ts",
     "test": "proves the downloaded executable was started by a global npm launcher",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-invocation.test-1.log:45."
   },
   {
     "file": "apps/server/src/cli/invocation.test.ts",
     "test": "requires the npm prefix's bin to point to the running package",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-invocation.test-1.log:43."
   },
   {
     "file": "apps/server/src/cli/triage.test.ts",
     "test": "launches agy with the triage prompt (agent=antigravity, model=test-model)",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:15."
   },
   {
     "file": "apps/server/src/cli/triage.test.ts",
     "test": "launches agy with the triage prompt (agent=undefined, model=undefined)",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:27."
   },
   {
     "file": "apps/server/src/cli/triage.test.ts",
     "test": "launches claude with the triage prompt (agent=claude, model=undefined)",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:51."
   },
   {
     "file": "apps/server/src/cli/triage.test.ts",
     "test": "launches codex with the triage prompt (agent=codex, model=test-model)",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:39."
   },
   {
     "file": "apps/server/src/cloud/pinnedRuntime.test.ts",
     "test": "removes a runtime only its own entry names when its real directory in a symlinked home …",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-pinnedRuntime.test-1.log:37."
   },
   {
     "file": "apps/server/src/process/SpawnWorker.test.ts",
     "test": "preserves stdin, large output, env, cwd, literal args and additional descriptors",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-SpawnWorker.test-1.log:18."
   },
   {
     "file": "apps/server/src/project/ManagedProjectFolders.test.ts",
     "test": "still knows No project when its folder is the target of a symlinked Scratch",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-ManagedProjectFolders.test-1.log:22."
   },
   {
     "file": "apps/server/src/project/ProjectSetupScriptRunner.test.ts",
     "test": "reports a nonzero completion for a syntax error",
-    "reason": "fails on upstream v0.1.11 too"
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-ProjectSetupScriptRunner.test-1.log:32."
   },
   {
     "file": "apps/server/src/usage/UsageService.test.ts",
@@ -137,7 +137,7 @@
   {
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "test": "runs background Git in its own lane so user commands never queue behind it",
-    "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner."
+    "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
   },
   {
     "file": "apps/web/src/components/chat/ExpandedImageDialog.browser.test.tsx",
