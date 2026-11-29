@@ -175,34 +175,9 @@
     "reason": "Clean v0.1.12 also fails this file's timing-dependent watch tests on this macOS runner, a different test on each run."
   },
   {
-    "file": "apps/server/src/watchDirectoryReplacements.test.ts",
-    "test": "rebuilds when a probe sees a tree other than the one the watches were acquired on",
-    "reason": "Clean v0.1.12 also fails this file's timing-dependent watch tests on this macOS runner, a different test on each run."
-  },
-  {
-    "file": "apps/web/src/components/files/AttachmentFilePreview.browser.test.tsx",
-    "test": "reauthorizes a failed image when retry is clicked",
-    "reason": "Upstream v0.1.12 test, unchanged by the fork, fails in the full parallel run and passes alone."
-  },
-  {
     "file": "apps/web/src/components/Sidebar.browser.test.tsx",
     "test": "does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal",
     "reason": "The held modifier sometimes yields only the second thread hint. https://github.com/pingdotgg/t3code/blob/ca81b7b97a1c4b91e5ac25768d0f6629f37732fd/apps/web/src/components/Sidebar.browser.test.tsx#L270"
-  },
-  {
-    "file": "apps/web/src/components/Sidebar.drag.browser.test.tsx",
-    "test": "shows the titled preview inside and outside search results from a collapsed folder",
-    "reason": "The project button locator also matches a drag row. https://github.com/pingdotgg/t3code/actions/runs/46156273862 https://github.com/pingdotgg/t3code/blob/ca81b7b97a1c4b91e5ac25768d0f6629f37732fd/apps/web/src/components/Sidebar.drag.browser.test.tsx#L37"
-  },
-  {
-    "file": "apps/desktop/src/backend/DesktopBackendManager.test.ts",
-    "test": "waits out a slow startup and reports one that never becomes ready",
-    "reason": "The readiness test times out during package validation on macOS. https://github.com/pingdotgg/t3code/blob/ca81b7b97a1c4b91e5ac25768d0f6629f37732fd/apps/desktop/src/backend/DesktopBackendManager.test.ts#L881"
-  },
-  {
-    "file": "packages/client-runtime/src/state/threads-sync.test.ts",
-    "test": "does not apply a replaced attempt's snapshot after the next attempt reads its cursor",
-    "reason": "This upstream snapshot race test times out at five seconds in the full parallel fork run. https://github.com/pingdotgg/t3code/pull/27401"
   },
   {
     "file": "packages/shared/src/Net.test.ts",
