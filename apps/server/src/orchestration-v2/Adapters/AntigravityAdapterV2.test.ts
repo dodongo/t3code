@@ -3375,7 +3375,8 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const promptText = capturedPrompts[0]!
         .flatMap((block) => (block.type === "text" ? [block.text] : []))
         .join("\n");
-      assert.notInclude(promptText, "<t3_code_instructions>");
+      assert.include(promptText, "tool_search");
+      assert.include(promptText, "tool_call({ name, arguments })");
       assert.notInclude(promptText, "ACP fallback:");
       assert.include(promptText, "<runtime_info>");
     }).pipe(Effect.provide(layerSession), Effect.scoped),
