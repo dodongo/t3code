@@ -915,6 +915,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
       while (true) {
         const event = yield* Queue.take(protocolEvents);
         if (event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt") {
+          assert.isUndefined(rawProtocolRequestParam(event, "_meta"));
           return rawProtocolPromptTextBlocks(event);
         }
       }
@@ -2811,6 +2812,7 @@ describe("AcpAdapterV2", () => {
               protocolEvents,
               environment,
             }),
+            promptUserRequestMeta: true,
           },
           selfInvocation,
         });
@@ -2871,6 +2873,9 @@ describe("AcpAdapterV2", () => {
               modeSets.push(rawProtocolRequestParam(event, "value"));
             }
             if (method === "session/prompt") {
+              assert.deepEqual(rawProtocolRequestParam(event, "_meta"), {
+                "t3code/userRequest": messageText,
+              });
               const promptBlocks = rawProtocolPromptTextBlocks(event);
               return {
                 methods,
@@ -2892,6 +2897,10 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(whitespaceCommand.prompt, "<t3_code_instructions>");
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
+        assert.include(
+          firstDefault.prompt,
+          "<user_request>\nFirst default request.\n</user_request>",
+        );
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
           firstDefault.methods,
@@ -13779,6 +13788,7 @@ describe("AcpAdapterV2", () => {
         const mockAgentPath = yield* bundledMockAgentPath;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const prompts: Array<string> = [];
+        const promptMetadata: Array<EffectAcpSchema.PromptRequest["_meta"]> = [];
         const promptGates: Array<{
           readonly started: Deferred.Deferred<void>;
           readonly gate: Deferred.Deferred<
@@ -13807,6 +13817,7 @@ describe("AcpAdapterV2", () => {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
             steersWithPrompt: () => true,
+            promptUserRequestMeta: true,
             makeRuntime: makeMockRuntime({
               childProcessSpawner,
               mockAgentPath,
@@ -13814,6 +13825,7 @@ describe("AcpAdapterV2", () => {
                 ...runtime,
                 prompt: (payload, promptOptions) =>
                   Effect.gen(function* () {
+                    promptMetadata.push(payload._meta);
                     prompts.push(
                       payload.prompt
                         .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -13905,8 +13917,9 @@ describe("AcpAdapterV2", () => {
         yield* Deferred.succeed(steer1.gate, { stopReason: "end_turn" });
 
         const steerChanged = yield* queueGate();
-        yield* steer(1, "Use updated note", "Note B");
+        yield* steer(1, "  Use updated note\n", "Note B");
         yield* Deferred.await(steerChanged.started);
+        assert.deepEqual(promptMetadata.at(-1), { "t3code/userRequest": "  Use updated note\n" });
         assert.include(prompts.at(-1) ?? "", tag("Note B"));
         yield* Deferred.succeed(steerSlash.gate, { stopReason: "end_turn" });
 
