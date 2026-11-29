@@ -10656,6 +10656,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
+    const startsTurn =
+      command.delegatedTaskTitle !== undefined &&
+      pending.some(
+        (event) =>
+          event.type === "turn-item.updated" &&
+          event.payload.type === "user_message" &&
+          event.payload.messageId === command.messageId &&
+          event.payload.inputIntent === "turn_start",
+      );
+    const taskTitle = startsTurn ? command.delegatedTaskTitle : undefined;
+    const title = taskTitle ?? child.title;
     const task: OrchestrationV2Subagent = {
       ...original,
       createdBy: command.createdBy,
@@ -10668,7 +10679,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       model: run.modelSelection.model,
       modelSelection: run.modelSelection,
       prompt: command.text,
-      title: child.title,
+      title,
       completionWake: "always",
       completionDelivery: { state: "pending", observedByRunId: null },
       status: run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running",
@@ -10707,7 +10718,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parentItemId: null,
       ordinal: yield* nextTurnItemOrdinal(parent),
       status: task.status,
-      title: child.title,
+      title: task.title,
       startedAt: now,
       completedAt: null,
       updatedAt: now,
@@ -10721,6 +10732,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       result: null,
     };
     const emitEvent = emit(events, command);
+    if (taskTitle !== undefined) {
+      let thread = child;
+      for (const event of pending) {
+        if (
+          event.threadId === child.id &&
+          (event.type === "thread.metadata-updated" ||
+            event.type === "thread.unsettled" ||
+            event.type === "thread.unsnoozed" ||
+            event.type === "thread.model-selection-updated" ||
+            event.type === "thread.provider-switched")
+        ) {
+          thread = event.payload;
+        }
+      }
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: child.id,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, title, titleRenamed: true, updatedAt: now },
+      });
+    }
     const { closed } = yield* supersedeFollowupEvents(parentThreadId, child.id, openFollowups, now);
     for (const event of closed) {
       yield* emitEvent(event);
