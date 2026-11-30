@@ -645,6 +645,13 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     );
   });
 
+  it("does not advertise background waiting for Claude Code threads", () => {
+    assert.notProperty(
+      ClaudeAdapterV2.ClaudeProviderCapabilitiesV2.tools,
+      "supportsBackgroundWait",
+    );
+  });
+
   it("maps canonical read-only never policy to Claude dontAsk with read-only tools", () => {
     const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
       ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
