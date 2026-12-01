@@ -14,7 +14,8 @@ import { makeReviewLoopHooks } from "./hooks.ts";
 
 const reviewer = ThreadId.make("reviewer-thread");
 const parent = ThreadId.make("parent-thread");
-const stamp = Date.parse("2026-01-01T00:00:00.000Z");
+const recordedAt = "2026-01-01T00:00:00.000Z";
+const stamp = Date.parse(recordedAt);
 
 function run(options: {
   readonly texts: ReadonlyArray<string>;
@@ -168,7 +169,7 @@ describe("makeReviewLoopHooks", () => {
         threadId: reviewer,
         verdict: "approve",
         score: 9,
-        recordedAt: new Date(stamp).toISOString(),
+        recordedAt,
       });
       expect((yield* run({ texts: ["first", "second"], log })).message).toBeUndefined();
     }),
