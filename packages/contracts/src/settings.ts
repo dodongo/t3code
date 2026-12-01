@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
+import { delegationInstructionFields } from "./fork/delegationInstructions.ts";
 import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
@@ -1459,6 +1460,7 @@ export const SkillName = Schema.String.check(
 
 const DelegationProfile = rejectUnknownProfileFields(
   Schema.Struct({
+    ...delegationInstructionFields,
     model: Schema.toEncoded(DelegationModelReferenceParts),
     providerInstanceId: Schema.optionalKey(ProviderInstanceId),
     options: Schema.optionalKey(DelegationProfileOptions),
@@ -1473,6 +1475,7 @@ const DelegationProfile = rejectUnknownProfileFields(
 );
 
 export const DelegationSettings = Schema.Struct({
+  ...delegationInstructionFields,
   providerByVendor: DelegationProviderByVendor,
   profiles: Schema.Record(Schema.String, DelegationProfile).check(
     Schema.makeFilter(

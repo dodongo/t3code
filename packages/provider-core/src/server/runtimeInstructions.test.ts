@@ -7,6 +7,12 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("appends the ACP session instructions once", () => {
+    const instructions = "Follow delegation guidance.";
+    const prompt = buildRuntimeInstructions({ harness: "ACP", instructions });
+    assert.equal(prompt, buildRuntimeInstructions({ harness: "ACP" }) + "\n\n" + instructions);
+  });
+
   it("leaves PR linking to a session that already carries it, and keeps runtime identity", () => {
     const instructions = buildRuntimeInstructions({
       harness: "Antigravity",

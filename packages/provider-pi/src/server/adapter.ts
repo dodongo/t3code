@@ -676,6 +676,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            instructions: input.runtimePolicy.instructions,
             skillPolicy,
           });
           const scopedLaunch = yield* agentScope.wrap({

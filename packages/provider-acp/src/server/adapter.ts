@@ -10176,6 +10176,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
+            instructions: turnInput.runtimePolicy.instructions,
             model: turnInput.modelSelection.model,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.

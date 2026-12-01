@@ -10,13 +10,12 @@ import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegist
 import * as ServerSettings from "../../serverSettings.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import { ForkHooks } from "../ForkHooks.ts";
-import * as Fork from "../live.ts";
 
 const threadId = ThreadId.make("thread:fork-runtime-policy");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 
-const resolve = (hooks: Layer.Layer<ForkHooks>) =>
+const resolve = (hooks: Layer.Layer<ForkHooks>, excluded?: "sideChat" | "workflowStep") =>
   Effect.gen(function* () {
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     return yield* policy.resolve({
@@ -34,7 +33,13 @@ const resolve = (hooks: Layer.Layer<ForkHooks>) =>
         branch: null,
         worktreePath: "/project",
         activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        ...(excluded === undefined ? {} : { delegationProfile: "reviewer" }),
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: threadId,
+          ...(excluded === undefined ? {} : { [excluded]: true }),
+        },
         forkedFrom: null,
         createdAt: now,
         updatedAt: now,
@@ -84,10 +89,23 @@ describe("RuntimePolicyV2.resolve", () => {
     }),
   );
 
+  it.effect.each(["sideChat", "workflowStep"] as const)(
+    "omits instructions for a profiled %s",
+    (excluded) =>
+      Effect.gen(function* () {
+        const hooks = Layer.succeed(ForkHooks, {
+          beforeAgentRun: () => Effect.void,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.die("Excluded thread reached ForkHooks"),
+        });
+        expect(yield* resolve(hooks, excluded)).not.toHaveProperty("instructions");
+      }),
+  );
+
   it.effect(
-    "omits instructions with the live no-op layer",
+    "omits instructions with the no-op layer",
     Effect.fnUntraced(function* () {
-      expect(yield* resolve(Fork.layer)).not.toHaveProperty("instructions");
+      expect(yield* resolve(ForkHooks.noop)).not.toHaveProperty("instructions");
     }),
   );
 });

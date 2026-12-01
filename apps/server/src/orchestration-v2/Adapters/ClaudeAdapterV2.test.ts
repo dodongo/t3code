@@ -407,6 +407,19 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
+  it("appends delegation instructions once to Claude's session system prompt", () => {
+    const instructions = "Follow delegation guidance.";
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-delegation",
+      resume: false,
+      cwd: "/workspace",
+      instructions,
+    });
+    const prompt = (options.systemPrompt as { readonly append: string }).append;
+    assert.lengthOf(prompt.split(instructions), 2);
+  });
+
   it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

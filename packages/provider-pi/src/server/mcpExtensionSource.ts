@@ -8,6 +8,7 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const T3_PI_SKILL_POLICY_ENV = "T3_PI_SKILL_POLICY";
+export const T3_PI_DELEGATION_INSTRUCTIONS_ENV = "T3_PI_DELEGATION_INSTRUCTIONS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_SESSION_CWD_STATUS_KEY = "t3-session-cwd";
 
@@ -28,6 +29,7 @@ const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const SKILL_POLICY_ENV = ${JSON.stringify(T3_PI_SKILL_POLICY_ENV)};
+const DELEGATION_INSTRUCTIONS_ENV = ${JSON.stringify(T3_PI_DELEGATION_INSTRUCTIONS_ENV)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const RUNTIME_INSTRUCTIONS = ${JSON.stringify(buildRuntimeInstructions({ harness: "Pi" }))};
 const PROTOCOL = "2025-06-18";
@@ -257,6 +259,9 @@ function createMcpClient(endpoint: string, token: string) {
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
   const rawSkillPolicy = env(SKILL_POLICY_ENV);
+  const rawDelegationInstructions = env(DELEGATION_INSTRUCTIONS_ENV);
+  const instructions: string | undefined = rawDelegationInstructions === undefined
+    ? undefined : JSON.parse(rawDelegationInstructions);
   const skillPolicy: { deniedNames: string[]; deniedRoots: string[]; deniedFiles: string[] } =
     rawSkillPolicy === undefined ? { deniedNames: [], deniedRoots: [], deniedFiles: [] } : JSON.parse(rawSkillPolicy);
   const deniedSkillNames = new Set(skillPolicy.deniedNames);
@@ -591,9 +596,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
       sections.t3_code_runtime = RUNTIME_INSTRUCTIONS;
+      if (instructions) sections.t3_code_delegation = instructions;
       return undefined;
     }
-    return { systemPrompt: event.systemPrompt + "\\n\\n" + RUNTIME_INSTRUCTIONS };
+    return { systemPrompt: [event.systemPrompt, RUNTIME_INSTRUCTIONS, ...(instructions ? [instructions] : [])].join("\\n\\n") };
   });
 }
 `;
