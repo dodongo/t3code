@@ -66,22 +66,28 @@ const resolve = (hooks: Layer.Layer<ForkHooks>) =>
   );
 
 describe("RuntimePolicyV2.resolve", () => {
-  it.effect("passes the thread to the fork and returns its instructions", function* () {
-    const result = yield* resolve(
-      Layer.succeed(ForkHooks, {
-        beforeAgentRun: () => Effect.void,
-        beforeQueuedDelivery: () => Effect.void,
-        runtimeInstructions: (input) =>
-          Effect.sync(() => {
-            expect(input).toEqual({ threadId, isListedMainThread: true });
-            return "Fork runtime instructions";
-          }),
-      }),
-    );
-    expect(result.instructions).toBe("Fork runtime instructions");
-  });
+  it.effect(
+    "passes the thread to the fork and returns its instructions",
+    Effect.fnUntraced(function* () {
+      const result = yield* resolve(
+        Layer.succeed(ForkHooks, {
+          beforeAgentRun: () => Effect.void,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: (input) =>
+            Effect.sync(() => {
+              expect(input).toEqual({ threadId, isListedMainThread: true });
+              return "Fork runtime instructions";
+            }),
+        }),
+      );
+      expect(result.instructions).toBe("Fork runtime instructions");
+    }),
+  );
 
-  it.effect("omits instructions with the live no-op layer", function* () {
-    expect(yield* resolve(Fork.layer)).not.toHaveProperty("instructions");
-  });
+  it.effect(
+    "omits instructions with the live no-op layer",
+    Effect.fnUntraced(function* () {
+      expect(yield* resolve(Fork.layer)).not.toHaveProperty("instructions");
+    }),
+  );
 });
