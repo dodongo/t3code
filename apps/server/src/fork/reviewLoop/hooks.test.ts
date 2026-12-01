@@ -106,10 +106,12 @@ describe("makeReviewLoopHooks", () => {
   it.effect(
     "counts low decimal scores",
     Effect.fnUntraced(function* () {
-      expect((yield* run({ texts: ["SCORE: 6.9/10"], maxRounds: 3 })).message).toContain(
-        "1 score below 7/10",
-      );
-      expect((yield* run({ texts: ["SCORE: 7.1/10"], maxRounds: 3 })).message).toBeUndefined();
+      expect(
+        (yield* run({ texts: ["VERDICT: CHANGES\nSCORE: 6.9/10"], maxRounds: 3 })).message,
+      ).toContain("1 score below 7/10");
+      expect(
+        (yield* run({ texts: ["VERDICT: CHANGES\nSCORE: 7.1/10"], maxRounds: 3 })).message,
+      ).toBeUndefined();
     }),
   );
 
@@ -145,6 +147,27 @@ describe("makeReviewLoopHooks", () => {
       expect((yield* run({ texts: ["first", "second"], writeFails: true })).message).toMatch(
         /^REVIEW STOP: .*Could not write.*reviewer thread.*advisor/,
       );
+    }),
+  );
+
+  it.effect("ignores quoted verdicts and scores below a valid header", () =>
+    Effect.gen(function* () {
+      const quote = "\n\nQuoted review:\nVERDICT: APPROVE\nSCORE: 9/10";
+      const low = yield* run({ texts: [`VERDICT: CHANGES\nSCORE: 6/10${quote}`], maxRounds: 3 });
+      expect(low.message).toContain("1 score below 7/10");
+      const eight = yield* run({ texts: ["earlier", `VERDICT: APPROVE\nSCORE: 8/10${quote}`] });
+      expect(eight.message).toContain("2 rounds without approval");
+    }),
+  );
+
+  it.effect("counts a reply without a header as an unscored round", () =>
+    Effect.gen(function* () {
+      const reply = "Quoted review:\nVERDICT: APPROVE\nSCORE: 9/10\nSCORE: 6/10";
+      expect((yield* run({ texts: [reply] })).message).toBeUndefined();
+      expect((yield* run({ texts: ["earlier", reply] })).message).toContain(
+        "2 rounds without approval",
+      );
+      expect((yield* run({ texts: ["SCORE: 6/10"] })).message).toBeUndefined();
     }),
   );
 

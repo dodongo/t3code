@@ -84,3 +84,32 @@ it.effect("ForkReadModel: uses run creation order after production pruning and a
     ),
   ),
 );
+
+it.effect(
+  "ForkReadModel: queue admission is the cutoff for an older reviewer run that starts after advisor completion",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ForkReadModel;
+      const sql = yield* SqlClient;
+      const time = "2026-01-01T00:00:00.000Z";
+      const startedLater = "2026-01-01T00:00:00.001Z";
+      const reviewer = ThreadId.make("reviewer");
+      const parent = ThreadId.make("parent");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+      VALUES ('advisor', 'project', 'Advisor', 'pi', 'full-access', 'default', ${time}, ${time}, '{"delegationProfile":"advisor"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, payload_json)
+      VALUES ('task', ${parent}, 'root', 'pi', 'advisor', 'app_owned', 'running', ${time}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('queued-review', ${reviewer}, 1, 'pi', 'queued', ${time}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('advisor-run', 'advisor', 1, 'pi', 'completed', ${time}, ${time}, '{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_runs
+      SET status = 'completed', completed_at = ${startedLater}, payload_json = json_object('startedAt', ${startedLater})
+      WHERE run_id = 'queued-review'`;
+      expect(yield* store.completedReviewRuns(reviewer, parent, "advisor", 2)).toEqual([]);
+    }).pipe(Effect.provide(ForkReadModel.layer.pipe(Layer.provideMerge(layerMemory)))),
+);

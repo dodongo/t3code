@@ -40,9 +40,13 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     const replies = yield* store.finalReplies(threadId, completed);
     const rounds = [];
     for (const text of replies) {
-      const parsed = Number(/^SCORE:[ \t]*(\d+(?:\.\d+)?)\/10\b/m.exec(text)?.[1]);
+      const header =
+        /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+(\d+(?:\.\d+)?)\/10[ \t]*(?:\r?\n|$)/.exec(
+          text,
+        );
+      const parsed = Number(header?.[2]);
       const score = Number.isFinite(parsed) && parsed >= 0 && parsed <= 10 ? parsed : null;
-      if (score !== null && score >= 9 && /^VERDICT:[ \t]*APPROVE\b/m.test(text)) break;
+      if (header?.[1] === "APPROVE" && score !== null && score >= 9) break;
       rounds.push({ text, score });
     }
     rounds.reverse();
