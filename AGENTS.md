@@ -4,6 +4,13 @@ T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provid
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
+## This fork
+
+This checkout is a personal fork (`dodongo/t3code`, branch `dg/custom`), not upstream.
+
+- Never open pull requests, issues, or comments on upstream `pingdotgg/t3code`. Land fork changes on `dg/custom` only.
+- Leave `apps/mobile` identical to upstream. The iOS app in use is the App Store build, so fork changes there never ship.
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
