@@ -7290,8 +7290,23 @@ describe("OrchestratorMcpService live threads", () => {
 
   it.effect("delegateTask: refuses a busy persistent provider switch and checks child modes", () =>
     Effect.gen(function* () {
+      const denyHook = yield* Ref.make(false);
+      const checks = yield* Ref.make(0);
+      const hooks = Layer.succeed(ForkHooks, {
+        beforeAgentRun: () =>
+          Ref.update(checks, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(denyHook)),
+            Effect.flatMap((deny) =>
+              deny
+                ? Effect.fail(new ForkRefusal({ message: "Unauthorized hook call" }))
+                : Effect.void,
+            ),
+          ),
+        beforeQueuedDelivery: () => Effect.void,
+        runtimeInstructions: () => Effect.undefined,
+      });
       const { advisor, orchestration, otherPi, service, scope, serverSettings } =
-        yield* delegationFixture;
+        yield* delegationFixture.pipe(Effect.provide(hooks));
       const request = { task: "Review the changes.", profile: "advisor" };
       const { childThreadId } = yield* service.delegateTask(scope, request);
       if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
@@ -7317,8 +7332,10 @@ describe("OrchestratorMcpService live threads", () => {
         threadId: scope.thread.threadId,
         runtimeMode: "approval-required",
       });
+      yield* Ref.set(denyHook, true);
       const denied = yield* service.delegateTask(scope, request).pipe(Effect.flip);
       assert.equal(denied.code, "runtime_mode_escalation_denied");
+      assert.equal(yield* Ref.get(checks), 1);
       assert.notInclude(denied.message, "t3_thread_send");
       const after = yield* orchestration.getThreadProjection(childThreadId);
       assert.deepEqual(after.thread, before.thread);

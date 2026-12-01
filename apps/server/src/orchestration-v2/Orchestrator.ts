@@ -458,6 +458,7 @@ export interface OrchestratorV2Shape {
     readonly profileName: string;
     readonly validateSettings: Effect.Effect<void, E>;
     readonly command: Extract<OrchestrationV2Command, { readonly type: "provider.switch" }>;
+    readonly beforeReuse?: (child: OrchestrationV2ThreadShell) => Effect.Effect<void, E>;
     readonly configure: (
       child: OrchestrationV2ThreadShell,
       dispatch: Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>,
@@ -18094,12 +18095,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 child.delegationProfile !== input.profileName
               )
                 return "gone";
-              if (!modelSelectionsEqual(child.modelSelection, command.modelSelection)) {
+              const changed = !modelSelectionsEqual(child.modelSelection, command.modelSelection);
+              if (changed || input.beforeReuse !== undefined) {
                 const shell = yield* projectionStore
                   .getThreadShell(child.id)
                   .pipe(mapDispatchError(command));
                 if (shell === null) return "gone";
-                yield* input.configure(shell, dispatchWithReceiptEffect(command));
+                if (input.beforeReuse !== undefined) yield* input.beforeReuse(shell);
+                if (changed) yield* input.configure(shell, dispatchWithReceiptEffect(command));
               }
               return "reusable";
             }),

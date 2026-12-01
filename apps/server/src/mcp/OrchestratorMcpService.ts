@@ -3511,7 +3511,21 @@ const make = Effect.gen(function* () {
       }
       const childProfileName = profileName ?? callerProfileName;
       const childProfile = profiled?.profile ?? callerProfile;
-      let replacementTarget: ThreadId | undefined;
+      const authorizePersistentChild = Effect.fn("OrchestratorMcpService.authorizePersistentChild")(
+        function* (current: OrchestrationV2ThreadShell) {
+          const caller = yield* loadConfigurationCaller().pipe(
+            Effect.provideService(McpInvocationContext, scope),
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+          );
+          yield* assertTargetWithinLimits(caller.limits, current);
+          yield* assertSameLink(caller, current);
+          return caller.limits;
+        },
+      );
+      let replacementTarget: OrchestrationV2ThreadShell | undefined;
       const checkPersistentDelegation =
         childProfileName !== undefined && childProfile?.persistent === true
           ? (locked: boolean) =>
@@ -3535,12 +3549,6 @@ const make = Effect.gen(function* () {
                   const refresh = Effect.gen(function* () {
                     const receipt = yield* replay;
                     if (Option.isSome(receipt)) return receipt;
-                    yield* beforeAgentRun(forkHooks, {
-                      kind: "delegateReuse",
-                      targetThreadId: childThreadId,
-                      parentThreadId: scope.thread.threadId,
-                      profile: childProfileName,
-                    });
                     const readSettings = serverSettings.getSettings.pipe(
                       Effect.mapError(() =>
                         failure("orchestration_error", "Unable to read server settings."),
@@ -3606,18 +3614,24 @@ const make = Effect.gen(function* () {
                           threadId: childThreadId,
                           modelSelection: selection,
                         },
+                        ...(Option.isNone(forkHooks)
+                          ? {}
+                          : {
+                              beforeReuse: Effect.fn(
+                                "OrchestratorMcpService.beforePersistentReuse",
+                              )(function* (current: OrchestrationV2ThreadShell) {
+                                yield* authorizePersistentChild(current);
+                                yield* beforeAgentRun(forkHooks, {
+                                  kind: "delegateReuse",
+                                  targetThreadId: current.id,
+                                  parentThreadId: scope.thread.threadId,
+                                  profile: childProfileName,
+                                });
+                              }),
+                            }),
                         configure: Effect.fn("OrchestratorMcpService.configurePersistentChild")(
                           function* (current, dispatch) {
-                            const caller = yield* loadConfigurationCaller().pipe(
-                              Effect.provideService(McpInvocationContext, scope),
-                              Effect.provideService(
-                                ThreadManagementService.ThreadManagementService,
-                                threadManagement,
-                              ),
-                            );
-                            const { limits } = caller;
-                            yield* assertTargetWithinLimits(limits, current);
-                            yield* assertSameLink(caller, current);
+                            const limits = yield* authorizePersistentChild(current);
                             const refused = yield* Ref.make<DispatchModeRefusal | undefined>(
                               undefined,
                             );
@@ -3669,7 +3683,7 @@ const make = Effect.gen(function* () {
                           "The delegation profile changed. Retry with the current profile.",
                         );
                       }
-                      replacementTarget = childThreadId;
+                      replacementTarget = shell;
                       return Option.none();
                     }
                     const followUp = yield* encodeThreadSendInput({
@@ -3971,10 +3985,11 @@ const make = Effect.gen(function* () {
                   if (replacementTarget !== undefined && Option.isSome(forkHooks)) {
                     const replayed = yield* restore(replay);
                     if (Option.isSome(replayed)) return replayed.value;
+                    yield* restore(authorizePersistentChild(replacementTarget));
                     yield* restore(
                       beforeAgentRun(forkHooks, {
                         kind: "delegateReplace",
-                        targetThreadId: replacementTarget,
+                        targetThreadId: replacementTarget.id,
                         parentThreadId: scope.thread.threadId,
                         ...(childProfileName === undefined ? {} : { profile: childProfileName }),
                       }),
