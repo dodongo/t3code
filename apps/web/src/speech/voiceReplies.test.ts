@@ -58,9 +58,14 @@ function follow({ suspendCue = false, pendingFirstPlay = false } = {}) {
   vi.stubGlobal("AudioContext", MockAudioContext);
   class MockAudio extends EventTarget {
     volume = 1;
-    readonly pause = vi.fn();
+    paused = true;
+    ended = false;
+    readonly pause = vi.fn(() => {
+      this.paused = true;
+    });
     readonly play = vi.fn(async () => {
       if (pendingFirstPlay && audio[0] === this) await new Promise<void>(() => {});
+      this.paused = false;
       this.dispatchEvent(new Event("playing"));
     });
     constructor() {
@@ -121,6 +126,23 @@ afterEach(() => {
 });
 
 describe(startVoiceReplies, () => {
+  it.each(["paused", "ended"] as const)(
+    "skips the fade and cue when tracked audio is %s",
+    async (state) => {
+      using voice = follow();
+      voice.reply(1, "First reply.");
+      await flushPlayback();
+      const outgoing = voice.audio[0]!;
+      outgoing[state] = true;
+      voice.reply(2, "Latest reply.");
+      expect(outgoing.pause).toHaveBeenCalledOnce();
+      await flushPlayback();
+      expect(voice.audio).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(outgoing.volume).toBe(1);
+      expect(voice.cues).toHaveLength(0);
+    },
+  );
   it("starts the latest reply when the cue context stays suspended", async () => {
     using voice = follow({ suspendCue: true });
     voice.reply(1, "First reply.");

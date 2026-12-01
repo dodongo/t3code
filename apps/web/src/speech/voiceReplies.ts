@@ -220,33 +220,35 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
         const signal = AbortSignal.any([controller.signal, playback.signal]);
         if (transition === null && currentAudio !== null) {
           const outgoing = currentAudio;
-          transition = (async () => {
-            const duration = 150;
-            const started = performance.now();
-            const volume = outgoing.audio.volume;
-            await new Promise<void>((resolve) => {
-              const finish = () => {
-                clearInterval(timer);
-                clearTimeout(deadline);
-                controller.signal.removeEventListener("abort", finish);
-                resolve();
-              };
-              const timer = setInterval(() => {
-                const remaining = Math.max(0, 1 - (performance.now() - started) / duration);
-                outgoing.audio.volume = volume * remaining;
-              }, 10);
-              const deadline = setTimeout(finish, duration);
-              controller.signal.addEventListener("abort", finish, { once: true });
-            });
-            outgoing.stop();
-            await playVoiceReplyCue(controller.signal);
-          })()
-            .catch((error: unknown) => {
-              if (!controller.signal.aborted) reportVoiceFailure(error);
-            })
-            .finally(() => {
-              transition = null;
-            });
+          if (outgoing.audio.paused || outgoing.audio.ended) outgoing.stop();
+          else
+            transition = (async () => {
+              const duration = 150;
+              const started = performance.now();
+              const volume = outgoing.audio.volume;
+              await new Promise<void>((resolve) => {
+                const finish = () => {
+                  clearInterval(timer);
+                  clearTimeout(deadline);
+                  controller.signal.removeEventListener("abort", finish);
+                  resolve();
+                };
+                const timer = setInterval(() => {
+                  const remaining = Math.max(0, 1 - (performance.now() - started) / duration);
+                  outgoing.audio.volume = volume * remaining;
+                }, 10);
+                const deadline = setTimeout(finish, duration);
+                controller.signal.addEventListener("abort", finish, { once: true });
+              });
+              outgoing.stop();
+              await playVoiceReplyCue(controller.signal);
+            })()
+              .catch((error: unknown) => {
+                if (!controller.signal.aborted) reportVoiceFailure(error);
+              })
+              .finally(() => {
+                transition = null;
+              });
         }
         registry.set(voiceSpeakingAtom, true);
         void Promise.resolve().then(async () => {
