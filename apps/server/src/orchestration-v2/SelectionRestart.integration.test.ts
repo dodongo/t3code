@@ -1,3 +1,5 @@
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { beforeQueuedDelivery } from "../fork/queueBan/queueBan.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -625,6 +627,14 @@ it.live.each(["pooled", "exclusive"] as const)(
           ProviderReplayHarness.layerWithRegistry(
             { name: `workspace-handoff-${mode}` },
             layerRegistry,
+          ).pipe(
+            Layer.provide(
+              Layer.succeed(ForkHooks, {
+                beforeAgentRun: ForkHooks.allowAgentRun,
+                beforeQueuedDelivery,
+                runtimeInstructions: () => Effect.undefined,
+              }),
+            ),
           ),
         ),
       );

@@ -7349,6 +7349,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    handoffContinuation?: true,
   ) {
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
@@ -8158,6 +8159,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           creationSource: command.creationSource,
           threadId: command.threadId,
           reason: isSteerFallback ? "declinedSteer" : "dispatch",
+          ...(command.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: command.scheduledTaskId }),
+          ...(handoffContinuation === undefined ? {} : { handoffContinuation }),
+          ...(command.notification === undefined && command.delegatedCompletion === undefined
+            ? {}
+            : { serverFollowUp: true }),
         })
         .pipe(Effect.result);
       if (Result.isFailure(decision)) {
@@ -16642,7 +16650,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (continuation !== undefined) yield* refuseNativeSubagentMessage(command);
         yield* dispatchThreadMutation(command, events, effects);
         if (continuation !== undefined) {
-          cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
+          cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects, true);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
         }
         break;

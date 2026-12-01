@@ -1,4 +1,4 @@
-import type { OrchestrationV2CreationSource, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2CreationSource, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,6 +25,9 @@ interface ForkHooksShape {
     readonly creationSource: OrchestrationV2CreationSource;
     readonly threadId: ThreadId;
     readonly reason: "dispatch" | "declinedSteer";
+    readonly scheduledTaskId?: ScheduledTaskId;
+    readonly handoffContinuation?: true;
+    readonly serverFollowUp?: true;
   }) => Effect.Effect<void, ForkRefusal>;
   readonly runtimeInstructions: (input: {
     readonly threadId: ThreadId;

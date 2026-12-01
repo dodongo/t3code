@@ -1,3 +1,4 @@
+import { beforeQueuedDelivery } from "../fork/queueBan/queueBan.ts";
 import { assert, it } from "@effect/vitest";
 import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as TestClock from "effect/testing/TestClock";
@@ -1564,6 +1565,50 @@ it.effect.each(["complete", "stop-before-end"] as const)(
         );
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("queues an MCP-attributed scheduled fire but refuses a direct MCP send", () =>
+  Effect.gen(function* () {
+    const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("scheduled-mcp-queue");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      const command = {
+        type: "message.dispatch",
+        commandId: CommandId.make("scheduled-mcp-queue"),
+        threadId,
+        messageId: MessageId.make("message:scheduled-mcp-queue"),
+        text: "run the scheduled task",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      } as const;
+      const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+      assert.include(refusal.message, 'Use mode "auto"');
+      yield* orchestrator.dispatch({
+        ...command,
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task"),
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        projection.runs.find((run) => run.userMessageId === command.messageId)?.status,
+        "queued",
+      );
+    }).pipe(
+      Effect.provide(
+        layer.pipe(
+          Layer.provide(
+            Layer.succeed(ForkHooks, {
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery,
+              runtimeInstructions: () => Effect.undefined,
+            }),
+          ),
+        ),
+      ),
+    );
+  }),
 );
 
 const queueRefusal = "The fork refused queue delivery.";
