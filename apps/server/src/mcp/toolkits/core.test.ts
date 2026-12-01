@@ -1366,7 +1366,7 @@ it.effect.each([
                 tasks: [
                   {
                     ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
-                    threadId,
+                    threadId: ThreadId.make("binding-before-rebind"),
                   },
                 ],
               }),
