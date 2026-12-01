@@ -1257,20 +1257,14 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         Array.isArray(httpServer.headers)
           ? httpServer.headers
           : [];
-      assert.isTrue(
-        stdioEnv.some(
-          (entry) => entry.name === "T3_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
-        ),
-      );
-      assert.isTrue(
+      assert.isFalse(stdioEnv.some((entry) => entry.name === "T3_ACP_MCP_TOOL_EXPOSURE"));
+      assert.isFalse(
         httpHeaders.some(
           (entry) =>
             typeof entry === "object" &&
             entry !== null &&
             "name" in entry &&
-            entry.name === "t3-tool-exposure" &&
-            "value" in entry &&
-            entry.value === "deferred-proxy",
+            entry.name === "t3-tool-exposure",
         ),
       );
     }).pipe(Effect.provide(layerSession)),
@@ -3858,8 +3852,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const promptText = request.prompt
         .flatMap((block) => (block.type === "text" ? [block.text] : []))
         .join("\n");
-      assert.include(promptText, "tool_search");
-      assert.include(promptText, "tool_call({ name, arguments })");
+      assert.notInclude(promptText, "<t3_code_instructions>");
       assert.notInclude(promptText, "ACP fallback:");
       assert.include(promptText, "<runtime_info>");
     }).pipe(Effect.provide(layerSession), Effect.scoped),
