@@ -661,7 +661,13 @@ it("applies the baseline exclusions for selected test files", () => {
   );
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  const args = project.calls().find((call) => call.args[0] === "test")?.args ?? [];
+  const testCalls = project.calls().filter((call) => call.args[0] === "test");
+  expect(testCalls.map((call) => call.args)).toContainEqual([
+    "test",
+    "run",
+    "packages/contracts/src/fork/mobile-compat/",
+  ]);
+  const args = testCalls.find((call) => call.args.includes(file))?.args ?? [];
   expect(args).toContain(file);
   expect(args).toContain("-t");
   const pattern = new RegExp(args[args.indexOf("-t") + 1]!);
