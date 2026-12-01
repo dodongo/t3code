@@ -277,23 +277,27 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
 
 const forkRoot = "apps/server/src/fork/";
 const seamFiles = {
-  RuntimePolicy: [
+  [`${forkRoot}seams/RuntimePolicy.seam.test.ts`]: [
     "apps/server/src/orchestration-v2/RuntimePolicy.ts",
     "apps/server/src/orchestration-v2/runtimeLayer.ts",
     "packages/provider-core/src/server/ProviderAdapter.ts",
   ],
-  BeforeAgentRun: [
+  [`${forkRoot}seams/BeforeAgentRun.seam.test.ts`]: [
     "apps/server/src/mcp/McpHttpServer.ts",
     "apps/server/src/mcp/OrchestratorMcpService.ts",
     "apps/server/src/mcp/toolkits/attachment/handlers.ts",
     "apps/server/src/mcp/toolkits/thread/handlers.ts",
+  ],
+  "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts": [
+    "apps/server/src/orchestration-v2/Orchestrator.ts",
+    "apps/server/src/orchestration-v2/EffectWorker.ts",
   ],
 };
 
 export const selectForkTests = (files: ReadonlyArray<string>) => ({
   forkOnly: files.length > 0 && files.every((file) => file.startsWith(forkRoot)),
   seamTests: Object.entries(seamFiles).flatMap(([seam, callSites]) =>
-    files.some((file) => callSites.includes(file)) ? [`${forkRoot}seams/${seam}.seam.test.ts`] : [],
+    files.some((file) => callSites.includes(file)) ? [seam] : [],
   ),
 });
 

@@ -117,6 +117,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { undeliveredSteerEvents } from "../fork/undeliveredSteer.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -259,10 +261,18 @@ export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<Orc
 
 export class OrchestratorCommandRejectedError extends Schema.TaggedError<OrchestratorCommandRejectedError>()(
   "OrchestratorCommandRejectedError",
-  { commandId: CommandId, commandType: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    commandId: CommandId,
+    commandType: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+    retryableRefusal: Schema.optional(Schema.String),
+  },
 ) {
   override get message(): string {
-    return `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`;
+    return (
+      this.retryableRefusal ??
+      `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`
+    );
   }
 }
 
@@ -1673,6 +1683,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const forkHooks = yield* Effect.serviceOption(ForkHooks);
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -7362,12 +7373,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+      const original = projection.messages.find(
+        (message) => message.id === command.messageId && message.runId === source?.id,
+      );
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
-        !projection.messages.some(
-          (message) => message.id === command.messageId && message.runId === source.id,
-        ) ||
+        original === undefined ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         (yield* stopReachedRun(command, command.threadId, source.id))
@@ -7382,6 +7394,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: projection.thread,
         });
         return;
+      }
+      if (Option.isSome(forkHooks)) {
+        const decision = yield* forkHooks.value
+          .beforeQueuedDelivery({
+            creationSource: command.creationSource,
+            threadId: command.threadId,
+            reason: "declinedSteer",
+          })
+          .pipe(Effect.result);
+        if (Result.isFailure(decision)) {
+          const sender = original.senderThreadId;
+          const senderThread =
+            sender === undefined || sender === command.threadId
+              ? undefined
+              : yield* findThread(sender);
+          const senderRun =
+            senderThread == null || senderThread.deletedAt !== null
+              ? undefined
+              : latestExecutedRun(
+                  (yield* loadProjectionForCommand({ ...command, threadId: senderThread.id }, [
+                    "runs",
+                  ])).runs,
+                );
+          const updates = undeliveredSteerEvents({
+            messageId: original.id,
+            turnItems: projection.turnItems,
+            source,
+            senderRun,
+            now: yield* DateTime.now,
+            refusal: decision.failure.message,
+            noticeId: (run) =>
+              idAllocator.derive.runSignalTurnItem({
+                runId: run.id,
+                signal: `undelivered-steer:${original.id}`,
+              }),
+          });
+          yield* Effect.forEach(updates, emit(events, command), { discard: true });
+          return;
+        }
       }
     }
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
@@ -8138,6 +8189,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    if (shouldQueue && command.steerFollowUpOfRunId === undefined && Option.isSome(forkHooks)) {
+      yield* forkHooks.value
+        .beforeQueuedDelivery({
+          creationSource: command.creationSource,
+          threadId: command.threadId,
+          reason: "dispatch",
+        })
+        .pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new OrchestratorCommandRejectedError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: message,
+                retryableRefusal: message,
+              }),
+          ),
+        );
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -16996,6 +17066,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.gen(function* () {
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
+            (cause._tag === "OrchestratorCommandRejectedError" &&
+              cause.retryableRefusal !== undefined) ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
           ) {

@@ -247,6 +247,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 );
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
+  Layer.provide(Fork.layer),
   Layer.provide(
     Layer.mergeAll(
       layerCheckpointServiceProvided,

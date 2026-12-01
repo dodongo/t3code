@@ -46,6 +46,13 @@ describe("selectForkTests", () => {
     });
   });
 
+  it("adds the queue delivery seam for changes to the steer worker", () => {
+    assert.deepStrictEqual(selectForkTests(["apps/server/src/orchestration-v2/EffectWorker.ts"]), {
+      forkOnly: false,
+      seamTests: ["apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts"],
+    });
+  });
+
   it("leaves unrelated upstream tests alone", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts", "AGENTS.md"]), {
       forkOnly: false,

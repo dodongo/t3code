@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as TestClock from "effect/testing/TestClock";
 import {
   ChatAttachmentId,
@@ -1517,6 +1518,134 @@ it.effect.each(["complete", "stop-before-end"] as const)(
           ),
         );
       }).pipe(Effect.provide(layer));
+    }),
+);
+
+const queueRefusal = "The fork refused queue delivery.";
+
+it.effect.each(["mcp", "web", "server"] as const)(
+  "beforeQueuedDelivery sees %s and refuses before writing a receipt",
+  (creationSource) =>
+    Effect.gen(function* () {
+      const { layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        `fork-queue-${creationSource}`,
+      );
+      let shouldRefuse = true;
+      const inputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+      const hooks = Layer.succeed(ForkHooks, {
+        beforeAgentRun: ForkHooks.allowAgentRun,
+        beforeQueuedDelivery: (input) =>
+          Effect.suspend(() => {
+            inputs.push(input);
+            return shouldRefuse
+              ? Effect.fail(new ForkRefusal({ message: queueRefusal }))
+              : Effect.void;
+          }),
+        runtimeInstructions: () => Effect.undefined,
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startFirstTurn;
+        const command = {
+          type: "message.dispatch",
+          commandId: CommandId.make("guarded-queue"),
+          threadId,
+          messageId: MessageId.make("message:guarded-queue"),
+          text: "queue this",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: creationSource === "web" ? "user" : "agent",
+          creationSource,
+        } as const;
+        const rejected = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+        assert.equal(rejected.message, queueRefusal);
+        assert.equal(userFacingDispatchErrorMessage(rejected), queueRefusal);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.isFalse(before.messages.some((message) => message.id === command.messageId));
+        shouldRefuse = false;
+        yield* orchestrator.dispatch(command);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          after.runs.find((run) => run.userMessageId === command.messageId)?.status,
+          "queued",
+        );
+        assert.deepEqual(inputs, [
+          { threadId, creationSource, reason: "dispatch" },
+          { threadId, creationSource, reason: "dispatch" },
+        ]);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));
+    }),
+);
+
+it.effect.each(["refuse", "noop"] as const)(
+  "beforeQueuedDelivery handles a provider-declined steer with %s",
+  (mode) =>
+    Effect.gen(function* () {
+      const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        `fork-declined-${mode}`,
+        false,
+        true,
+        Effect.void,
+        true,
+        undefined,
+        (turn) =>
+          Effect.fail(
+            new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver,
+              providerThreadId: turn.providerThread.id,
+              providerTurnId: turn.providerTurnId,
+            }),
+          ),
+      );
+      const inputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+      const hooks =
+        mode === "noop"
+          ? ForkHooks.noop
+          : Layer.succeed(ForkHooks, {
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery: (input) =>
+                Effect.suspend(() => {
+                  inputs.push(input);
+                  return Effect.fail(new ForkRefusal({ message: queueRefusal }));
+                }),
+              runtimeInstructions: () => Effect.undefined,
+            });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const source = started[0]!;
+        const messageId = MessageId.make("message:guarded-declined-steer");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("guarded-declined-steer"),
+          threadId,
+          messageId,
+          text: "follow up",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: source.runId },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const queued = projection.runs.find((run) => run.userMessageId === messageId);
+        if (mode === "noop") {
+          assert.equal(queued?.status, "queued");
+        } else {
+          assert.isUndefined(queued);
+          const item = projection.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === messageId,
+          );
+          assert.equal(item?.status, "cancelled");
+          const notice = projection.turnItems.find(
+            (item) => item.type === "system_notice" && item.title === "Message not delivered",
+          );
+          assert.equal(notice?.type, "system_notice");
+          if (notice?.type === "system_notice") assert.include(notice.message, queueRefusal);
+          assert.deepEqual(inputs, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
+        }
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));
     }),
 );
 
