@@ -1,3 +1,4 @@
+import { agentRunHooks, beforeAgentRun } from "../../../fork/beforeAgentRun.ts";
 import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
   type ChatAttachment,
@@ -99,6 +100,13 @@ export const layer = McpToolAccess.toLayer(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),
             );
+            const { delegationProfile: profile } = projection.thread;
+            yield* beforeAgentRun(yield* agentRunHooks, {
+              kind: "attachmentSend",
+              targetThreadId: projection.thread.id,
+              parentThreadId: projection.thread.lineage.parentThreadId,
+              ...(profile === undefined ? {} : { profile }),
+            });
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
             const result = yield* ThreadMessageIntake.sendToThread({

@@ -1,3 +1,4 @@
+import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import {
   CommandId,
   DelegationSettings,
@@ -1444,6 +1445,7 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const forkHooks = yield* agentRunHooks;
   const layerScope = yield* Scope.Scope;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3516,22 +3518,30 @@ const make = Effect.gen(function* () {
                 const childIds = yield* threadManagement
                   .listAppOwnedChildThreadIds(scope.thread.threadId)
                   .pipe(Effect.mapError(threadManagementFailure));
+                let archivedChild: ThreadId | undefined;
                 for (const childThreadId of childIds) {
                   const shell = yield* threadManagement
                     .getThreadShell(childThreadId)
                     .pipe(Effect.mapError(threadManagementFailure));
-                  if (shell?.archivedAt !== null || shell.deletedAt !== null) continue;
+                  if (shell === null || shell.deletedAt !== null) continue;
+                  if (shell.archivedAt !== null && (!locked || Option.isNone(forkHooks))) continue;
                   const { thread } = yield* loadThreadRecords(childThreadId, []);
-                  if (
-                    thread.delegationProfile !== childProfileName ||
-                    thread.archivedAt !== null ||
-                    thread.deletedAt !== null
-                  )
+                  if (thread.delegationProfile !== childProfileName || thread.deletedAt !== null)
                     continue;
+                  if (thread.archivedAt !== null || shell.archivedAt !== null) {
+                    if (locked) archivedChild = childThreadId;
+                    continue;
+                  }
 
                   const refresh = Effect.gen(function* () {
                     const receipt = yield* replay;
                     if (Option.isSome(receipt)) return receipt;
+                    yield* beforeAgentRun(forkHooks, {
+                      kind: "delegateReuse",
+                      targetThreadId: childThreadId,
+                      parentThreadId: scope.thread.threadId,
+                      profile: childProfileName,
+                    });
                     const readSettings = serverSettings.getSettings.pipe(
                       Effect.mapError(() =>
                         failure("orchestration_error", "Unable to read server settings."),
@@ -3676,6 +3686,16 @@ const make = Effect.gen(function* () {
                     ? refresh
                     : persistentDelegationLock.withLock(scope.thread.threadId, refresh);
                   if (Option.isSome(receipt)) return receipt;
+                }
+                if (archivedChild !== undefined) {
+                  const receipt = yield* replay;
+                  if (Option.isSome(receipt)) return receipt;
+                  yield* beforeAgentRun(forkHooks, {
+                    kind: "delegateReplace",
+                    targetThreadId: archivedChild,
+                    parentThreadId: scope.thread.threadId,
+                    profile: childProfileName,
+                  });
                 }
                 return Option.none();
               })
@@ -4667,6 +4687,18 @@ const make = Effect.gen(function* () {
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+      const { delegationProfile: profile } = target.thread;
+      yield* beforeAgentRun(
+        forkHooks,
+        {
+          kind: "send",
+          targetThreadId: input.threadId,
+          parentThreadId: target.thread.lineage.parentThreadId,
+          ...(profile === undefined ? {} : { profile }),
+        },
+        input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId),
+      );
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
@@ -4681,11 +4713,7 @@ const make = Effect.gen(function* () {
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.

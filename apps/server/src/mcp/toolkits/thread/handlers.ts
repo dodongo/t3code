@@ -1,3 +1,4 @@
+import { agentRunHooks, beforeAgentRun } from "../../../fork/beforeAgentRun.ts";
 import {
   type CommandId,
   type RuntimeRequestId,
@@ -8,6 +9,7 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -22,7 +24,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -115,11 +117,35 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
+      const scheduled = tasks.find((task) => task.id === input.taskId);
+      if (scheduled === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
+      const hooks = yield* agentRunHooks;
+      if (
+        Option.isSome(hooks) &&
+        scheduled.threadId !== null &&
+        scheduled.schedule.type !== "webhook"
+      ) {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const shell = yield* threads
+          .getThreadShell(scheduled.threadId)
+          .pipe(Effect.mapError(unavailable));
+        if (shell !== null && shell.deletedAt === null) {
+          const { thread } = yield* threads
+            .getThreadRecords(scheduled.threadId, [])
+            .pipe(Effect.mapError(unavailable));
+          const { delegationProfile: profile } = thread;
+          yield* beforeAgentRun(hooks, {
+            kind: "scheduledRunNow",
+            targetThreadId: thread.id,
+            parentThreadId: thread.lineage.parentThreadId,
+            ...(profile === undefined ? {} : { profile }),
+          });
+        }
+      }
       const { task, threadId } = yield* scheduler
         .runNow({ id: input.taskId })
         .pipe(
@@ -395,12 +421,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-message.promote-to-steer",
-              queuedRunId: runId,
-              targetRunId,
-            }));
+            const { threads, projection } = yield* readThread(input.threadId);
+            const { delegationProfile: profile } = projection.thread;
+            yield* beforeAgentRun(yield* agentRunHooks, {
+              kind: "queuePromote",
+              targetThreadId: projection.thread.id,
+              parentThreadId: projection.thread.lineage.parentThreadId,
+              ...(profile === undefined ? {} : { profile }),
+            });
+            const result = yield* threads
+              .dispatch({
+                commandId: yield* newCommandId(),
+                threadId: projection.thread.id,
+                type: "queued-message.promote-to-steer",
+                queuedRunId: runId,
+                targetRunId,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence: result.sequence };
           }
           default:
             return yield* dispatch(input.threadId, (common) => ({

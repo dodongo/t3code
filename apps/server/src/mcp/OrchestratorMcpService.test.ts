@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -6861,6 +6862,71 @@ describe("OrchestratorMcpService live threads", () => {
       }),
   );
 
+  it.effect("fork guards reject persistent reuse, replacement and sends before committing", () =>
+    Effect.gen(function* () {
+      const checked = yield* Ref.make<Array<Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]>>(
+        [],
+      );
+      const message = "Agent run refused by the fork.";
+      const { orchestration, scope, service } = yield* delegationFixture.pipe(
+        Effect.provideService(ForkHooks, {
+          beforeAgentRun: (input) =>
+            Ref.update(checked, (prior) => [...prior, input]).pipe(
+              Effect.andThen(Effect.fail(new ForkRefusal({ message }))),
+            ),
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      );
+      const request = {
+        task: "Review this change",
+        profile: "advisor",
+        clientRequestId: "original",
+      };
+      const original = yield* service.delegateTask(scope, request);
+      const targetThreadId = original.childThreadId;
+      if (targetThreadId === null) return yield* Effect.die("Expected a persistent child.");
+      const parentThreadId = scope.thread.threadId;
+      const duplicate = { ...request, clientRequestId: "duplicate" };
+      const send = { threadId: targetThreadId, message: "Follow-up", clientRequestId: "send" };
+      const check = (effect: Effect.Effect<unknown, { readonly message: string }>) =>
+        Effect.match(effect, {
+          onFailure: (error) => assert.equal(error.message, message),
+          onSuccess: () => assert.fail("Expected the fork to refuse the run."),
+        });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        yield* check(service.delegateTask(scope, duplicate));
+        yield* check(service.sendToThread(scope, send));
+      }
+      assert.equal((yield* service.delegateTask(scope, request)).taskId, original.taskId);
+      yield* orchestration.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("fork-guard-archive"),
+        threadId: targetThreadId,
+      });
+      yield* check(service.delegateTask(scope, duplicate));
+      yield* check(service.delegateTask(scope, duplicate));
+      assert.deepEqual(
+        yield* Ref.get(checked),
+        (
+          [
+            "delegateReuse",
+            "send",
+            "delegateReuse",
+            "send",
+            "delegateReplace",
+            "delegateReplace",
+          ] as const
+        ).map((kind) => ({
+          kind,
+          targetThreadId,
+          parentThreadId,
+          profile: "advisor",
+        })),
+      );
+    }),
+  );
+
   it.effect("delegateTask: keeps one nonarchived persistent child per parent and profile", () =>
     Effect.gen(function* () {
       const { orchestration, service, scope, sink, startParent } = yield* delegationFixture;
@@ -7020,7 +7086,19 @@ describe("OrchestratorMcpService live threads", () => {
     "sendToThread: names a fresh delegated task from %s and replays the send",
     (scenario) =>
       Effect.gen(function* () {
-        const { orchestration, scope, service, sink, worker } = yield* delegationFixture;
+        const refuse = yield* Ref.make(false);
+        const { orchestration, scope, service, sink, worker } = yield* delegationFixture.pipe(
+          Effect.provideService(ForkHooks, {
+            beforeAgentRun: () =>
+              Effect.flatMap(Ref.get(refuse), (value) =>
+                value
+                  ? Effect.fail(new ForkRefusal({ message: "Replay should not call the hook" }))
+                  : Effect.void,
+              ),
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
         const { childThreadId, childRunId, taskId } = yield* service.delegateTask(scope, {
           task: "Initial review",
           profile: "advisor",
@@ -7092,6 +7170,7 @@ describe("OrchestratorMcpService live threads", () => {
           threadId: childThreadId,
           title: manualTitle,
         });
+        yield* Ref.set(refuse, true);
         const replay = yield* send;
         assert.deepEqual(replay, {
           ...first,

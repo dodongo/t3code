@@ -1,3 +1,4 @@
+import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -74,6 +75,8 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
+
+const decodeScheduledTask = Schema.decodeSync(ScheduledTask);
 
 const declaredFailure = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
@@ -1292,6 +1295,89 @@ it.effect.each([
   ),
 );
 
+it.effect.each([
+  {
+    name: "t3_queue",
+    arguments: { action: "promote_to_steer", queuedRunId: "queued-run", targetRunId: "active-run" },
+    kind: "queuePromote",
+  },
+  {
+    name: "run_scheduled_task_now",
+    arguments: { taskId: "task-full-access" },
+    kind: "scheduledRunNow",
+  },
+] as const)("$name surfaces the fork refusal without dispatching", (entry) => {
+  const threadId = ThreadId.make("fork-guarded-thread");
+  const message = "The fork refused this run.";
+  const caller = clientScope("full-access");
+  const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: entry.name,
+        arguments: { ...entry.arguments, ...(entry.kind === "queuePromote" ? { threadId } : {}) },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.provideService(ForkHooks, {
+          beforeAgentRun: (input) => {
+            expect(input).toMatchObject({
+              kind: entry.kind,
+              targetThreadId: threadId,
+              parentThreadId: null,
+            });
+            return Effect.fail(new ForkRefusal({ message }));
+          },
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      );
+    expect(declaredFailure(result)).toEqual({
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+      message,
+    });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () =>
+              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
+            getThreadRecords: () =>
+              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
+            dispatch: () => Effect.die("Dispatched after refusal"),
+          }),
+        ),
+        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+            list: () =>
+              Effect.succeed({
+                tasks: [
+                  {
+                    ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
+                    threadId,
+                  },
+                ],
+              }),
+            runNow: () => Effect.die("Ran the schedule after refusal"),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("run_scheduled_task_now reports why a started run failed to dispatch", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -1677,7 +1763,17 @@ it.effect.each([
       message: "The operation could not be completed.",
     },
   },
-])("t3_thread_send_attachments $outcome", ({ refusal, reply }) => {
+  {
+    outcome: "returns a fork refusal without attempting to send",
+    guard: true,
+    refusal: new OrchestratorDispatchError({ ...sendCommand, cause: "unexpected dispatch" }),
+    reply: {
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+      message: "Attachment run refused",
+    },
+  },
+])("t3_thread_send_attachments $outcome", ({ refusal, reply, guard }) => {
   const stored = ChatImageAttachment.make({
     type: "image",
     id: "owned-image",
@@ -1695,6 +1791,14 @@ it.effect.each([
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.provideService(ForkHooks, {
+          beforeAgentRun: (input) => {
+            expect(input).toMatchObject({ kind: "attachmentSend", targetThreadId: sendTargetId });
+            return guard ? Effect.fail(new ForkRefusal({ message: reply.message })) : Effect.void;
+          },
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
       );
     expect(declaredFailure(result)).toEqual(reply);
   }).pipe(
@@ -1711,7 +1815,8 @@ it.effect.each([
                 ),
                 messages: [{ attachments: [stored] }],
               } as never),
-            sendToThread: () => Effect.fail(refusal),
+            sendToThread: () =>
+              guard ? Effect.die("Dispatched after refusal") : Effect.fail(refusal),
           }),
         ),
         Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
