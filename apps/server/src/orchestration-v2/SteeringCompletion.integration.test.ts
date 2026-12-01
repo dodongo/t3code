@@ -428,6 +428,12 @@ it.effect.each(
         );
         yield* worker.drain();
         assert.lengthOf(fallbackInputs, 1);
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const effects = yield* outbox.listByCommandId(CommandId.make("steer"));
+        assert.equal(
+          effects.find((effect) => effect.request.type === "provider-turn.steer")?.status,
+          "succeeded",
+        );
         return;
       }
       if (delivery !== null && !question) {
@@ -1686,6 +1692,12 @@ it.effect.each(["refuse", "noop"] as const)(
           );
           yield* worker.drain();
           assert.deepEqual(inputs, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const effects = yield* outbox.listByCommandId(CommandId.make("guarded-declined-steer"));
+          assert.equal(
+            effects.find((effect) => effect.request.type === "provider-turn.steer")?.status,
+            "succeeded",
+          );
         }
       }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));
     }),
