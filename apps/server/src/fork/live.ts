@@ -17,7 +17,7 @@ export const layerWithReadModel = Layer.effect(
       beforeQueuedDelivery: (input) =>
         review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),
       runtimeInstructions: makeRuntimeInstructions(getSettings),
-    };
+    } satisfies ForkHooks["Service"];
   }),
 );
 
