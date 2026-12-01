@@ -8,9 +8,10 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "@effect/vitest";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { ForkHooks } from "../ForkHooks.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 import { mockReadModel } from "../testkit/mock-read-model.ts";
-import { makeReviewLoopHooks } from "./hooks.ts";
+import { layerWithReadModel } from "../live.ts";
 
 const reviewer = ThreadId.make("reviewer-thread");
 const parent = ThreadId.make("parent-thread");
@@ -19,7 +20,7 @@ const stamp = Date.parse(recordedAt);
 
 function run(options: {
   readonly texts: ReadonlyArray<string>;
-  readonly advisor?: "pending" | "started" | "failed-to-start";
+  readonly advisor?: "pending" | "started" | "failed-to-start" | "tied";
   readonly queuedFrom?: "mcp" | "server";
   readonly writeFails?: boolean;
   readonly queuedReason?: "dispatch" | "declinedSteer";
@@ -31,12 +32,19 @@ function run(options: {
   const store = mockReadModel({
     runs: options.texts.map((text, index) => ({
       id: RunId.make(`run-${index}`),
-      sequence: index + 1,
+      ordinal: index + 1,
       startedAt: stamp,
       completedAt: stamp,
       text,
     })),
-    ...(options.advisor === undefined ? {} : { advisor: { status: options.advisor, sequence: 3 } }),
+    ...(options.advisor === undefined
+      ? {}
+      : {
+          advisor: {
+            status: options.advisor === "tied" ? "started" : options.advisor,
+            startedAt: stamp + (options.advisor === "tied" ? 0 : 1),
+          },
+        }),
     thread: { profile: "reviewer", parentThreadId: parent },
   });
   const layer = Layer.mergeAll(
@@ -80,7 +88,7 @@ function run(options: {
     Path.layer,
   );
   return Effect.gen(function* () {
-    const hooks = yield* makeReviewLoopHooks;
+    const hooks = yield* ForkHooks;
     const result = yield* Effect.result(
       options.queuedFrom !== undefined
         ? hooks.beforeQueuedDelivery({
@@ -96,7 +104,7 @@ function run(options: {
           }),
     );
     return { message: Result.isFailure(result) ? result.failure.message : undefined, findings };
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerWithReadModel.pipe(Layer.provide(layer))));
 }
 
 describe("makeReviewLoopHooks", () => {
@@ -121,7 +129,7 @@ describe("makeReviewLoopHooks", () => {
     }),
   );
 
-  it.effect.each(["pending", "failed-to-start"] as const)(
+  it.effect.each(["pending", "failed-to-start", "tied"] as const)(
     "does not reset for an advisor that is %s",
     Effect.fnUntraced(function* (advisor) {
       expect((yield* run({ texts: ["first", "second"], advisor })).message).toMatch(/^REVIEW STOP/);
@@ -129,7 +137,7 @@ describe("makeReviewLoopHooks", () => {
   );
 
   it.effect(
-    "resets for an advisor that starts in the same instant at a later event sequence",
+    "resets for an advisor that starts strictly after the review",
     Effect.fnUntraced(function* () {
       expect(
         (yield* run({ texts: ["first", "second"], advisor: "started" })).message,
@@ -138,7 +146,7 @@ describe("makeReviewLoopHooks", () => {
   );
 
   it.effect(
-    "refuses MCP queue fallback and permits server and scheduled dispatch",
+    "gives REVIEW STOP precedence over the queue ban",
     Effect.fnUntraced(function* () {
       expect((yield* run({ texts: ["first", "second"], queuedFrom: "mcp" })).message).toMatch(
         /^REVIEW STOP/,
@@ -149,7 +157,17 @@ describe("makeReviewLoopHooks", () => {
       expect(
         (yield* run({ texts: ["first", "second"], queuedFrom: "mcp", queuedReason: "dispatch" }))
           .message,
-      ).toBeUndefined();
+      ).toMatch(/MCP sends cannot queue/);
+    }),
+  );
+
+  it.effect(
+    "refuses the next send after a parked steer adds one round",
+    Effect.fnUntraced(function* () {
+      expect((yield* run({ texts: ["first"] })).message).toBeUndefined();
+      expect((yield* run({ texts: ["first", "second", "parked steer"] })).message).toMatch(
+        /^REVIEW STOP/,
+      );
     }),
   );
 

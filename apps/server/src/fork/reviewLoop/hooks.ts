@@ -1,16 +1,13 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as NodeOS from "node:os";
-import * as Layer from "effect/Layer";
 import * as Config from "effect/Config";
-import * as Context from "effect/Context";
-import { SqlClient } from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
+import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
 const decodeApproval = Schema.decodeUnknownOption(
@@ -50,7 +47,7 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     const advisorStart = yield* store.latestChildRunStart(
       parentThreadId,
       limits.escalateTo,
-      oldest.sequence,
+      oldest.completedAt,
     );
     const earliest = Math.min(...completed.map(({ startedAt }) => startedAt ?? Infinity));
     const latest = Math.max(...completed.map(({ completedAt }) => completedAt));
@@ -71,7 +68,7 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     });
     const counted = [];
     for (const run of completed) {
-      if (run.sequence < advisorStart) break;
+      if (run.completedAt < advisorStart) break;
       const startedAt = run.startedAt;
       if (
         startedAt !== null &&
@@ -148,28 +145,3 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     runtimeInstructions: () => Effect.undefined,
   } satisfies ForkHooks["Service"];
 });
-
-export const reviewLoopLayer = Layer.unwrap(
-  Effect.gen(function* () {
-    const services = yield* Effect.context<never>();
-    const sql = Context.getOrUndefined(services, SqlClient);
-    const settings = Context.getOrUndefined(services, ServerSettingsService);
-    const files = Context.getOrUndefined(services, FileSystem.FileSystem);
-    const path = Context.getOrUndefined(services, Path.Path);
-    if (sql === undefined || settings === undefined || files === undefined || path === undefined) {
-      return ForkHooks.noop;
-    }
-    return Layer.effect(ForkHooks, makeReviewLoopHooks.pipe(Effect.orDie)).pipe(
-      Layer.provide(ForkReadModel.layer),
-      Layer.provide(
-        Layer.succeedContext(
-          Context.make(SqlClient, sql).pipe(
-            Context.add(ServerSettingsService, settings),
-            Context.add(FileSystem.FileSystem, files),
-            Context.add(Path.Path, path),
-          ),
-        ),
-      ),
-    );
-  }),
-);

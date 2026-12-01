@@ -1,19 +1,24 @@
-import { ServerSettingsService } from "../serverSettings.ts";
-import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { ForkHooks } from "./ForkHooks.ts";
+import { ForkReadModel } from "./ReadModel.ts";
+import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
+import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
-export const layer = Layer.effect(
+export const layerWithReadModel = Layer.effect(
   ForkHooks,
   Effect.gen(function* () {
-    const hooks = yield* ForkHooks;
+    const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
     const { getSettings } = yield* ServerSettingsService;
     return {
-      ...hooks,
-      beforeQueuedDelivery,
+      beforeAgentRun: review.beforeAgentRun,
+      beforeQueuedDelivery: (input) =>
+        review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),
       runtimeInstructions: makeRuntimeInstructions(getSettings),
     };
   }),
-).pipe(Layer.provide(ForkHooks.noop));
+);
+
+export const layer = layerWithReadModel.pipe(Layer.provide(ForkReadModel.layer));

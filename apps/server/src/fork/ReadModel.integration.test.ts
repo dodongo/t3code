@@ -3,16 +3,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "effect/sql/SqlClient";
 import { expect, it } from "@effect/vitest";
+import { TestClock } from "effect/testing";
+import * as Maintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 
 it.effect(
-  "ForkReadModel: uses completion and confirmed advisor start sequences on migrated SQLite",
+  "ForkReadModel: uses durable completion and advisor timestamps after production pruning",
   () =>
     Effect.gen(function* () {
       const store = yield* ForkReadModel;
       const sql = yield* SqlClient;
       const time = "2026-01-01T00:00:00.000Z";
+      const later = "2026-01-01T00:00:00.001Z";
       const reviewer = ThreadId.make("reviewer");
       const parent = ThreadId.make("parent");
       yield* sql`INSERT INTO orchestration_v2_projection_threads
@@ -49,45 +52,36 @@ it.effect(
         completedAt: time,
       });
 
-      expect(
-        (yield* store.completedRuns(reviewer, 1)).map(({ id, sequence }) => [id, sequence]),
-      ).toEqual([["review-1", 2]]);
-      expect(
-        (yield* store.completedRuns(reviewer, 2)).map(({ id, sequence }) => [id, sequence]),
-      ).toEqual([
-        ["review-1", 2],
-        ["review-2", 1],
+      yield* event(4, parent, "run.updated", {});
+      yield* sql`UPDATE orchestration_v2_projection_runs SET completed_at = ${later} WHERE run_id = 'review-1'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('advisor-run', 'advisor', 1, 'pi', 'queued', ${time}, '{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_metadata SET last_sequence = 4 WHERE projection_name = 'thread-projections'`;
+      const maintenance = yield* Maintenance.ProjectionMaintenanceV2;
+      yield* maintenance.pruneEventStore();
+      yield* TestClock.adjust("25 hours");
+      expect((yield* maintenance.pruneEventStore()).deletedEventCount).toBe(2);
+
+      expect(yield* sql`SELECT sequence FROM orchestration_events WHERE sequence = 2`).toEqual([]);
+      expect((yield* store.completedRuns(reviewer, 1)).map(({ id }) => id)).toEqual(["review-1"]);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET completed_at = ${time} WHERE run_id = 'review-1'`;
+      expect((yield* store.completedRuns(reviewer, 2)).map(({ id }) => id)).toEqual([
+        "review-2",
+        "review-1",
       ]);
-      yield* event(4, "advisor", "run.created", {
-        id: "pending",
-        status: "queued",
-        startedAt: null,
-      });
-      expect(yield* store.latestChildRunStart(parent, "advisor", 2)).toBe(0);
-      yield* event(5, "advisor", "run.updated", {
-        id: "failed",
-        status: "running",
-        startedAt: time,
-      });
-      yield* event(6, "advisor", "run.updated", {
-        id: "failed",
-        status: "failed",
-        startedAt: time,
-      });
-      expect(yield* store.latestChildRunStart(parent, "advisor", 2)).toBe(0);
-      yield* event(7, "advisor", "provider-turn.updated", {
-        id: "turn",
-        runAttemptId: "attempt",
-        status: "running",
-        startedAt: time,
-      });
-      yield* event(8, "advisor", "provider-turn.updated", {
-        id: "turn",
-        runAttemptId: "attempt",
-        status: "completed",
-        startedAt: time,
-      });
-      expect(yield* store.latestChildRunStart(parent, "advisor", 2)).toBe(7);
-      expect(yield* store.latestChildRunStart(parent, "advisor", 7)).toBe(0);
-    }).pipe(Effect.provide(ForkReadModel.layer.pipe(Layer.provideMerge(layerMemory)))),
+      expect(yield* store.latestChildRunStart(parent, "advisor", Date.parse(time))).toBe(0);
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET status = 'running', payload_json = json_object('startedAt', ${time}) WHERE run_id = 'advisor-run'`;
+      expect(yield* store.latestChildRunStart(parent, "advisor", Date.parse(time))).toBe(0);
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_object('startedAt', ${later}) WHERE run_id = 'advisor-run'`;
+      expect(yield* store.latestChildRunStart(parent, "advisor", Date.parse(time))).toBe(
+        Date.parse(later),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(ForkReadModel.layer, Maintenance.layer).pipe(Layer.provideMerge(layerMemory)),
+      ),
+    ),
 );
