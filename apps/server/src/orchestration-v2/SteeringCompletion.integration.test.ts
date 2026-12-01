@@ -1626,7 +1626,7 @@ it.effect.each(["refuse", "noop"] as const)(
   "beforeQueuedDelivery handles a provider-declined steer with %s",
   (mode) =>
     Effect.gen(function* () {
-      const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      const { cwd, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
         `fork-declined-${mode}`,
         false,
         true,
@@ -1660,6 +1660,34 @@ it.effect.each(["refuse", "noop"] as const)(
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = yield* startFirstTurn;
         const source = started[0]!;
+        const senderThreadId = ThreadId.make("thread:sender");
+        const target = yield* orchestrator.getThreadProjection(threadId);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-sender"),
+          threadId: senderThreadId,
+          projectId: target.thread.projectId,
+          title: "Sender",
+          modelSelection: runSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const senderMessageId = MessageId.make("message:sender");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-sender"),
+          threadId: senderThreadId,
+          messageId: senderMessageId,
+          text: "Send a follow-up",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
         const messageId = MessageId.make("message:guarded-declined-steer");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -1667,6 +1695,7 @@ it.effect.each(["refuse", "noop"] as const)(
           threadId,
           messageId,
           text: "follow up",
+          senderThreadId,
           attachments: [],
           dispatchMode: { type: "steer_active", targetRunId: source.runId },
           createdBy: "agent",
@@ -1688,6 +1717,17 @@ it.effect.each(["refuse", "noop"] as const)(
           assert.isTrue(
             projection.turnItems.some(
               (item) => item.type === "system_notice" && item.message?.includes(queueRefusal),
+            ),
+          );
+          const sender = yield* orchestrator.getThreadProjection(senderThreadId);
+          const senderRun = sender.runs.find((run) => run.userMessageId === senderMessageId);
+          assert.isDefined(senderRun);
+          assert.isTrue(
+            sender.visibleTurnItems.some(
+              ({ item }) =>
+                item.type === "system_notice" &&
+                item.runId === senderRun?.id &&
+                item.message?.includes(queueRefusal),
             ),
           );
           yield* worker.drain();
