@@ -1,3 +1,4 @@
+import { reviewLoopFields, validateReviewLoopAdvisors } from "./fork/reviewLoop.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1468,6 +1469,7 @@ const DelegationProfile = rejectUnknownProfileFields(
     checkout: Schema.Literals(["shared", "worktree"]),
     persistent: Schema.optionalKey(Schema.Boolean),
     inheritContext: Schema.optionalKey(Schema.Boolean),
+    ...reviewLoopFields(DelegationProfileName),
     allowedProfiles: Schema.optionalKey(
       Schema.Array(DelegationProfileName).check(Schema.isUnique(), Schema.isMaxLength(256)),
     ),
@@ -1493,6 +1495,7 @@ export const DelegationSettings = Schema.Struct({
       mainProfiles.every((name) => Object.hasOwn(profiles, name)) ||
       "Unknown main delegation profile.",
   ),
+  Schema.makeFilter(validateReviewLoopAdvisors),
 );
 export type DelegationSettings = typeof DelegationSettings.Type;
 
