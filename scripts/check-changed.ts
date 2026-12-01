@@ -282,11 +282,15 @@ const seamFiles = {
     "apps/server/src/orchestration-v2/runtimeLayer.ts",
     "packages/provider-core/src/server/ProviderAdapter.ts",
   ],
-  [`${forkRoot}seams/BeforeAgentRun.seam.test.ts`]: [
+  "apps/server/src/mcp/OrchestratorMcpService.test.ts": [
     "apps/server/src/mcp/McpHttpServer.ts",
     "apps/server/src/mcp/OrchestratorMcpService.ts",
+  ],
+  "apps/server/src/mcp/toolkits/core.test.ts": [
+    "apps/server/src/mcp/McpHttpServer.ts",
     "apps/server/src/mcp/toolkits/attachment/handlers.ts",
     "apps/server/src/mcp/toolkits/thread/handlers.ts",
+    "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
   ],
   "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts": [
     "apps/server/src/orchestration-v2/Orchestrator.ts",
@@ -296,6 +300,11 @@ const seamFiles = {
 
 export const selectForkTests = (files: ReadonlyArray<string>) => ({
   forkOnly: files.length > 0 && files.every((file) => file.startsWith(forkRoot)),
+  runForkTests: files.some(
+    (file) =>
+      file.startsWith(forkRoot) ||
+      Object.values(seamFiles).some((callSites) => callSites.includes(file)),
+  ),
   seamTests: Object.entries(seamFiles).flatMap(([seam, callSites]) =>
     files.some((file) => callSites.includes(file)) ? [seam] : [],
   ),
@@ -422,7 +431,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const { forkOnly, seamTests } = selectForkTests(files);
+  const { forkOnly, runForkTests, seamTests } = selectForkTests(files);
   const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
   for (const test of seamTests) tests.add(test);
   for (const file of forkOnly ? [] : code) {
@@ -437,7 +446,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (!forkOnly && affected.includes("t3")) {
     tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   }
-  const { vitestTests, nodeTests } = splitTests(tests);
+  const { vitestTests, nodeTests } = splitTests(
+    [...tests].filter((file) => !runForkTests || !file.startsWith(forkRoot)),
+  );
   const selectedVitestFiles = new Set(vitestTests);
   const knownFailures = readKnownFailures(
     yield* fs.readFileString(inRoot("scripts/fork-known-failures.json")),
@@ -620,7 +631,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         ]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(forkOnly ? [{ ...command("fork tests", ["test", "run", forkRoot]), serial: true }] : []),
+    ...(runForkTests
+      ? [{ ...command("fork tests", ["test", "run", forkRoot]), serial: true }]
+      : []),
     ...(vitestTests.length > 0
       ? [
           {
