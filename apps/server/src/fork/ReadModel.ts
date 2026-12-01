@@ -14,6 +14,7 @@ export class ForkReadModel extends Context.Service<
       {
         readonly profile: string | undefined;
         readonly parentThreadId: ThreadId | null;
+        readonly isDelegatedChild: boolean;
       },
       Error
     >;
@@ -48,6 +49,7 @@ export class ForkReadModel extends Context.Service<
           return {
             profile: thread.delegationProfile,
             parentThreadId: thread.lineage.parentThreadId,
+            isDelegatedChild: thread.lineage.relationshipToParent === "subagent",
           };
         }),
         completedReviewRuns: Effect.fn("ForkReadModel.completedReviewRuns")(
@@ -73,15 +75,21 @@ export class ForkReadModel extends Context.Service<
           function* (parent, profiles, limit) {
             if (profiles.length === 0) return [];
             const rows = yield* sql<{ threadId: string; runId: string }>`
+            WITH children AS (
+              SELECT DISTINCT child_thread_id
+              FROM orchestration_v2_projection_subagents INDEXED BY orchestration_v2_projection_subagents_thread_idx
+              WHERE thread_id = ${parent} AND origin = 'app_owned' AND child_thread_id IS NOT NULL
+            ), reviewers AS (
+              SELECT t.thread_id
+              FROM children c
+              CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = c.child_thread_id
+              WHERE t.deleted_at IS NULL
+                AND json_extract(t.payload_json, '$.delegationProfile') IN ${sql.in(profiles)}
+            )
             SELECT t.thread_id AS threadId, r.run_id AS runId
-            FROM orchestration_v2_projection_threads t
-            JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id AND r.status = 'completed'
-            WHERE t.deleted_at IS NULL
-              AND json_extract(t.payload_json, '$.delegationProfile') IN ${sql.in(profiles)}
-              AND EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_subagents s
-                WHERE s.thread_id = ${parent} AND s.origin = 'app_owned' AND s.child_thread_id = t.thread_id
-              )
+            FROM reviewers t
+            CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+              ON r.thread_id = t.thread_id AND r.status = 'completed'
             ORDER BY r.rowid DESC LIMIT ${limit}
           `.pipe(readOnly);
             return rows.map(({ threadId, runId }) => ({

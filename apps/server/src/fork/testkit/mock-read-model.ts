@@ -10,7 +10,12 @@ export function mockReadModel(input: {
   };
 }): ForkReadModel["Service"] {
   return {
-    thread: () => Effect.succeed(input.thread ?? { profile: undefined, parentThreadId: null }),
+    thread: () =>
+      Effect.succeed({
+        profile: input.thread?.profile,
+        parentThreadId: input.thread?.parentThreadId ?? null,
+        isDelegatedChild: input.thread !== undefined,
+      }),
     completedReviewRuns: (_, __, ___, limit) =>
       Effect.succeed(
         input.runs

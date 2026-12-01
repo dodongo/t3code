@@ -30,7 +30,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
   t3_review_approvals: McpToolAccess.reads(({ threadId }) =>
     Effect.gen(function* () {
       const store = yield* ForkReadModel;
-      const { parentThreadId } = yield* store.thread(threadId);
+      const { isDelegatedChild } = yield* store.thread(threadId);
       const settings = yield* ServerSettingsService;
       const { delegation } = yield* settings.getSettings;
       const profiles = Object.entries(delegation.profiles).flatMap(([name, profile]) =>
@@ -57,7 +57,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         }
       }
       const approvedHeads = runs.flatMap(({ runId }) => approvals.get(runId) ?? []);
-      return { isChild: parentThreadId !== null, approvedHeads };
+      return { isChild: isDelegatedChild, approvedHeads };
     }).pipe(
       Effect.mapError(
         (cause) =>

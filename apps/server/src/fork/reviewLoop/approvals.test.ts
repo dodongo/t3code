@@ -40,6 +40,7 @@ it.effect(
       const modelSelection = { instanceId: "pi", model: "replay" };
       for (const [id, delegationProfile, origin] of [
         ["main", undefined, undefined],
+        ["fork", undefined, undefined],
         ["reviewer", "reviewer", "app_owned"],
         ["advisor", "advisor", "app_owned"],
         ["native", "reviewer", "provider_native"],
@@ -66,7 +67,7 @@ it.effect(
           updatedAt: time,
           lineage: {
             parentThreadId: id === "main" ? null : "main",
-            relationshipToParent: id === "main" ? null : "subagent",
+            relationshipToParent: id === "main" ? null : id === "fork" ? "fork" : "subagent",
             rootThreadId: "main",
           },
         };
@@ -145,6 +146,9 @@ it.effect(
       const before = yield* delivery;
       expect(yield* call("main")).toMatchObject([
         { result: { isChild: false, approvedHeads: [newest, oldest] } },
+      ]);
+      expect(yield* call("fork")).toMatchObject([
+        { result: { isChild: false, approvedHeads: [] } },
       ]);
       expect(yield* call("reviewer")).toMatchObject([
         { result: { isChild: true, approvedHeads: [] } },
