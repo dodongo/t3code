@@ -411,6 +411,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const { forkOnly, seamTests } = selectForkTests(files);
+  const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
   for (const test of seamTests) tests.add(test);
   for (const file of forkOnly ? [] : code) {
     const dir = path.dirname(file);
