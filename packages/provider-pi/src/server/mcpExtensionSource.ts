@@ -423,6 +423,20 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     ctx.ui.setStatus(${JSON.stringify(PI_T3_SESSION_CWD_STATUS_KEY)}, ctx.cwd);
   });
 
+  let reconcileMcpDiscovery: ((ctx: Pick<ExtensionContext, "model">) => void) | undefined;
+  // Keep the note in the system prompt so leading slash commands still expand.
+  pi.on("before_agent_start", (event, ctx) => {
+    reconcileMcpDiscovery?.(ctx);
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
+      // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_runtime = RUNTIME_INSTRUCTIONS;
+      if (instructions) sections.t3_code_delegation = instructions;
+      return undefined;
+    }
+    return { systemPrompt: [event.systemPrompt, RUNTIME_INSTRUCTIONS, ...(instructions ? [instructions] : [])].join("\\n\\n") };
+  });
+
   const endpoint = env(URL_ENV);
   const token = env(TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
@@ -576,6 +590,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return renamed ? { message: { ...message, content } } : undefined;
   });
 
+  reconcileMcpDiscovery = reconcileDiscovery;
+
   // Tree navigation restores its saved loadout after session_start.
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
@@ -589,17 +605,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
-  // Keep the note in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
-    reconcileDiscovery(ctx);
-    const sections = event.systemPromptOptions?.sections;
-    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
-      // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_runtime = RUNTIME_INSTRUCTIONS;
-      if (instructions) sections.t3_code_delegation = instructions;
-      return undefined;
-    }
-    return { systemPrompt: [event.systemPrompt, RUNTIME_INSTRUCTIONS, ...(instructions ? [instructions] : [])].join("\\n\\n") };
-  });
+
 }
 `;

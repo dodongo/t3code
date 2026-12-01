@@ -59,20 +59,23 @@ async function loadHooks(
 }
 
 describe("Pi runtime note", () => {
-  it("appends delegation instructions to Pi's session system prompt", async () => {
-    const instructions = "Follow delegation guidance.";
-    const bridge = await loadMcpBridge({ instructions });
-    const hook = bridge.handlers.get("before_agent_start")!;
-    const sections: Record<string, string> = {};
-    const ctx = { ui: { notify: assert.fail } };
-    await hook({ systemPrompt: "base", systemPromptOptions: { sections } }, ctx);
-    assert.equal(sections.t3_code_delegation, instructions);
-    assert.notInclude(sections.t3_code_runtime ?? "", instructions);
-    assert.lengthOf(
-      (await hook({ systemPrompt: "base" }, ctx))!.systemPrompt.split(instructions),
-      2,
-    );
-  });
+  it.each([false, true])(
+    "appends delegation instructions with MCP credentials omitted: %s",
+    async (omitCredentials) => {
+      const instructions = "Follow delegation guidance.";
+      const bridge = await loadMcpBridge({ instructions, omitCredentials });
+      const hook = bridge.handlers.get("before_agent_start")!;
+      const sections: Record<string, string> = {};
+      const ctx = { ui: { notify: assert.fail } };
+      await hook({ systemPrompt: "base", systemPromptOptions: { sections } }, ctx);
+      assert.equal(sections.t3_code_delegation, instructions);
+      assert.notInclude(sections.t3_code_runtime ?? "", instructions);
+      assert.lengthOf(
+        (await hook({ systemPrompt: "base" }, ctx))!.systemPrompt.split(instructions),
+        2,
+      );
+    },
+  );
 
   it("adds the note as a prompt section when Pi renders sections", async () => {
     const bridge = await loadMcpBridge();
