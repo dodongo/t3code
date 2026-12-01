@@ -1,0 +1,42 @@
+import type { OrchestrationV2CreationSource, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal", {
+  message: Schema.String,
+}) {}
+
+interface ForkHooksShape {
+  readonly beforeAgentRun: (input: {
+    readonly kind:
+      | "send"
+      | "delegateReuse"
+      | "delegateReplace"
+      | "attachmentSend"
+      | "queuePromote"
+      | "scheduledRunNow";
+    readonly targetThreadId: ThreadId;
+    readonly parentThreadId: ThreadId | null;
+    readonly profile?: string;
+  }) => Effect.Effect<void, ForkRefusal>;
+  readonly beforeQueuedDelivery: (input: {
+    readonly creationSource: OrchestrationV2CreationSource;
+    readonly threadId: ThreadId;
+    readonly reason: "dispatch" | "declinedSteer";
+  }) => Effect.Effect<void, ForkRefusal>;
+  readonly runtimeInstructions: (input: {
+    readonly threadId: ThreadId;
+    readonly delegationProfile?: string;
+    readonly isListedMainThread: boolean;
+  }) => Effect.Effect<string | undefined>;
+}
+
+export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
+  static readonly noop = Layer.succeed(this, {
+    beforeAgentRun: () => Effect.void,
+    beforeQueuedDelivery: () => Effect.void,
+    runtimeInstructions: () => Effect.succeed(undefined),
+  });
+}

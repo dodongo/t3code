@@ -1,4 +1,6 @@
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import {
+  isListedThreadLineage,
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
@@ -192,6 +194,7 @@ export const layerFromProjectStore: Layer.Layer<
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
+    const hooks = yield* Effect.serviceOption(ForkHooks);
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -244,7 +247,16 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const { id, delegationProfile, lineage } = input.thread;
+        const instructions = Option.isSome(hooks)
+          ? yield* hooks.value.runtimeInstructions({
+              threadId: id,
+              ...(delegationProfile === undefined ? {} : { delegationProfile }),
+              isListedMainThread: isListedThreadLineage(lineage),
+            })
+          : undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...(instructions === undefined ? {} : { instructions }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,

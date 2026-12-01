@@ -70,6 +70,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   matchProviderSessionCwd: OrchestrationV2AppThread.fields.matchProviderSessionCwd,
   deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
   delegationProfile: OrchestrationV2AppThread.fields.delegationProfile,
+  instructions: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /**
