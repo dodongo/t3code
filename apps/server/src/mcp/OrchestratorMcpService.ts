@@ -3518,20 +3518,18 @@ const make = Effect.gen(function* () {
                 const childIds = yield* threadManagement
                   .listAppOwnedChildThreadIds(scope.thread.threadId)
                   .pipe(Effect.mapError(threadManagementFailure));
-                let archivedChild: ThreadId | undefined;
                 for (const childThreadId of childIds) {
                   const shell = yield* threadManagement
                     .getThreadShell(childThreadId)
                     .pipe(Effect.mapError(threadManagementFailure));
-                  if (shell === null || shell.deletedAt !== null) continue;
-                  if (shell.archivedAt !== null && (!locked || Option.isNone(forkHooks))) continue;
+                  if (shell?.archivedAt !== null || shell.deletedAt !== null) continue;
                   const { thread } = yield* loadThreadRecords(childThreadId, []);
-                  if (thread.delegationProfile !== childProfileName || thread.deletedAt !== null)
+                  if (
+                    thread.delegationProfile !== childProfileName ||
+                    thread.archivedAt !== null ||
+                    thread.deletedAt !== null
+                  )
                     continue;
-                  if (thread.archivedAt !== null || shell.archivedAt !== null) {
-                    if (locked) archivedChild = childThreadId;
-                    continue;
-                  }
 
                   const refresh = Effect.gen(function* () {
                     const receipt = yield* replay;
@@ -3686,16 +3684,6 @@ const make = Effect.gen(function* () {
                     ? refresh
                     : persistentDelegationLock.withLock(scope.thread.threadId, refresh);
                   if (Option.isSome(receipt)) return receipt;
-                }
-                if (archivedChild !== undefined) {
-                  const receipt = yield* replay;
-                  if (Option.isSome(receipt)) return receipt;
-                  yield* beforeAgentRun(forkHooks, {
-                    kind: "delegateReplace",
-                    targetThreadId: archivedChild,
-                    parentThreadId: scope.thread.threadId,
-                    profile: childProfileName,
-                  });
                 }
                 return Option.none();
               })

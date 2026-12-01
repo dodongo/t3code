@@ -50,8 +50,18 @@ function queueEntry(
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
+  guard?: "queuePromote",
 ) {
   const { threads, projection } = yield* readThread(threadId);
+  if (guard !== undefined) {
+    const { delegationProfile: profile } = projection.thread;
+    yield* beforeAgentRun(yield* agentRunHooks, {
+      kind: guard,
+      targetThreadId: projection.thread.id,
+      parentThreadId: projection.thread.lineage.parentThreadId,
+      ...(profile === undefined ? {} : { profile }),
+    });
+  }
   const result = yield* threads
     .dispatch(command({ commandId: yield* newCommandId(), threadId: projection.thread.id }))
     .pipe(Effect.mapError(dispatchFailure));
@@ -421,24 +431,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
-            const { threads, projection } = yield* readThread(input.threadId);
-            const { delegationProfile: profile } = projection.thread;
-            yield* beforeAgentRun(yield* agentRunHooks, {
-              kind: "queuePromote",
-              targetThreadId: projection.thread.id,
-              parentThreadId: projection.thread.lineage.parentThreadId,
-              ...(profile === undefined ? {} : { profile }),
-            });
-            const result = yield* threads
-              .dispatch({
-                commandId: yield* newCommandId(),
-                threadId: projection.thread.id,
+            return yield* dispatch(
+              input.threadId,
+              (common) => ({
+                ...common,
                 type: "queued-message.promote-to-steer",
                 queuedRunId: runId,
                 targetRunId,
-              })
-              .pipe(Effect.mapError(dispatchFailure));
-            return { sequence: result.sequence };
+              }),
+              "queuePromote",
+            );
           }
           default:
             return yield* dispatch(input.threadId, (common) => ({

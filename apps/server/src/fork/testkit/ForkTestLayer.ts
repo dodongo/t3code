@@ -17,20 +17,7 @@ import * as Path from "effect/Path";
 import { systemError } from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type CompletedReply, ForkReadModel } from "../ForkReadModel.ts";
-
-interface ForkFixture {
-  readonly replies?: ReadonlyArray<
-    CompletedReply & { readonly threadId: ThreadId; readonly ordinal: number }
-  >;
-  readonly starts?: ReadonlyArray<{
-    readonly parentThreadId: ThreadId;
-    readonly profile: string;
-    readonly sequence: number;
-  }>;
-}
-
-export const forkTestLayer = (fixture: ForkFixture = {}) =>
+export const forkTestLayer = () =>
   Layer.mergeAll(
     Layer.effect(
       FileSystem.FileSystem,
@@ -57,36 +44,6 @@ export const forkTestLayer = (fixture: ForkFixture = {}) =>
     ),
     Path.layer,
     TestClock.layer(),
-    Layer.succeed(ForkReadModel, {
-      recentCompletedReplies: (threadId, limit) =>
-        Effect.sync(() => {
-          if (!Number.isSafeInteger(limit) || limit < 1) return [];
-          return (fixture.replies ?? [])
-            .filter((reply) => reply.threadId === threadId)
-            .toSorted((left, right) => right.ordinal - left.ordinal)
-            .slice(0, limit)
-            .map(({ runId, startedAt, completedAt, text }) => ({
-              runId,
-              startedAt,
-              completedAt,
-              text,
-            }));
-        }),
-      latestChildRunStart: (parentThreadId, profile) =>
-        Effect.sync(() => {
-          let latest: number | undefined;
-          for (const start of fixture.starts ?? []) {
-            if (
-              start.parentThreadId === parentThreadId &&
-              start.profile === profile &&
-              (latest === undefined || start.sequence > latest)
-            ) {
-              latest = start.sequence;
-            }
-          }
-          return latest;
-        }),
-    }),
   );
 
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");

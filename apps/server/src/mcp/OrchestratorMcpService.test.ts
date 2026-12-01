@@ -6862,13 +6862,13 @@ describe("OrchestratorMcpService live threads", () => {
       }),
   );
 
-  it.effect("fork guards reject persistent reuse, replacement and sends before committing", () =>
+  it.effect("fork guards reject persistent reuse and sends before committing", () =>
     Effect.gen(function* () {
       const checked = yield* Ref.make<Array<Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]>>(
         [],
       );
       const message = "Agent run refused by the fork.";
-      const { orchestration, scope, service } = yield* delegationFixture.pipe(
+      const { scope, service } = yield* delegationFixture.pipe(
         Effect.provideService(ForkHooks, {
           beforeAgentRun: (input) =>
             Ref.update(checked, (prior) => [...prior, input]).pipe(
@@ -6899,25 +6899,9 @@ describe("OrchestratorMcpService live threads", () => {
         yield* check(service.sendToThread(scope, send));
       }
       assert.equal((yield* service.delegateTask(scope, request)).taskId, original.taskId);
-      yield* orchestration.dispatch({
-        type: "thread.archive",
-        commandId: CommandId.make("fork-guard-archive"),
-        threadId: targetThreadId,
-      });
-      yield* check(service.delegateTask(scope, duplicate));
-      yield* check(service.delegateTask(scope, duplicate));
       assert.deepEqual(
         yield* Ref.get(checked),
-        (
-          [
-            "delegateReuse",
-            "send",
-            "delegateReuse",
-            "send",
-            "delegateReplace",
-            "delegateReplace",
-          ] as const
-        ).map((kind) => ({
+        (["delegateReuse", "send", "delegateReuse", "send"] as const).map((kind) => ({
           kind,
           targetThreadId,
           parentThreadId,
