@@ -15,16 +15,12 @@ import { layerWithReadModel } from "../live.ts";
 
 const reviewer = ThreadId.make("reviewer-thread");
 const parent = ThreadId.make("parent-thread");
-const recordedAt = "2026-01-01T00:00:00.000Z";
-const stamp = Date.parse(recordedAt);
 
 function run(options: {
   readonly texts: ReadonlyArray<string>;
-  readonly advisor?: "pending" | "started" | "failed-to-start" | "tied";
   readonly queuedFrom?: "mcp" | "server";
   readonly writeFails?: boolean;
   readonly queuedReason?: "dispatch" | "declinedSteer";
-  readonly log?: string;
   readonly maxRounds?: number;
 }) {
   const findings: Array<string> = [];
@@ -32,19 +28,8 @@ function run(options: {
   const store = mockReadModel({
     runs: options.texts.map((text, index) => ({
       id: RunId.make(`run-${index}`),
-      ordinal: index + 1,
-      startedAt: stamp,
-      completedAt: stamp,
       text,
     })),
-    ...(options.advisor === undefined
-      ? {}
-      : {
-          advisor: {
-            status: options.advisor === "tied" ? "started" : options.advisor,
-            startedAt: stamp + (options.advisor === "tied" ? 0 : 1),
-          },
-        }),
     thread: { profile: "reviewer", parentThreadId: parent },
   });
   const layer = Layer.mergeAll(
@@ -52,7 +37,6 @@ function run(options: {
     Layer.succeed(
       FileSystem.FileSystem,
       FileSystem.makeNoop({
-        readFileString: () => Effect.succeed(options.log ?? ""),
         makeDirectory: () => Effect.void,
         writeFileString: (_, text) =>
           options.writeFails
@@ -129,22 +113,6 @@ describe("makeReviewLoopHooks", () => {
     }),
   );
 
-  it.effect.each(["pending", "failed-to-start", "tied"] as const)(
-    "does not reset for an advisor that is %s",
-    Effect.fnUntraced(function* (advisor) {
-      expect((yield* run({ texts: ["first", "second"], advisor })).message).toMatch(/^REVIEW STOP/);
-    }),
-  );
-
-  it.effect(
-    "resets for an advisor that starts strictly after the review",
-    Effect.fnUntraced(function* () {
-      expect(
-        (yield* run({ texts: ["first", "second"], advisor: "started" })).message,
-      ).toBeUndefined();
-    }),
-  );
-
   it.effect(
     "gives REVIEW STOP precedence over the queue ban",
     Effect.fnUntraced(function* () {
@@ -180,16 +148,18 @@ describe("makeReviewLoopHooks", () => {
     }),
   );
 
-  it.effect(
-    "stops counting at an in-window approval",
-    Effect.fnUntraced(function* () {
-      const log = JSON.stringify({
-        threadId: reviewer,
-        verdict: "approve",
-        score: 9,
-        recordedAt,
+  it.effect.each([
+    { verdict: "APPROVE", score: 9, stopped: false },
+    { verdict: "APPROVE", score: 8, stopped: true },
+    { verdict: "CHANGES", score: 9, stopped: true },
+  ] as const)(
+    "uses a final reply with verdict $verdict and score $score as a reset only when approved at 9 or above",
+    Effect.fnUntraced(function* ({ verdict, score, stopped }) {
+      const result = yield* run({
+        texts: ["older", `VERDICT: ${verdict}\nSCORE: ${score}/10`, "newer"],
       });
-      expect((yield* run({ texts: ["first", "second"], log })).message).toBeUndefined();
+      if (stopped) expect(result.message ?? "").toMatch(/^REVIEW STOP/);
+      else expect(result.message).toBeUndefined();
     }),
   );
 });
