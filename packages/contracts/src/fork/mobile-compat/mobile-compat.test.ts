@@ -3,7 +3,6 @@ import { expect, it } from "vite-plus/test";
 import * as contracts from "../../index.ts";
 import * as relay from "../../relay.ts";
 import * as settings from "../../settings.ts";
-import * as Representation from "effect/SchemaRepresentation";
 import * as pinnedBaseSchemas from "./pinned/baseSchemas.ts";
 import * as pinnedKeybindings from "./pinned/keybindings.ts";
 import * as pinnedSecretReference from "./pinned/secretReference.ts";
@@ -112,45 +111,6 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
     else compare(root, next, name);
   }
   expect([...differences]).toEqual([]);
-});
-
-it("decodes the projected browser secret card in the stable mobile wire format", () => {
-  const codec = Schema.make<Schema.Codec<unknown>>(
-    Representation.fromRepresentation(Representation.fromJson(pinned.secretCard), {
-      revivers: [Representation.isIntReviver, Representation.isGreaterThanOrEqualToReviver],
-    }).ast,
-  );
-  const current = contracts.OrchestrationV2TurnItemJson;
-  const card = Schema.decodeSync(current)({
-    type: "secret_request",
-    id: "secret-card",
-    threadId: "thread",
-    runId: null,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 1,
-    status: "cancelled",
-    title: "Secret request",
-    label: "Sign-in code",
-    reason: "Sign in",
-    delivery: "browser",
-    secretStatus: "cancelled",
-    startedAt: null,
-    completedAt: null,
-    updatedAt: "2026-01-01T00:00:00.000Z",
-  });
-  if (card.type !== "secret_request") throw new Error("Expected a secret request card");
-  const encode = Schema.encodeSync(current);
-  const decodePinned = Schema.decodeUnknownSync(codec);
-  expect(() => decodePinned(encode(card))).toThrow();
-  const { delivery: _delivery, ...wireCard } = card;
-  const projected = encode({ ...wireCard, fillsBrowserField: true });
-  expect(projected).toMatchObject({ fillsBrowserField: true });
-  expect(decodePinned(projected)).toMatchObject({ id: "secret-card", type: "secret_request" });
-  expect(decodePinned(projected)).not.toHaveProperty("delivery");
 });
 
 it("lets stable mobile drop unknown voice keybindings without rejecting config", () => {

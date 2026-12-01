@@ -16,13 +16,19 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2ThreadProjectionJson,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import * as Representation from "effect/SchemaRepresentation";
+import pinnedMobile from "../../../../packages/contracts/src/fork/mobile-compat/pinned/wire.json" with { type: "json" };
+import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
@@ -31,6 +37,7 @@ import {
   projectTurnItemForDetail,
   projectDomainEventForWire,
   projectStoredEventForWire,
+  projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOutput";
@@ -38,6 +45,26 @@ import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOu
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeTurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
+
+const decodeMobileSecretCard = Schema.decodeUnknownSync(
+  Representation.fromRepresentation(Representation.fromJson(pinnedMobile.secretCard), {
+    revivers: [Representation.isIntReviver, Representation.isGreaterThanOrEqualToReviver],
+  }),
+);
+const detailItem = Schema.decodeUnknownSync(Schema.Struct({ item: Schema.Unknown }));
+const encodeDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const encodeProjection = Schema.encodeSync(OrchestrationV2ThreadProjectionJson);
+const eventPayload = Schema.decodeUnknownSync(
+  Schema.Struct({ event: Schema.Struct({ payload: Schema.Unknown }) }),
+);
+const encodeHistory = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+const historyItems = Schema.decodeUnknownSync(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ item: Schema.Unknown })) }),
+);
+const snapshotItems = Schema.decodeUnknownSync(
+  Schema.Struct({ projection: Schema.Struct({ turnItems: Schema.Array(Schema.Unknown) }) }),
+);
+const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
 
 const base = {
   id: TurnItemId.make("tool-1"),
@@ -176,14 +203,65 @@ describe("orchestration V2 wire projection", () => {
     expect(projected).not.toHaveProperty("delivery");
     expect(projected).toMatchObject({ fillsBrowserField: true });
 
-    // Before browser delivery, `delivery` accepted only "file" and unknown fields were ignored.
-    const olderClientCard = Schema.Struct({
-      type: Schema.Literal("secret_request"),
-      delivery: Schema.optional(Schema.Literal("file")),
+    const checkCard = (wire: unknown) => {
+      expect(decodeMobileSecretCard(wire)).toMatchObject({ id: card.id, type: card.type });
+    };
+    expect(() => checkCard(encodeTurnItemJson(card))).toThrow();
+    checkCard(encodeTurnItemJson(projected));
+    const detail = encodeDetail({ item: projectTurnItemForDetail(card) });
+    checkCard(detailItem(detail).item);
+    const projection = projectThreadProjectionForWire({
+      ...idleThreadProjection(liveThreadShell(card.threadId)),
+      turnItems: [card],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: card.threadId,
+          sourceItemId: card.id,
+          item: card,
+        },
+      ],
     });
-    const json = encodeTurnItemJson(decodeTurnItem(projected));
-    expect(() => Schema.decodeUnknownSync(olderClientCard)(json)).not.toThrow();
-    expect(() => Schema.decodeUnknownSync(olderClientCard)(encodeTurnItemJson(card))).toThrow();
+    const json = encodeProjection(projection);
+    checkCard(json.turnItems[0]);
+    checkCard(json.visibleTurnItems[0]?.item);
+    const snapshot = encodeStreamItem({ kind: "snapshot", snapshotSequence: 1, projection });
+    checkCard(snapshotItems(snapshot).projection.turnItems[0]);
+    const history = encodeHistory({
+      snapshotSequence: 1,
+      items: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: card.threadId,
+          sourceItemId: card.id,
+          item: projectTurnItemForWire(card),
+        },
+      ],
+      nextCursor: null,
+      hasMoreHistory: false,
+    });
+    checkCard(historyItems(history).items[0]?.item);
+    const stored = {
+      sequence: 1,
+      commandId: null,
+      event: {
+        id: EventId.make("secret-event"),
+        type: "turn-item.updated",
+        threadId: card.threadId,
+        occurredAt: card.updatedAt,
+        payload: card,
+      },
+    } satisfies OrchestrationV2StoredEvent;
+    for (const event of [
+      projectDomainEventForWire(stored.event),
+      projectStoredEventForWire(stored).event,
+    ]) {
+      checkCard(
+        eventPayload(encodeStreamItem({ kind: "event", sequence: 1, event })).event.payload,
+      );
+    }
 
     const fileCard = { ...card, delivery: "file" as const };
     expect(projectTurnItemForWire(fileCard)).toBe(fileCard);

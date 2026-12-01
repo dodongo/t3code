@@ -294,6 +294,7 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
           : {}),
       };
     case "handoff":
+    case "secret_request":
       return projectTurnItemForWire(item);
     default:
       return item;
