@@ -9,7 +9,9 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 This checkout is a personal fork (`dodongo/t3code`, branch `dg/custom`), not upstream.
 
 - Never open pull requests, issues, or comments on upstream `pingdotgg/t3code`. Land fork changes on `dg/custom` only.
-- Leave `apps/mobile` identical to upstream. The iOS app in use is the App Store build, so fork changes there never ship.
+- Keep upstream bug fixes, fork features, and patches that must stay in upstream files in separate changes. Put new server fork behavior under `apps/server/src/fork/` behind `ForkHooks`. Keep upstream call sites small and preserve upstream behavior when the hooks do nothing.
+- Keep the latest stable T3 mobile app working with fork changes. Leave `apps/mobile` identical to upstream. The iOS app in use is the App Store build, so fork changes there never ship.
+- `check:changed` checks mobile source parity against the upstream merge base. Fork-only changes run fork tests and type checks without upstream tests. Changes to a seam add its focused test to the usual checks for upstream changes.
 
 ## What makes T3 Code special?
 
