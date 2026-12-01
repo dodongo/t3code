@@ -42,3 +42,7 @@ export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/
     runtimeInstructions: Effect.fn("ForkHooks.runtimeInstructions")(() => Effect.undefined),
   });
 }
+
+export const SteerQueueFallback = Context.Reference<boolean>("t3/fork/SteerQueueFallback", {
+  defaultValue: () => false,
+});

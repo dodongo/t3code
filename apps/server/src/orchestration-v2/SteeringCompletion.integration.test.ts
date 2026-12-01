@@ -1634,15 +1634,6 @@ it.effect.each(["refuse", "noop"] as const)(
           assert.equal(queued?.status, "queued");
         } else {
           assert.isUndefined(queued);
-          const item = projection.turnItems.find(
-            (item) => item.type === "user_message" && item.messageId === messageId,
-          );
-          assert.equal(item?.status, "cancelled");
-          const notice = projection.turnItems.find(
-            (item) => item.type === "system_notice" && item.title === "Message not delivered",
-          );
-          assert.equal(notice?.type, "system_notice");
-          if (notice?.type === "system_notice") assert.include(notice.message, queueRefusal);
           assert.deepEqual(inputs, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
         }
       }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));

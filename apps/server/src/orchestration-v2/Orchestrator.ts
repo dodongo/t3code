@@ -117,8 +117,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import { ForkHooks } from "../fork/ForkHooks.ts";
-import { undeliveredSteerEvents } from "../fork/undeliveredSteer.ts";
+import { ForkHooks, SteerQueueFallback } from "../fork/ForkHooks.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -7373,13 +7372,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-      const original = projection.messages.find(
-        (message) => message.id === command.messageId && message.runId === source?.id,
-      );
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
-        original === undefined ||
+        !projection.messages.some(
+          (message) => message.id === command.messageId && message.runId === source.id,
+        ) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         (yield* stopReachedRun(command, command.threadId, source.id))
@@ -7394,45 +7392,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: projection.thread,
         });
         return;
-      }
-      if (Option.isSome(forkHooks)) {
-        const decision = yield* forkHooks.value
-          .beforeQueuedDelivery({
-            creationSource: command.creationSource,
-            threadId: command.threadId,
-            reason: "declinedSteer",
-          })
-          .pipe(Effect.result);
-        if (Result.isFailure(decision)) {
-          const sender = original.senderThreadId;
-          const senderThread =
-            sender === undefined || sender === command.threadId
-              ? undefined
-              : yield* findThread(sender);
-          const senderRun =
-            senderThread == null || senderThread.deletedAt !== null
-              ? undefined
-              : latestExecutedRun(
-                  (yield* loadProjectionForCommand({ ...command, threadId: senderThread.id }, [
-                    "runs",
-                  ])).runs,
-                );
-          const updates = undeliveredSteerEvents({
-            messageId: original.id,
-            turnItems: projection.turnItems,
-            source,
-            senderRun,
-            now: yield* DateTime.now,
-            refusal: decision.failure.message,
-            noticeId: (run) =>
-              idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `undelivered-steer:${original.id}`,
-              }),
-          });
-          yield* Effect.forEach(updates, emit(events, command), { discard: true });
-          return;
-        }
       }
     }
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
@@ -8189,12 +8148,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
-    if (shouldQueue && command.steerFollowUpOfRunId === undefined && Option.isSome(forkHooks)) {
+    if (shouldQueue && Option.isSome(forkHooks)) {
+      const isSteerFallback =
+        command.steerFollowUpOfRunId !== undefined || (yield* SteerQueueFallback);
       yield* forkHooks.value
         .beforeQueuedDelivery({
           creationSource: command.creationSource,
           threadId: command.threadId,
-          reason: "dispatch",
+          reason: isSteerFallback ? "declinedSteer" : "dispatch",
         })
         .pipe(
           Effect.mapError(
