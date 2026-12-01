@@ -39,7 +39,7 @@ export class ForkReadModel extends Context.Service<
       runs: ReadonlyArray<RunId>,
     ) => Effect.Effect<ReadonlyArray<string>, Error>;
   }
->()("t3/fork/ForkReadModel") {
+>()("t3/fork/ReadModel/ForkReadModel") {
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
@@ -69,6 +69,7 @@ export class ForkReadModel extends Context.Service<
           WHERE e.stream_id = ${threadId} AND e.aggregate_kind = 'thread'
             AND e.application_event_version = 2 AND e.event_type IN ('run.created', 'run.updated')
             AND json_extract(e.payload_json, '$.status') = 'completed' AND r.status = 'completed'
+            AND json_extract(e.payload_json, '$.completedAt') IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM orchestration_events prior
               WHERE prior.stream_id = e.stream_id AND prior.aggregate_kind = 'thread'
                 AND prior.application_event_version = 2 AND prior.sequence < e.sequence
@@ -129,7 +130,10 @@ export class ForkReadModel extends Context.Service<
             const run = records.runs.find((entry) => entry.id === id);
             return run === undefined
               ? ""
-              : subagentResultForRun({ ...records, providerTurns: [] }, run).text;
+              : subagentResultForRun(
+                  { messages: records.messages, turnItems: records.turnItems, providerTurns: [] },
+                  run,
+                ).text;
           });
         }),
       } satisfies ForkReadModel["Service"];

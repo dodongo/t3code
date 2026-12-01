@@ -23,6 +23,8 @@ const decodeApproval = Schema.decodeUnknownOption(
     }),
   ),
 );
+const isReviewRefusal = Schema.is(ForkRefusal);
+
 export const makeReviewLoopHooks = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const store = yield* ForkReadModel;
@@ -117,13 +119,13 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     const instructions =
       write._tag === "Success"
         ? `Send the findings at ${file} to the ${limits.escalateTo} profile.`
-        : `Could not write the findings file. Read the findings from the reviewer thread and send them to the ${limits.escalateTo} profile.`;
+        : `Could not write the findings file at ${file}. Read the findings from the reviewer thread and send them to the ${limits.escalateTo} profile.`;
     return yield* new ForkRefusal({ message: `REVIEW STOP: ${reason}. ${instructions}` });
   });
   const guard = (effect: Effect.Effect<void, Error>) =>
     effect.pipe(
       Effect.mapError((error) =>
-        error instanceof ForkRefusal
+        isReviewRefusal(error)
           ? error
           : new ForkRefusal({ message: `Unable to check the review loop: ${error.message}` }),
       ),
@@ -131,8 +133,8 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
   return {
     beforeAgentRun: ({ targetThreadId, profile, parentThreadId }) =>
       guard(check(targetThreadId, profile, parentThreadId)),
-    beforeQueuedDelivery: ({ threadId, creationSource }) =>
-      creationSource !== "mcp"
+    beforeQueuedDelivery: ({ threadId, creationSource, reason }) =>
+      creationSource !== "mcp" || reason !== "declinedSteer"
         ? Effect.void
         : guard(
             store

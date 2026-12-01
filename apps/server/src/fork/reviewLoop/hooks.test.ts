@@ -21,6 +21,7 @@ function run(options: {
   readonly advisor?: "pending" | "started" | "failed-to-start";
   readonly queuedFrom?: "mcp" | "server";
   readonly writeFails?: boolean;
+  readonly queuedReason?: "dispatch" | "declinedSteer";
   readonly log?: string;
   readonly maxRounds?: number;
 }) {
@@ -83,7 +84,7 @@ function run(options: {
       options.queuedFrom !== undefined
         ? hooks.beforeQueuedDelivery({
             threadId: reviewer,
-            reason: "declinedSteer",
+            reason: options.queuedReason ?? "declinedSteer",
             creationSource: options.queuedFrom,
           })
         : hooks.beforeAgentRun({
@@ -102,7 +103,7 @@ describe("makeReviewLoopHooks", () => {
     "counts replies without a verdict or score and writes all counted rounds",
     Effect.fnUntraced(function* () {
       const stopped = yield* run({ texts: ["first", "second"] });
-      expect(stopped.message).toMatch(
+      expect(stopped.message ?? "").toMatch(
         /^REVIEW STOP: 2 rounds.*\/state\/git-repo\/review-findings\/reviewer-thread.txt.*advisor/,
       );
       expect(stopped.findings).toEqual(["Round 1\nfirst\n\nRound 2\nsecond"]);
@@ -136,13 +137,17 @@ describe("makeReviewLoopHooks", () => {
   );
 
   it.effect(
-    "refuses MCP queue fallback and permits server delivery",
+    "refuses MCP queue fallback and permits server and scheduled dispatch",
     Effect.fnUntraced(function* () {
       expect((yield* run({ texts: ["first", "second"], queuedFrom: "mcp" })).message).toMatch(
         /^REVIEW STOP/,
       );
       expect(
         (yield* run({ texts: ["first", "second"], queuedFrom: "server" })).message,
+      ).toBeUndefined();
+      expect(
+        (yield* run({ texts: ["first", "second"], queuedFrom: "mcp", queuedReason: "dispatch" }))
+          .message,
       ).toBeUndefined();
     }),
   );

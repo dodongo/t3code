@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
 import { DelegationSettings } from "../settings.ts";
 
 const profile = { model: "openai:review", checkout: "shared", deniedSkills: [] };
