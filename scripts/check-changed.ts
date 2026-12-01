@@ -276,6 +276,7 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     : [];
 
 const forkRoot = "apps/server/src/fork/";
+const mobileCompatRoot = "packages/contracts/src/fork/mobile-compat/";
 const seamFiles = {
   [`${forkRoot}seams/RuntimePolicy.seam.test.ts`]: [
     "apps/server/src/orchestration-v2/RuntimePolicy.ts",
@@ -304,17 +305,25 @@ const seamFiles = {
   ],
 };
 
-export const selectForkTests = (files: ReadonlyArray<string>) => ({
-  forkOnly: files.length > 0 && files.every((file) => file.startsWith(forkRoot)),
-  runForkTests: files.some(
-    (file) =>
-      file.startsWith(forkRoot) ||
-      Object.values(seamFiles).some((callSites) => callSites.includes(file)),
-  ),
-  seamTests: Object.entries(seamFiles).flatMap(([seam, callSites]) =>
+export const selectForkTests = (files: ReadonlyArray<string>) => {
+  const seamTests = Object.entries(seamFiles).flatMap(([seam, callSites]) =>
     files.some((file) => file.startsWith(forkRoot) || callSites.includes(file)) ? [seam] : [],
-  ),
-});
+  );
+  const runForkTests = seamTests.length > 0;
+  return {
+    forkOnly: files.length > 0 && files.every((file) => file.startsWith(forkRoot)),
+    runForkTests,
+    runMobileCompat:
+      runForkTests ||
+      files.some(
+        (file) =>
+          file.startsWith("apps/server/") ||
+          file.startsWith("packages/") ||
+          file.split("/").includes("fork"),
+      ),
+    seamTests,
+  };
+};
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
@@ -437,7 +446,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const { forkOnly, runForkTests, seamTests } = selectForkTests(files);
+  const { forkOnly, runForkTests, runMobileCompat, seamTests } = selectForkTests(files);
   const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
   for (const test of seamTests) tests.add(test);
   for (const file of forkOnly ? [] : code) {
@@ -453,7 +462,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   }
   const { vitestTests, nodeTests } = splitTests(
-    [...tests].filter((file) => !runForkTests || !file.startsWith(forkRoot)),
+    [...tests].filter(
+      (file) =>
+        (!runForkTests || !file.startsWith(forkRoot)) &&
+        (!runMobileCompat || !file.startsWith(mobileCompatRoot)),
+    ),
   );
   const selectedVitestFiles = new Set(vitestTests);
   const knownFailures = readKnownFailures(
@@ -639,6 +652,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(runForkTests
       ? [{ ...command("fork tests", ["test", "run", forkRoot]), serial: true }]
+      : []),
+    ...(runMobileCompat
+      ? [{ ...command("mobile compatibility", ["test", "run", mobileCompatRoot]), serial: true }]
       : []),
     ...(vitestTests.length > 0
       ? [

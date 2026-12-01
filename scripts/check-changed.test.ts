@@ -45,6 +45,7 @@ describe("selectForkTests", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts"]), {
       forkOnly: true,
       runForkTests: true,
+      runMobileCompat: true,
       seamTests: allSeams,
     });
   });
@@ -53,6 +54,7 @@ describe("selectForkTests", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/orchestration-v2/RuntimePolicy.ts"]), {
       forkOnly: false,
       runForkTests: true,
+      runMobileCompat: true,
       seamTests: ["apps/server/src/fork/seams/RuntimePolicy.seam.test.ts"],
     });
   });
@@ -61,6 +63,7 @@ describe("selectForkTests", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/orchestration-v2/EffectWorker.ts"]), {
       forkOnly: false,
       runForkTests: true,
+      runMobileCompat: true,
       seamTests: ["apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts"],
     });
   });
@@ -69,6 +72,7 @@ describe("selectForkTests", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/mcp/McpHttpServer.ts", "AGENTS.md"]), {
       forkOnly: false,
       runForkTests: true,
+      runMobileCompat: true,
       seamTests: [
         "apps/server/src/mcp/McpHttpServer.test.ts",
         "apps/server/src/mcp/OrchestratorMcpService.test.ts",
@@ -81,10 +85,28 @@ describe("selectForkTests", () => {
     assert.deepEqual(selectForkTests(["apps/server/src/fork/live.ts"]).seamTests, allSeams);
   });
 
+  it.each([
+    "packages/contracts/package.json",
+    "packages/contracts/src/secretRequest.ts",
+    "apps/server/src/ws.ts",
+    "apps/server/src/secrets/SecretRequests.ts",
+    "packages/provider-core/src/server/ProviderAdapter.ts",
+    "apps/web/src/fork/customization.ts",
+  ])("runs mobile compatibility for %s", (file) => {
+    assert.isTrue(selectForkTests([file, "AGENTS.md"]).runMobileCompat);
+  });
+
+  it("skips mobile compatibility for unrelated documentation and web UI changes", () => {
+    assert.isFalse(
+      selectForkTests(["AGENTS.md", "apps/web/src/components/Button.tsx"]).runMobileCompat,
+    );
+  });
+
   it("keeps the fork suite when documentation is changed too", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts", "AGENTS.md"]), {
       forkOnly: false,
       runForkTests: true,
+      runMobileCompat: true,
       seamTests: allSeams,
     });
   });
