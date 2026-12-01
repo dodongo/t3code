@@ -1366,6 +1366,20 @@ it.effect.each([
       yield* orchestrator.recoverDelegatedTasks;
       yield* worker.drain();
       if (refuse) {
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          after.turnItems.find((item) => item.type === "user_message" && item.messageId === steerId)
+            ?.status,
+          "cancelled",
+        );
+        assert.isTrue(
+          after.turnItems.some(
+            (item) =>
+              item.type === "system_notice" &&
+              item.message?.includes("Unread steer fallback refused"),
+          ),
+        );
+        yield* orchestrator.recoverDelegatedTasks;
         assert.deepEqual(fallbackInputs, [
           { threadId, creationSource: "web", reason: "declinedSteer" },
         ]);

@@ -413,6 +413,21 @@ it.effect.each(
           { threadId, creationSource: "web", reason: "declinedSteer" },
         ]);
         assert.isFalse(after.runs.some((run) => run.userMessageId === messageId));
+        assert.equal(
+          after.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === messageId,
+          )?.status,
+          "cancelled",
+        );
+        assert.isTrue(
+          after.turnItems.some(
+            (item) =>
+              item.type === "system_notice" &&
+              item.message?.includes("Completion-race fallback refused"),
+          ),
+        );
+        yield* worker.drain();
+        assert.lengthOf(fallbackInputs, 1);
         return;
       }
       if (delivery !== null && !question) {
@@ -1658,6 +1673,18 @@ it.effect.each(["refuse", "noop"] as const)(
           assert.equal(queued?.status, "queued");
         } else {
           assert.isUndefined(queued);
+          assert.equal(
+            projection.turnItems.find(
+              (item) => item.type === "user_message" && item.messageId === messageId,
+            )?.status,
+            "cancelled",
+          );
+          assert.isTrue(
+            projection.turnItems.some(
+              (item) => item.type === "system_notice" && item.message?.includes(queueRefusal),
+            ),
+          );
+          yield* worker.drain();
           assert.deepEqual(inputs, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
         }
       }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));

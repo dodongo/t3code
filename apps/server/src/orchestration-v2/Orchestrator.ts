@@ -118,6 +118,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import { ForkHooks, SteerQueueFallback } from "../fork/ForkHooks.ts";
+import { undeliveredSteerEvents } from "../fork/undeliveredSteer.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -8151,23 +8152,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (shouldQueue && Option.isSome(forkHooks)) {
       const isSteerFallback =
         command.steerFollowUpOfRunId !== undefined || (yield* SteerQueueFallback);
-      yield* forkHooks.value
+      const decision = yield* forkHooks.value
         .beforeQueuedDelivery({
           creationSource: command.creationSource,
           threadId: command.threadId,
           reason: isSteerFallback ? "declinedSteer" : "dispatch",
         })
-        .pipe(
-          Effect.mapError(
-            ({ message }) =>
-              new OrchestratorCommandRejectedError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause: message,
-                retryableRefusal: message,
-              }),
-          ),
-        );
+        .pipe(Effect.result);
+      if (Result.isFailure(decision)) {
+        const original = isSteerFallback
+          ? projection.messages.find(({ id }) => id === command.messageId)
+          : undefined;
+        const source =
+          original === undefined
+            ? undefined
+            : projection.runs.find(({ id }) => id === original.runId);
+        if (original === undefined || source === undefined) {
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: decision.failure.message,
+            retryableRefusal: decision.failure.message,
+          });
+        }
+        const sender = original.senderThreadId;
+        const senderThread =
+          sender === undefined || sender === command.threadId
+            ? undefined
+            : yield* findThread(sender);
+        const senderRun =
+          senderThread == null || senderThread.deletedAt !== null
+            ? undefined
+            : latestExecutedRun(
+                (yield* loadProjectionForCommand({ ...command, threadId: senderThread.id }, [
+                  "runs",
+                ])).runs,
+              );
+        const updates = undeliveredSteerEvents({
+          messageId: original.id,
+          turnItems: projection.turnItems,
+          source,
+          senderRun,
+          now: yield* DateTime.now,
+          refusal: decision.failure.message,
+          noticeId: (run) =>
+            idAllocator.derive.runSignalTurnItem({
+              runId: run.id,
+              signal: `undelivered-steer:${original.id}`,
+            }),
+        });
+        yield* Effect.forEach(updates, emit(events, command), { discard: true });
+        return;
+      }
     }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
