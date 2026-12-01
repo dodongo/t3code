@@ -35,8 +35,8 @@ interface ForkHooksShape {
 
 export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
   static readonly noop = Layer.succeed(this, {
-    beforeAgentRun: () => Effect.void,
-    beforeQueuedDelivery: () => Effect.void,
-    runtimeInstructions: () => Effect.succeed(undefined),
+    beforeAgentRun: Effect.fn("ForkHooks.beforeAgentRun")(() => Effect.void),
+    beforeQueuedDelivery: Effect.fn("ForkHooks.beforeQueuedDelivery")(() => Effect.void),
+    runtimeInstructions: Effect.fn("ForkHooks.runtimeInstructions")(() => Effect.undefined),
   });
 }
