@@ -54,7 +54,7 @@ const resolve = (hooks: Layer.Layer<ForkHooks>) =>
             ServerSettings.layerTest({}),
             Layer.mock(ProjectStore.ProjectStoreV2)({}),
             Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-              getInstance: () => Effect.succeed(undefined),
+              getInstance: () => Effect.undefined,
             }),
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({
               forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
