@@ -532,6 +532,7 @@ function launcherFixture() {
     "-m",
     "fixture",
   );
+  git("update-ref", "refs/remotes/upstream/main", "HEAD");
   const records = NodePath.join(root, "records");
   NodeFS.mkdirSync(records);
   return {
