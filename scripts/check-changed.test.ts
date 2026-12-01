@@ -50,34 +50,16 @@ describe("selectForkTests", () => {
     });
   });
 
-  it("adds the runtime seam test when its call site changes", () => {
-    assert.deepStrictEqual(selectForkTests(["apps/server/src/orchestration-v2/RuntimePolicy.ts"]), {
+  it.each([
+    "apps/server/src/orchestration-v2/RuntimePolicy.ts",
+    "apps/server/src/orchestration-v2/EffectWorker.ts",
+    "apps/server/src/mcp/McpHttpServer.ts",
+  ])("selects every seam when %s changes alongside documentation", (file) => {
+    assert.deepStrictEqual(selectForkTests([file, "AGENTS.md"]), {
       forkOnly: false,
       runForkTests: true,
       runMobileCompat: true,
-      seamTests: ["apps/server/src/fork/seams/RuntimePolicy.seam.test.ts"],
-    });
-  });
-
-  it("adds the queue delivery seam for changes to the steer worker", () => {
-    assert.deepStrictEqual(selectForkTests(["apps/server/src/orchestration-v2/EffectWorker.ts"]), {
-      forkOnly: false,
-      runForkTests: true,
-      runMobileCompat: true,
-      seamTests: ["apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts"],
-    });
-  });
-
-  it("selects real MCP handlers for transport changes mixed with documentation", () => {
-    assert.deepStrictEqual(selectForkTests(["apps/server/src/mcp/McpHttpServer.ts", "AGENTS.md"]), {
-      forkOnly: false,
-      runForkTests: true,
-      runMobileCompat: true,
-      seamTests: [
-        "apps/server/src/mcp/McpHttpServer.test.ts",
-        "apps/server/src/mcp/OrchestratorMcpService.test.ts",
-        "apps/server/src/mcp/toolkits/core.test.ts",
-      ],
+      seamTests: allSeams,
     });
   });
 

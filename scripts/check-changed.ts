@@ -286,12 +286,10 @@ const seamFiles = {
   "apps/server/src/mcp/McpHttpServer.test.ts": ["apps/server/src/mcp/McpHttpServer.ts"],
   "apps/server/src/mcp/OrchestratorMcpService.test.ts": [
     "apps/server/src/mcp/McpHttpServer.ts",
-    `${forkRoot}beforeAgentRun.ts`,
     "apps/server/src/mcp/OrchestratorMcpService.ts",
   ],
   "apps/server/src/mcp/toolkits/core.test.ts": [
     "apps/server/src/mcp/McpHttpServer.ts",
-    `${forkRoot}beforeAgentRun.ts`,
     "apps/server/src/mcp/toolkits/attachment/handlers.ts",
     "apps/server/src/mcp/toolkits/thread/handlers.ts",
     "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
@@ -306,10 +304,11 @@ const seamFiles = {
 };
 
 export const selectForkTests = (files: ReadonlyArray<string>) => {
-  const seamTests = Object.entries(seamFiles).flatMap(([seam, callSites]) =>
-    files.some((file) => file.startsWith(forkRoot) || callSites.includes(file)) ? [seam] : [],
+  const runForkTests = files.some(
+    (file) =>
+      file.startsWith(forkRoot) ||
+      Object.values(seamFiles).some((callSites) => callSites.includes(file)),
   );
-  const runForkTests = seamTests.length > 0;
   return {
     forkOnly: files.length > 0 && files.every((file) => file.startsWith(forkRoot)),
     runForkTests,
@@ -321,7 +320,7 @@ export const selectForkTests = (files: ReadonlyArray<string>) => {
           file.startsWith("packages/") ||
           file.split("/").includes("fork"),
       ),
-    seamTests,
+    seamTests: runForkTests ? Object.keys(seamFiles) : [],
   };
 };
 
