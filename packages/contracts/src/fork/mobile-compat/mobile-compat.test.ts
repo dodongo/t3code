@@ -22,6 +22,43 @@ const decodePinnedSecretError = Schema.decodeUnknownSync(pinnedSecrets.SecretReq
 const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
   "index.OrchestrationV2DomainEvent[18].payload[21].delivery": ["browser"],
   "index.ServerConfig.keybindings[0][0].command": ["voice.cycle", "voice.off"],
+  "index.OrchestrationV2ProjectedTurnItem.item[21].delivery": ["browser"],
+  "index.OrchestrationV2ThreadDetailSnapshot.projection.turnItems[0][21].delivery": ["browser"],
+  "index.OrchestrationV2ThreadDetailSnapshot.projection.visibleTurnItems[0].item[21].delivery": [
+    "browser",
+  ],
+  "index.OrchestrationV2ThreadProjection.turnItems[0][21].delivery": ["browser"],
+  "index.OrchestrationV2ThreadProjection.visibleTurnItems[0].item[21].delivery": ["browser"],
+  "index.OrchestrationV2ThreadProjectionJson.turnItems[0][21].delivery": ["browser"],
+  "index.OrchestrationV2ThreadProjectionJson.visibleTurnItems[0].item[21].delivery": ["browser"],
+  "index.OrchestrationV2TurnItem[21].delivery": ["browser"],
+  "index.ServerConfigStreamEvent[0].config.keybindings[0][0].command": ["voice.cycle", "voice.off"],
+  "index.ServerConfigStreamEvent[1].payload.keybindings[0][0].command": [
+    "voice.cycle",
+    "voice.off",
+  ],
+  "server.getConfig response.keybindings[0][0].command": ["voice.cycle", "voice.off"],
+  "server.upsertKeybinding request.command": ["voice.cycle", "voice.off"],
+  "server.upsertKeybinding request.replace[0].command": ["voice.cycle", "voice.off"],
+  "server.upsertKeybinding response.keybindings[0][0].command": ["voice.cycle", "voice.off"],
+  "server.removeKeybinding request.command": ["voice.cycle", "voice.off"],
+  "server.removeKeybinding response.keybindings[0][0].command": ["voice.cycle", "voice.off"],
+  "peerLinks.threadItem response.item[21].delivery": ["browser"],
+  "subscribeServerConfig stream item[0].config.keybindings[0][0].command": [
+    "voice.cycle",
+    "voice.off",
+  ],
+  "subscribeServerConfig stream item[1].payload.keybindings[0][0].command": [
+    "voice.cycle",
+    "voice.off",
+  ],
+  "orchestration.getTurnItem response.item[21].delivery": ["browser"],
+  "orchestration.getThreadProjection response.turnItems[0][21].delivery": ["browser"],
+  "orchestration.getThreadProjection response.visibleTurnItems[0].item[21].delivery": ["browser"],
+  "orchestration.launchThread response.projection.turnItems[0][21].delivery": ["browser"],
+  "orchestration.launchThread response.projection.visibleTurnItems[0].item[21].delivery": [
+    "browser",
+  ],
 };
 
 const modules: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -56,7 +93,7 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
   const current = wireShape(contracts.WS_METHODS, contracts.WsRpcGroup.requests, schemas);
   expect(current.methods).toMatchObject(pinned.methods);
   const differences = new Set<string>();
-  const visited = new Set<string>();
+  const activePairs = new Set<string>();
   const nodeAt = (nodes: readonly WireNode[], id: number): WireNode => {
     const node = nodes[id];
     if (!node) throw new Error(`Missing wire node ${id}`);
@@ -64,45 +101,49 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
   };
   const compare = (oldId: number, newId: number, path: string) => {
     const pair = `${oldId}:${newId}`;
-    if (visited.has(pair)) return;
-    visited.add(pair);
-    const before = nodeAt(pinned.nodes, oldId);
-    const after = nodeAt(current.nodes, newId);
-    if (before.kind !== after.kind || before.value !== after.value) {
-      differences.add(`${path}: ${before.value ?? before.kind} → ${after.value ?? after.kind}`);
-      return;
-    }
-    if (before.optional !== after.optional) differences.add(`${path}: key optionality changed`);
-    for (const [field, id] of Object.entries(before.fields ?? {})) {
-      const next = after.fields?.[field];
-      if (next === undefined) differences.add(`${path}.${field}: removed`);
-      else compare(id, next, `${path}.${field}`);
-    }
-    for (const [field, id] of Object.entries(after.fields ?? {})) {
-      if (!Object.hasOwn(before.fields ?? {}, field) && !nodeAt(current.nodes, id).optional) {
-        differences.add(`${path}.${field}: newly required`);
+    if (activePairs.has(pair)) return;
+    activePairs.add(pair);
+    try {
+      const before = nodeAt(pinned.nodes, oldId);
+      const after = nodeAt(current.nodes, newId);
+      if (before.kind !== after.kind || before.value !== after.value) {
+        differences.add(`${path}: ${before.value ?? before.kind} → ${after.value ?? after.kind}`);
+        return;
       }
-    }
-    const oldChildren = before.children ?? [];
-    const known = knownAddedLiterals[path] ?? [];
-    const newChildren = (after.children ?? []).filter((id) => {
-      const node = nodeAt(current.nodes, id);
-      return (
-        before.kind !== "Union" ||
-        node.kind !== "Literal:string" ||
-        !known.includes(node.value ?? "")
-      );
-    });
+      if (before.optional !== after.optional) differences.add(`${path}: key optionality changed`);
+      for (const [field, id] of Object.entries(before.fields ?? {})) {
+        const next = after.fields?.[field];
+        if (next === undefined) differences.add(`${path}.${field}: removed`);
+        else compare(id, next, `${path}.${field}`);
+      }
+      for (const [field, id] of Object.entries(after.fields ?? {})) {
+        if (!Object.hasOwn(before.fields ?? {}, field) && !nodeAt(current.nodes, id).optional) {
+          differences.add(`${path}.${field}: newly required`);
+        }
+      }
+      const oldChildren = before.children ?? [];
+      const known = knownAddedLiterals[path] ?? [];
+      const newChildren = (after.children ?? []).filter((id) => {
+        const node = nodeAt(current.nodes, id);
+        return (
+          before.kind !== "Union" ||
+          node.kind !== "Literal:string" ||
+          !known.includes(node.value ?? "")
+        );
+      });
 
-    if (oldChildren.length !== newChildren.length) {
-      differences.add(
-        `${path}: ${before.kind} member count ${oldChildren.length} → ${newChildren.length}`,
-      );
-      return;
-    }
-    for (const [index, id] of oldChildren.entries()) {
-      const next = newChildren[index];
-      if (next !== undefined) compare(id, next, `${path}[${index}]`);
+      if (oldChildren.length !== newChildren.length) {
+        differences.add(
+          `${path}: ${before.kind} member count ${oldChildren.length} → ${newChildren.length}`,
+        );
+        return;
+      }
+      for (const [index, id] of oldChildren.entries()) {
+        const next = newChildren[index];
+        if (next !== undefined) compare(id, next, `${path}[${index}]`);
+      }
+    } finally {
+      activePairs.delete(pair);
     }
   };
   for (const [name, root] of Object.entries(pinned.roots)) {
