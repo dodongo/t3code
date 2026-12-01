@@ -3511,6 +3511,7 @@ const make = Effect.gen(function* () {
       }
       const childProfileName = profileName ?? callerProfileName;
       const childProfile = profiled?.profile ?? callerProfile;
+      let replacementTarget: ThreadId | undefined;
       const checkPersistentDelegation =
         childProfileName !== undefined && childProfile?.persistent === true
           ? (locked: boolean) =>
@@ -3668,6 +3669,7 @@ const make = Effect.gen(function* () {
                           "The delegation profile changed. Retry with the current profile.",
                         );
                       }
+                      replacementTarget = childThreadId;
                       return Option.none();
                     }
                     const followUp = yield* encodeThreadSendInput({
@@ -3965,7 +3967,20 @@ const make = Effect.gen(function* () {
                 Effect.gen(function* () {
                   yield* restore(persistentDelegationLock.acquireScoped(scope.thread.threadId));
                   const receipt = yield* restore(checkPersistentDelegation(true));
-                  return Option.isSome(receipt) ? receipt.value : yield* dispatch;
+                  if (Option.isSome(receipt)) return receipt.value;
+                  if (replacementTarget !== undefined && Option.isSome(forkHooks)) {
+                    const replayed = yield* restore(replay);
+                    if (Option.isSome(replayed)) return replayed.value;
+                    yield* restore(
+                      beforeAgentRun(forkHooks, {
+                        kind: "delegateReplace",
+                        targetThreadId: replacementTarget,
+                        parentThreadId: scope.thread.threadId,
+                        ...(childProfileName === undefined ? {} : { profile: childProfileName }),
+                      }),
+                    );
+                  }
+                  return yield* dispatch;
                 }),
               );
           return yield* finishDelegation(scope, input, key, commandId, result, restore);

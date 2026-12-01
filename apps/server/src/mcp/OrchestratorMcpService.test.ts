@@ -7326,12 +7326,29 @@ describe("OrchestratorMcpService live threads", () => {
     }),
   );
 
-  it.effect(
-    "delegateTask: does not configure a persistent child when archive wins the child lock",
-    () =>
+  it.effect.each(["noop", "refuse"] as const)(
+    "delegateTask: guards replacement when archive wins the child lock (%s)",
+    (mode) =>
       Effect.gen(function* () {
+        const checked = yield* Ref.make<
+          Array<Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]>
+        >([]);
+        const message = "The fork refused to replace the reviewer.";
+        const hooks =
+          mode === "noop"
+            ? ForkHooks.noop
+            : Layer.succeed(ForkHooks, {
+                beforeAgentRun: (input) =>
+                  Effect.gen(function* () {
+                    if (input.kind !== "delegateReplace") return;
+                    yield* Ref.update(checked, (prior) => [...prior, input]);
+                    return yield* new ForkRefusal({ message });
+                  }),
+                beforeQueuedDelivery: () => Effect.void,
+                runtimeInstructions: () => Effect.undefined,
+              });
         const { advisor, executor, orchestration, scope, serverSettings, service } =
-          yield* delegationFixture;
+          yield* delegationFixture.pipe(Effect.provide(hooks));
         const request = { task: "Review the changes.", profile: "advisor" };
         const { childThreadId } = yield* service.delegateTask(scope, request);
         if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
@@ -7373,13 +7390,34 @@ describe("OrchestratorMcpService live threads", () => {
           },
         });
         const refresh = yield* service
-          .delegateTask(scope, request)
+          .delegateTask(scope, { ...request, clientRequestId: "replacement-after-archive" })
           .pipe(Effect.withTracer(tracer), Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(resolved);
         yield* Deferred.succeed(releaseChild, undefined);
         yield* Fiber.join(holder);
         yield* Fiber.join(archive);
-        const replacement = yield* Fiber.join(refresh);
+        const result = yield* Fiber.join(refresh).pipe(Effect.result);
+        if (mode === "refuse") {
+          if (Result.isSuccess(result))
+            return yield* Effect.die("A replacement was created after refusal.");
+          assert.equal(result.failure.message, message);
+          assert.deepEqual(yield* Ref.get(checked), [
+            {
+              kind: "delegateReplace",
+              targetThreadId: childThreadId,
+              parentThreadId: scope.thread.threadId,
+              profile: "advisor",
+            },
+          ]);
+          const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
+          assert.deepEqual(
+            parent.subagents.map((task) => task.childThreadId),
+            [childThreadId],
+          );
+          return;
+        }
+        if (Result.isFailure(result)) return yield* result.failure;
+        const replacement = result.success;
         assert.isNotNull(replacement.childThreadId);
         assert.notEqual(replacement.childThreadId, childThreadId);
         const archived = yield* orchestration.getThreadProjection(childThreadId);
