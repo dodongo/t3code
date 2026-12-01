@@ -799,6 +799,8 @@ const pollProtocolMethods = (events: Queue.Queue<EffectAcpProtocol.AcpProtocolLo
 const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
   environment: Readonly<Record<string, string>>,
   prepareAttachments = false,
+  omitAcpMcpFallbackInstructions = false,
+  instructions?: string,
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const selfInvocation = yield* resolveSelfInvocation();
@@ -833,6 +835,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
       driver: ACP_TEST_DRIVER,
       capabilities: AcpProviderCapabilitiesV2,
       supportsCompaction: true,
+      omitAcpMcpFallbackInstructions,
       rewriteUserText: (text) =>
         prepareAttachments ? Effect.succeed(text) : prepare.pipe(Effect.as(text)),
       ...(prepareAttachments
@@ -882,6 +885,7 @@ const makeInstructionCompactionHarness = Effect.fnUntraced(function* (
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: process.cwd(),
+    instructions,
   });
   const modelSelection = { instanceId, model: "default" } as const;
   const runtime = yield* adapter.openSession({
@@ -2937,6 +2941,34 @@ describe("AcpAdapterV2", () => {
         });
         assert.equal(switchedModel.textBlockCount, 2);
         assert.include(switchedModel.prompt, "as composer-2");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live.each([false, true])(
+    "resends delegation instructions only once after compaction with MCP fallback omitted: %s",
+    (omitFallback) =>
+      Effect.gen(function* () {
+        const instructions = "Review each change carefully.";
+        const { runTurn, idleSessionUpdate } = yield* makeInstructionCompactionHarness(
+          {},
+          false,
+          omitFallback,
+          instructions,
+        );
+        assert.lengthOf(
+          (yield* runTurn("Start work.")).filter(({ text }) => text.includes(instructions)),
+          1,
+        );
+        yield* idleSessionUpdate({
+          sessionUpdate: "compaction_update",
+          compactionId: "compact-delegation",
+          status: "completed",
+        });
+        assert.lengthOf(
+          (yield* runTurn("Continue work.")).filter(({ text }) => text.includes(instructions)),
+          1,
+        );
+        assert.deepEqual(yield* runTurn("Finish work."), [{ type: "text", text: "Finish work." }]);
       }).pipe(Effect.provide(layerTest)),
   );
 

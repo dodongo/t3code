@@ -10357,7 +10357,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       rollbackOfferedAppContext();
                     }
                     yield* Ref.update(compactionMarkers, (current) => {
-                      if (promptParts?.instructionState === undefined) return current;
+                      if (
+                        promptParts?.instructionState === undefined &&
+                        promptParts?.runtimeInstructions === undefined
+                      )
+                        return current;
                       const observedMarker = promptParts.compactionMarker;
                       if (
                         observedMarker === undefined ||
