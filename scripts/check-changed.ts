@@ -305,6 +305,27 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const lines = (...args: Array<string>) => gitLines(root, args);
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
+  const upstream = yield* comparisonBase(root, Option.some("upstream/main"));
+  const mobileChanges = yield* lines(
+    "diff",
+    "--name-only",
+    "--no-renames",
+    upstream.base,
+    "--",
+    "apps/mobile",
+  );
+  const untrackedMobile = yield* lines(
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "--",
+    "apps/mobile",
+  );
+  if (mobileChanges.length > 0 || untrackedMobile.length > 0) {
+    return yield* Effect.fail(
+      `check:changed: apps/mobile must match upstream:\n${[...mobileChanges, ...untrackedMobile].join("\n")}`,
+    );
+  }
   // --no-renames lists a rename as its old and new path, as CI does.
   const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
   const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
@@ -375,8 +396,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
+  const forkRoot = "apps/server/src/fork/";
+  const forkOnly = files.every((file) => file.startsWith(forkRoot));
+  const runtimeSeam = `${forkRoot}seams/RuntimePolicy.seam.test.ts`;
+  const runtimeSeams = [
+    "apps/server/src/orchestration-v2/RuntimePolicy.ts",
+    "apps/server/src/orchestration-v2/runtimeLayer.ts",
+    "packages/provider-core/src/server/ProviderAdapter.ts",
+  ];
+  const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
+  if (files.some((file) => runtimeSeams.includes(file))) tests.add(runtimeSeam);
+  for (const file of forkOnly ? [] : code) {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
@@ -385,7 +415,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (!forkOnly && affected.includes("t3")) {
+    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  }
   const { vitestTests, nodeTests } = splitTests(tests);
   const selectedVitestFiles = new Set(vitestTests);
   const knownFailures = readKnownFailures(
@@ -569,6 +601,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         ]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
+    ...(forkOnly ? [{ ...command("fork tests", ["test", "run", forkRoot]), serial: true }] : []),
     ...(vitestTests.length > 0
       ? [
           {
