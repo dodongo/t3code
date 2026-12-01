@@ -22,6 +22,7 @@ import { readPreparedConnection } from "../state/session";
 import { environmentThreadDetails } from "../state/threads";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { toSpeakableSentences } from "./speakable";
+import { playVoiceReplyCue } from "./voiceReplyCue";
 import { latestReply } from "./voiceReplies.logic";
 
 export type ActiveVoiceMode = Exclude<VoiceMode, "off">;
@@ -111,13 +112,26 @@ function speak(environmentId: EnvironmentId, text: string): Promise<Uint8Array> 
   return runEnvironmentSpeech(speakEnvironmentText(prepared, text));
 }
 
-function play(wav: Uint8Array, signal: AbortSignal): Promise<void> {
+interface ReplyAudio {
+  audio: HTMLAudioElement;
+  stop: () => void;
+}
+
+function play(
+  wav: Uint8Array,
+  signal: AbortSignal,
+  track: (audio: ReplyAudio | null) => void,
+): Promise<void> {
   const url = URL.createObjectURL(
     new Blob([wav as Uint8Array<ArrayBuffer>], { type: "audio/wav" }),
   );
   const audio = new Audio(url);
   return new Promise<void>((resolve, reject) => {
+    let finished = false;
     const finish = (error?: unknown) => {
+      if (finished) return;
+      finished = true;
+      track(null);
       signal.removeEventListener("abort", stop);
       audio.pause();
       URL.revokeObjectURL(url);
@@ -128,12 +142,19 @@ function play(wav: Uint8Array, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", stop);
     audio.addEventListener("ended", () => finish());
     audio.addEventListener("error", () => finish(new Error("The reply audio could not play.")));
+    track({ audio, stop });
     audio.play().catch(finish);
   });
 }
 
 /** Reads one sentence while the next is synthesized. */
-async function readAloud(environmentId: EnvironmentId, text: string, signal: AbortSignal) {
+async function readAloud(
+  environmentId: EnvironmentId,
+  text: string,
+  signal: AbortSignal,
+  followSignal: AbortSignal,
+  track: (audio: ReplyAudio | null) => void,
+) {
   const sentences = toSpeakableSentences(text);
   let next = sentences.length > 0 ? speak(environmentId, sentences[0]!) : null;
   for (let index = 0; next !== null; index += 1) {
@@ -143,7 +164,7 @@ async function readAloud(environmentId: EnvironmentId, text: string, signal: Abo
     next = following === undefined ? null : speak(environmentId, following);
     // A stop leaves the prefetched sentence unread.
     next?.catch(() => undefined);
-    await play(wav, signal);
+    await play(wav, followSignal, track);
     if (signal.aborted) return;
   }
 }
@@ -159,7 +180,12 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
     const controller = new AbortController();
     const followedAtMs = Date.now();
     let lastRunId: RunId | null = null;
-    let queue = Promise.resolve();
+    let activeReply: AbortController | null = null;
+    let currentAudio: ReplyAudio | null = null;
+    let transition: Promise<void> | null = null;
+    const track = (audio: ReplyAudio | null) => {
+      currentAudio = audio;
+    };
     const prepared = readPreparedConnection(thread.environmentId);
     if (prepared !== null)
       runEnvironmentSpeech(prepareEnvironmentSpeech(prepared)).catch(reportVoiceFailure);
@@ -171,23 +197,61 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
         if (reply === null || reply.runId === lastRunId || reply.completedAtMs < followedAtMs)
           return;
         lastRunId = reply.runId;
-        queue = queue
-          .then(async () => {
-            if (controller.signal.aborted) return;
-            registry.set(voiceSpeakingAtom, true);
-            try {
-              await readAloud(thread.environmentId, reply.text, controller.signal);
-            } finally {
+        activeReply?.abort();
+        const playback = new AbortController();
+        activeReply = playback;
+        const signal = AbortSignal.any([controller.signal, playback.signal]);
+        if (transition === null && currentAudio !== null) {
+          const outgoing = currentAudio;
+          transition = (async () => {
+            const duration = 150;
+            const started = performance.now();
+            const volume = outgoing.audio.volume;
+            await new Promise<void>((resolve) => {
+              const finish = () => {
+                clearInterval(timer);
+                controller.signal.removeEventListener("abort", finish);
+                resolve();
+              };
+              const timer = setInterval(() => {
+                const remaining = Math.max(0, 1 - (performance.now() - started) / duration);
+                outgoing.audio.volume = volume * remaining;
+                if (remaining === 0) finish();
+              }, 10);
+              controller.signal.addEventListener("abort", finish, { once: true });
+            });
+            outgoing.stop();
+            await playVoiceReplyCue(controller.signal);
+          })()
+            .catch((error: unknown) => {
+              if (!controller.signal.aborted) reportVoiceFailure(error);
+            })
+            .finally(() => {
+              transition = null;
+            });
+        }
+        registry.set(voiceSpeakingAtom, true);
+        void Promise.resolve().then(async () => {
+          await transition;
+          if (signal.aborted) return;
+          try {
+            await readAloud(thread.environmentId, reply.text, signal, controller.signal, track);
+          } catch (error) {
+            if (!signal.aborted) reportVoiceFailure(error);
+          } finally {
+            if (!signal.aborted) {
+              activeReply = null;
               registry.set(voiceSpeakingAtom, false);
             }
-          })
-          .catch(reportVoiceFailure);
+          }
+        });
       },
       { immediate: true },
     );
     return () => {
-      controller.abort();
       unsubscribe();
+      controller.abort();
+      if (activeReply !== null) registry.set(voiceSpeakingAtom, false);
     };
   };
 
