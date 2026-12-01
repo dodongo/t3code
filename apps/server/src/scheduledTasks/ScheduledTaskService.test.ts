@@ -713,6 +713,17 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         interactionMode: "default",
       });
 
+      const before = yield* service.list();
+      const refusal = yield* service
+        .runNow({ id: task.id }, (binding) => {
+          assert.equal(binding, threadId);
+          return Effect.fail(new ScheduledTaskError({ message: "Manual run refused" }));
+        })
+        .pipe(Effect.flip);
+      assert.equal(refusal.message, "Manual run refused");
+      assert.deepEqual(yield* service.list(), before);
+      assert.deepEqual(yield* Ref.get(sends), []);
+
       const result = yield* service.runNow({ id: task.id });
 
       assert.equal(result.threadId, threadId);

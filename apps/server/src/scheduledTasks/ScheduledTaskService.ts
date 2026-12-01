@@ -1059,11 +1059,6 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (trigger === "manual" && active.schedule.type === "webhook") {
-          return yield* taskError("Webhook tasks run when their URL receives a request.", {
-            taskId: active.id,
-          });
-        }
         if (beforeBoundRun !== undefined && active.threadId !== null)
           yield* beforeBoundRun(active.threadId);
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
