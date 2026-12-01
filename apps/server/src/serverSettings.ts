@@ -596,6 +596,7 @@ function fallbackTextGenerationProvider(
 }
 
 const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  "delegation",
   "backgroundActivity",
   "automaticGitFetchInterval",
   "providerHealthRefreshInterval",

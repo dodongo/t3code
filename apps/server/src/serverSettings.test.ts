@@ -233,6 +233,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("reloads delegation instructions with empty maps after an unrelated save", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const delegation = {
+        instructions: "Keep changes focused.",
+        providerByVendor: {},
+        profiles: {},
+      };
+      yield* service.updateSettings({ delegation });
+      yield* service.updateSettings({ defaultAutoPull: true });
+      const reloaded = yield* fs
+        .readFileString(config.settingsPath)
+        .pipe(Effect.flatMap(decodeServerSettingsJson));
+      assert.deepEqual(reloaded.delegation, delegation);
+      assert.isTrue(reloaded.defaultAutoPull);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("rejects incomplete or invalid delegation settings in both settings and patches", () =>
     Effect.gen(function* () {
       const valid = { model: "openai:pi-model", deniedSkills: [], checkout: "shared" };
