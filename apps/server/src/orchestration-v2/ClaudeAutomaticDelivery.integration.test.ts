@@ -1,3 +1,4 @@
+import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1057,9 +1058,24 @@ it.effect.each([
   "Claude cancels it twice",
   "the Claude process exits",
   "the server restarts",
+  "the fork refuses after restart",
   "Claude cancels it and the user stops",
 ] as const)("handles an unread steer when %s", (outcome) =>
   Effect.gen(function* () {
+    const refuse = outcome === "the fork refuses after restart";
+    const fallbackInputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+    const hooks = refuse
+      ? Layer.succeed(ForkHooks, {
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          runtimeInstructions: () => Effect.undefined,
+          beforeQueuedDelivery: (input) =>
+            Effect.suspend(() => {
+              if (input.reason !== "declinedSteer") return Effect.void;
+              fallbackInputs.push(input);
+              return Effect.fail(new ForkRefusal({ message: "Unread steer fallback refused" }));
+            }),
+        })
+      : ForkHooks.noop;
     const cwd = yield* checkpointWorkspace("claude-unread-steer");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
     const offers: SDKUserMessage[] = [];
@@ -1349,6 +1365,16 @@ it.effect.each([
       });
       yield* orchestrator.recoverDelegatedTasks;
       yield* worker.drain();
+      if (refuse) {
+        assert.deepEqual(fallbackInputs, [
+          { threadId, creationSource: "web", reason: "declinedSteer" },
+        ]);
+        assert.deepEqual(yield* queuedOrder, [
+          [MessageId.make("before"), true],
+          [MessageId.make("after"), true],
+        ]);
+        return;
+      }
       assert.deepEqual(yield* queuedOrder, [
         [MessageId.make("before"), true],
         [steerId, true],
@@ -1361,7 +1387,7 @@ it.effect.each([
           { name: "claude-unread-steer" },
           ProviderAdapterRegistry.layerSingle(adapter),
           { runEffectWorker: false },
-        ),
+        ).pipe(Layer.provide(hooks)),
       ),
     );
   }).pipe(

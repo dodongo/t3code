@@ -60,7 +60,8 @@ const modelSelection = { instanceId, model: "test-model" };
 it.effect.each(
   (
     [
-      [false, "during delivery"],
+      [false, "during delivery", false],
+      [false, "during delivery", true],
       [false, "before dispatch"],
       [true, "after delivery"],
       [true, "without native steering"],
@@ -69,14 +70,15 @@ it.effect.each(
       [false, "during continuation"],
       ["question", "during delivery"],
     ] as const
-  ).map(([kind, timing]) => ({
+  ).map(([kind, timing, refuse = false]) => ({
+    refuse,
     mailbox: kind === true,
     question: kind === "question",
     timing,
     label:
       kind === "question" ? "delegated task question" : kind ? "mailbox notification" : "steering",
   })),
-)("delivers $label when completion wins $timing", ({ mailbox, question, timing }) =>
+)("$label completion wins $timing ($refuse)", ({ mailbox, question, timing, refuse }) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(`steering-completion-${timing.replaceAll(" ", "-")}`);
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -84,6 +86,20 @@ it.effect.each(
     const steerEntered = yield* Deferred.make<void>();
     const rejectSteer = yield* Deferred.make<void>();
     let steerCalls = 0;
+    const fallbackInputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+    const hooks = refuse
+      ? Layer.succeed(ForkHooks, {
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          runtimeInstructions: () => Effect.undefined,
+          beforeQueuedDelivery: (input) =>
+            Effect.suspend(() => {
+              if (input.reason !== "declinedSteer") return Effect.void;
+              fallbackInputs.push(input);
+              return Effect.fail(new ForkRefusal({ message: "Completion-race fallback refused" }));
+            }),
+        })
+      : ForkHooks.noop;
+
     const capabilities = {
       ...CodexProviderCapabilitiesV2,
       turns: {
@@ -391,6 +407,14 @@ it.effect.each(
         yield* Deferred.succeed(rejectSteer, undefined);
         yield* Fiber.join(delivery);
       }
+      if (refuse) {
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(fallbackInputs, [
+          { threadId, creationSource: "web", reason: "declinedSteer" },
+        ]);
+        assert.isFalse(after.runs.some((run) => run.userMessageId === messageId));
+        return;
+      }
       if (delivery !== null && !question) {
         const requeued = yield* orchestrator.getThreadProjection(threadId);
         assert.isTrue(requeued.runs.some((run) => run.status === "queued"));
@@ -499,7 +523,7 @@ it.effect.each(
           { name: `steering-completion-${timing}` },
           ProviderAdapterRegistry.layerSingle(adapter),
           { runEffectWorker: false },
-        ),
+        ).pipe(Layer.provide(hooks)),
       ),
     );
   }),

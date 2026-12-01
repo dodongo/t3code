@@ -294,6 +294,9 @@ const seamFiles = {
     "apps/server/src/mcp/toolkits/thread/handlers.ts",
     "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
   ],
+  "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": [
+    "apps/server/src/orchestration-v2/Orchestrator.ts",
+  ],
   "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts": [
     "apps/server/src/orchestration-v2/Orchestrator.ts",
     "apps/server/src/orchestration-v2/EffectWorker.ts",
