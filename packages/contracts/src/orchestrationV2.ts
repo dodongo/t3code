@@ -1,5 +1,6 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -1931,6 +1932,11 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+export const PreserveBrowserSecretDelivery = Context.Reference(
+  "@t3tools/contracts/PreserveBrowserSecretDelivery",
+  { defaultValue: () => false },
+);
+
 const SecretRequestTurnItem = Schema.Struct({
   ...OrchestrationV2TurnItemBaseFields,
   ...OrchestrationV2SecretRequestFields,
@@ -1939,10 +1945,13 @@ const SecretRequestTurnItemWire = Object.assign(
   SecretRequestTurnItem.pipe(
     Schema.decodeTo(Schema.toType(SecretRequestTurnItem), {
       decode: SchemaGetter.passthrough(),
-      encode: SchemaGetter.transform((item) => {
-        if (item.delivery !== "browser") return item;
-        const { delivery: _delivery, ...wire } = item;
-        return { ...wire, fillsBrowserField: true };
+      encode: SchemaGetter.transformEffect((item) => {
+        if (item.delivery !== "browser") return Effect.succeed(item);
+        return Effect.map(PreserveBrowserSecretDelivery, (preserve) => {
+          if (preserve) return item;
+          const { delivery: _delivery, ...wire } = item;
+          return { ...wire, fillsBrowserField: true };
+        });
       }),
     }),
   ),

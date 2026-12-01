@@ -5,6 +5,7 @@ import {
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
+  PreserveBrowserSecretDelivery,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -29,6 +30,7 @@ const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
 const NO_STORE = { "cache-control": "no-store" };
 
 // The owner's thread types hold DateTime values; the JSON codec writes them as strings.
+const preservePeerDelivery = Effect.provideService(PreserveBrowserSecretDelivery, true);
 const encodeStreamItem = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
 );
@@ -111,7 +113,7 @@ const streamRoute = HttpRouter.add(
           Stream.catchCause(() => Stream.empty),
           Stream.interruptWhen(admitted.revoked),
         ),
-        encodeStreamItem,
+        (item) => encodeStreamItem(item).pipe(preservePeerDelivery),
       ),
       admitted.linkExpiresAt,
     );
@@ -129,7 +131,7 @@ const historyRoute = HttpRouter.add(
     const threads = yield* ThreadManagement.ThreadManagementService;
     const body = yield* threads
       .getThreadHistoryPage(admitted.threadId, cursor)
-      .pipe(Effect.flatMap(encodeHistoryPage), Effect.option);
+      .pipe(Effect.flatMap(encodeHistoryPage), preservePeerDelivery, Effect.option);
     if (body._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
       HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),
@@ -149,7 +151,7 @@ const itemRoute = HttpRouter.add(
     const threads = yield* ThreadManagement.ThreadManagementService;
     const body = yield* threads
       .getTurnItem({ threadId: admitted.threadId, itemId: TurnItemId.make(itemId) })
-      .pipe(Effect.flatMap(encodeItem), Effect.option);
+      .pipe(Effect.flatMap(encodeItem), preservePeerDelivery, Effect.option);
     if (body._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
       HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),
