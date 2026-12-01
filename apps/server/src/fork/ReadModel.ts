@@ -1,4 +1,4 @@
-import { RunId, type ThreadId } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts";
 import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -23,6 +23,13 @@ export class ForkReadModel extends Context.Service<
       advisorProfile: string,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<RunId>, Error>;
+    readonly completedChildReviewRuns: (
+      parent: ThreadId,
+      profiles: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+      Error
+    >;
     readonly finalReplies: (
       id: ThreadId,
       runs: ReadonlyArray<RunId>,
@@ -59,6 +66,27 @@ export class ForkReadModel extends Context.Service<
             ORDER BY ordinal DESC LIMIT ${limit}
           `.pipe(readOnly);
             return rows.map(({ id }) => RunId.make(id));
+          },
+        ),
+        completedChildReviewRuns: Effect.fn("ForkReadModel.completedChildReviewRuns")(
+          function* (parent, profiles) {
+            if (profiles.length === 0) return [];
+            const rows = yield* sql<{ threadId: string; runId: string }>`
+            SELECT t.thread_id AS threadId, r.run_id AS runId
+            FROM orchestration_v2_projection_threads t
+            JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id AND r.status = 'completed'
+            WHERE t.deleted_at IS NULL
+              AND json_extract(t.payload_json, '$.delegationProfile') IN ${sql.in(profiles)}
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_subagents s
+                WHERE s.thread_id = ${parent} AND s.origin = 'app_owned' AND s.child_thread_id = t.thread_id
+              )
+            ORDER BY r.rowid DESC
+          `.pipe(readOnly);
+            return rows.map(({ threadId, runId }) => ({
+              threadId: ThreadId.make(threadId),
+              runId: RunId.make(runId),
+            }));
           },
         ),
         finalReplies: Effect.fn("ForkReadModel.finalReplies")(function* (threadId, ids) {

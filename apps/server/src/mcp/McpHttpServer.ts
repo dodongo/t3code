@@ -1,5 +1,6 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as Fork from "../fork/live.ts";
+import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1858,5 +1859,12 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+    toolkitRegistration(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
+      Layer.provide(ReviewApprovals.layerReadModel),
+    ),
+  ),
 ).pipe(Layer.provide(Fork.layer));
