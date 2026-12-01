@@ -5687,18 +5687,5 @@
   "99451a5d2d40440f": "已由 {by} 撤回。",
   "3ee30a50b70fffab": "已由 {by} 撤回：{reason}",
   "201490988858b511": "已由 {by} 撤回",
-  "46d614fa7b4bf1e5": "工作流运行",
-  "eb0f60ef4f92ab7d": "请从 {fjUrl} 安装 {fj} 0.6 或更高版本并运行 {fjLogin}，或从 {teaUrl} 安装 {tea} 0.16 或更高版本，并为每个 Forgejo 或 Gitea 服务器运行 {teaLogin}。",
-  "d7a4ea6ce5af44e0": "{speaker} · {count} 个字符",
-  "612170d804b03320": "{count, plural, other {已跳过 {count} 条格式错误或不一致的用量记录；用量可能不完整。}}",
-  "093394ace72dbd79": "{count, plural, other {{count} 条评论}}",
-  "ff4514103a353d8e": "{count, plural, other {{count} 个需要关注}}",
-  "967f83de030790dd": "{count, plural, =0 {它被其他正在工作的会话共用。停止那些会话即可释放。} other {它被 {count} 个正在工作的会话共用。停止那些会话即可释放。}}",
-  "27cd137302298f71": "分段 {index}，{account}，剩余 {remaining}%，{resetsIn}，{credits, plural, other {已存有 {credits} 个重置额度}}",
-  "f78edbddd70ee41d": "分段 {index}，{account}，剩余 {remaining}%，{credits, plural, other {已存有 {credits} 个重置额度}}",
-  "82bc7f1cc5a039fc": "{count, plural, other {共 {sessions} 个会话}}",
-  "ffd7529d1f50e0a6": "{count, plural, other {{count} 个站点}}",
-  "46b14ee7b6dc0de3": "直接输入到此页面的字段中，绝不存储。代理只能看到页面显示的内容，密码显示为圆点",
-  "506705376c24c857": "填写字段",
-  "f571cb7d488302a6": "不会出现在聊天中，也绝不存储。此代理下一个读取它的命令只能获取一次"
+  "46d614fa7b4bf1e5": "工作流运行"
 }

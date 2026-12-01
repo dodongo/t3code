@@ -5700,18 +5700,5 @@
   "99451a5d2d40440f": "Retirée par {by}.",
   "3ee30a50b70fffab": "Retirée par {by} : {reason}",
   "201490988858b511": "retirée par {by}",
-  "46d614fa7b4bf1e5": "Exécutions de workflow",
-  "eb0f60ef4f92ab7d": "Installez {fj} 0.6 ou version ultérieure depuis {fjUrl} et exécutez {fjLogin}, ou installez {tea} 0.16 ou version ultérieure depuis {teaUrl} et exécutez {teaLogin} pour chaque serveur Forgejo ou Gitea.",
-  "d7a4ea6ce5af44e0": "{speaker} · {count} caractères",
-  "612170d804b03320": "{count, plural, one {{count} enregistrement d’utilisation mal formé ou incohérent a été ignoré ; l’utilisation peut être incomplète.} other {{count} enregistrements d’utilisation mal formés ou incohérents ont été ignorés ; l’utilisation peut être incomplète.}}",
-  "093394ace72dbd79": "{count, plural, one {{count} commentaire} other {{count} commentaires}}",
-  "ff4514103a353d8e": "{count, plural, one {{count} demande votre attention} other {{count} demandent votre attention}}",
-  "967f83de030790dd": "{count, plural, =0 {Il est partagé avec d’autres fils en cours. Arrêtez-les pour le libérer.} one {Il est partagé avec {count} fil en cours. Arrêtez-le pour le libérer.} other {Il est partagé avec {count} fils en cours. Arrêtez-les pour le libérer.}}",
-  "27cd137302298f71": "Segment {index}, {account}, {remaining} % restant, {resetsIn}, {credits, plural, one {{credits} crédit de réinitialisation en réserve} other {{credits} crédits de réinitialisation en réserve}}",
-  "f78edbddd70ee41d": "Segment {index}, {account}, {remaining} % restant, {credits, plural, one {{credits} crédit de réinitialisation en réserve} other {{credits} crédits de réinitialisation en réserve}}",
-  "82bc7f1cc5a039fc": "{count, plural, one {Sur {sessions} session} other {Sur {sessions} sessions}}",
-  "ffd7529d1f50e0a6": "{count, plural, one {{count} arrêt} other {{count} arrêts}}",
-  "46b14ee7b6dc0de3": "Saisi directement dans le champ de cette page, jamais enregistré. L'agent ne voit que ce que la page affiche, et les mots de passe apparaissent sous forme de points",
-  "506705376c24c857": "Remplir le champ",
-  "f571cb7d488302a6": "Hors du chat et jamais enregistré. La prochaine commande de cet agent qui le lit le reçoit une seule fois"
+  "46d614fa7b4bf1e5": "Exécutions de workflow"
 }

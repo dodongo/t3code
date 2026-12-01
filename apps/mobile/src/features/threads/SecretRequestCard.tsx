@@ -268,7 +268,7 @@ function PendingSecretRequestForm(props: {
         </Text>
       ) : null}
       <Button
-        label={item.delivery === "browser" ? gt("Fill field") : gt("Save securely")}
+        label={gt("Save securely")}
         tone="primary"
         fullWidth
         disabled={submitting || !canSave}

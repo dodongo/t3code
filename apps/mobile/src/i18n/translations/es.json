@@ -5700,18 +5700,5 @@
   "99451a5d2d40440f": "Retirada por {by}.",
   "3ee30a50b70fffab": "Retirada por {by}: {reason}",
   "201490988858b511": "retirada por {by}",
-  "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
-  "eb0f60ef4f92ab7d": "Instala {fj} 0.6 o posterior desde {fjUrl} y ejecuta {fjLogin}, o instala {tea} 0.16 o posterior desde {teaUrl} y ejecuta {teaLogin} para cada servidor de Forgejo o Gitea.",
-  "d7a4ea6ce5af44e0": "{speaker} · {count} caracteres",
-  "612170d804b03320": "{count, plural, one {Se omitió {count} registro de uso mal formado o incoherente; el uso puede estar incompleto.} other {Se omitieron {count} registros de uso mal formados o incoherentes; el uso puede estar incompleto.}}",
-  "093394ace72dbd79": "{count, plural, one {{count} comentario} other {{count} comentarios}}",
-  "ff4514103a353d8e": "{count, plural, one {{count} requiere atención} other {{count} requieren atención}}",
-  "967f83de030790dd": "{count, plural, =0 {Se comparte con otros hilos en curso. Detenlos para liberarlo.} one {Se comparte con {count} hilo en curso. Detenlo para liberarlo.} other {Se comparte con {count} hilos en curso. Detenlos para liberarlo.}}",
-  "27cd137302298f71": "Segmento {index}, {account}, queda un {remaining}%, {resetsIn}, {credits, plural, one {{credits} crédito de restablecimiento acumulado} other {{credits} créditos de restablecimiento acumulados}}",
-  "f78edbddd70ee41d": "Segmento {index}, {account}, queda un {remaining}%, {credits, plural, one {{credits} crédito de restablecimiento acumulado} other {{credits} créditos de restablecimiento acumulados}}",
-  "82bc7f1cc5a039fc": "{count, plural, one {En {sessions} sesión} other {En {sessions} sesiones}}",
-  "ffd7529d1f50e0a6": "{count, plural, one {{count} parada} other {{count} paradas}}",
-  "46b14ee7b6dc0de3": "Se escribe directamente en el campo de esta página y nunca se guarda. El agente solo ve lo que muestra la página, y las contraseñas aparecen como puntos",
-  "506705376c24c857": "Rellenar campo",
-  "f571cb7d488302a6": "Fuera del chat y nunca se guarda. El próximo comando de este agente que lo lea lo recibe una sola vez"
+  "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo"
 }

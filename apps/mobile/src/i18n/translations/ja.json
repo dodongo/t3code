@@ -5677,18 +5677,5 @@
   "99451a5d2d40440f": "{by} が取り下げました。",
   "3ee30a50b70fffab": "{by} が取り下げました: {reason}",
   "201490988858b511": "{by} が取り下げ",
-  "46d614fa7b4bf1e5": "ワークフローの実行",
-  "eb0f60ef4f92ab7d": "Forgejo または Gitea のサーバーごとに、{fjUrl} から {fj} 0.6 以降をインストールして {fjLogin} を実行するか、{teaUrl} から {tea} 0.16 以降をインストールして {teaLogin} を実行してください。",
-  "d7a4ea6ce5af44e0": "{speaker} · {count} 文字",
-  "612170d804b03320": "{count, plural, other {不正または不整合な使用量レコード {count} 件をスキップしました。使用量が不完全な可能性があります。}}",
-  "093394ace72dbd79": "{count, plural, other {{count} 件のコメント}}",
-  "ff4514103a353d8e": "{count, plural, other {{count} 件の確認が必要}}",
-  "967f83de030790dd": "{count, plural, =0 {作業中の他のスレッドと共有されています。解放するにはそれらを停止してください。} other {作業中の {count} 個のスレッドと共有されています。解放するにはそれらを停止してください。}}",
-  "27cd137302298f71": "セグメント {index}、{account}、残り {remaining}%、{resetsIn}、{credits, plural, other {リセットクレジット {credits} 件を保有}}",
-  "f78edbddd70ee41d": "セグメント {index}、{account}、残り {remaining}%、{credits, plural, other {リセットクレジット {credits} 件を保有}}",
-  "82bc7f1cc5a039fc": "{count, plural, other {{sessions} セッションの合計}}",
-  "ffd7529d1f50e0a6": "{count, plural, other {{count} 回停止}}",
-  "46b14ee7b6dc0de3": "このページの入力欄に直接入力され、保存されることはありません。エージェントに見えるのはページに表示される内容だけで、パスワードは伏せ字で表示されます",
-  "506705376c24c857": "フィールドに入力",
-  "f571cb7d488302a6": "チャットには表示されず、保存もされません。このエージェントが次に実行する、これを読み取るコマンドが一度だけ受け取ります"
+  "46d614fa7b4bf1e5": "ワークフローの実行"
 }

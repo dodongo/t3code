@@ -5706,18 +5706,5 @@
   "99451a5d2d40440f": "Zurückgezogen von {by}.",
   "3ee30a50b70fffab": "Zurückgezogen von {by}: {reason}",
   "201490988858b511": "zurückgezogen von {by}",
-  "46d614fa7b4bf1e5": "Workflow-Ausführungen",
-  "eb0f60ef4f92ab7d": "Installiere {fj} 0.6 oder neuer von {fjUrl} und führe {fjLogin} aus, oder installiere {tea} 0.16 oder neuer von {teaUrl} und führe {teaLogin} für jeden Forgejo- oder Gitea-Server aus.",
-  "d7a4ea6ce5af44e0": "{speaker} · {count} Zeichen",
-  "612170d804b03320": "{count, plural, one {{count} fehlerhafter oder inkonsistenter Nutzungseintrag wurde übersprungen; die Nutzung ist möglicherweise unvollständig.} other {{count} fehlerhafte oder inkonsistente Nutzungseinträge wurden übersprungen; die Nutzung ist möglicherweise unvollständig.}}",
-  "093394ace72dbd79": "{count, plural, one {{count} Kommentar} other {{count} Kommentare}}",
-  "ff4514103a353d8e": "{count, plural, one {{count} braucht Aufmerksamkeit} other {{count} brauchen Aufmerksamkeit}}",
-  "967f83de030790dd": "{count, plural, =0 {Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.} one {Er wird mit {count} arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben.} other {Er wird mit {count} arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.}}",
-  "27cd137302298f71": "Segment {index}, {account}, {remaining} % übrig, {resetsIn}, {credits, plural, one {{credits} Reset-Guthaben angespart} other {{credits} Reset-Guthaben angespart}}",
-  "f78edbddd70ee41d": "Segment {index}, {account}, {remaining} % übrig, {credits, plural, one {{credits} Reset-Guthaben angespart} other {{credits} Reset-Guthaben angespart}}",
-  "82bc7f1cc5a039fc": "{count, plural, one {Über {sessions} Sitzung} other {Über {sessions} Sitzungen}}",
-  "ffd7529d1f50e0a6": "{count, plural, one {{count} Stopp} other {{count} Stopps}}",
-  "46b14ee7b6dc0de3": "Wird direkt in das Feld dieser Seite eingegeben und nie gespeichert. Der Agent sieht nur, was die Seite anzeigt, und Passwörter erscheinen als Punkte",
-  "506705376c24c857": "Feld ausfüllen",
-  "f571cb7d488302a6": "Bleibt aus dem Chat heraus und wird nie gespeichert. Der nächste Befehl dieses Agenten, der ihn liest, erhält ihn einmalig"
+  "46d614fa7b4bf1e5": "Workflow-Ausführungen"
 }
