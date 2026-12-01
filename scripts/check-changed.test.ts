@@ -23,12 +23,36 @@ import {
   gitLines,
   ignoredCheckInputs,
   runSteps,
+  selectForkTests,
   splitTests,
   type Step,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 const GiB = 1024 ** 3;
+
+describe("selectForkTests", () => {
+  it("uses the fork-only tier for changes confined to fork code", () => {
+    assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts"]), {
+      forkOnly: true,
+      seamTests: [],
+    });
+  });
+
+  it("adds the runtime seam test when its call site changes", () => {
+    assert.deepStrictEqual(selectForkTests(["apps/server/src/orchestration-v2/RuntimePolicy.ts"]), {
+      forkOnly: false,
+      seamTests: ["apps/server/src/fork/seams/RuntimePolicy.seam.test.ts"],
+    });
+  });
+
+  it("leaves unrelated upstream tests alone", () => {
+    assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts", "AGENTS.md"]), {
+      forkOnly: false,
+      seamTests: [],
+    });
+  });
+});
 
 describe("check:changed", () => {
   it("bounds the default concurrency by the scarcer of cores and available memory", () => {

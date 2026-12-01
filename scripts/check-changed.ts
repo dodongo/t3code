@@ -275,6 +275,20 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 
+const forkRoot = "apps/server/src/fork/";
+const runtimeSeams = new Set([
+  "apps/server/src/orchestration-v2/RuntimePolicy.ts",
+  "apps/server/src/orchestration-v2/runtimeLayer.ts",
+  "packages/provider-core/src/server/ProviderAdapter.ts",
+]);
+
+export const selectForkTests = (files: ReadonlyArray<string>) => ({
+  forkOnly: files.length > 0 && files.every((file) => file.startsWith(forkRoot)),
+  seamTests: files.some((file) => runtimeSeams.has(file))
+    ? [`${forkRoot}seams/RuntimePolicy.seam.test.ts`]
+    : [],
+});
+
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -396,16 +410,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const forkRoot = "apps/server/src/fork/";
-  const forkOnly = files.every((file) => file.startsWith(forkRoot));
-  const runtimeSeam = `${forkRoot}seams/RuntimePolicy.seam.test.ts`;
-  const runtimeSeams = [
-    "apps/server/src/orchestration-v2/RuntimePolicy.ts",
-    "apps/server/src/orchestration-v2/runtimeLayer.ts",
-    "packages/provider-core/src/server/ProviderAdapter.ts",
-  ];
-  const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
-  if (files.some((file) => runtimeSeams.includes(file))) tests.add(runtimeSeam);
+  const { forkOnly, seamTests } = selectForkTests(files);
+  for (const test of seamTests) tests.add(test);
   for (const file of forkOnly ? [] : code) {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
