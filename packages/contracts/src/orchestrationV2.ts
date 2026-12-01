@@ -1931,6 +1931,24 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+const SecretRequestTurnItem = Schema.Struct({
+  ...OrchestrationV2TurnItemBaseFields,
+  ...OrchestrationV2SecretRequestFields,
+});
+const SecretRequestTurnItemWire = Object.assign(
+  SecretRequestTurnItem.pipe(
+    Schema.decodeTo(Schema.toType(SecretRequestTurnItem), {
+      decode: SchemaGetter.passthrough(),
+      encode: SchemaGetter.transform((item) => {
+        if (item.delivery !== "browser") return item;
+        const { delivery: _delivery, ...wire } = item;
+        return { ...wire, fillsBrowserField: true };
+      }),
+    }),
+  ),
+  { fields: SecretRequestTurnItem.fields },
+);
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2130,10 +2148,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     targetProviderInstanceId: ProviderInstanceId,
     targetModel: TrimmedNonEmptyString,
   }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2SecretRequestFields,
-  }),
+  SecretRequestTurnItemWire,
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2LinkRequestFields,

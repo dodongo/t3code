@@ -448,7 +448,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const { forkOnly, runForkTests, runMobileCompat, seamTests } = selectForkTests(files);
   const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
   for (const test of seamTests) tests.add(test);
-  if (runMobileCompat) tests.add("apps/server/src/orchestration-v2/WireProjection.test.ts");
+  if (runMobileCompat) {
+    tests.add("apps/server/src/orchestration-v2/WireProjection.test.ts");
+    tests.add("apps/server/src/peer/PeerThreadRelay.test.ts");
+  }
   for (const file of forkOnly ? [] : code) {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;

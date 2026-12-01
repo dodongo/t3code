@@ -1,7 +1,6 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
-import * as Representation from "effect/SchemaRepresentation";
 import { wireShape } from "./wire-shape.test-support.ts";
 
 const [, , tag] = process.argv;
@@ -63,23 +62,12 @@ try {
   }
   const { WS_METHODS, WsRpcGroup } = await import(NodePath.join(contracts, "rpc.ts"));
   const shape = wireShape(WS_METHODS, WsRpcGroup.requests, schemas);
-  const orchestration = await import(NodePath.join(contracts, "orchestrationV2.ts"));
-  const secretCard = orchestration.OrchestrationV2TurnItemJson.members.find(
-    (schema) =>
-      schema.ast._tag === "Objects" &&
-      schema.ast.propertySignatures.some(
-        ({ name, type }) =>
-          name === "type" && type._tag === "Literal" && type.literal === "secret_request",
-      ),
-  );
-  if (!secretCard) throw new Error("The release does not declare a secret request card");
-  const secretCardCodec = Representation.toJson(Representation.toRepresentation(secretCard.ast));
   const sourceModules = ["baseSchemas", "keybindings", "secretReference", "secretRequest"];
   const pinnedExports = {};
   for (const file of sourceModules) {
     pinnedExports[file] = Object.keys(await import(NodePath.join(contracts, `${file}.ts`))).sort();
   }
-  const wire = `{\n  "release": ${JSON.stringify({ tag, commit })},\n  "methods": ${JSON.stringify(shape.methods)},\n  "roots": ${JSON.stringify(shape.roots)},\n  "secretCard": ${JSON.stringify(secretCardCodec)},\n  "sourceExports": ${JSON.stringify(pinnedExports)},\n  "nodes": [\n    ${shape.nodes.map((node) => JSON.stringify(node)).join(",\n    ")}\n  ]\n}\n`;
+  const wire = `{\n  "release": ${JSON.stringify({ tag, commit })},\n  "methods": ${JSON.stringify(shape.methods)},\n  "roots": ${JSON.stringify(shape.roots)},\n  "sourceExports": ${JSON.stringify(pinnedExports)},\n  "nodes": [\n    ${shape.nodes.map((node) => JSON.stringify(node)).join(",\n    ")}\n  ]\n}\n`;
   const wirePath = NodePath.join(tree, "wire.json");
   NodeFS.writeFileSync(wirePath, wire);
   run([NodePath.join(cwd, "node_modules/.bin/vp"), "fmt", wirePath]);
@@ -91,6 +79,31 @@ try {
       `// T3 mobile iOS release ${tag} (${commit}).\n${source}`,
     );
   }
+  const entry = NodePath.join(contracts, "mobile-response-codecs.ts");
+  NodeFS.writeFileSync(
+    entry,
+    `
+    import * as Schema from "effect/Schema";
+    import * as Orchestration from "./orchestrationV2.ts";
+    export const detail = Schema.toCodecJson(Orchestration.OrchestrationV2GetTurnItemResult);
+    export const stream = Schema.toCodecJson(Orchestration.OrchestrationV2ThreadStreamItem);
+    export const snapshot = Schema.toCodecJson(Orchestration.OrchestrationV2ThreadDetailSnapshot);
+    export const history = Schema.toCodecJson(Orchestration.OrchestrationV2ThreadHistoryPage);
+  `,
+  );
+  const bundle = NodePath.join(pinned, "response-codecs.json");
+  const output = run([
+    "bun",
+    "build",
+    entry,
+    "--target=node",
+    "--packages=external",
+    "--minify-syntax",
+    "--minify-identifiers",
+  ]);
+  const source = output.toString().replace(/^\/\/ .*\.mobile-compat\..*\n/gm, "");
+  NodeFS.writeFileSync(bundle, JSON.stringify({ release: { tag, commit }, source }));
+  run([NodePath.join(cwd, "node_modules/.bin/vp"), "fmt", bundle]);
   NodeFS.renameSync(wirePath, NodePath.join(pinned, "wire.json"));
 } finally {
   NodeFS.rmSync(tree, { recursive: true });

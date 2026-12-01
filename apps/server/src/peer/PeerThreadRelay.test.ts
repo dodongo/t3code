@@ -4,6 +4,7 @@ import {
   EventId,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
+  OrchestrationV2GetTurnItemResult,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
@@ -30,6 +31,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { TestClock } from "effect/testing";
 
+import { decodeMobileDetail } from "../../../../packages/contracts/src/fork/mobile-compat/response-codecs.test-support.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -325,6 +327,50 @@ it.effect("gives up on an answer whose body never arrives", () =>
       expect(yield* Queue.take(a.answered)).toBe(403);
       yield* TestClock.adjust(Duration.seconds(10));
       expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const encodeClientDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+
+it.effect("encodes a browser secret card relayed from an older peer for stable mobile", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const item = {
+        type: "secret_request",
+        id: boxItem,
+        threadId: boxThread,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "cancelled",
+        title: "Secret request",
+        label: "Sign-in code",
+        reason: "Sign in",
+        delivery: "browser",
+        secretStatus: "cancelled",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      expect(() => decodeMobileDetail({ item })).toThrow();
+      const b = yield* servePeer(
+        box,
+        Layer.empty,
+        HttpRouter.add("GET", PEER_LINK_THREAD_ITEM_ROUTE, HttpServerResponse.jsonUnsafe({ item })),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "read-only");
+      const detail = yield* a.relay.item({ ...input, itemId: boxItem });
+      expect(detail).toMatchObject({ item: { id: boxItem, delivery: "browser" } });
+      const wire = encodeClientDetail(detail);
+      expect(decodeMobileDetail(wire)).toMatchObject({
+        item: { id: boxItem, type: "secret_request" },
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
