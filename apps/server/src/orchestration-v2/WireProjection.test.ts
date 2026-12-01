@@ -47,9 +47,11 @@ const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeTurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 
 const decodeMobileSecretCard = Schema.decodeUnknownSync(
-  Representation.fromRepresentation(Representation.fromJson(pinnedMobile.secretCard), {
-    revivers: [Representation.isIntReviver, Representation.isGreaterThanOrEqualToReviver],
-  }),
+  Schema.make<Schema.Codec<unknown>>(
+    Representation.fromRepresentation(Representation.fromJson(pinnedMobile.secretCard), {
+      revivers: [Representation.isIntReviver, Representation.isGreaterThanOrEqualToReviver],
+    }).ast,
+  ),
 );
 const detailItem = Schema.decodeUnknownSync(Schema.Struct({ item: Schema.Unknown }));
 const encodeDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
