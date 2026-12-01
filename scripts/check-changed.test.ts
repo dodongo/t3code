@@ -67,6 +67,13 @@ describe("selectForkTests", () => {
     });
   });
 
+  it("selects service and toolkit tests for changes to the shared agent-run check", () => {
+    assert.deepEqual(selectForkTests(["apps/server/src/fork/beforeAgentRun.ts"]).seamTests, [
+      "apps/server/src/mcp/OrchestratorMcpService.test.ts",
+      "apps/server/src/mcp/toolkits/core.test.ts",
+    ]);
+  });
+
   it("keeps the fork suite when documentation is changed too", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts", "AGENTS.md"]), {
       forkOnly: false,

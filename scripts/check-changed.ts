@@ -284,10 +284,12 @@ const seamFiles = {
   ],
   "apps/server/src/mcp/OrchestratorMcpService.test.ts": [
     "apps/server/src/mcp/McpHttpServer.ts",
+    `${forkRoot}beforeAgentRun.ts`,
     "apps/server/src/mcp/OrchestratorMcpService.ts",
   ],
   "apps/server/src/mcp/toolkits/core.test.ts": [
     "apps/server/src/mcp/McpHttpServer.ts",
+    `${forkRoot}beforeAgentRun.ts`,
     "apps/server/src/mcp/toolkits/attachment/handlers.ts",
     "apps/server/src/mcp/toolkits/thread/handlers.ts",
     "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
