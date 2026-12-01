@@ -32,11 +32,20 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 const GiB = 1024 ** 3;
 
 describe("selectForkTests", () => {
+  const allSeams = [
+    "apps/server/src/fork/seams/RuntimePolicy.seam.test.ts",
+    "apps/server/src/mcp/McpHttpServer.test.ts",
+    "apps/server/src/mcp/OrchestratorMcpService.test.ts",
+    "apps/server/src/mcp/toolkits/core.test.ts",
+    "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+    "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
+  ];
+
   it("uses the fork-only tier for changes confined to fork code", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts"]), {
       forkOnly: true,
       runForkTests: true,
-      seamTests: [],
+      seamTests: allSeams,
     });
   });
 
@@ -61,24 +70,22 @@ describe("selectForkTests", () => {
       forkOnly: false,
       runForkTests: true,
       seamTests: [
+        "apps/server/src/mcp/McpHttpServer.test.ts",
         "apps/server/src/mcp/OrchestratorMcpService.test.ts",
         "apps/server/src/mcp/toolkits/core.test.ts",
       ],
     });
   });
 
-  it("selects service and toolkit tests for changes to the shared agent-run check", () => {
-    assert.deepEqual(selectForkTests(["apps/server/src/fork/beforeAgentRun.ts"]).seamTests, [
-      "apps/server/src/mcp/OrchestratorMcpService.test.ts",
-      "apps/server/src/mcp/toolkits/core.test.ts",
-    ]);
+  it("selects every seam for live hook composition changes", () => {
+    assert.deepEqual(selectForkTests(["apps/server/src/fork/live.ts"]).seamTests, allSeams);
   });
 
   it("keeps the fork suite when documentation is changed too", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts", "AGENTS.md"]), {
       forkOnly: false,
       runForkTests: true,
-      seamTests: [],
+      seamTests: allSeams,
     });
   });
 });

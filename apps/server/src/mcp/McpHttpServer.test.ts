@@ -1,3 +1,5 @@
+import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
+import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1396,6 +1398,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         issuedAt: 1,
       };
       const seen: Array<McpInvocationContext.McpInvocationScope> = [];
+      let refuseProbe = false;
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Reports the caller.",
@@ -1412,12 +1415,31 @@ it.effect("admits provider and OAuth client credentials and points only clients 
             probe: McpToolAccess.reads(() =>
               McpInvocationContext.McpInvocationContext.pipe(
                 Effect.tap((scope) => Effect.sync(() => seen.push(scope))),
+                Effect.tap(() =>
+                  refuseProbe
+                    ? Effect.flatMap(agentRunHooks, (hooks) =>
+                        beforeAgentRun(hooks, {
+                          kind: "send",
+                          targetThreadId: ThreadId.make("thread:probe"),
+                          parentThreadId: null,
+                        }),
+                      )
+                    : Effect.void,
+                ),
                 Effect.as({ ok: true }),
               ),
             ),
           }),
         ),
       ).pipe(
+        Layer.provide(
+          Layer.succeed(ForkHooks, {
+            beforeAgentRun: () =>
+              Effect.fail(new ForkRefusal({ message: "The HTTP fork refused the tool call." })),
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
@@ -1498,6 +1520,11 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         "provider-session",
         "client:session-1",
       ]);
+
+      refuseProbe = true;
+      const refused = yield* call(clientToken);
+      expect(refused.status).toBe(200);
+      expect(yield* refused.text).toContain("The HTTP fork refused the tool call.");
 
       const missing = yield* call(undefined);
       expect(missing.status).toBe(401);

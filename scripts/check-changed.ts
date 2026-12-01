@@ -282,6 +282,7 @@ const seamFiles = {
     "apps/server/src/orchestration-v2/runtimeLayer.ts",
     "packages/provider-core/src/server/ProviderAdapter.ts",
   ],
+  "apps/server/src/mcp/McpHttpServer.test.ts": ["apps/server/src/mcp/McpHttpServer.ts"],
   "apps/server/src/mcp/OrchestratorMcpService.test.ts": [
     "apps/server/src/mcp/McpHttpServer.ts",
     `${forkRoot}beforeAgentRun.ts`,
@@ -311,7 +312,7 @@ export const selectForkTests = (files: ReadonlyArray<string>) => ({
       Object.values(seamFiles).some((callSites) => callSites.includes(file)),
   ),
   seamTests: Object.entries(seamFiles).flatMap(([seam, callSites]) =>
-    files.some((file) => callSites.includes(file)) ? [seam] : [],
+    files.some((file) => file.startsWith(forkRoot) || callSites.includes(file)) ? [seam] : [],
   ),
 });
 
