@@ -30,15 +30,20 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: (result: object) => result }));
 
-function follow() {
-  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "performance"], now: 0 });
+function follow({ suspendCue = false, pendingFirstPlay = false } = {}) {
+  vi.useFakeTimers({
+    toFake: ["Date", "setInterval", "clearInterval", "performance", "setTimeout", "clearTimeout"],
+    now: 0,
+  });
   const audio: MockAudio[] = [];
   const cues: MockAudioContext[] = [];
   class MockAudioContext {
     readonly sampleRate = 48_000;
     readonly destination = {};
     readonly source = { buffer: null, onended: () => {}, connect: vi.fn(), start: vi.fn() };
-    readonly resume = vi.fn(async () => {});
+    readonly resume = vi.fn(async () => {
+      if (suspendCue) await new Promise<void>(() => {});
+    });
     readonly close = vi.fn(async () => {});
     constructor() {
       cues.push(this);
@@ -54,7 +59,10 @@ function follow() {
   class MockAudio extends EventTarget {
     volume = 1;
     readonly pause = vi.fn();
-    readonly play = vi.fn(async () => {});
+    readonly play = vi.fn(async () => {
+      if (pendingFirstPlay && audio[0] === this) await new Promise<void>(() => {});
+      this.dispatchEvent(new Event("playing"));
+    });
     constructor() {
       super();
       audio.push(this);
@@ -113,6 +121,39 @@ afterEach(() => {
 });
 
 describe(startVoiceReplies, () => {
+  it("starts the latest reply when the cue context stays suspended", async () => {
+    using voice = follow({ suspendCue: true });
+    voice.reply(1, "First reply.");
+    await flushPlayback();
+    voice.reply(2, "Latest reply.");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(voice.audio).toHaveLength(1);
+    expect(voice.speaking).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(voice.cues[0]?.close).toHaveBeenCalledOnce();
+    expect(voice.audio).toHaveLength(2);
+    voice.audio[1]?.dispatchEvent(new Event("ended"));
+    await flushPlayback();
+    expect(voice.speaking).toEqual([true, false]);
+  });
+
+  it("stops pending playback immediately without a fade or cue", async () => {
+    using voice = follow({ pendingFirstPlay: true });
+    voice.reply(1, "First reply.");
+    await flushPlayback();
+    expect(voice.audio[0]?.play).toHaveBeenCalledOnce();
+    voice.reply(2, "Latest reply.");
+    expect(voice.audio[0]?.pause).toHaveBeenCalledOnce();
+    voice.audio[0]?.dispatchEvent(new Event("playing"));
+    await vi.advanceTimersByTimeAsync(550);
+    expect(voice.audio[0]?.volume).toBe(1);
+    expect(voice.cues).toHaveLength(0);
+    expect(voice.audio).toHaveLength(2);
+    voice.audio[1]?.dispatchEvent(new Event("ended"));
+    await flushPlayback();
+    expect(voice.speaking).toEqual([true, false]);
+  });
+
   it("fades the old audio, cues, and stays speaking until the latest reply ends", async () => {
     using voice = follow();
     voice.reply(1, "First reply.");

@@ -22,19 +22,25 @@ export async function playVoiceReplyCue(signal: AbortSignal): Promise<void> {
     source.buffer = buffer;
     source.connect(context.destination);
     await new Promise<void>((resolve, reject) => {
-      const finish = () => {
-        signal.removeEventListener("abort", finish);
-        resolve();
+      const finish = (error?: unknown) => {
+        clearTimeout(deadline);
+        source.onended = null;
+        signal.removeEventListener("abort", abort);
+        if (error === undefined) resolve();
+        else reject(error);
       };
-      source.onended = finish;
-      signal.addEventListener("abort", finish, { once: true });
-      source.start();
-      void context.resume().catch((error: unknown) => {
-        signal.removeEventListener("abort", finish);
-        reject(error);
-      });
+      const abort = () => finish();
+      const deadline = setTimeout(abort, 400);
+      source.onended = abort;
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        source.start();
+        void context.resume().catch(finish);
+      } catch (error) {
+        finish(error);
+      }
     });
   } finally {
-    await context.close();
+    void context.close().catch(() => undefined);
   }
 }

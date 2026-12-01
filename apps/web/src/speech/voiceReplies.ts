@@ -120,6 +120,7 @@ interface ReplyAudio {
 function play(
   wav: Uint8Array,
   signal: AbortSignal,
+  followSignal: AbortSignal,
   track: (audio: ReplyAudio | null) => void,
 ): Promise<void> {
   const url = URL.createObjectURL(
@@ -132,17 +133,33 @@ function play(
       if (finished) return;
       finished = true;
       track(null);
+      clearTimeout(startTimeout);
       signal.removeEventListener("abort", stop);
+      followSignal.removeEventListener("abort", stop);
       audio.pause();
       URL.revokeObjectURL(url);
       if (error === undefined) resolve();
       else reject(error);
     };
     const stop = () => finish();
+    const startTimeout = setTimeout(
+      () => finish(new Error("The reply audio did not start.")),
+      5_000,
+    );
     signal.addEventListener("abort", stop);
+    followSignal.addEventListener("abort", stop);
     audio.addEventListener("ended", () => finish());
     audio.addEventListener("error", () => finish(new Error("The reply audio could not play.")));
-    track({ audio, stop });
+    audio.addEventListener(
+      "playing",
+      () => {
+        if (finished) return;
+        clearTimeout(startTimeout);
+        signal.removeEventListener("abort", stop);
+        track({ audio, stop });
+      },
+      { once: true },
+    );
     audio.play().catch(finish);
   });
 }
@@ -164,7 +181,7 @@ async function readAloud(
     next = following === undefined ? null : speak(environmentId, following);
     // A stop leaves the prefetched sentence unread.
     next?.catch(() => undefined);
-    await play(wav, followSignal, track);
+    await play(wav, signal, followSignal, track);
     if (signal.aborted) return;
   }
 }
@@ -210,14 +227,15 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
             await new Promise<void>((resolve) => {
               const finish = () => {
                 clearInterval(timer);
+                clearTimeout(deadline);
                 controller.signal.removeEventListener("abort", finish);
                 resolve();
               };
               const timer = setInterval(() => {
                 const remaining = Math.max(0, 1 - (performance.now() - started) / duration);
                 outgoing.audio.volume = volume * remaining;
-                if (remaining === 0) finish();
               }, 10);
+              const deadline = setTimeout(finish, duration);
               controller.signal.addEventListener("abort", finish, { once: true });
             });
             outgoing.stop();
