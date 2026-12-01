@@ -5,7 +5,8 @@ import * as Schema from "effect/Schema";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkReadModel } from "../ReadModel.ts";
-import { parseReviewHeader } from "./hooks.ts";
+
+const recentReviewRunLimit = 50;
 
 export const layerReadModel = ForkReadModel.layer;
 
@@ -35,7 +36,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const profiles = Object.entries(delegation.profiles).flatMap(([name, profile]) =>
         profile.reviewLoop === undefined ? [] : [name],
       );
-      const runs = yield* store.completedChildReviewRuns(threadId, profiles);
+      const runs = yield* store.completedChildReviewRuns(threadId, profiles, recentReviewRunLimit);
       const byThread = new Map<ThreadId, RunId[]>();
       for (const run of runs) {
         const ids = byThread.get(run.threadId);
@@ -46,8 +47,13 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       for (const [child, ids] of byThread) {
         const replies = yield* store.finalReplies(child, ids);
         for (const [index, id] of ids.entries()) {
-          const { approved, head } = parseReviewHeader(replies[index] ?? "");
-          if (approved && head !== undefined) approvals.set(id, head);
+          const header =
+            /^\s*VERDICT: APPROVE\r?\nSCORE: (\d+(?:\.\d+)?)\/10\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(
+              replies[index] ?? "",
+            );
+          const score = Number(header?.[1]);
+          const head = header?.[2];
+          if (head !== undefined && score >= 9 && score <= 10) approvals.set(id, head);
         }
       }
       const approvedHeads = runs.flatMap(({ runId }) => approvals.get(runId) ?? []);

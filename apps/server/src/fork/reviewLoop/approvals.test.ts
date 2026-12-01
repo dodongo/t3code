@@ -26,7 +26,7 @@ const layer = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerMemory));
 
 it.effect(
-  "t3_review_approvals: returns only completed reviewer approvals without delivering a child result",
+  "t3_review_approvals: returns approvals from the newest 50 completed reviewer runs without delivering a child result",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient;
@@ -80,6 +80,8 @@ it.effect(
         }
       }
       for (const [index, { text, status = "completed", threadId = "reviewer" }] of [
+        { text: approve("d".repeat(40)) },
+        ...Array.from({ length: 39 }, () => ({ text: "No approval" })),
         { text: approve(oldest) },
         { text: "VERDICT: APPROVE\nSCORE: 9/10" },
         { text: approve("f".repeat(39)) },

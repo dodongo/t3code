@@ -26,6 +26,7 @@ export class ForkReadModel extends Context.Service<
     readonly completedChildReviewRuns: (
       parent: ThreadId,
       profiles: ReadonlyArray<string>,
+      limit: number,
     ) => Effect.Effect<
       ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
       Error
@@ -69,7 +70,7 @@ export class ForkReadModel extends Context.Service<
           },
         ),
         completedChildReviewRuns: Effect.fn("ForkReadModel.completedChildReviewRuns")(
-          function* (parent, profiles) {
+          function* (parent, profiles, limit) {
             if (profiles.length === 0) return [];
             const rows = yield* sql<{ threadId: string; runId: string }>`
             SELECT t.thread_id AS threadId, r.run_id AS runId
@@ -81,7 +82,7 @@ export class ForkReadModel extends Context.Service<
                 SELECT 1 FROM orchestration_v2_projection_subagents s
                 WHERE s.thread_id = ${parent} AND s.origin = 'app_owned' AND s.child_thread_id = t.thread_id
               )
-            ORDER BY r.rowid DESC
+            ORDER BY r.rowid DESC LIMIT ${limit}
           `.pipe(readOnly);
             return rows.map(({ threadId, runId }) => ({
               threadId: ThreadId.make(threadId),

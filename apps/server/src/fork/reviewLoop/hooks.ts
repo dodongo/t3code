@@ -11,23 +11,14 @@ import { ForkReadModel } from "../ReadModel.ts";
 
 const isReviewRefusal = Schema.is(ForkRefusal);
 
-export function parseReviewHeader(text: string) {
+function parseReviewHeader(text: string) {
   const header =
-    /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+(\d+(?:\.\d+)?)\/10[ \t]*(?:\r?\n(?:HEAD: ([0-9a-fA-F]{40})[ \t]*(?:\r?\n|$))?|$)/.exec(
+    /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+(\d+(?:\.\d+)?)\/10[ \t]*(?:\r?\n|$)/.exec(
       text,
     );
   const parsed = Number(header?.[2]);
   const score = Number.isFinite(parsed) && parsed <= 10 ? parsed : null;
-  return {
-    score,
-    approved: header?.[1] === "APPROVE" && score !== null && score >= 9,
-    head:
-      header?.[3] !== undefined &&
-      header[0].trimStart().replaceAll("\r\n", "\n").replace(/\n$/, "") ===
-        `VERDICT: ${header[1]}\nSCORE: ${header[2]}/10\nHEAD: ${header[3]}`
-        ? header[3]
-        : undefined,
-  };
+  return { score, approved: header?.[1] === "APPROVE" && score !== null && score >= 9 };
 }
 
 export const makeReviewLoopHooks = Effect.gen(function* () {
