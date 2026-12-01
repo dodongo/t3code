@@ -71,6 +71,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -167,6 +168,7 @@ import {
   resolveDelegationRoute,
 } from "./delegationProfiles.ts";
 
+import * as SecretPipe from "../secrets/secretPipe.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -3038,6 +3040,16 @@ const make = Effect.gen(function* () {
         );
       }
       const delivery = input.fields === undefined ? input.delivery : "file";
+      if (
+        (delivery === "file" || (input.value !== undefined && delivery !== "secretRef")) &&
+        !SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          'Shell delivery needs a named pipe, which this server\'s OS does not have. Ask without delivery: "file".',
+        );
+      }
+
       // A secret the user already pasted needs no card: it goes straight to a file.
       if (input.value !== undefined) {
         if (input.delivery === "secretRef") {

@@ -231,8 +231,8 @@ const make = Effect.gen(function* () {
     }
     // Create before recording so racing answers cannot overwrite values or show saved before storage.
     // Existing values on pending cards finish earlier saves whose recording failed.
-    if (item.delivery === "file" && !pipesSupported) {
-      return yield* new SecretRequestError({ reason: "file_unsupported" });
+    if (item.delivery === "file" && input.answer.type !== "decline" && !pipesSupported) {
+      return yield* new SecretRequestError({ reason: "store_failed" });
     }
     const values =
       input.answer.type === "decline"
@@ -344,10 +344,9 @@ const make = Effect.gen(function* () {
    */
   /** The path of `key`'s pipe, and whether it is still open from an earlier call. */
   const pipeFor = Effect.fn("SecretRequests.pipeFor")(function* (key: string) {
-    if (!pipesSupported) {
-      return yield* new SecretRequestError({ reason: "file_unsupported" });
+    if (!pipesSupported || pipesDir === undefined) {
+      return yield* new SecretRequestError({ reason: "store_failed" });
     }
-    if (pipesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
     const pipe = path.join(pipesDir, key);
     return { pipe, open: servingPipes.has(pipe), directory: pipesDir };
   });

@@ -23,7 +23,6 @@ const decodePinnedSecretError = Schema.decodeUnknownSync(pinnedSecrets.SecretReq
 const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
   "index.OrchestrationV2DomainEvent[18].payload[21].delivery": ["browser"],
   "index.ServerConfig.keybindings[0][0].command": ["voice.cycle", "voice.off"],
-  "secrets.answerRequest error[0].reason": ["file_unsupported"],
 };
 
 const modules: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -182,8 +181,7 @@ it("accepts a stable mobile secret request answer", () => {
   expect(decodeAnswer(encoded)).toEqual(answer);
 });
 
-it("records the existing stable-mobile incompatibility for unsupported file delivery", () => {
-  const error = new contracts.SecretRequestError({ reason: "file_unsupported" });
-  const encoded = encodeSecretError(error);
-  expect(() => decodePinnedSecretError(encoded)).toThrow();
+it("decodes a file storage failure with the stable mobile secret answer codec", () => {
+  const encoded = encodeSecretError(new contracts.SecretRequestError({ reason: "store_failed" }));
+  expect(decodePinnedSecretError(encoded).reason).toBe("store_failed");
 });

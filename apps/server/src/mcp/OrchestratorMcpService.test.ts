@@ -34,6 +34,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2042,6 +2043,47 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
+
+  it.effect("rejects MCP file delivery before creating a card on Windows", () => {
+    const dependencies = Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadRecords: () => Effect.succeed({ ...parentProjection([]), turnItems: [] }),
+      }),
+      ServerSettings.layerTest(),
+      providerRegistryLayer([]),
+      adapterRegistryLayer([]),
+      Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+    );
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (const input of [
+        { delivery: "file" },
+        { fields: [{ name: "token", label: "Token" }] },
+        { value: "example" },
+      ] as const) {
+        const rejected = yield* service
+          .requestSecret(scope, {
+            label: "Token",
+            reason: "Connect the account.",
+            ...input,
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected.code, "invalid_request");
+        assert.equal(
+          rejected.message,
+          'Shell delivery needs a named pipe, which this server\'s OS does not have. Ask without delivery: "file".',
+        );
+      }
+    }).pipe(
+      Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    );
+  });
 
   it.effect.each([
     { name: "ten-minute default", timeoutMs: undefined, budgetMs: 600_000 },
