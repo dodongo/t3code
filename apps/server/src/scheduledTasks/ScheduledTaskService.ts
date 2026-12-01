@@ -292,6 +292,7 @@ export class ScheduledTaskService extends Context.Service<
     /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
     readonly runNow: (
       input: ScheduledTaskRunNowInput,
+      beforeBoundRun?: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>,
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
@@ -982,6 +983,7 @@ export const layer = Layer.effect(
         readonly prompt: string;
         readonly dispatched: Ref.Ref<boolean>;
       },
+      beforeBoundRun?: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1057,6 +1059,13 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        if (trigger === "manual" && active.schedule.type === "webhook") {
+          return yield* taskError("Webhook tasks run when their URL receives a request.", {
+            taskId: active.id,
+          });
+        }
+        if (beforeBoundRun !== undefined && active.threadId !== null)
+          yield* beforeBoundRun(active.threadId);
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1770,14 +1779,14 @@ export const layer = Layer.effect(
 
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
-    )(function* (input: ScheduledTaskRunNowInput) {
+    )(function* (input: ScheduledTaskRunNowInput, beforeBoundRun) {
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual").pipe(
+      return yield* runTask(task, "manual", undefined, beforeBoundRun).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause

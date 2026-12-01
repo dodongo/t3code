@@ -1370,7 +1370,10 @@ it.effect.each([
                   },
                 ],
               }),
-            runNow: () => Effect.die("Ran the schedule after refusal"),
+            runNow: (_input, check) =>
+              (check?.(threadId) ?? Effect.void).pipe(
+                Effect.andThen(Effect.die("Ran the schedule after refusal")),
+              ),
           }),
         ),
       ),

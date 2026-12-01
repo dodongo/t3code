@@ -3,6 +3,7 @@ import {
   type CommandId,
   type RuntimeRequestId,
   ThreadId,
+  ScheduledTaskError,
   type OrchestrationV2ThreadProjection,
   type RunId,
   OrchestratorMcpFailure,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -47,6 +49,8 @@ function queueEntry(
     truncated: characters.length > limit,
   };
 }
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
@@ -134,34 +138,29 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: "The scheduled task was not found.",
         });
       const hooks = yield* agentRunHooks;
-      if (
-        Option.isSome(hooks) &&
-        scheduled.threadId !== null &&
-        scheduled.schedule.type !== "webhook"
-      ) {
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const shell = yield* threads
-          .getThreadShell(scheduled.threadId)
-          .pipe(Effect.mapError(unavailable));
-        if (shell !== null && shell.deletedAt === null) {
-          const { thread } = yield* threads
-            .getThreadRecords(scheduled.threadId, [])
-            .pipe(Effect.mapError(unavailable));
-          const { delegationProfile: profile } = thread;
-          yield* beforeAgentRun(hooks, {
-            kind: "scheduledRunNow",
-            targetThreadId: thread.id,
-            parentThreadId: thread.lineage.parentThreadId,
-            ...(profile === undefined ? {} : { profile }),
-          });
-        }
-      }
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const checkBinding = Option.isNone(hooks)
+        ? undefined
+        : Effect.fn("mcp.checkScheduledBinding")(
+            function* (threadId: ThreadId) {
+              const { thread } = yield* threads.getThreadRecords(threadId, []);
+              const { delegationProfile: profile } = thread;
+              yield* beforeAgentRun(hooks, {
+                kind: "scheduledRunNow",
+                targetThreadId: threadId,
+                parentThreadId: thread.lineage.parentThreadId,
+                ...(profile === undefined ? {} : { profile }),
+              });
+            },
+            Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })),
+          );
       const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId })
+        .runNow({ id: input.taskId }, checkBinding)
         .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          Effect.mapError((error) =>
+            isMcpFailure(error.cause)
+              ? error.cause
+              : new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
       const scope = yield* McpInvocationContext.McpInvocationContext;
