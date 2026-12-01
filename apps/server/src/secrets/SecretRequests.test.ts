@@ -674,14 +674,31 @@ it.effect("a pasted secret keeps its exact bytes in the tool input", () =>
   }),
 );
 
+it.effect(
+  "an old file card on Windows rejects saves with a legacy reason and still accepts declines",
+  () =>
+    withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          const failure = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "save", secret: "4829" } })
+            .pipe(Effect.flip);
+          assert.equal(failure.reason, "store_failed");
+          assert.isEmpty(dispatched);
+          yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
+          assert.lengthOf(dispatched, 1);
+        }),
+      { delivery: "file" },
+    ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+);
+
 it.effect("a pasted secret is refused without a secrets directory", () =>
   withService(({ service }) =>
     Effect.gen(function* () {
       const failed = yield* service
         .savePasted({ threadId, requestNamespace: "session-a", requestKey: "key-1", value: "4829" })
         .pipe(Effect.flip);
-      const supported = SecretPipe.pipesSupportedOn(yield* HostProcess.Platform);
-      assert.equal(failed.reason, supported ? "store_failed" : "file_unsupported");
+      assert.equal(failed.reason, "store_failed");
     }),
   ),
 );

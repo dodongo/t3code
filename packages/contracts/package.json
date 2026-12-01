@@ -21,6 +21,7 @@
     }
   },
   "scripts": {
+    "refresh:mobile-compat": "bun src/fork/mobile-compat/refresh.mjs",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
