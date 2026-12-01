@@ -1,3 +1,4 @@
+import { isListedThreadLineage } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { ForkHooks } from "../ForkHooks.ts";
 import type { ServerSettingsService } from "../../serverSettings.ts";
@@ -6,8 +7,10 @@ export const makeRuntimeInstructions =
   (
     getSettings: ServerSettingsService["Service"]["getSettings"],
   ): ForkHooks["Service"]["runtimeInstructions"] =>
-  ({ delegationProfile, isListedMainThread }) =>
-    delegationProfile === undefined && !isListedMainThread
+  ({ delegationProfile, lineage }) =>
+    lineage.sideChat === true ||
+    lineage.workflowStep === true ||
+    (delegationProfile === undefined && !isListedThreadLineage(lineage))
       ? Effect.undefined
       : getSettings.pipe(
           Effect.map(({ delegation }) =>

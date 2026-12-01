@@ -80,7 +80,14 @@ describe("RuntimePolicyV2.resolve", () => {
           beforeQueuedDelivery: () => Effect.void,
           runtimeInstructions: (input) =>
             Effect.sync(() => {
-              expect(input).toEqual({ threadId, isListedMainThread: true });
+              expect(input).toEqual({
+                threadId,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: threadId,
+                },
+              });
               return "Fork runtime instructions";
             }),
         }),
@@ -90,13 +97,18 @@ describe("RuntimePolicyV2.resolve", () => {
   );
 
   it.effect.each(["sideChat", "workflowStep"] as const)(
-    "omits instructions for a profiled %s",
+    "passes profiled %s lineage to the hook",
     (excluded) =>
       Effect.gen(function* () {
         const hooks = Layer.succeed(ForkHooks, {
           beforeAgentRun: () => Effect.void,
           beforeQueuedDelivery: () => Effect.void,
-          runtimeInstructions: () => Effect.die("Excluded thread reached ForkHooks"),
+          runtimeInstructions: (input) =>
+            Effect.sync(() => {
+              expect(input.delegationProfile).toBe("reviewer");
+              expect(input.lineage[excluded]).toBe(true);
+              return undefined;
+            }),
         });
         expect(yield* resolve(hooks, excluded)).not.toHaveProperty("instructions");
       }),

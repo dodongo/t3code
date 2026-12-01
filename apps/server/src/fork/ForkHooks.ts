@@ -1,4 +1,9 @@
-import type { OrchestrationV2CreationSource, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThreadLineage,
+  OrchestrationV2CreationSource,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,7 +37,7 @@ interface ForkHooksShape {
   readonly runtimeInstructions: (input: {
     readonly threadId: ThreadId;
     readonly delegationProfile?: string;
-    readonly isListedMainThread: boolean;
+    readonly lineage: OrchestrationV2AppThreadLineage;
   }) => Effect.Effect<string | undefined>;
 }
 

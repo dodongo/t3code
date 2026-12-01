@@ -20,20 +20,26 @@ const settings = {
 } as const;
 
 const threadId = ThreadId.make("thread");
+const main = { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId };
+const child = { ...main, parentThreadId: threadId, relationshipToParent: "subagent" } as const;
 
 it.effect.each(
   (
     [
+      ["profile child", { delegationProfile: "reviewer", lineage: child }, "Review carefully."],
+      ["listed main", { lineage: main }, "Keep the main thread focused."],
       [
-        "profile child",
-        { delegationProfile: "reviewer", isListedMainThread: false },
-        "Review carefully.",
+        "side chat",
+        { delegationProfile: "reviewer", lineage: { ...child, sideChat: true } },
+        undefined,
       ],
-      ["listed main", { isListedMainThread: true }, "Keep the main thread focused."],
-      ["side chat", { isListedMainThread: false }, undefined],
-      ["workflow step", { isListedMainThread: false }, undefined],
-      ["unprofiled subagent", { isListedMainThread: false }, undefined],
-      ["missing profile", { delegationProfile: "missing", isListedMainThread: false }, undefined],
+      [
+        "workflow step",
+        { delegationProfile: "reviewer", lineage: { ...main, workflowStep: true } },
+        undefined,
+      ],
+      ["unprofiled subagent", { lineage: child }, undefined],
+      ["missing profile", { delegationProfile: "missing", lineage: child }, undefined],
     ] as const
   ).map(([name, input, expected]) => ({ name, input, expected })),
 )("runtimeInstructions: $name", ({ input, expected }) =>
@@ -50,6 +56,6 @@ it.effect("runtimeInstructions: settings read failure leaves instructions unset"
         new ServerSettingsError({ settingsPath: "settings.json", operation: "read-file" }),
       ),
     );
-    expect(yield* resolve({ threadId, isListedMainThread: true })).toBeUndefined();
+    expect(yield* resolve({ threadId, lineage: main })).toBeUndefined();
   }),
 );

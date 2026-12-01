@@ -1,6 +1,5 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import {
-  isListedThreadLineage,
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
@@ -248,14 +247,13 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
         const { id, delegationProfile, lineage } = input.thread;
-        const instructions =
-          Option.isSome(hooks) && lineage.sideChat !== true && lineage.workflowStep !== true
-            ? yield* hooks.value.runtimeInstructions({
-                threadId: id,
-                ...(delegationProfile === undefined ? {} : { delegationProfile }),
-                isListedMainThread: isListedThreadLineage(lineage),
-              })
-            : undefined;
+        const instructions = Option.isSome(hooks)
+          ? yield* hooks.value.runtimeInstructions({
+              threadId: id,
+              ...(delegationProfile === undefined ? {} : { delegationProfile }),
+              lineage,
+            })
+          : undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...(instructions === undefined ? {} : { instructions }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),

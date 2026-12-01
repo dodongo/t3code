@@ -37,6 +37,7 @@ async function loadHooks(
   env: NodeJS.ProcessEnv = {},
 ) {
   const handlers = new Map<string, unknown>();
+  const beforeAgentStart: Array<(event: unknown, ctx: unknown) => unknown> = [];
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -50,12 +51,15 @@ async function loadHooks(
     NodePath,
     stripFrontmatter: (content: string) => content,
     pi: {
-      on: (name: string, handler: unknown) => handlers.set(name, handler),
+      on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+        if (name === "before_agent_start") beforeAgentStart.push(handler);
+        else handlers.set(name, handler);
+      },
       registerCommand: () => {},
       getCommands: () => commands,
     },
   });
-  return handlers;
+  return { handlers, beforeAgentStart };
 }
 
 describe("Pi runtime note", () => {
@@ -133,11 +137,10 @@ describe("Pi project trust", () => {
     };
     // Pi reruns extension factories on session replacement without asking about trust again.
     for (const _session of [1, 2]) {
-      const handlers = (await loadHooks([], ["node", "pi", ...argv])) as Map<
-        string,
-        (event: unknown, ctx: unknown) => unknown
-      >;
-      for (const _turn of [1, 2]) await handlers.get("before_agent_start")!({}, ctx);
+      const { beforeAgentStart } = await loadHooks([], ["node", "pi", ...argv]);
+      for (const _turn of [1, 2]) {
+        for (const hook of beforeAgentStart) await hook({ systemPrompt: "base" }, ctx);
+      }
     }
     assert.equal(sent.length, notices * 2);
     for (const message of sent)
@@ -693,7 +696,7 @@ describe("Pi upstream output-budget workaround", () => {
 });
 
 async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
-  const handlers = await loadHooks(commands);
+  const { handlers } = await loadHooks(commands);
   const hook = handlers.get("input");
   assert.isDefined(hook);
   return hook as InputHook;
@@ -715,7 +718,7 @@ describe("Pi skill references", () => {
       await NodeFSP.writeFile(denied, "DENIED_MARKER");
       await NodeFSP.writeFile(allowed, "ALLOWED_MARKER");
       await NodeFSP.symlink(denied, symlink);
-      const handlers = await loadHooks(
+      const { handlers } = await loadHooks(
         [
           { name: "skill:private:denied", source: "skill", sourceInfo: { path: denied } },
           { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
