@@ -20,7 +20,7 @@ import { makePiAdapterV2 } from "./adapter.ts";
 import { parsePiDiscoveredCommands } from "./commands.ts";
 import { makePiRpcConnection, type PiRpcSpawnOptions } from "./rpc.ts";
 
-it.live("Pi 1.6.0 projects, expands, and reads only allowed skills in a delegated session", () =>
+it.live("Pi 1.7.0 projects, expands, and reads only allowed skills in a delegated session", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -114,7 +114,7 @@ it.live("Pi 1.6.0 projects, expands, and reads only allowed skills in a delegate
     const version = yield* spawner.string(
       ChildProcess.make("pi", ["--version"], { cwd, env: environment, extendEnv: false }),
     );
-    assert.equal(version.trim(), "1.6.0");
+    assert.equal(version.trim(), "1.7.0");
 
     const delegatedLaunches: PiRpcSpawnOptions[] = [];
     const recordingSpawner = ChildProcessSpawner.make((command) => {
