@@ -1,3 +1,4 @@
+import { makeAgentWorkspace } from "../../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -1382,8 +1383,14 @@ it.effect.each([
   );
 });
 
-it.effect("run_scheduled_task_now reports why a started run failed to dispatch", () =>
+it.effect.each([
+  { name: "refuses an unbound UI worktree task", off: true, createdBy: "user" },
+  { name: "runs an unbound agent worktree task", off: true, createdBy: "agent" },
+  { name: "reports a dispatch failure with the policy unset", off: false, createdBy: "user" },
+] as const)("run_scheduled_task_now $name", ({ off, createdBy }) =>
   Effect.gen(function* () {
+    const { getSettings } = yield* ServerSettings.ServerSettingsService;
+    const refused = off && createdBy === "user";
     const server = yield* McpServer.McpServer;
     const result = yield* server
       .callTool({ name: "run_scheduled_task_now", arguments: { taskId: "task-full-access" } })
@@ -1393,7 +1400,20 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
           clientScope("full-access"),
         ),
         Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.provideService(ForkHooks, {
+          agentWorkspace: makeAgentWorkspace(getSettings),
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
       );
+    if (refused) {
+      expect(declaredFailure(result)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("git-repo"),
+      });
+      return;
+    }
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toMatchObject({
       threadId: null,
@@ -1403,6 +1423,13 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provideMerge(
+          ServerSettings.layerTest(
+            off
+              ? { delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false } }
+              : {},
+          ),
+        ),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1414,10 +1441,13 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
         Layer.provide(
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({
             list: () =>
-              Effect.succeed({ tasks: [scheduledTask("task-full-access", "full-access")] }),
+              Effect.succeed({
+                tasks: [scheduledTask("task-full-access", "full-access", createdBy)],
+              }),
             runNow: (input) =>
               Effect.sync(() => {
-                expect(input.source).toBe("mcp");
+                expect(off && createdBy === "user").toBe(false);
+                expect(input).toEqual({ id: "task-full-access" });
                 return {
                   threadId: null,
                   task: {
@@ -1434,7 +1464,11 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
   ),
 );
 
-function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
+function scheduledTask(
+  id: string,
+  runtimeMode: "auto" | "full-access",
+  createdBy: "agent" | "user" = "user",
+): never {
   return {
     id,
     title: id,
@@ -1447,7 +1481,8 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
     modelSelection: { instanceId: "codex", model: "gpt-5" },
     runtimeMode,
     interactionMode: "default",
-    createdBy: "user",
+    createdBy,
+    threadMode: "continue",
     creationSource: "web",
     nextRunAt: null,
     lastRunStatus: "never",

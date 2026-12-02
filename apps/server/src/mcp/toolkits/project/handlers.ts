@@ -394,7 +394,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               );
         // An outside caller that names no workspace follows the new-threads-in-a-worktree
         // default, as the composer does.
-        if (workspaceStrategy?.type === "worktree")
+        if (
+          workspaceStrategy?.type === "worktree" &&
+          (!replaying || input.message !== undefined || attachments.length > 0)
+        )
           yield* checkAgentWorkspace({ request: "explicit" }).pipe(
             Effect.catch((refusal) =>
               replaying

@@ -6,9 +6,8 @@ export const scheduledWorkspace = ForkHooks.pipe(
   Effect.map((hooks) =>
     Effect.fn("ForkHooks.scheduledWorkspace")(function* (
       task: Pick<ScheduledTask, "createdBy" | "workspaceStrategy">,
-      triggeredByMcp: boolean,
     ) {
-      return (triggeredByMcp || task.createdBy === "agent") &&
+      return task.createdBy === "agent" &&
         task.workspaceStrategy.type === "worktree" &&
         (yield* hooks.agentWorkspace({ request: "default" })) === "root"
         ? { type: "root" as const }

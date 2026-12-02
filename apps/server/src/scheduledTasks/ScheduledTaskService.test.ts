@@ -903,16 +903,25 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect.each(["agent", "user"] as const)(
-  "runs a stored worktree task created by %s without changing its saved strategy",
-  (createdBy) =>
+it.effect.each([
+  { createdBy: "user", threadMode: "continue" },
+  { createdBy: "agent", threadMode: "continue" },
+  { createdBy: "user", threadMode: "new_thread" },
+] as const)(
+  "runs a stored worktree task created by $createdBy in $threadMode mode",
+  ({ createdBy, threadMode }) =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const now = Date.parse("2026-11-01T07:00:00.000Z");
+      yield* TestClock.setTime(now);
+      const runDue = yield* Ref.make<Effect.Effect<void>>(Effect.void);
       const { getSettings } = yield* ServerSettings.ServerSettingsService;
       const worktree = { type: "worktree", baseRef: "main" } as const;
-      const strategies = yield* Ref.make<
-        ThreadLaunchService.ThreadLaunchInput["workspaceStrategy"][]
+      const projectId = ProjectId.make("project:test");
+      const threadId = ThreadId.make("thread:scheduled");
+      const launches = yield* Ref.make<
+        Pick<ThreadLaunchService.ThreadLaunchInput, "workspaceStrategy" | "commandId">[]
       >([]);
+      const sends = yield* Ref.make<{ threadId: ThreadId; commandId: CommandId }[]>([]);
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -925,22 +934,39 @@ it.effect.each(["agent", "user"] as const)(
             ManagedPolicy.layerTest(),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               isNonGitProject: () => Effect.succeed(false),
-              launch: ({ workspaceStrategy }) =>
-                Ref.update(strategies, (items) => [...items, workspaceStrategy]).pipe(
+              launch: ({ workspaceStrategy, commandId }) =>
+                Ref.update(launches, (items) => [...items, { workspaceStrategy, commandId }]).pipe(
                   Effect.as({
-                    threadId: ThreadId.make("thread:scheduled"),
+                    threadId,
                     resumed: false,
                   } as never),
                 ),
             }),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              getThreadRecords: () => Effect.succeed({ runs: [] } as never),
+              getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
+              sendToThread: ({ threadId, commandId }) =>
+                Ref.update(sends, (items) => [...items, { threadId, commandId }]).pipe(
+                  Effect.as({} as never),
+                ),
+            }),
             Layer.mock(SecretRequests.SecretRequests)({}),
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
               namedProjectsRoot: "/projects",
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
-            Scheduler.layer,
+            Layer.mock(Scheduler.Scheduler)({
+              register: (name, work) =>
+                name !== "scheduled-tasks"
+                  ? Effect.void
+                  : Effect.context<Effect.Services<typeof work>>().pipe(
+                      Effect.flatMap((context) =>
+                        Ref.set(runDue, work.pipe(Effect.provideContext(context), Effect.orDie)),
+                      ),
+                    ),
+            }),
           ),
         ),
       );
@@ -951,8 +977,8 @@ it.effect.each(["agent", "user"] as const)(
           prompt: "Triage new issues",
           enabled: true,
           schedule: { type: "interval", everyMs: 60_000 },
-          projectId: ProjectId.make("project:test"),
-          threadMode: "new_thread",
+          projectId,
+          threadMode,
           workspaceStrategy: worktree,
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
           runtimeMode: "full-access",
@@ -960,28 +986,29 @@ it.effect.each(["agent", "user"] as const)(
           createdBy,
           creationSource: "web",
         });
-        const ran = yield* service.runNow(
-          createdBy === "agent" ? { id: task.id } : { id: task.id, source: "mcp" },
-        );
-        assert.equal(ran.threadId, "thread:scheduled");
-        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }]);
-        assert.deepEqual(ran.task.workspaceStrategy, worktree);
-        const timerRun = yield* Effect.forkChild(
-          service.subscribeList().pipe(
-            Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
-            Stream.filter((current) => current.id === task.id && current.runCount === 2),
-            Stream.runHead,
-          ),
-        );
-        yield* TestClock.adjust("1 minute");
-        assert.deepEqual(
-          Option.getOrThrow(yield* Fiber.join(timerRun)).workspaceStrategy,
-          worktree,
-        );
-        assert.deepEqual(yield* Ref.get(strategies), [
-          { type: "root" },
-          createdBy === "agent" ? { type: "root" } : worktree,
+        const strategy = createdBy === "agent" ? { type: "root" } : worktree;
+        const ran = yield* service.runNow({ id: task.id });
+        assert.equal(ran.threadId, threadId);
+        assert.deepEqual(yield* Ref.get(launches), [
+          { workspaceStrategy: strategy, commandId: `scheduled-task:${task.id}:${now}:manual` },
         ]);
+        assert.deepEqual(ran.task.workspaceStrategy, worktree);
+        yield* TestClock.setTime(now + 60_000);
+        yield* Effect.flatten(Ref.get(runDue));
+        const [afterTimer] = (yield* service.list()).tasks;
+        assert.equal(afterTimer?.runCount, 2);
+        assert.deepEqual(afterTimer?.workspaceStrategy, worktree);
+        const timerCommandId = `scheduled-task:${task.id}:${now + 60_000}:scheduled`;
+        if (threadMode === "continue") {
+          assert.equal(ran.task.threadId, threadId);
+          assert.deepEqual(yield* Ref.get(sends), [{ threadId, commandId: timerCommandId }]);
+          assert.lengthOf(yield* Ref.get(launches), 1);
+        } else {
+          assert.deepEqual((yield* Ref.get(launches))[1], {
+            workspaceStrategy: strategy,
+            commandId: timerCommandId,
+          });
+        }
       }).pipe(Effect.provide(layer));
     }).pipe(
       Effect.provide(

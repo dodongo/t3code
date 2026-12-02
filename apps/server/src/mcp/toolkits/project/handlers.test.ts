@@ -1192,6 +1192,11 @@ it.effect("agent worktree policy refuses explicit launches and uses root for def
 
 it.effect.each([
   {
+    name: "replays an unchanged idle worktree launch after its base ref is gone",
+    acceptedWorktree: true,
+    hadMessage: false,
+  },
+  {
     name: "replays an accepted worktree launch after its base ref is gone",
     acceptedWorktree: true,
     hadMessage: true,
@@ -1252,7 +1257,7 @@ it.effect.each([
       projectId,
     });
     base.exists = false;
-    const retry = (yield* launch(true, true).pipe(
+    const retry = (yield* launch(true, !acceptedWorktree || hadMessage).pipe(
       Effect.provideService(ForkHooks, {
         agentWorkspace: makeAgentWorkspace(
           Effect.succeed({

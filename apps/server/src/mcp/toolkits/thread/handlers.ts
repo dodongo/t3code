@@ -1,3 +1,4 @@
+import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../../../fork/beforeAgentRun.ts";
 import {
   type CommandId,
@@ -137,6 +138,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
+      if (
+        scheduled.threadId === null &&
+        scheduled.createdBy === "user" &&
+        scheduled.workspaceStrategy.type === "worktree"
+      )
+        yield* checkAgentWorkspace({ request: "explicit" });
       const hooks = yield* agentRunHooks;
       const threads = yield* ThreadManagement.ThreadManagementService;
       const checkBinding = Option.isNone(hooks)
@@ -155,7 +162,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })),
           );
       const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId, source: "mcp" }, checkBinding)
+        .runNow({ id: input.taskId }, checkBinding)
         .pipe(
           Effect.mapError((error) =>
             isMcpFailure(error.cause)

@@ -292,7 +292,7 @@ export class ScheduledTaskService extends Context.Service<
     }) => Effect.Effect<void, ScheduledTaskError>;
     /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
     readonly runNow: (
-      input: ScheduledTaskRunNowInput & { readonly source?: "mcp" },
+      input: ScheduledTaskRunNowInput,
       beforeBoundRun?: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>,
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
@@ -979,7 +979,7 @@ export const layer = Layer.effect(
     const resolveWorkspace = yield* scheduledWorkspace;
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
-      trigger: "scheduled" | "manual" | "mcp" | "webhook",
+      trigger: "scheduled" | "manual" | "webhook",
       webhook?: {
         readonly deliveryId: string;
         readonly prompt: string;
@@ -1139,7 +1139,7 @@ export const layer = Layer.effect(
                     modelSelection: active.modelSelection,
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
-                    workspaceStrategy: yield* resolveWorkspace(active, trigger === "mcp"),
+                    workspaceStrategy: yield* resolveWorkspace(active),
                     initialMessage: {
                       messageId,
                       scheduledTaskId: active.id,
@@ -1783,7 +1783,7 @@ export const layer = Layer.effect(
           taskId: input.id,
         });
       }
-      return yield* runTask(task, input.source ?? "manual", undefined, beforeBoundRun).pipe(
+      return yield* runTask(task, "manual", undefined, beforeBoundRun).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
