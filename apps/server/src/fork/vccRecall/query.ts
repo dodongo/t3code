@@ -106,11 +106,13 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             : sql`(${match} OR instr(lower(payload_json), ${escaped}) > 0)`;
         const limit = input.limit ?? 10;
         const hits = [];
-        let remaining = inlineResultBudget - resultEnvelopeAllowance;
+        const hitBudget = inlineResultBudget - resultEnvelopeAllowance;
+        let remaining = hitBudget;
+        let truncated = false;
         let cursor: Candidate | undefined;
         while (true) {
           if ((yield* Clock.currentTimeMillis) >= deadline)
-            return { hits, truncated: false, scannedAll: false };
+            return { hits, truncated, scannedAll: false };
           const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
       SELECT turn_item_id AS id, ordinal, payload_json AS payload
       FROM orchestration_v2_projection_turn_items
@@ -161,13 +163,17 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             };
             const structuredHit = yield* encodeJson(hit);
             const textHit = yield* encodeJson(structuredHit);
-            const separators = hits.length === 0 ? 0 : 2;
-            remaining -=
-              Buffer.byteLength(structuredHit) + Buffer.byteLength(textHit) - 2 + separators;
-            if (remaining < 0) return { hits, truncated: true, scannedAll: true };
+            const hitBytes = Buffer.byteLength(structuredHit) + Buffer.byteLength(textHit) - 2;
+            if (hitBytes > hitBudget) {
+              truncated = true;
+              continue;
+            }
+            const bytes = hitBytes + (hits.length === 0 ? 0 : 2);
+            if (bytes > remaining) return { hits, truncated: true, scannedAll: true };
+            remaining -= bytes;
             hits.push(hit);
           }
-          if (batch.length < 64) return { hits, truncated: false, scannedAll: true };
+          if (batch.length < 64) return { hits, truncated, scannedAll: true };
           cursor = batch.at(-1);
         }
       }),

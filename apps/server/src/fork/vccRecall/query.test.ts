@@ -267,6 +267,22 @@ it.effect("recall: returns both hits when the newest has a 4.1 KB tool name", ()
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: skips a hit whose exact item ID exceeds the response budget", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    for (const id of ["older-1", "older-2", "x".repeat(4178)]) {
+      yield* addItem(caller, id, "compaction", { summary: "shared needle" });
+    }
+    const { hits, truncated, scannedAll } = yield* recall(caller, { query: "shared needle" });
+    assert.deepEqual(
+      hits.map(({ itemId }) => itemId),
+      ["older-2", "older-1"],
+    );
+    assert.isTrue(truncated);
+    assert.isTrue(scannedAll);
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: caps the snippet for a 512-character match", () =>
   Effect.gen(function* () {
     yield* setup;
