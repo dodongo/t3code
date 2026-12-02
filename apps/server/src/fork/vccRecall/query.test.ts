@@ -246,13 +246,13 @@ it.effect("recall: starts snippets after a surrogate pair they would split", () 
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: includes matches longer than the default snippet", () =>
+it.effect("recall: caps the snippet for a 512-character match", () =>
   Effect.gen(function* () {
     yield* setup;
     const query = "x".repeat(512);
     yield* addItem(caller, "long", "compaction", { summary: `before ${query} after` });
     const { hits } = yield* recall(caller, { query });
-    assert.include(hits[0]?.snippet, query);
+    assert.equal(hits[0]?.snippet, `before ${"x".repeat(293)}`);
   }).pipe(Effect.provide(database)),
 );
 
@@ -504,13 +504,13 @@ it.effect("recall: searches tool output across providers", () =>
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: stays below the inline result budget through tool_call", () =>
+it.effect("recall: stays below the inline tool_call budget with escape-heavy snippets", () =>
   Effect.scoped(
     Effect.gen(function* () {
       yield* setup;
       for (let index = 0; index < 10; index++) {
         yield* addItem(caller, `large-${index}`, "compaction", {
-          summary: `cap needle ${"🙂".repeat(500)}`,
+          summary: `cap needle ${"\\".repeat(500)}`,
         });
       }
       const server = McpHttpServer.layerMcpTransport(
@@ -586,7 +586,8 @@ it.effect("recall: stays below the inline result budget through tool_call", () =
       assert.isFalse(rpc.result.isError);
       assert.isTrue(rpc.result.structuredContent.truncated);
       assert.isNotEmpty(rpc.result.structuredContent.hits);
-      assert.isBelow(Buffer.byteLength(JSON.stringify(rpc.result), "utf8"), 10_000);
+      assert.equal(rpc.result.content[0]?.text, JSON.stringify(rpc.result.structuredContent));
+      assert.isBelow(Buffer.byteLength(JSON.stringify(rpc.result)), 8_000);
     }),
   ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );

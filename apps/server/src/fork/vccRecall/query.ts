@@ -13,6 +13,8 @@ import { withoutWebhookUrlToken } from "../../scheduledTasks/webhookUrlToken.ts"
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 const semaphore = Semaphore.makeUnsafe(1);
+const inlineResultBudget = 8_000;
+const resultEnvelopeAllowance = 256;
 
 const asciiLower = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
@@ -99,7 +101,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             : sql`(${match} OR instr(lower(payload_json), ${escaped}) > 0)`;
         const limit = input.limit ?? 10;
         const hits = [];
-        let remaining = 4_000 - 64;
+        let remaining = inlineResultBudget - resultEnvelopeAllowance;
         let cursor: Candidate | undefined;
         while (true) {
           if ((yield* Clock.currentTimeMillis) >= deadline)
@@ -133,16 +135,9 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             let start = Math.max(0, index - 100);
             const first = text.charCodeAt(start);
             if (start > 0 && first >= 0xdc00 && first <= 0xdfff) start++;
-            const context = Array.from(text.slice(start, start + 600))
+            const snippet = Array.from(text.slice(start, start + 600))
               .slice(0, 300)
               .join("");
-            let end = Math.max(
-              start + context.length,
-              index + (literal < 0 ? escaped : needle).length,
-            );
-            const next = text.charCodeAt(end);
-            if (next >= 0xdc00 && next <= 0xdfff) end++;
-            const snippet = text.slice(start, end);
             const hit = {
               threadId,
               itemId: item.id,
@@ -159,7 +154,11 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
               snippet,
               totalChars: text.length,
             };
-            remaining -= Buffer.byteLength(yield* encodeJson(hit)) + 1;
+            const structuredHit = yield* encodeJson(hit);
+            const textHit = yield* encodeJson(structuredHit);
+            const separators = hits.length === 0 ? 0 : 2;
+            remaining -=
+              Buffer.byteLength(structuredHit) + Buffer.byteLength(textHit) - 2 + separators;
             if (remaining < 0) return { hits, truncated: true, scannedAll: true };
             hits.push(hit);
           }
