@@ -18,6 +18,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import { ChildProcessSpawner } from "effect/process";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -238,7 +239,16 @@ it.live("recall: rejects excessive memory and interrupts active filters", () =>
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
     const observed = ChildProcessSpawner.make((command) =>
-      spawner.spawn(command).pipe(Effect.tap((child) => Deferred.succeed(spawned, child))),
+      spawner
+        .spawn(command)
+        .pipe(
+          Effect.tap((child) =>
+            command._tag === "StandardCommand" &&
+            (command.command === "/bin/ps" || command.args.includes("-n"))
+              ? Effect.void
+              : Deferred.succeed(spawned, child),
+          ),
+        ),
     );
     const fiber = yield* Effect.forkChild(
       recall(caller, { filter: "range(1e12)" }).pipe(
@@ -378,7 +388,16 @@ it.effect("recall: keeps the permit until cancelled statement cleanup finishes",
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
     const observed = ChildProcessSpawner.make((command) =>
-      spawner.spawn(command).pipe(Effect.tap((child) => Deferred.succeed(spawned, child))),
+      spawner
+        .spawn(command)
+        .pipe(
+          Effect.tap((child) =>
+            command._tag === "StandardCommand" &&
+            (command.command === "/bin/ps" || command.args.includes("-n"))
+              ? Effect.void
+              : Deferred.succeed(spawned, child),
+          ),
+        ),
     );
     const first = yield* recall(caller, input).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observed),
@@ -393,7 +412,7 @@ it.effect("recall: keeps the permit until cancelled statement cleanup finishes",
     );
     yield* Deferred.await(entered);
     const child = yield* Deferred.await(spawned);
-    assert.isTrue(yield* child.isRunning);
+    const runningBeforeCancellation = yield* child.isRunning;
     const interrupt = yield* Fiber.interrupt(first).pipe(
       Effect.forkChild({ startImmediately: true }),
     );
@@ -413,6 +432,7 @@ it.effect("recall: keeps the permit until cancelled statement cleanup finishes",
     yield* Fiber.join(second);
     assert.isFalse(enteredBeforeRelease);
     assert.isTrue(secondEntered);
+    assert.isTrue(runningBeforeCancellation);
     assert.isFalse(yield* child.isRunning);
   }).pipe(Effect.provide(database)),
 );
@@ -552,4 +572,77 @@ it.effect(
         assert.match(yield* malformed.text, /invalid_request/);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
+);
+
+it.effect("recall: rejects wrapper escapes and accepts complete jq expressions", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "first" });
+    yield* addItem(caller, "two", "compaction", { summary: "second" });
+    for (const filter of [".) | input | (.", ".) | [$__seq], [$__seq + 5] | (.", "$__seq"]) {
+      const error = yield* Effect.flip(recall(caller, { filter }));
+      assert.propertyVal(error, "code", "invalid_request");
+      assert.match(error.message, /^jq: error:/);
+    }
+    const { results } = yield* recall(caller, {
+      filter: 'def f: .itemId; f, ") | input | (" # trailing comment',
+    });
+    assert.deepEqual(results, ["two", ") | input | (", "one", ") | input | ("]);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: hides input line numbers, caps diagnostics and rejects lossy numbers", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "first" });
+    const position = yield* recall(caller, { filter: "input_line_number" });
+    assert.deepEqual(position.results, []);
+    assert.deepEqual(position.errors, { first: "input_line_number is not available", count: 1 });
+    const long = yield* recall(caller, { filter: '"kept", error("x" * 8192)' });
+    assert.deepEqual(long.results, ["kept"]);
+    assert.deepEqual(long.errors, { first: "x".repeat(70), count: 1 });
+    const numeric = yield* recall(caller, {
+      filter: '"9007199254740993", 9007199254740992, {value: 9007199254740993}, "kept"',
+    });
+    assert.deepEqual(numeric.results, ["9007199254740993", 9007199254740992, "kept"]);
+    assert.deepEqual(numeric.errors, {
+      first: "jq returned a number that cannot round-trip through JSON.",
+      count: 1,
+    });
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: the deadline includes executable resolution", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "first" });
+    const resolve = yield* SpawnExecutableResolution;
+    let entered!: () => void;
+    const resolving = new Promise<void>((signal) => {
+      entered = signal;
+    });
+    let release!: () => void;
+    const wait = new Promise<void>((signal) => {
+      release = signal;
+    });
+    const task = yield* recall(caller, { filter: ".itemId" }).pipe(
+      Effect.provideService(SpawnExecutableResolution, async (...args) => {
+        entered();
+        await wait;
+        return resolve(...args);
+      }),
+      Effect.flip,
+      Effect.forkChild,
+    );
+    yield* Effect.promise(() => resolving);
+    yield* TestClock.adjust("80 millis");
+    const completedBeforeResolution = task.pollUnsafe() !== undefined;
+    yield* TestClock.adjust("140 millis");
+    release();
+    assert.isTrue(completedBeforeResolution);
+    assert.match((yield* Fiber.join(task)).message, /too slow/);
+  }).pipe(
+    Effect.provideService(JqLimits, { deadlineMs: 80, rssKiB: 512 * 1024 }),
+    Effect.provide(database),
+  ),
 );

@@ -19,6 +19,36 @@ export const JqLimits = Context.Reference("t3/VccRecall/JqLimits", {
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const isFailure = Schema.is(OrchestratorMcpFailure);
+export interface RecallPage {
+  readonly results: ReadonlyArray<Schema.Json>;
+  readonly truncated: boolean;
+  readonly scannedAll: boolean;
+  readonly errors?: { readonly first: string; readonly count: number };
+  readonly next?: string;
+}
+
+const sandboxArgs = ["-c", "--unbuffered", "-L", "/dev/null"] as const;
+const jsonTokens = /"(?:[^"\\]|\\.)*"|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/gu;
+const lossyNumber = (line: string) => {
+  for (const [, number] of line.matchAll(jsonTokens)) {
+    if (number !== undefined && JSON.stringify(Number(number)) !== number) return true;
+  }
+  return false;
+};
+
+const readDiagnostic = (child: ChildProcessSpawner.ChildProcessHandle) =>
+  Stream.runFold(
+    child.stderr,
+    () => Buffer.alloc(0),
+    (bytes, chunk) =>
+      bytes.length >= 2_048
+        ? bytes
+        : Buffer.concat([bytes, chunk.subarray(0, 2_048 - bytes.length)]),
+  ).pipe(
+    Effect.map((bytes) => bytes.toString().split("\n", 1)[0] ?? ""),
+    Effect.orElseSucceed(() => ""),
+  );
+
 const groupBudget = 7_200;
 const maxLine = 8_192;
 const decodeFrame = Schema.decodeUnknownOption(
@@ -44,6 +74,7 @@ type Evaluate = (
 
 export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
   filter: string,
+  onTimeout: (snapshot: () => RecallPage | undefined) => void,
   scan: (evaluate: Evaluate) => Effect.Effect<boolean, E, R>,
 ) {
   if (filter.includes("\0")) return yield* invalidRequest("jq filter cannot contain NUL.");
@@ -54,7 +85,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
   const limits = yield* JqLimits;
   const jq = yield* Effect.promise(async () => resolve("jq", platform, environment));
   if (jq === undefined) return yield* invalidRequest("jq was not found on the server PATH.");
-  const wrapped = `.seq as $__seq | (try (.item | (def input: error("input is not available"); def inputs: error("inputs is not available");\n${filter}\n) | [$__seq, .]) catch [$__seq, null, (. | tostring)]), [$__seq]`;
+  const wrapped = `.seq as $__seq | (try (.item | (def input: error("input is not available"); def inputs: error("inputs is not available"); def input_line_number: error("input_line_number is not available");\n${filter}\n) | [$__seq, .]) catch [$__seq, null, (tostring | .[:200])]), [$__seq]`;
   const options = {
     shell: false,
     env: {},
@@ -62,27 +93,52 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
     cwd: "/",
     killSignal: "SIGKILL",
   } as const;
+  const memoryWatch = Effect.fn("VccRecall.watchJqMemory")(function* (
+    child: ChildProcessSpawner.ChildProcessHandle,
+  ) {
+    while (true) {
+      const rss = yield* spawner
+        .string(ChildProcess.make("/bin/ps", ["-o", "rss=", "-p", String(child.pid)], options))
+        .pipe(Effect.option);
+      if (rss._tag === "Some" && Number(rss.value.trim()) > limits.rssKiB) {
+        return yield* invalidRequest(
+          "jq filter used too much memory. Project fewer fields or avoid collecting the whole stream.",
+        );
+      }
+      yield* Effect.sleep("50 millis");
+    }
+  });
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const check = yield* spawner
+        .spawn(
+          ChildProcess.make(
+            jq,
+            [...sandboxArgs, "-n", "--", `def __check:\n${filter}\n; empty | __check`],
+            options,
+          ),
+        )
+        .pipe(Effect.mapError(() => invalidRequest("Could not start jq to check the filter.")));
+      yield* Effect.all([check.exitCode, readDiagnostic(check), Stream.runDrain(check.stdout)], {
+        concurrency: "unbounded",
+      }).pipe(
+        Effect.mapError(() => invalidRequest("Could not check the jq filter.")),
+        Effect.flatMap(([code, diagnostic]) =>
+          code === 0 ? Effect.void : invalidRequest(diagnostic || "Invalid jq filter."),
+        ),
+        Effect.raceFirst(memoryWatch(check)),
+      );
+    }),
+  );
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const child = yield* spawner
-        .spawn(
-          ChildProcess.make(jq, ["-c", "--unbuffered", "-L", "/dev/null", "--", wrapped], options),
-        )
+        .spawn(ChildProcess.make(jq, [...sandboxArgs, "--", wrapped], options))
         .pipe(Effect.mapError(() => invalidRequest("Could not start jq.")));
       const input = yield* Queue.bounded<Uint8Array, Cause.Done>(1);
       const markers = yield* Queue.bounded<Group, OrchestratorMcpFailure>(1);
       const encoder = new TextEncoder();
-      let stderr = Buffer.alloc(0);
-      const stderrFiber = yield* child.stderr.pipe(
-        Stream.runForEach((chunk) =>
-          Effect.sync(() => {
-            if (stderr.length < 2_048) {
-              stderr = Buffer.concat([stderr, chunk.subarray(0, 2_048 - stderr.length)]);
-            }
-          }),
-        ),
-        Effect.forkScoped,
-      );
+      const stderrFiber = yield* readDiagnostic(child).pipe(Effect.forkScoped);
       yield* Stream.run(Stream.fromQueue(input), child.stdin).pipe(
         Effect.ignore,
         Effect.forkScoped,
@@ -109,7 +165,8 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
               if (end === -1) break;
               offset = end + 1;
               if (!oversizedLine) {
-                const frame = decodeFrame(pending);
+                const line = pending;
+                const frame = decodeFrame(line);
                 if (frame._tag === "None" || frame.value[0] !== seq) {
                   return yield* invalidRequest("jq filter returned an invalid stream frame.");
                 }
@@ -118,6 +175,8 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
                   group = { values: [], size: 0 };
                 } else if (frame.value.length === 3) {
                   group.error ??= frame.value[2].replace(/[\p{Cc}\p{Cs}]/gu, " ").slice(0, 70);
+                } else if (lossyNumber(line)) {
+                  group.error ??= "jq returned a number that cannot round-trip through JSON.";
                 } else if (group.size <= groupBudget) {
                   const value = frame.value[1];
                   const json = yield* encodeJson(value);
@@ -139,10 +198,11 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
       );
       const exited = Effect.gen(function* () {
         yield* Fiber.join(stdout);
-        yield* Fiber.join(stderrFiber).pipe(Effect.ignore);
-        return yield* child.exitCode.pipe(
+        const stderr = yield* Fiber.join(stderrFiber);
+        const code = yield* child.exitCode.pipe(
           Effect.mapError(() => invalidRequest("jq filter exited early.")),
         );
+        return { code, stderr };
       });
       const results: Schema.Json[] = [];
       let errors: { first: string; count: number } | undefined;
@@ -152,12 +212,12 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
       yield* exited.pipe(
         Effect.matchEffect({
           onFailure: (error) => Queue.fail(markers, error),
-          onSuccess: () =>
+          onSuccess: ({ stderr }) =>
             Queue.fail(
               markers,
               invalidRequest(
-                stderr.toString().startsWith("jq: error:")
-                  ? stderr.toString().split("\n", 1)[0]!
+                stderr.startsWith("jq: error:")
+                  ? stderr
                   : "jq filter exited before finishing an item.",
               ),
             ),
@@ -194,44 +254,20 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
         );
         if (scannedAll) {
           yield* Queue.end(input);
-          const code = yield* exited;
-          if (code !== 0)
-            return yield* invalidRequest(
-              stderr.toString().split("\n", 1)[0] || "jq filter exited early.",
-            );
+          const { code, stderr } = yield* exited;
+          if (code !== 0) return yield* invalidRequest(stderr || "jq filter exited early.");
         }
         return scannedAll;
       });
-      const memory = Effect.gen(function* () {
-        while (true) {
-          const rss = yield* spawner
-            .string(ChildProcess.make("/bin/ps", ["-o", "rss=", "-p", String(child.pid)], options))
-            .pipe(Effect.option);
-          if (rss._tag === "Some" && Number(rss.value.trim()) > limits.rssKiB) {
-            return yield* invalidRequest(
-              "jq filter used too much memory. Project fewer fields or avoid collecting the whole stream.",
-            );
-          }
-          yield* Effect.sleep("50 millis");
-        }
-      });
-      const scannedAll = yield* work.pipe(
-        Effect.raceFirst(memory),
-        Effect.timeoutOrElse({
-          duration: limits.deadlineMs,
-          orElse: () =>
-            completed === undefined
-              ? invalidRequest("jq filter was too slow to finish its first item.")
-              : Effect.succeed(false),
-        }),
-      );
-      return {
+      const page = (scannedAll: boolean): RecallPage => ({
         results,
         truncated,
         scannedAll,
         ...(errors && { errors }),
         ...(!scannedAll && completed && { next: completed }),
-      };
+      });
+      onTimeout(() => (completed === undefined ? undefined : page(false)));
+      return page(yield* work.pipe(Effect.raceFirst(memoryWatch(child))));
     }),
   );
 });

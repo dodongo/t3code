@@ -1,11 +1,12 @@
-export function mcpToolIdentity(raw: string | null, source: string | undefined) {
-  if (raw !== null) {
-    const prefixed = /^mcp__(.+?)__(.+)$/u.exec(raw);
-    if (prefixed !== null) return { mcpServer: source ?? prefixed[1]!, mcpTool: prefixed[2]! };
-    if (source !== undefined) {
-      const dotted = /^[^.]+\.(.+)$/u.exec(raw);
-      return { mcpServer: source, mcpTool: dotted?.[1] ?? raw };
-    }
+export function mcpToolIdentity(raw: string | null, sourceKey: string | undefined) {
+  const server = /^mcp:(.+)$/u.exec(sourceKey ?? "")?.[1];
+  const prefixed = /^mcp__(.+?)__(.+)$/u.exec(raw ?? "");
+  const mcpServer = server ?? prefixed?.[1] ?? null;
+  if (prefixed !== null && prefixed[1] === mcpServer) {
+    return { mcpServer, mcpTool: prefixed[2]! };
   }
-  return { mcpServer: null, mcpTool: null };
+  const prefix = `${mcpServer}.`;
+  const mcpTool =
+    mcpServer !== null && raw?.startsWith(prefix) ? raw.slice(prefix.length) || null : null;
+  return { mcpServer, mcpTool };
 }

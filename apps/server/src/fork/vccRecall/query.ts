@@ -9,11 +9,12 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { turnItemText } from "../../mcp/OrchestratorMcpService.ts";
 import { withoutWebhookUrlToken } from "../../scheduledTasks/webhookUrlToken.ts";
 
-import { invalidRequest, runJq } from "./jq.ts";
+import { invalidRequest, JqLimits, runJq, type RecallPage } from "./jq.ts";
 import { mcpToolIdentity } from "./toolName.ts";
 
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 const semaphore = Semaphore.makeUnsafe(1);
+const emptyPage: RecallPage = { results: [], truncated: false, scannedAll: true };
 
 interface RecallInput {
   readonly filter: string;
@@ -45,6 +46,8 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
       return yield* invalidRequest("Invalid recall cursor.");
     }
   }
+  const { deadlineMs } = yield* JqLimits;
+  let snapshot: (() => RecallPage | undefined) | undefined;
   const sql = yield* SqlClient;
   return yield* sql
     .withTransaction(
@@ -53,7 +56,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
       SELECT 1 FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId} AND deleted_at IS NULL
     `;
-        if (live.length === 0) return { results: [], truncated: false, scannedAll: true };
+        if (live.length === 0) return emptyPage;
         let cursor: Position | undefined;
         if (resume !== undefined) {
           const [position] = yield* sql<Position>`
@@ -98,10 +101,15 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
         const ascending = input.order === "asc";
         const direction = ascending ? sql`ASC` : sql`DESC`;
         const compare = ascending ? sql`>` : sql`<`;
-        return yield* runJq(input.filter, (evaluate) =>
-          Effect.gen(function* () {
-            while (true) {
-              const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
+        return yield* runJq(
+          input.filter,
+          (readPage) => {
+            snapshot = readPage;
+          },
+          (evaluate) =>
+            Effect.gen(function* () {
+              while (true) {
+                const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
       SELECT turn_item_id AS id, rowid, ordinal, payload_json AS payload
       FROM orchestration_v2_projection_turn_items
       INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
@@ -109,35 +117,47 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
         ${cursor === undefined ? sql`` : sql`AND (ordinal, turn_item_id) ${compare} (${cursor.ordinal}, ${cursor.id})`}
       ORDER BY ordinal ${direction}, turn_item_id ${direction} LIMIT 64
     `;
-              for (const row of batch) {
-                cursor = row;
-                const item = yield* decodeItem(row.payload);
-                if (!visible(item)) continue;
-                const rendered = turnItemText(item);
-                const harness = /^turn-item:provider:([^:]+):/u.exec(item.id)?.[1] ?? null;
-                const toolName = item.type === "dynamic_tool" ? item.toolName : null;
-                const identity = mcpToolIdentity(
-                  toolName,
-                  item.type === "dynamic_tool" ? item.toolSource?.name : undefined,
-                );
-                const completed = yield* evaluate(encodeCursor(row), {
-                  itemId: item.id,
-                  ordinal: row.ordinal,
-                  kind: item.type,
-                  harness,
-                  toolName,
-                  ...identity,
-                  isError: item.status === "failed",
-                  time: DateTime.formatIso(item.updatedAt),
-                  text: rendered === null ? null : withoutWebhookUrlToken(rendered),
-                });
-                if (!completed) return false;
+                for (const row of batch) {
+                  cursor = row;
+                  const item = yield* decodeItem(row.payload);
+                  if (!visible(item)) continue;
+                  const rendered = turnItemText(item);
+                  const harness = /^turn-item:provider:([^:]+):/u.exec(item.id)?.[1] ?? null;
+                  const toolName = item.type === "dynamic_tool" ? item.toolName : null;
+                  const identity = mcpToolIdentity(
+                    toolName,
+                    item.type === "dynamic_tool" ? item.toolSource?.key : undefined,
+                  );
+                  const completed = yield* evaluate(encodeCursor(row), {
+                    itemId: item.id,
+                    ordinal: row.ordinal,
+                    kind: item.type,
+                    harness,
+                    toolName,
+                    ...identity,
+                    isError: item.status === "failed",
+                    time: DateTime.formatIso(item.updatedAt),
+                    text: rendered === null ? null : withoutWebhookUrlToken(rendered),
+                  });
+                  if (!completed) return false;
+                }
+                if (batch.length < 64) return true;
               }
-              if (batch.length < 64) return true;
-            }
-          }),
+            }),
         );
       }),
     )
-    .pipe(readOnly);
-}, semaphore.withPermit);
+    .pipe(
+      readOnly,
+      semaphore.withPermit,
+      Effect.timeoutOrElse({
+        duration: deadlineMs,
+        orElse: () => {
+          const page = snapshot?.();
+          return page === undefined
+            ? invalidRequest("jq filter was too slow to finish its first item.")
+            : Effect.succeed(page);
+        },
+      }),
+    );
+});
