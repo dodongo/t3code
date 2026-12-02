@@ -34,14 +34,12 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     const execute = (command: string, args: ReadonlyArray<string>, operation: string) =>
       run({ command, args, cwd: parent }).pipe(
         Effect.mapError((error) => new ForkRefusal({ message: `${operation}: ${error.message}` })),
-        Effect.flatMap((result) =>
-          result.code === 0
-            ? Effect.succeed(result)
-            : Effect.fail(
-                new ForkRefusal({
-                  message: `${operation} failed (${result.code}): ${result.stderr.trim()}`,
-                }),
-              ),
+        Effect.filterOrFail(
+          (result) => result.code === 0,
+          (result) =>
+            new ForkRefusal({
+              message: `${operation} failed (${result.code}): ${result.stderr.trim()}`,
+            }),
         ),
       );
     const listWorktrees = execute(
