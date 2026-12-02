@@ -1,5 +1,6 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
+import * as VccRecall from "../fork/vccRecall/toolkit.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1868,5 +1869,6 @@ export const layer = layerMcpTransport(
     toolkitRegistration(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
       Layer.provide(ReviewApprovals.layerReadModel),
     ),
+    toolkitRegistration(VccRecall.toolkit, VccRecall.handlers),
   ),
 );
