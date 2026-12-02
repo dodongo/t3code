@@ -1,4 +1,5 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { NodeHttpServer } from "@effect/platform-node";
+import { EnvironmentId, ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
@@ -6,16 +7,35 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "effect/sql/SqlClient";
+import { CurrentTransformer } from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
+import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as ServerConfig from "../../config.ts";
+import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { recall } from "./query.ts";
+import { handlers, toolkit } from "./toolkit.ts";
 
 const database = NodeSqliteClient.layer({ filename: ":memory:" });
 const projection = ProjectionStore.layer.pipe(Layer.provideMerge(database));
 const caller = ThreadId.make("caller");
 const modelSelection = { instanceId: "pi", model: "test-model" };
 const time = "2026-11-01T00:00:00.000Z";
+
+const setup = Effect.gen(function* () {
+  yield* runMigrations();
+  const sql = yield* SqlClient;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_threads
+      (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+    VALUES (${caller}, 'project', 'caller', 'pi', 'full-access', 'default', ${time}, ${time}, '{}')
+  `;
+});
 
 const addItem = Effect.fnUntraced(function* (
   thread: string,
@@ -34,7 +54,7 @@ const addItem = Effect.fnUntraced(function* (
 
 it.effect("recall: scopes messages and returns their activity item identifier", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     const sql = yield* SqlClient;
     for (const thread of [caller, "unrelated"]) {
       const messageId = `message-${thread}`;
@@ -63,77 +83,18 @@ it.effect("recall: scopes messages and returns their activity item identifier", 
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: adds ancestors and delegated descendants without adding siblings", () =>
+it.effect("recall: finds its own tool input and ignores an unrelated or deleted thread", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     const sql = yield* SqlClient;
-    for (const [thread, parent] of [
-      [caller, "parent"],
-      ["parent", "grandparent"],
-      ["grandparent", null],
-      ["child", caller],
-      ["sibling", "parent"],
-      ["native", caller],
-      ["deleted", caller],
-    ] as const) {
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_threads
-          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-        VALUES (${thread}, 'project', ${thread}, 'pi', 'full-access', 'default', ${time}, ${time}, ${JSON.stringify({ lineage: { parentThreadId: parent } })})
-      `;
-      yield* addItem(thread, `item-${thread}`, "compaction", { summary: "needle" });
-    }
-    for (const [parent, child, origin] of [
-      [caller, "child", "app_owned"],
-      ["parent", "sibling", "app_owned"],
-      [caller, "native", "provider_native"],
-      [caller, "deleted", "app_owned"],
-    ] as const) {
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_subagents
-          (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, payload_json)
-        VALUES (${child}, ${parent}, 'node', 'pi', ${child}, ${origin}, 'completed', ${time}, '{}')
-      `;
-    }
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = 'deleted'`;
-    const result = yield* recall(caller, { query: "needle", scope: "lineage", order: "asc" });
+    yield* addItem(caller, "own", "dynamic_tool", { input: { label: "input needle" } });
+    yield* addItem("other", "other", "dynamic_tool", { input: { label: "input needle" } });
     assert.deepEqual(
-      result.hits.map((hit) => hit.threadId),
-      [caller, "child", "grandparent", "parent"],
+      (yield* recall(caller, { query: "input needle" })).hits.map(({ itemId }) => itemId),
+      ["own"],
     );
-  }).pipe(Effect.provide(database)),
-);
-
-it.effect("recall: withholds a relative's signing secret but finds the caller's own secret", () =>
-  Effect.gen(function* () {
-    yield* runMigrations();
-    const sql = yield* SqlClient;
-    for (const thread of [caller, "parent"]) {
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_threads
-          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-        VALUES (${thread}, 'project', ${thread}, 'pi', 'full-access', 'default', ${time}, ${time},
-          ${JSON.stringify({ lineage: { parentThreadId: thread === caller ? "parent" : null } })})
-      `;
-      yield* addItem(thread, `webhook-${thread}`, "dynamic_tool", {
-        toolName: "scheduled_task_create",
-        input: {
-          label: "webhook surrounding text",
-          schedule: { signature: { secret: `token-${thread}` } },
-        },
-      });
-    }
-    assert.lengthOf((yield* recall(caller, { query: "token-caller" })).hits, 1);
-    assert.isEmpty((yield* recall(caller, { query: "token-parent", scope: "lineage" })).hits);
-    const surrounding = yield* recall(caller, {
-      query: "webhook surrounding text",
-      scope: "lineage",
-    });
-    assert.lengthOf(surrounding.hits, 2);
-    assert.notInclude(
-      surrounding.hits.find((hit) => hit.threadId === "parent")?.snippet,
-      "token-parent",
-    );
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = ${caller}`;
+    assert.isEmpty((yield* recall(caller, { query: "input needle" })).hits);
   }).pipe(Effect.provide(database)),
 );
 
@@ -145,7 +106,7 @@ it.effect.each([
   ["dynamic_tool", { output: { text: 'quoted "value"\nnext line' } }, '"value"\nnext line'],
 ] as const)("recall: searches visible %s text", ([type, body, query]) =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     yield* addItem(caller, type, type, body);
     assert.deepEqual(
       (yield* recall(caller, { query })).hits.map((hit) => hit.itemId),
@@ -156,7 +117,7 @@ it.effect.each([
 
 it.effect("recall: searches the oldest item and tool outputs larger than 64 KiB", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     const sql = yield* SqlClient;
     yield* sql`
       WITH RECURSIVE positions(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM positions WHERE n < 2050)
@@ -178,7 +139,7 @@ it.effect("recall: searches the oldest item and tool outputs larger than 64 KiB"
 
 it.effect("recall: returns partial hits when its clock passes the deadline", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     const sql = yield* SqlClient;
     yield* sql`
       INSERT INTO orchestration_v2_projection_turn_items
@@ -186,22 +147,14 @@ it.effect("recall: returns partial hits when its clock passes the deadline", () 
       VALUES ('caller-hit', ${caller}, 1, 'compaction', 'completed', ${time}, '{"summary":"deadline needle"}'),
              ('parent-hit', 'recall-parent', 1, 'compaction', 'completed', ${time}, '{"summary":"deadline needle"}')
     `;
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_threads
-        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-      VALUES (${caller}, 'project', ${caller}, 'pi', 'full-access', 'default', ${time}, ${time}, '{"lineage":{"parentThreadId":"recall-parent"}}'),
-             ('recall-parent', 'project', 'parent', 'pi', 'full-access', 'default', ${time}, ${time}, '{}')
-    `;
     const clock = yield* Clock.Clock;
     let ticks = 0;
     const result = yield* recall(caller, {
       query: "deadline needle",
-      kind: "tools",
-      scope: "lineage",
     }).pipe(
       Effect.provideService(Clock.Clock, {
         ...clock,
-        currentTimeMillis: Effect.sync(() => (++ticks < 4 ? 0 : 2500)),
+        currentTimeMillis: Effect.sync(() => (++ticks < 3 ? 0 : 2500)),
       }),
     );
     assert.deepEqual(
@@ -212,47 +165,52 @@ it.effect("recall: returns partial hits when its clock passes the deadline", () 
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: concurrent calls enter the search one at a time", () =>
+it.effect("recall: keeps the permit until a cancelled statement finishes", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
-    const clock = yield* Clock.Clock;
     const input = { query: "needle", kind: "tools" } as const;
+    let firstStatements = 0;
     const first = yield* recall(caller, input).pipe(
-      Effect.provideService(Clock.Clock, {
-        ...clock,
-        currentTimeMillis: Deferred.succeed(entered, undefined).pipe(
+      Effect.provideService(CurrentTransformer, (statement) =>
+        Effect.sync(() => ++firstStatements).pipe(
+          Effect.andThen(Deferred.succeed(entered, undefined)),
           Effect.andThen(Deferred.await(release)),
-          Effect.as(0),
+          Effect.as(statement),
         ),
-      }),
+      ),
       Effect.forkChild,
     );
     yield* Deferred.await(entered);
-    let secondEntered = false;
-    const second = yield* recall(caller, input).pipe(
-      Effect.provideService(Clock.Clock, {
-        ...clock,
-        currentTimeMillis: Effect.sync(() => {
-          secondEntered = true;
-          return 0;
-        }),
-      }),
+    const interrupt = yield* Fiber.interrupt(first).pipe(
       Effect.forkChild({ startImmediately: true }),
     );
-    assert.isFalse(secondEntered);
+    let secondEntered = false;
+    const second = yield* recall(caller, input).pipe(
+      Effect.provideService(CurrentTransformer, (statement) =>
+        Effect.sync(() => {
+          secondEntered = true;
+          return statement;
+        }),
+      ),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    const enteredBeforeRelease = secondEntered;
     yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(first);
+    yield* Fiber.join(interrupt);
     yield* Fiber.join(second);
+    assert.isFalse(enteredBeforeRelease);
     assert.isTrue(secondEntered);
+    assert.equal(firstStatements, 1);
   }).pipe(Effect.provide(database)),
 );
 
 it.effect("recall: activity can expand a hit on a thread forked from a run", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     const sql = yield* SqlClient;
+    yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ${caller}`;
     for (const thread of ["origin", caller]) {
       const payload = {
         id: thread,
@@ -325,17 +283,24 @@ it.effect("recall: activity can expand a hit on a thread forked from a run", () 
     yield* addItem("origin", "later-summary", "compaction", { summary: "fork point needle" });
     yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-origin' WHERE turn_item_id = 'inherited-summary'`;
     yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-after-fork' WHERE turn_item_id = 'later-summary'`;
+    yield* addItem("origin", "late-same-run", "compaction", { summary: "fork point needle" });
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-origin', updated_at = '2026-11-02T00:00:00.000Z'
+      WHERE turn_item_id = 'late-same-run'
+    `;
     const inherited = yield* recall(caller, { query: "fork point needle" });
     assert.deepEqual(
       inherited.hits.map(({ itemId, threadId }) => ({ itemId, threadId })),
       [{ itemId: "inherited-summary", threadId: "origin" }],
     );
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = 'origin'`;
+    assert.isEmpty((yield* recall(caller, { query: "fork point needle" })).hits);
   }).pipe(Effect.provide(projection)),
 );
 
-it.effect("recall: searches tool output across providers and caps the response", () =>
+it.effect("recall: searches tool output across providers", () =>
   Effect.gen(function* () {
-    yield* runMigrations();
+    yield* setup;
     for (const provider of ["pi", "claudeAgent", "antigravity"]) {
       yield* addItem(
         caller,
@@ -353,23 +318,92 @@ it.effect("recall: searches tool output across providers and caps the response",
     assert.isTrue(
       acrossProviders.hits.every((hit) => hit.toolName === "Read" && hit.isError === false),
     );
-    for (let index = 0; index < 30; index++) {
-      yield* addItem(caller, `large-${index}`, "compaction", {
-        summary: `cap needle ${"🙂".repeat(500)}`,
-      });
-    }
-    const capped = yield* recall(caller, { query: "cap needle", limit: 30 });
-    assert.isTrue(capped.truncated);
-    assert.isBelow(capped.hits.length, 30);
-    const encoded = JSON.stringify(capped);
-    assert.isAtMost(
-      Buffer.byteLength(
-        JSON.stringify({
-          structuredContent: capped,
-          content: [{ type: "text", text: encoded }],
-        }),
-      ),
-      10_000,
-    );
   }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: stays below the inline result budget through tool_call", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      for (let index = 0; index < 10; index++) {
+        yield* addItem(caller, `large-${index}`, "compaction", {
+          summary: `cap needle ${"🙂".repeat(500)}`,
+        });
+      }
+      const server = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(
+          McpHttpServer.toolkitRegistration(toolkit, handlers),
+          McpHttpServer.layerToolSearch,
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(liveThreadsLayer),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-recall-test-" })),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: () =>
+              Effect.succeed({
+                environmentId: EnvironmentId.make("recall-test"),
+                requestNamespace: "recall-test",
+                thread: {
+                  threadId: caller,
+                  providerSessionId: "recall-test",
+                  providerInstanceId: ProviderInstanceId.make("pi"),
+                },
+                client: undefined,
+                issuedAt: 1,
+                capabilities: new Set(["orchestration"] as const),
+              }),
+          }),
+        ),
+      );
+      yield* Layer.build(HttpRouter.serve(server, { disableListenLog: true, disableLogger: true }));
+      const client = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: "Bearer recall-test",
+        "t3-tool-exposure": "deferred-proxy",
+      };
+      const initialized = yield* client.post("/mcp", {
+        headers,
+        body: HttpBody.jsonUnsafe({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "probe", version: "1.0.0" },
+          },
+        }),
+      });
+      const response = yield* client.post("/mcp", {
+        headers: {
+          ...headers,
+          "mcp-session-id": initialized.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: HttpBody.jsonUnsafe({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "tool_call",
+            arguments: { name: "t3_vcc_recall", arguments: { query: "cap needle" } },
+          },
+        }),
+      });
+      const text = yield* response.text;
+      const message = text
+        .split("\n")
+        .find((line) => line.startsWith("data: ") || line.startsWith("{"));
+      assert.isDefined(message);
+      const rpc = JSON.parse(message!.replace(/^data: /, ""));
+      assert.isFalse(rpc.result.isError);
+      assert.isTrue(rpc.result.structuredContent.truncated);
+      assert.isNotEmpty(rpc.result.structuredContent.hits);
+      assert.isBelow(Buffer.byteLength(JSON.stringify(rpc.result), "utf8"), 10_000);
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );

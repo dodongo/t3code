@@ -13,7 +13,6 @@ interface RecallInput {
   readonly kind?: "all" | "messages" | "tools";
   readonly role?: "user" | "assistant";
   readonly tool?: string;
-  readonly scope?: "thread" | "lineage";
   readonly limit?: number;
   readonly order?: "desc" | "asc";
 }
@@ -37,31 +36,19 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
 ) {
   const sql = yield* SqlClient;
   const deadline = (yield* Clock.currentTimeMillis) + 2_500;
-  const ids =
-    input.scope !== "lineage"
-      ? [threadId]
-      : (yield* sql<{ id: string }>`
-    WITH RECURSIVE ancestors(id) AS (
-      SELECT ${threadId}
-      UNION
-      SELECT json_extract(t.payload_json, '$.lineage.parentThreadId')
-      FROM ancestors a CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = a.id
-      JOIN orchestration_v2_projection_threads parent
-        ON parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-      WHERE parent.deleted_at IS NULL
-        AND t.deleted_at IS NULL
-      LIMIT 32
-    ), children(id) AS (
-      SELECT ${threadId}
-      UNION
-      SELECT s.child_thread_id FROM children c
-      CROSS JOIN orchestration_v2_projection_subagents s ON s.thread_id = c.id
-      JOIN orchestration_v2_projection_threads child ON child.thread_id = s.child_thread_id
-      WHERE s.origin = 'app_owned' AND child.deleted_at IS NULL
-      ORDER BY 1 LIMIT 32
-    )
-    SELECT id FROM ancestors UNION ALL SELECT id FROM children WHERE id NOT IN ancestors LIMIT 32
-  `.pipe(readOnly, Effect.uninterruptible)).map(({ id }) => id);
+  const targets = yield* sql<{ id: string; fork: string | null }>`
+    SELECT thread_id AS id, NULL AS fork FROM orchestration_v2_projection_threads
+    WHERE thread_id = ${threadId} AND deleted_at IS NULL
+    UNION ALL
+    SELECT source.thread_id AS id, target.thread_id AS fork
+    FROM orchestration_v2_projection_threads target
+    JOIN orchestration_v2_projection_threads source
+      ON source.thread_id = json_extract(target.payload_json, '$.forkedFrom.threadId')
+    WHERE target.thread_id = ${threadId} AND target.deleted_at IS NULL AND source.deleted_at IS NULL
+      AND source.thread_id <> target.thread_id
+      AND json_extract(target.payload_json, '$.forkedFrom.type') = 'run'
+      AND json_extract(target.payload_json, '$.lineage.sideChat') IS NOT 1
+  `.pipe(readOnly, Effect.uninterruptible);
   const needle = input.query.trim();
   const match = sql`instr(lower(body), lower(${needle}))`;
   const offset = [...needle].some(
@@ -74,30 +61,17 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
   const direction = ascending ? sql`ASC` : sql`DESC`;
   const rows: HitRow[] = [];
   let scannedAll = true;
-  const searched = new Set(ids);
-  const targets = ids.map((id) => ({ id, fork: null as string | null }));
   search: for (const { id, fork } of targets) {
-    if ((yield* Clock.currentTimeMillis) >= deadline) {
-      scannedAll = false;
-      break;
-    }
-    const source = (yield* sql<{ id: string }>`
-      SELECT source.thread_id AS id
-      FROM orchestration_v2_projection_threads target
-      JOIN orchestration_v2_projection_threads source
-        ON source.thread_id = json_extract(target.payload_json, '$.forkedFrom.threadId')
-      WHERE target.thread_id = ${id} AND target.deleted_at IS NULL AND source.deleted_at IS NULL
-        AND json_extract(target.payload_json, '$.forkedFrom.type') = 'run'
-        AND json_extract(target.payload_json, '$.lineage.sideChat') IS NOT 1
-    `.pipe(readOnly, Effect.uninterruptible))[0];
-    if (source !== undefined && !searched.has(source.id) && targets.length < 32) {
-      searched.add(source.id);
-      targets.push({ id: source.id, fork: id });
-    }
     const inherited =
       fork === null
-        ? sql`1`
-        : sql`run_id IN (
+        ? sql`(run_id IS NULL OR run_id NOT IN (
+          SELECT run_id FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${id} AND status = 'rolled_back'
+        ))`
+        : sql`((run_id IS NULL AND EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_threads source
+      WHERE source.thread_id = ${id} AND json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
+    )) OR run_id IN (
       SELECT run.run_id FROM orchestration_v2_projection_threads target
       JOIN orchestration_v2_projection_runs cutoff
         ON cutoff.run_id = json_extract(target.payload_json, '$.forkedFrom.runId')
@@ -109,8 +83,9 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
         OR (target.fork_run_ids_json IS NULL AND NOT coalesce(run.status = 'rolled_back'
           AND julianday(run.completed_at) < julianday(target.created_at), 0))
       )
-    )`;
-    for (const messages of [true, false]) {
+    ))`;
+    const forkTime = sql`(SELECT created_at FROM orchestration_v2_projection_threads WHERE thread_id = ${fork})`;
+    for (const messages of [false, true]) {
       if (
         messages
           ? input.kind === "tools" || input.tool !== undefined
@@ -129,6 +104,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
         FROM orchestration_v2_projection_messages
           INDEXED BY orchestration_v2_projection_messages_thread_created_idx
         WHERE thread_id = ${id} AND ${inherited} AND role IN ('assistant', 'user')
+          ${fork === null ? sql`` : sql`AND created_at <= ${forkTime}`}
           AND (${input.role ?? null} IS NULL OR role = ${input.role ?? null})
         ORDER BY created_at ${direction}, message_id ${direction}`
         : sql`SELECT turn_item_id AS id, thread_id AS threadId,
@@ -137,9 +113,8 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             CASE WHEN type = 'dynamic_tool' THEN CASE status WHEN 'failed' THEN 1
               WHEN 'completed' THEN 0 END END AS isError,
             CASE type WHEN 'dynamic_tool' THEN
-              coalesce(CASE WHEN ${id !== threadId} AND json_type(payload_json, '$.input.schedule.signature.secret') = 'text'
-                THEN json_remove(payload_json -> '$.input', '$.schedule.signature.secret')
-                ELSE json_extract(payload_json, '$.input') END, '') || char(10) ||
+              coalesce(json_extract(payload_json, '$.toolName'), '') || char(10) ||
+              coalesce(json_extract(payload_json, '$.input'), '') || char(10) ||
               coalesce(json_extract(payload_json, '$.output'), '')
             WHEN 'command_execution' THEN '$ ' || coalesce(json_extract(payload_json, '$.input'), '') || char(10) ||
               coalesce(json_extract(payload_json, '$.output'), '')
@@ -149,14 +124,13 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
                 ELSE '' END || coalesce(json_extract(payload_json, '$.diffStr'), json_extract(payload_json, '$.newStr'), '')
             WHEN 'file_search' THEN json_object('pattern', payload_json -> '$.pattern', 'results', payload_json -> '$.results')
             WHEN 'web_search' THEN json_object('patterns', payload_json -> '$.patterns', 'results', payload_json -> '$.results')
-            WHEN 'compaction' THEN
- coalesce(json_extract(payload_json, '$.summary'), '')
-            ELSE coalesce(json_extract(payload_json, '$.prompt'), '') || char(10) ||
-              coalesce(json_extract(payload_json, '$.progress'), '') || char(10) ||
-              coalesce(json_extract(payload_json, '$.result'), '') END AS body
+            WHEN 'compaction' THEN json_extract(payload_json, '$.summary')
+            ELSE coalesce(json_extract(payload_json, '$.result'), json_extract(payload_json, '$.progress'),
+              json_extract(payload_json, '$.prompt')) END AS body
           FROM orchestration_v2_projection_turn_items
           INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
           WHERE thread_id = ${id} AND ${inherited}
+            ${fork === null ? sql`` : sql`AND coalesce(json_extract(payload_json, '$.startedAt'), updated_at) <= ${forkTime}`}
             AND type IN ('dynamic_tool', 'compaction', 'subagent', 'command_execution', 'file_change', 'file_search', 'web_search')
             AND (${input.tool ?? null} IS NULL OR (type = 'dynamic_tool'
               AND json_extract(payload_json, '$.toolName') = ${input.tool ?? null} COLLATE NOCASE))
