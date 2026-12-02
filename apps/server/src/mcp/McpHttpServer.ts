@@ -1861,14 +1861,13 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-export const layer = layerMcpTransport(
-  Layer.mergeAll(
-    layerTools,
-    layerToolSearch,
-    layerMilestoneEvents,
-    toolkitRegistration(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
-      Layer.provide(ReviewApprovals.layerReadModel),
-    ),
-    toolkitRegistration(VccRecall.toolkit, VccRecall.handlers),
+export const layerForkTools = Layer.mergeAll(
+  toolkitRegistration(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
+    Layer.provide(ReviewApprovals.layerReadModel),
   ),
+  toolkitRegistration(VccRecall.toolkit, VccRecall.handlers),
+);
+
+export const layer = layerMcpTransport(
+  Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents),
 );

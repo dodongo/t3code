@@ -129,7 +129,10 @@ const codexAdditionalContext = () =>
     .map((entry) => entry.value)
     .join("");
 
-const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
+const layerAdvertisedTools = Layer.mergeAll(
+  McpHttpServer.layerTools,
+  McpHttpServer.layerForkTools,
+).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(toolHandlerServices),
 );
