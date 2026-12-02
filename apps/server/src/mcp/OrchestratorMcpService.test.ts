@@ -6911,6 +6911,29 @@ describe("OrchestratorMcpService live threads", () => {
     }),
   );
 
+  it.live(
+    "delegateTask replays shared isolation without accepting changes to checkout or profile",
+    () =>
+      Effect.gen(function* () {
+        const { service, scope, orchestration } = yield* delegationFixture;
+        const request = { task: "Review the diff", clientRequestId: "retry-shared" };
+        const first = yield* service.delegateTask(scope, { ...request, isolation: "shared" });
+        if (first.childThreadId === null) return yield* Effect.die("Expected a delegated child.");
+        for (const change of [{ isolation: "worktree" }, { profile: "worktree" }] as const) {
+          const retry = yield* service.delegateTask(scope, { ...request, ...change });
+          assert.equal(retry.taskId, first.taskId);
+          assert.equal(retry.childThreadId, first.childThreadId);
+        }
+        const child = yield* orchestration.getThreadProjection(first.childThreadId);
+        assert.isUndefined(child.thread.delegationProfile);
+        assert.isUndefined(child.runs[0]?.workspacePreparation);
+        assert.lengthOf(
+          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+          1,
+        );
+      }),
+  );
+
   it.live.each([{ isolation: "worktree" }, { profile: "worktree" }] as const)(
     "delegateTask refuses new worktrees for %j",
     (checkout) =>

@@ -907,6 +907,7 @@ it.effect.each(["agent", "user"] as const)(
   "runs a stored worktree task created by %s without changing its saved strategy",
   (createdBy) =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
       const { getSettings } = yield* ServerSettings.ServerSettingsService;
       const worktree = { type: "worktree", baseRef: "main" } as const;
       const strategies = yield* Ref.make<
@@ -939,7 +940,7 @@ it.effect.each(["agent", "user"] as const)(
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+            Scheduler.layer,
           ),
         ),
       );
@@ -959,12 +960,28 @@ it.effect.each(["agent", "user"] as const)(
           createdBy,
           creationSource: "web",
         });
-        const ran = yield* service.runNow({ id: task.id });
+        const ran = yield* service.runNow(
+          createdBy === "agent" ? { id: task.id } : { id: task.id, source: "mcp" },
+        );
         assert.equal(ran.threadId, "thread:scheduled");
+        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }]);
+        assert.deepEqual(ran.task.workspaceStrategy, worktree);
+        const timerRun = yield* Effect.forkChild(
+          service.subscribeList().pipe(
+            Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
+            Stream.filter((current) => current.id === task.id && current.runCount === 2),
+            Stream.runHead,
+          ),
+        );
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(
+          Option.getOrThrow(yield* Fiber.join(timerRun)).workspaceStrategy,
+          worktree,
+        );
         assert.deepEqual(yield* Ref.get(strategies), [
+          { type: "root" },
           createdBy === "agent" ? { type: "root" } : worktree,
         ]);
-        assert.deepEqual(ran.task.workspaceStrategy, worktree);
       }).pipe(Effect.provide(layer));
     }).pipe(
       Effect.provide(

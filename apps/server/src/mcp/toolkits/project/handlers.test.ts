@@ -14,6 +14,7 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadProjection,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -122,6 +123,16 @@ const clientLaunchHarness = (input: {
       capabilities: new Set(["orchestration" as const]),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: (threadId) => {
+        const launch = input.launched.find((candidate) => candidate.threadId === threadId);
+        const userMessageId = launch?.initialMessage?.messageId;
+        return Effect.succeed({
+          runs:
+            userMessageId === undefined
+              ? []
+              : [{ userMessageId, workspacePreparation: launch?.workspaceStrategy }],
+        } as unknown as OrchestrationV2ThreadProjection);
+      },
       // A thread exists once a launch started it.
       getThreadShell: (threadId) => {
         const launch = input.launched.find((candidate) => candidate.threadId === threadId);
@@ -1179,7 +1190,23 @@ it.effect("agent worktree policy refuses explicit launches and uses root for def
   }),
 );
 
-it.effect("a retried worktree launch replays after its base ref is gone", () =>
+it.effect.each([
+  {
+    name: "replays an accepted worktree launch after its base ref is gone",
+    acceptedWorktree: true,
+    hadMessage: true,
+  },
+  {
+    name: "refuses a retry adding a first message and worktree to an idle root launch",
+    acceptedWorktree: false,
+    hadMessage: false,
+  },
+  {
+    name: "refuses a retry changing an accepted root run to a worktree",
+    acceptedWorktree: false,
+    hadMessage: true,
+  },
+])("$name", ({ acceptedWorktree, hadMessage }) =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const base = { exists: true };
@@ -1208,36 +1235,51 @@ it.effect("a retried worktree launch replays after its base ref is gone", () =>
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
-    const launch = toolkit
-      .handle("t3_thread_launch", {
-        title: "Fix",
-        projectId,
-        clientRequestId: "fix-worktree",
-        workspaceStrategy: { type: "worktree", baseRef: "feature", startFromOrigin: false },
-      })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    const launch = (worktree: boolean, message: boolean) =>
+      toolkit
+        .handle("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          clientRequestId: "fix-worktree",
+          workspaceStrategy: worktree
+            ? { type: "worktree", baseRef: "feature", startFromOrigin: false }
+            : { type: "root" },
+          ...(message ? { message: "Fix the bug" } : {}),
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
-    yield* launch;
+    expect((yield* launch(acceptedWorktree, hadMessage)).at(-1)?.result).toMatchObject({
+      projectId,
+    });
     base.exists = false;
-    expect(
-      (yield* launch.pipe(
-        Effect.provideService(ForkHooks, {
-          agentWorkspace: makeAgentWorkspace(
-            Effect.succeed({
-              ...settings,
-              delegation: { ...settings.delegation, agentWorktrees: false },
-            }),
-          ),
-          beforeAgentRun: ForkHooks.allowAgentRun,
-          beforeQueuedDelivery: () => Effect.void,
-          runtimeInstructions: () => Effect.undefined,
-        }),
-      )).at(-1)?.result,
-    ).toMatchObject({ projectId });
-    expect(launched.map((input) => input.threadId)).toEqual([
-      launched[0]?.threadId,
-      launched[0]?.threadId,
-    ]);
+    const retry = (yield* launch(true, true).pipe(
+      Effect.provideService(ForkHooks, {
+        agentWorkspace: makeAgentWorkspace(
+          Effect.succeed({
+            ...settings,
+            delegation: { ...settings.delegation, agentWorktrees: false },
+          }),
+        ),
+        beforeAgentRun: ForkHooks.allowAgentRun,
+        beforeQueuedDelivery: () => Effect.void,
+        runtimeInstructions: () => Effect.undefined,
+      }),
+    )).at(-1)?.result;
+    if (acceptedWorktree) {
+      expect(retry).toMatchObject({ projectId });
+      expect(launched.map((input) => input.threadId)).toEqual([
+        launched[0]?.threadId,
+        launched[0]?.threadId,
+      ]);
+    } else {
+      expect(retry).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("git-repo"),
+      });
+      expect(launched.map(({ workspaceStrategy }) => workspaceStrategy)).toEqual([
+        { type: "root" },
+      ]);
+    }
   }),
 );
 

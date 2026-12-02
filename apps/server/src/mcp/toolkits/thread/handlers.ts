@@ -155,7 +155,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })),
           );
       const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId }, checkBinding)
+        .runNow({ id: input.taskId, source: "mcp" }, checkBinding)
         .pipe(
           Effect.mapError((error) =>
             isMcpFailure(error.cause)

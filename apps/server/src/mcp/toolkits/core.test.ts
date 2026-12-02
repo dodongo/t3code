@@ -1415,15 +1415,18 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({
             list: () =>
               Effect.succeed({ tasks: [scheduledTask("task-full-access", "full-access")] }),
-            runNow: () =>
-              Effect.succeed({
-                threadId: null,
-                task: {
-                  ...(scheduledTask("task-full-access", "full-access") as object),
-                  lastRunStatus: "failed" as const,
-                  lastRunError: "the provider is disabled",
-                },
-              } as never),
+            runNow: (input) =>
+              Effect.sync(() => {
+                expect(input.source).toBe("mcp");
+                return {
+                  threadId: null,
+                  task: {
+                    ...(scheduledTask("task-full-access", "full-access") as object),
+                    lastRunStatus: "failed" as const,
+                    lastRunError: "the provider is disabled",
+                  },
+                } as never;
+              }),
           }),
         ),
       ),
