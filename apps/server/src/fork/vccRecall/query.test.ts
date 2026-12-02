@@ -1,7 +1,26 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Schema from "effect/Schema";
+import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
+import { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { RemoteDelegation } from "../../peer/RemoteDelegation.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
+import { SecretRequests } from "../../secrets/SecretRequests.ts";
+import { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { NodeHttpServer } from "@effect/platform-node";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestrationV2TurnItemJson,
+  ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
@@ -13,12 +32,17 @@ import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
-import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
+import {
+  idleThreadProjection,
+  liveThreadShell,
+  liveThreadsLayer,
+} from "../../mcp/McpToolAccess.testkit.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { recall } from "./query.ts";
 import { handlers, toolkit } from "./toolkit.ts";
 
+const decodeItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItemJson);
 const database = NodeSqliteClient.layer({ filename: ":memory:" });
 const caller = ThreadId.make("caller");
 const time = "2026-11-01T00:00:00.000Z";
@@ -41,39 +65,60 @@ const addItem = Effect.fnUntraced(function* (
   provider?: string,
 ) {
   const sql = yield* SqlClient;
+  const fields = { runId: null as string | null, ...body };
+  const payload = {
+    id,
+    threadId: thread,
+    nodeId: null,
+    providerThreadId: provider ?? null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "completed",
+    title: null,
+    startedAt: time,
+    completedAt: time,
+    updatedAt: time,
+    type,
+    ...(type === "dynamic_tool" ? { toolName: null, input: null } : {}),
+    ...(type === "compaction" ? { driver: null } : {}),
+    ...(type === "user_message" ? { createdBy: "user", creationSource: "web" } : {}),
+    ...fields,
+  };
   yield* sql`
     INSERT INTO orchestration_v2_projection_turn_items
-      (turn_item_id, thread_id, provider_thread_id, ordinal, type, status, updated_at, payload_json)
-    VALUES (${id}, ${thread}, ${provider ?? null}, 0, ${type}, 'completed', ${time}, ${JSON.stringify(body)})
+      (turn_item_id, thread_id, run_id, provider_thread_id, ordinal, type, status, updated_at, payload_json)
+    VALUES (${id}, ${thread}, ${fields.runId}, ${provider ?? null}, 0, ${type}, 'completed', ${time}, ${JSON.stringify(payload)})
   `;
+  return payload;
 });
 
 it.effect("recall: scopes messages and returns their activity item identifier", () =>
   Effect.gen(function* () {
     yield* setup;
-    const sql = yield* SqlClient;
     for (const thread of [caller, "unrelated"]) {
-      const messageId = `message-${thread}`;
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_messages
-          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json, search_text)
-        VALUES (${messageId}, ${thread}, 'user', 0, ${time}, ${time}, ${JSON.stringify({ text: "raw text" })}, 'shared needle')
-      `;
-      yield* addItem(thread, `item-${thread}`, "user_message", { messageId });
+      yield* addItem(thread, `item-${thread}`, "user_message", {
+        messageId: `message-${thread}`,
+        inputIntent: "turn_start",
+        text: "shared needle",
+        attachments: [],
+      });
     }
     const result = yield* recall(caller, { query: "needle", role: "user" });
     assert.deepEqual(result, {
       hits: [
         {
           threadId: caller,
-          itemId: "item-caller",
-          kind: "user",
+          itemId: TurnItemId.make("item-caller"),
+          kind: "user_message",
           time,
           snippet: "shared needle",
           totalChars: 13,
         },
       ],
       truncated: false,
+      scannedAll: true,
     });
   }).pipe(Effect.provide(database)),
 );
@@ -84,15 +129,14 @@ it.effect("recall: finds its own tool input and ignores an unrelated or deleted 
     const sql = yield* SqlClient;
     yield* addItem(caller, "own", "dynamic_tool", { input: { label: "input needle" } });
     yield* addItem("other", "other", "dynamic_tool", { input: { label: "input needle" } });
-    yield* addItem(caller, "rolled-back", "dynamic_tool", { input: { label: "input needle" } });
+    yield* addItem(caller, "rolled-back", "dynamic_tool", {
+      input: { label: "input needle" },
+      runId: "rolled-back-run",
+    });
     yield* sql`
       INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
       VALUES ('rolled-back-run', ${caller}, 1, 'pi', 'rolled_back', ${time}, '{}')
-    `;
-    yield* sql`
-      UPDATE orchestration_v2_projection_turn_items SET run_id = 'rolled-back-run'
-      WHERE turn_item_id = 'rolled-back'
     `;
     assert.deepEqual(
       (yield* recall(caller, { query: "input needle" })).hits.map(({ itemId }) => itemId),
@@ -103,41 +147,153 @@ it.effect("recall: finds its own tool input and ignores an unrelated or deleted 
   }).pipe(Effect.provide(database)),
 );
 
-it.effect.each([
-  ["command_execution", { input: "pwd", output: "command needle" }, "command needle"],
-  ["file_change", { fileName: "notes", diffStr: "diff needle" }, "diff needle"],
-  ["file_search", { pattern: "file needle", results: [] }, "file needle"],
-  ["web_search", { patterns: ["web needle"], results: [] }, "web needle"],
-  ["dynamic_tool", { output: { text: 'quoted "value"\nnext line' } }, '"value"\nnext line'],
-] as const)("recall: searches visible %s text", ([type, body, query]) =>
+it.effect("recall: finds a proposed plan's text after an embedded NUL", () =>
   Effect.gen(function* () {
     yield* setup;
-    yield* addItem(caller, type, type, body);
-    assert.deepEqual(
-      (yield* recall(caller, { query })).hits.map((hit) => hit.itemId),
-      [type],
-    );
+    yield* addItem(caller, "plan", "proposed_plan", {
+      planId: "plan",
+      markdown: `${"x".repeat(350)}\0plan needle`,
+      streaming: false,
+    });
+    const { hits } = yield* recall(caller, { query: "plan needle" });
+    assert.equal(hits[0]?.kind, "proposed_plan");
+    assert.include(hits[0]?.snippet, "plan needle");
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: searches the oldest item and tool outputs larger than 64 KiB", () =>
+it.effect("recall: does not find an undelivered held user prompt", () =>
   Effect.gen(function* () {
     yield* setup;
+    const sql = yield* SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('waiting-run', ${caller}, 1, 'pi', 'queued', ${time}, '{}')
+    `;
+    yield* addItem(caller, "held", "user_message", {
+      runId: "waiting-run",
+      messageId: "held",
+      inputIntent: "queued_turn",
+      text: "held needle",
+      attachments: [],
+    });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('held', ${caller}, 'waiting-run', 'user', 0, ${time}, ${time}, '{"text":"held needle"}')
+    `;
+    assert.isEmpty((yield* recall(caller, { query: "held needle" })).hits);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: matches escaped text but never the withheld webhook URL token", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const payload = yield* addItem(caller, "webhook", "dynamic_tool", {
+      toolName: "schedule_task",
+      output: {
+        text: 'quoted "value"\nnext line',
+        url: "https://example.test/api/hooks/task/privateToken123",
+      },
+    });
+    assert.isEmpty((yield* recall(caller, { query: "privateToken123" })).hits);
+    const result = yield* recall(caller, { query: '"value"\nnext line' });
+    assert.deepEqual(
+      result.hits.map(({ itemId }) => itemId),
+      ["webhook"],
+    );
+    assert.include(result.hits[0]?.snippet, "[withheld]");
+    assert.notInclude(result.hits[0]?.snippet, "privateToken123");
+    const item = yield* decodeItem(payload);
+    const shell = liveThreadShell(caller);
+    const projection = idleThreadProjection(shell);
+    const reader = OrchestratorMcpService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeCrypto.layer,
+          NodeServices.layer,
+          ServerSettings.layerTest(),
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () => Effect.succeed(projection),
+            getRunCount: () => Effect.succeed(0),
+            getTimelinePage: () =>
+              Effect.succeed({
+                items: [
+                  {
+                    position: 0,
+                    visibility: "local",
+                    sourceThreadId: caller,
+                    sourceItemId: item.id,
+                    item,
+                  },
+                ],
+                totalItems: 1,
+                hasMore: false,
+                hasEarlier: false,
+              }),
+          }),
+          Layer.mock(ThreadLaunchService)({}),
+          Layer.mock(GitVcsDriver)({}),
+          Layer.mock(ProviderRegistry)({}),
+          Layer.mock(ProviderAdapterRegistryV2)({}),
+          Layer.mock(ScheduledTaskService)({}),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests)({}),
+          Layer.mock(RemoteDelegation)({}),
+        ),
+      ),
+    );
+    const page = yield* Effect.flatMap(OrchestratorMcpService.OrchestratorMcpService, (service) =>
+      service.readThread(
+        {
+          environmentId: EnvironmentId.make("recall-test"),
+          requestNamespace: "recall-test",
+          thread: undefined,
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        { threadId: caller, itemId: item.id, view: "activity" },
+      ),
+    ).pipe(Effect.provide(reader));
+    assert.equal(result.hits[0]?.snippet, page.items[0]?.text);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: stops a JSON-key search between candidate batches", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    for (let index = 0; index < 65; index++) {
+      yield* addItem(caller, `item-${index}`, "compaction", { summary: "unrelated" });
+    }
+    const clock = yield* Clock.Clock;
+    let ticks = 0;
+    const result = yield* recall(caller, { query: "updatedAt" }).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillis: Effect.sync(() => (++ticks < 3 ? 0 : 2500)),
+      }),
+    );
+    assert.deepEqual(result, { hits: [], truncated: false, scannedAll: false });
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: finds a deep match in an old tool output larger than 64 KiB", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "old", "dynamic_tool", { output: `${"x".repeat(80_000)}deep needle` });
     const sql = yield* SqlClient;
     yield* sql`
       WITH RECURSIVE positions(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM positions WHERE n < 2050)
       INSERT INTO orchestration_v2_projection_turn_items
         (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
-      SELECT 'item-' || n, ${caller}, n, 'dynamic_tool', 'completed', ${time},
-        CASE n WHEN 1 THEN json_object('output', hex(zeroblob(40000)) || 'deep needle') ELSE '{}' END
-      FROM positions
+      SELECT 'item-' || n, ${caller}, n, 'dynamic_tool', 'completed', ${time}, '{}' FROM positions
     `;
-    const result = yield* recall(caller, { query: "deep needle", kind: "tools" });
-    assert.deepEqual(
-      result.hits.map(({ itemId }) => itemId),
-      ["item-1"],
-    );
-    assert.isAbove(result.hits[0]!.totalChars, 64 * 1024);
+    const { hits } = yield* recall(caller, { query: "deep needle" });
+    assert.equal(hits[0]?.itemId, "old");
+    assert.include(hits[0]?.snippet, "deep needle");
+    assert.isAbove(hits[0]!.totalChars, 64 * 1024);
   }).pipe(Effect.provide(database)),
 );
 

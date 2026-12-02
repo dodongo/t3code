@@ -12,7 +12,7 @@ import { recall } from "./query.ts";
 export const toolkit = Toolkit.make(
   Tool.make("t3_vcc_recall", {
     description:
-      "Search your thread's recorded history across harnesses. Expand a hit with `t3_thread_read` using `threadId`, `itemId`, `textOffset: 0`, and `view: activity`.",
+      "Search your thread's recorded history across harnesses. Search for text stored in an item, not labels added by the reader or phrases spanning multiple fields. Expand a hit with `t3_thread_read` using `threadId`, `itemId`, `textOffset: 0`, and `view: activity`.",
     parameters: Schema.Struct({
       query: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
       kind: Schema.optionalKey(Schema.Literals(["all", "messages", "tools"])),
@@ -26,7 +26,7 @@ export const toolkit = Toolkit.make(
         Schema.Struct({
           threadId: Schema.String,
           itemId: Schema.String,
-          kind: Schema.Literals(["user", "assistant", "tool", "compaction", "subagent"]),
+          kind: Schema.String,
           time: Schema.String,
           toolName: Schema.optionalKey(Schema.String),
           isError: Schema.optionalKey(Schema.Boolean),
@@ -35,6 +35,7 @@ export const toolkit = Toolkit.make(
         }),
       ),
       truncated: Schema.Boolean,
+      scannedAll: Schema.Boolean,
     }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
