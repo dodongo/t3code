@@ -19,7 +19,16 @@ const profile = {
   gitRepoWorktree: true,
 } as const;
 
-function exercise(scenario: "disabled" | "missing" | "unlocked" | "dirty" | "failure" | "success") {
+function exercise(
+  scenario:
+    | "disabled"
+    | "missing"
+    | "unlocked"
+    | "dirty"
+    | "failure"
+    | "release-failure"
+    | "success",
+) {
   return Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -41,13 +50,18 @@ function exercise(scenario: "disabled" | "missing" | "unlocked" | "dirty" | "fai
 [ "\${T3CODE_THREAD_ID+x}" != x ] || exit 2
 printf '%s\\n' "$GIT_REPO_OWNER" "$@" >> "$TEST_REPO_LOG"
 if [ "$1" = start ]; then
+  [ "$(cat "$TEST_REPO_OWNERS/$GIT_REPO_OWNER")" = "$(printf 'parent\\nenvironment')" ] || { echo 'owner mapping missing before start' >&2; exit 4; }
   [ "$TEST_REPO_SCENARIO" != failure ] || { echo 'start refused' >&2; exit 3; }
   printf '%s\\n' 'created child' "$TEST_REPO_CHILD"
+elif [ "$1" = release ]; then
+  [ "$GIT_REPO_OWNER" = parent-owner ] && [ "$PWD" = "$TEST_REPO_PARENT" ] || { echo 'wrong rollback owner or cwd' >&2; exit 5; }
+  [ "$TEST_REPO_SCENARIO" != release-failure ] || { echo 'release refused' >&2; exit 6; }
 fi
 `,
       );
       yield* fs.chmod(script, 0o755);
       const host = yield* HostProcess.Environment;
+      const ownerDirectory = path.join(state, "t3-code", "git-repo-owners");
       const env = {
         PATH: `${bin}:${host.PATH ?? ""}`,
         T3CODE_THREAD_ID: "do-not-inherit",
@@ -55,6 +69,8 @@ fi
         TEST_REPO_LOG: log,
         TEST_REPO_SCENARIO: scenario,
         TEST_REPO_CHILD: child,
+        TEST_REPO_PARENT: cwd,
+        TEST_REPO_OWNERS: ownerDirectory,
       };
       for (const args of [
         ["init", "--quiet"],
@@ -90,6 +106,7 @@ fi
       );
       if (outcome._tag === "Failure") {
         expect(yield* fs.exists(log)).toBe(scenario === "failure");
+        if (scenario === "failure") expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
         return outcome.failure.message;
       }
       if (scenario === "disabled") {
@@ -119,13 +136,18 @@ fi
         "--parent",
         "parent-owner",
       ]);
-      const ownerDirectory = path.join(state, "t3-code", "git-repo-owners");
       expect(yield* fs.readDirectory(ownerDirectory)).toEqual([owner]);
       expect(yield* fs.readFileString(path.join(ownerDirectory, owner))).toBe(
         "parent\nenvironment\n",
       );
-      yield* prepared.rollback;
-      expect(yield* fs.readFileString(log)).toBe(`${before}${owner}\nrelease\n${child}\n`);
+      const rollback = yield* Effect.result(prepared.rollback);
+      if (scenario === "release-failure") {
+        expect(rollback._tag === "Failure" && rollback.failure.message).toMatch(/release refused/);
+        expect(yield* fs.readDirectory(ownerDirectory)).toEqual([owner]);
+        return;
+      }
+      if (rollback._tag === "Failure") throw rollback.failure;
+      expect(yield* fs.readFileString(log)).toBe(`${before}parent-owner\nrelease\n${child}\n`);
       expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
     }),
   ).pipe(
@@ -151,6 +173,11 @@ describe("makePrepareDelegationWorkspace", () => {
     Effect.gen(function* () {
       const message = yield* exercise(scenario);
       expect(message ?? "delegation unexpectedly succeeded").toMatch(pattern);
+    }),
+  );
+  it.live("keeps the owner mapping when release fails", () =>
+    Effect.gen(function* () {
+      expect(yield* exercise("release-failure")).toBeUndefined();
     }),
   );
   it.live(

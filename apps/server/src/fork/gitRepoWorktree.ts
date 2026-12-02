@@ -73,10 +73,10 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     )).trim();
     const id = yield* Random.nextIntBetween(0, 0x100000000);
     const owner = `child-${id.toString(16).padStart(8, "0")}`;
-    const gitRepo = (args: ReadonlyArray<string>) =>
+    const gitRepo = (lockOwner: string, args: ReadonlyArray<string>) =>
       execute(
         "env",
-        ["-u", "T3CODE_THREAD_ID", `GIT_REPO_OWNER=${owner}`, "git-repo", ...args],
+        ["-u", "T3CODE_THREAD_ID", `GIT_REPO_OWNER=${lockOwner}`, "git-repo", ...args],
         `git-repo ${args[0]}`,
       );
     const directory = path.join(
@@ -93,7 +93,15 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     const ownerFileError = (error: { message: string }) =>
       new ForkRefusal({ message: `Unable to update git-repo owner file: ${error.message}` });
     yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(ownerFileError));
-    const stdout = yield* gitRepo([
+    const removeOwner = fs.remove(ownerFile, { force: true }).pipe(Effect.mapError(ownerFileError));
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const temp = yield* fs.makeTempFileScoped({ directory });
+        yield* fs.writeFileString(temp, `${parentThreadId}\n${environmentId}\n`);
+        yield* fs.rename(temp, ownerFile);
+      }),
+    ).pipe(Effect.mapError(ownerFileError));
+    const stdout = yield* gitRepo(owner, [
       "start",
       `agent/${owner}`,
       "--repo",
@@ -102,7 +110,11 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       head,
       "--parent",
       parentOwner,
-    ]);
+    ]).pipe(
+      Effect.onError(() =>
+        removeOwner.pipe(Effect.catch((error) => Effect.logError(error.message))),
+      ),
+    );
     const child = stdout
       .replace(/\r?\n$/, "")
       .split(/\r?\n/)
@@ -112,24 +124,7 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
         message: "git-repo start did not return an absolute child worktree path.",
       });
     }
-    const rollback = gitRepo(["release", child]).pipe(
-      Effect.ensuring(
-        fs
-          .remove(ownerFile, { force: true })
-          .pipe(Effect.catch((error) => Effect.logError(ownerFileError(error).message))),
-      ),
-      Effect.asVoid,
-    );
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const temp = yield* fs.makeTempFileScoped({ directory });
-        yield* fs.writeFileString(temp, `${parentThreadId}\n${environmentId}\n`);
-        yield* fs.rename(temp, ownerFile);
-      }),
-    ).pipe(
-      Effect.mapError(ownerFileError),
-      Effect.onError(() => rollback.pipe(Effect.catch((error) => Effect.logError(error.message)))),
-    );
+    const rollback = gitRepo(parentOwner, ["release", child]).pipe(Effect.andThen(removeOwner));
     return { cwd: child, rollback };
   });
   return prepare;
