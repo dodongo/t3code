@@ -1,4 +1,4 @@
-import { withDelegationWorkspace } from "../fork/withDelegationWorkspace.ts";
+import { prepareDelegationWorkspace } from "../fork/withDelegationWorkspace.ts";
 import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import {
   CommandId,
@@ -3402,7 +3402,7 @@ const make = Effect.gen(function* () {
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope, "delegate_task");
-      const { cwd: requestedCwd } = input;
+      let { cwd: requestedCwd } = input;
       if (requestedCwd !== undefined) {
         if (input.isolation === "worktree") {
           return yield* failure("invalid_request", 'cwd cannot be used with isolation "worktree".');
@@ -3812,12 +3812,18 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
-      const readExistingWorkspace = (workspaceCwd: string | undefined) =>
-        workspaceCwd === undefined
-          ? Effect.undefined
-          : Effect.gen(function* () {
+      const prepared = yield* prepareDelegationWorkspace(forkHooks, {
+        profile: profiled?.profile,
+        cwd: requestedCwd,
+        parentThreadId: scope.thread.threadId,
+      }).pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      requestedCwd = prepared?.cwd ?? requestedCwd;
+      const existingWorkspace =
+        requestedCwd === undefined
+          ? undefined
+          : yield* Effect.gen(function* () {
               const gitContext = {
-                cwd: workspaceCwd,
+                cwd: requestedCwd,
                 operation: "OrchestratorMcpService.delegateTask.branch",
               };
               const inWorkTree = yield* gitDriver
@@ -3853,16 +3859,16 @@ const make = Effect.gen(function* () {
                 : null;
               return {
                 worktreePath:
-                  workspaceCwd === workspaceCwd.trimEnd()
-                    ? workspaceCwd
-                    : `${workspaceCwd}${path.sep}`,
+                  requestedCwd === requestedCwd.trimEnd()
+                    ? requestedCwd
+                    : `${requestedCwd}${path.sep}`,
                 branch,
               };
             }).pipe(
               Effect.mapError(() =>
                 failure(
                   "invalid_request",
-                  `Unable to read the checkout branch in cwd "${workspaceCwd}".`,
+                  `Unable to read the checkout branch in cwd "${requestedCwd}".`,
                 ),
               ),
             );
@@ -3948,61 +3954,47 @@ const make = Effect.gen(function* () {
           // ThreadManagementService.dispatch is the chokepoint for this command
           // type's own enablement check, using the same command id and its
           // receipt-replay exemption, so no separate assert runs here.
-          const dispatch = withDelegationWorkspace(
-            (
-              Option.getOrUndefined(forkHooks)?.prepareDelegationWorkspace?.({
-                profile: profiled?.profile,
-                cwd: requestedCwd,
+          const dispatch = threadManagement
+            .dispatch(
+              {
+                type: "delegated_task.request",
+                createdBy: "agent",
+                creationSource: "mcp",
+                commandId,
                 parentThreadId: scope.thread.threadId,
-              }) ?? Effect.undefined
-            ).pipe(Effect.mapError((error) => failure("invalid_request", error.message))),
-            (prepared) =>
-              Effect.gen(function* () {
-                const existingWorkspace = yield* readExistingWorkspace(
-                  prepared?.cwd ?? requestedCwd,
-                );
-                return yield* threadManagement
-                  .dispatch(
-                    {
-                      type: "delegated_task.request",
-                      createdBy: "agent",
-                      creationSource: "mcp",
-                      commandId,
-                      parentThreadId: scope.thread.threadId,
-                      parentRunId: parentRun.id,
-                      parentNodeId,
-                      task,
-                      ...(input.title === undefined ? {} : { title: input.title }),
-                      ...(profiled === undefined
-                        ? {}
-                        : {
-                            delegationProfile: profileName,
-                            deniedSkills: profiled.profile.deniedSkills,
-                          }),
-                      modelSelection,
-                      runtimeMode,
-                      interactionMode,
-                      ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-                      ...(existingWorkspace === undefined ? {} : { existingWorkspace }),
-                      // Async delegations wake the parent on every child terminal; wait
-                      // delegations deliver through the blocking tool call until `awaitTask`
-                      // gives up the wait (timeout, cancelled call) and upgrades the wake.
-                      completionWake: input.mode === "wait" ? "settled_only" : "always",
-                    },
-                    delegatedFirstMessage,
-                  )
-                  .pipe(
-                    Effect.mapError((error) =>
-                      error._tag === "ThreadManagementProviderInstanceDisabledError"
-                        ? threadManagementFailure(error)
-                        : failure(
-                            "orchestration_error",
-                            `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                          ),
+                parentRunId: parentRun.id,
+                parentNodeId,
+                task,
+                ...(input.title === undefined ? {} : { title: input.title }),
+                ...(profiled === undefined
+                  ? {}
+                  : {
+                      delegationProfile: profileName,
+                      deniedSkills: profiled.profile.deniedSkills,
+                    }),
+                modelSelection,
+                runtimeMode,
+                interactionMode,
+                ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+                ...(existingWorkspace === undefined ? {} : { existingWorkspace }),
+                // Async delegations wake the parent on every child terminal; wait
+                // delegations deliver through the blocking tool call until `awaitTask`
+                // gives up the wait (timeout, cancelled call) and upgrades the wake.
+                completionWake: input.mode === "wait" ? "settled_only" : "always",
+              },
+              delegatedFirstMessage,
+            )
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "ThreadManagementProviderInstanceDisabledError"
+                  ? threadManagementFailure(error)
+                  : failure(
+                      "orchestration_error",
+                      `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                     ),
-                  );
-              }),
-          );
+              ),
+              Effect.tap((result) => prepared?.recordDispatch(result) ?? Effect.void),
+            );
           const result = yield* checkPersistentDelegation === undefined
             ? dispatch
             : Effect.scoped(
@@ -4026,10 +4018,11 @@ const make = Effect.gen(function* () {
                   return yield* dispatch;
                 }),
               );
+          yield* prepared?.release ?? Effect.void;
           return yield* finishDelegation(scope, input, key, commandId, result, restore);
         }),
       );
-    }),
+    }, Effect.scoped),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);
