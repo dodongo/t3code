@@ -1434,7 +1434,15 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* reloadSettings;
+      yield* writeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const previous = yield* Cache.getOption(settingsCache, cacheKey);
+          const { settings } = yield* reloadSettings;
+          if (Option.isSome(previous) && !Equal.equals(previous.value.settings, settings)) {
+            yield* emitChange(settings);
+          }
+        }),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);

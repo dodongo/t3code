@@ -3465,6 +3465,38 @@ it.live("reloads a symlinked settings file after its target directory is replace
   ),
 );
 
+it.effect.each([true, false])("start announces settings only if changed (changed: %s)", (changed) =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    yield* fs.writeFileString(
+      config.settingsPath,
+      changed ? "invalid JSON" : `{ "responseStreamingMode": "turn" }`,
+    );
+    const before = yield* service.getSettings;
+    const changes = yield* service.subscribeChanges;
+    if (changed) {
+      assert.notEqual(before.responseStreamingMode, "turn");
+      yield* fs.writeFileString(config.settingsPath, `{ "responseStreamingMode": "turn" }`);
+    }
+
+    yield* service.start;
+    const after = yield* service.getSettings;
+    assert.equal(after.responseStreamingMode, "turn");
+
+    const updated = yield* service.updateSettings({ responseStreamingMode: "paragraph" });
+    const firstChange = yield* Stream.runHead(changes);
+    assert.deepEqual(firstChange, Option.some(changed ? after : updated));
+  }).pipe(
+    Effect.provide(
+      layerServerSettings().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("starts with symlinked settings when the settings directory watch fails", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
