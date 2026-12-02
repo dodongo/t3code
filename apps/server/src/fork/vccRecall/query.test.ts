@@ -1,15 +1,13 @@
 import { NodeHttpServer } from "@effect/platform-node";
-import { EnvironmentId, ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { CurrentTransformer } from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
-import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as ServerConfig from "../../config.ts";
@@ -22,9 +20,7 @@ import { recall } from "./query.ts";
 import { handlers, toolkit } from "./toolkit.ts";
 
 const database = NodeSqliteClient.layer({ filename: ":memory:" });
-const projection = ProjectionStore.layer.pipe(Layer.provideMerge(database));
 const caller = ThreadId.make("caller");
-const modelSelection = { instanceId: "pi", model: "test-model" };
 const time = "2026-11-01T00:00:00.000Z";
 
 const setup = Effect.gen(function* () {
@@ -78,7 +74,6 @@ it.effect("recall: scopes messages and returns their activity item identifier", 
         },
       ],
       truncated: false,
-      scannedAll: true,
     });
   }).pipe(Effect.provide(database)),
 );
@@ -89,6 +84,16 @@ it.effect("recall: finds its own tool input and ignores an unrelated or deleted 
     const sql = yield* SqlClient;
     yield* addItem(caller, "own", "dynamic_tool", { input: { label: "input needle" } });
     yield* addItem("other", "other", "dynamic_tool", { input: { label: "input needle" } });
+    yield* addItem(caller, "rolled-back", "dynamic_tool", { input: { label: "input needle" } });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('rolled-back-run', ${caller}, 1, 'pi', 'rolled_back', ${time}, '{}')
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items SET run_id = 'rolled-back-run'
+      WHERE turn_item_id = 'rolled-back'
+    `;
     assert.deepEqual(
       (yield* recall(caller, { query: "input needle" })).hits.map(({ itemId }) => itemId),
       ["own"],
@@ -133,35 +138,6 @@ it.effect("recall: searches the oldest item and tool outputs larger than 64 KiB"
       ["item-1"],
     );
     assert.isAbove(result.hits[0]!.totalChars, 64 * 1024);
-    assert.isTrue(result.scannedAll);
-  }).pipe(Effect.provide(database)),
-);
-
-it.effect("recall: returns partial hits when its clock passes the deadline", () =>
-  Effect.gen(function* () {
-    yield* setup;
-    const sql = yield* SqlClient;
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_turn_items
-        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
-      VALUES ('caller-hit', ${caller}, 1, 'compaction', 'completed', ${time}, '{"summary":"deadline needle"}'),
-             ('parent-hit', 'recall-parent', 1, 'compaction', 'completed', ${time}, '{"summary":"deadline needle"}')
-    `;
-    const clock = yield* Clock.Clock;
-    let ticks = 0;
-    const result = yield* recall(caller, {
-      query: "deadline needle",
-    }).pipe(
-      Effect.provideService(Clock.Clock, {
-        ...clock,
-        currentTimeMillis: Effect.sync(() => (++ticks < 3 ? 0 : 2500)),
-      }),
-    );
-    assert.deepEqual(
-      result.hits.map(({ itemId }) => itemId),
-      ["caller-hit"],
-    );
-    assert.isFalse(result.scannedAll);
   }).pipe(Effect.provide(database)),
 );
 
@@ -204,98 +180,6 @@ it.effect("recall: keeps the permit until a cancelled statement finishes", () =>
     assert.isTrue(secondEntered);
     assert.equal(firstStatements, 1);
   }).pipe(Effect.provide(database)),
-);
-
-it.effect("recall: activity can expand a hit on a thread forked from a run", () =>
-  Effect.gen(function* () {
-    yield* setup;
-    const sql = yield* SqlClient;
-    yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ${caller}`;
-    for (const thread of ["origin", caller]) {
-      const payload = {
-        id: thread,
-        projectId: "project",
-        title: thread,
-        providerInstanceId: "pi",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: thread },
-        forkedFrom:
-          thread === "origin" ? null : { type: "run", threadId: "origin", runId: "run-origin" },
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: time,
-        updatedAt: time,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      };
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_threads
-          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-        VALUES (${thread}, 'project', ${thread}, 'pi', 'full-access', 'default', ${time}, ${time}, ${JSON.stringify(payload)})
-      `;
-    }
-    const id = "fork-local-summary";
-    yield* addItem(caller, id, "compaction", {
-      id,
-      threadId: caller,
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 0,
-      status: "completed",
-      type: "compaction",
-      title: "Compaction",
-      startedAt: time,
-      completedAt: time,
-      updatedAt: time,
-      driver: null,
-      summary: "expandable needle",
-    });
-    const result = yield* recall(caller, { query: "needle" });
-    const hit = result.hits[0];
-    assert.isDefined(hit);
-    if (hit === undefined) return;
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const read = yield* store.getTimelinePage(ThreadId.make(hit.threadId), {
-      itemId: TurnItemId.make(hit.itemId),
-      view: "activity",
-      limit: 1,
-    });
-    assert.equal(read.items[0]?.sourceItemId, id);
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES ('run-origin', 'origin', 1, 'pi', 'completed', ${time}, '{}'),
-             ('run-after-fork', 'origin', 2, 'pi', 'completed', ${time}, '{}')
-    `;
-    yield* addItem("origin", "inherited-summary", "compaction", { summary: "fork point needle" });
-    yield* addItem("origin", "later-summary", "compaction", { summary: "fork point needle" });
-    yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-origin' WHERE turn_item_id = 'inherited-summary'`;
-    yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-after-fork' WHERE turn_item_id = 'later-summary'`;
-    yield* addItem("origin", "late-same-run", "compaction", { summary: "fork point needle" });
-    yield* sql`
-      UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-origin', updated_at = '2026-11-02T00:00:00.000Z'
-      WHERE turn_item_id = 'late-same-run'
-    `;
-    const inherited = yield* recall(caller, { query: "fork point needle" });
-    assert.deepEqual(
-      inherited.hits.map(({ itemId, threadId }) => ({ itemId, threadId })),
-      [{ itemId: "inherited-summary", threadId: "origin" }],
-    );
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = 'origin'`;
-    assert.isEmpty((yield* recall(caller, { query: "fork point needle" })).hits);
-  }).pipe(Effect.provide(projection)),
 );
 
 it.effect("recall: searches tool output across providers", () =>
