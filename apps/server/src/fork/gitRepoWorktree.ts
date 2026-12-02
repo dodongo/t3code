@@ -101,7 +101,6 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     const ownerFileError = (error: { message: string }) =>
       new ForkRefusal({ message: `Unable to update git-repo owner file: ${error.message}` });
     yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(ownerFileError));
-    const removeOwner = fs.remove(ownerFile, { force: true }).pipe(Effect.mapError(ownerFileError));
     yield* Effect.scoped(
       Effect.gen(function* () {
         const temp = yield* fs.makeTempFileScoped({ directory });
@@ -121,11 +120,8 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       "--parent",
       parentOwner,
     ]).pipe(Effect.onError(logRetainedMapping));
-    if (!started.timedOut && started.code !== null && started.code !== 0) {
-      yield* removeOwner.pipe(Effect.catch((error) => Effect.logError(error.message)));
-    }
     const stdout = yield* checkExit(started, "git-repo start").pipe(
-      Effect.onError((cause) => (started.code === null ? logRetainedMapping(cause) : Effect.void)),
+      Effect.onError(logRetainedMapping),
     );
     const child = stdout
       .replace(/\r?\n$/, "")
@@ -147,7 +143,7 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       cwd: child,
       rollback: gitRepo(parentOwner, ["release", child]).pipe(
         Effect.flatMap((result) => checkExit(result, "git-repo release")),
-        Effect.andThen(removeOwner),
+        Effect.andThen(fs.remove(ownerFile, { force: true }).pipe(Effect.mapError(ownerFileError))),
       ),
     };
   });

@@ -139,13 +139,12 @@ fi
       );
       if (outcome._tag === "Failure") {
         expect(yield* fs.exists(log)).toBe(["failure", "no-exit", "unusable"].includes(scenario));
-        if (scenario === "runner-error" || scenario === "no-exit" || scenario === "unusable") {
+        if (["failure", "runner-error", "no-exit", "unusable"].includes(scenario)) {
           expect(yield* fs.readFileString(ownerFile)).toBe("parent\nenvironment\n");
         }
         if (scenario === "collision")
           expect(yield* fs.readFileString(ownerFile)).toBe("existing mapping");
         if (scenario === "unusable") expect(yield* fs.readFileString(log)).not.toContain("release");
-        if (scenario === "failure") expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
         return outcome.failure.message;
       }
       if (scenario === "disabled") {
