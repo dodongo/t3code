@@ -18,6 +18,7 @@ import type * as Scope from "effect/Scope";
 import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
+import { hiddenFromOutsideClientsWhileAgentWorktreesOff } from "../fork/agentWorktrees/visibility.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -436,6 +437,7 @@ const linksUnavailable = new OrchestratorMcpFailure({
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
+  hiddenFromOutsideClientsWhileAgentWorktreesOff,
 ]);
 
 /**
