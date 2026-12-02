@@ -1,5 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ThreadId } from "@t3tools/contracts";
+import { NodeHttpServer } from "@effect/platform-node";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { CurrentTransformer } from "effect/sql/Statement";
+import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as ServerConfig from "../../config.ts";
+import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { handlers, toolkit } from "./toolkit.ts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -17,6 +29,19 @@ const database = Layer.mergeAll(
   NodeSqliteClient.layer({ filename: ":memory:" }),
   NodeServices.layer,
 );
+const withReaderPool = <A, E, R>(effect: Effect.Effect<A, E, R | SqlClient>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recall-test-" });
+    const filename = path.join(directory, "state.sqlite");
+    return yield* Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* setup;
+      return yield* effect;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename, readerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 const caller = ThreadId.make("caller");
 const time = "2026-11-01T00:00:00.000Z";
 
@@ -228,4 +253,303 @@ it.live("recall: rejects excessive memory and interrupts active filters", () =>
     Effect.provideService(JqLimits, { deadlineMs: 1_000, rssKiB: 8 * 1024 }),
     Effect.provide(database),
   ),
+);
+
+it.effect("recall: finds its own tool input and ignores an unrelated or deleted thread", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const sql = yield* SqlClient;
+    yield* addItem(caller, "own", "dynamic_tool", { input: { label: "input needle" } });
+    yield* addItem("other", "other", "dynamic_tool", { input: { label: "input needle" } });
+    yield* addItem(caller, "rolled-back", "dynamic_tool", {
+      input: { label: "input needle" },
+      runId: "rolled-back-run",
+    });
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('rolled-back-run', ${caller}, 1, 'pi', 'rolled_back', ${time}, '{}')
+    `;
+    assert.deepEqual((yield* recall(caller, { filter: ".itemId" })).results, ["own"]);
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = ${caller}`;
+    assert.isEmpty((yield* recall(caller, { filter: ".itemId" })).results);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: rejects a cursor for a row outside the caller's thread", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem("other", "foreign", "compaction", { summary: "needle" });
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{ ordinal: number; rowid: number }>`
+      SELECT ordinal, rowid FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'foreign'
+    `;
+    const cursor = Buffer.from(JSON.stringify([1, row!.ordinal, row!.rowid])).toString("base64url");
+    const failure = yield* Effect.flip(recall(caller, { filter: ".itemId", cursor }));
+    assert.propertyVal(failure, "code", "invalid_request");
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: excludes a queued prompt committed after visibility was read", () =>
+  withReaderPool(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const scannedVisibility = yield* Deferred.make<void>();
+      const write = yield* Deferred.await(scannedVisibility).pipe(
+        Effect.andThen(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+          INSERT INTO orchestration_v2_projection_runs
+            (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          VALUES ('late-run', ${caller}, 1, 'pi', 'queued', '{}', '{}')
+        `;
+              yield* addItem(caller, "late-prompt", "user_message", {
+                runId: "late-run",
+                messageId: "late-prompt",
+                inputIntent: "queued_turn",
+                text: "late needle",
+                attachments: [],
+              });
+              yield* addItem(caller, "late-summary", "compaction", { summary: "late needle" });
+            }),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const observed = ChildProcessSpawner.make((command) =>
+        Deferred.succeed(scannedVisibility, undefined).pipe(
+          Effect.andThen(Fiber.join(write)),
+          Effect.orDie,
+          Effect.andThen(spawner.spawn(command)),
+        ),
+      );
+      const first = yield* recall(caller, { filter: ".itemId" }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observed),
+      );
+      assert.isEmpty(first.results);
+      assert.deepEqual((yield* recall(caller, { filter: ".itemId" })).results, ["late-summary"]);
+    }),
+  ),
+);
+
+it.effect("recall: cancels while every reader is still busy", () =>
+  withReaderPool(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const holders = yield* Effect.forEach([0, 1, 2, 3], () =>
+        Effect.gen(function* () {
+          const held = yield* Deferred.make<void>();
+          const holder = yield* sql
+            .withTransaction(
+              sql`SELECT 1`.pipe(
+                Effect.andThen(Deferred.succeed(held, undefined)),
+                Effect.andThen(Effect.never),
+              ),
+            )
+            .pipe(NodeSqliteClient.readOnly, Effect.forkChild);
+          yield* Deferred.await(held);
+          return holder;
+        }),
+      );
+      const waiting = yield* recall(caller, { filter: ".itemId" }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      assert.isUndefined(waiting.pollUnsafe());
+      const cancelled = yield* Fiber.interrupt(waiting).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Effect.yieldNow;
+      const cancelledWhileBusy = cancelled.pollUnsafe() !== undefined;
+      yield* Effect.forEach(holders, Fiber.interrupt);
+      yield* Fiber.join(cancelled);
+      assert.isTrue(cancelledWhileBusy);
+    }),
+  ),
+);
+
+it.effect("recall: keeps the permit until cancelled statement cleanup finishes", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const input = { filter: ".itemId" } as const;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
+    const observed = ChildProcessSpawner.make((command) =>
+      spawner.spawn(command).pipe(Effect.tap((child) => Deferred.succeed(spawned, child))),
+    );
+    const first = yield* recall(caller, input).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observed),
+      Effect.provideService(CurrentTransformer, (statement) =>
+        statement.compile()[0].includes("LIMIT 64")
+          ? Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Effect.never.pipe(Effect.ensuring(Deferred.await(release)))),
+            )
+          : Effect.succeed(statement),
+      ),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(entered);
+    const child = yield* Deferred.await(spawned);
+    assert.isTrue(yield* child.isRunning);
+    const interrupt = yield* Fiber.interrupt(first).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    let secondEntered = false;
+    const second = yield* recall(caller, input).pipe(
+      Effect.provideService(CurrentTransformer, (statement) =>
+        Effect.sync(() => {
+          secondEntered = true;
+          return statement;
+        }),
+      ),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    const enteredBeforeRelease = secondEntered;
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(interrupt);
+    yield* Fiber.join(second);
+    assert.isFalse(enteredBeforeRelease);
+    assert.isTrue(secondEntered);
+    assert.isFalse(yield* child.isRunning);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: never exposes a withheld webhook token in text", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "webhook", "dynamic_tool", {
+      toolName: "schedule_task",
+      output: { url: "https://example.test/api/hooks/task/privateToken123" },
+    });
+    const { results } = yield* recall(caller, { filter: ".text" });
+    assert.lengthOf(results, 1);
+    assert.include(String(results[0]), "[withheld]");
+    assert.notInclude(String(results[0]), "privateToken123");
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: searches full text beyond 64 KiB and skips a group with a 4 KiB item ID", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const longId = "z".repeat(4178);
+    yield* addItem(caller, "old", "dynamic_tool", { output: `${"x".repeat(80_000)}deep needle` });
+    yield* addItem(caller, longId, "dynamic_tool", { output: "deep needle" });
+    const filter = 'select((.text // "") | contains("deep needle")) | .itemId';
+    const result = yield* recall(caller, { filter });
+    assert.deepEqual(result.results, ["old"]);
+    assert.isTrue(result.truncated);
+    assert.isTrue(result.scannedAll);
+    assert.notProperty(result, "next");
+    assert.deepEqual(
+      (yield* recall(caller, { filter: "select(.itemId | length > 4000) | .itemId | length" }))
+        .results,
+      [4178],
+    );
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect(
+  "recall: stays below the inline tool_call budget with escape-heavy results, errors, and a cursor",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* setup;
+        for (let index = 0; index < 10; index++) {
+          yield* addItem(caller, `large-${index}`, "compaction", {
+            summary: "\\".repeat(1190),
+          });
+        }
+        yield* addItem(caller, "large-z", "compaction", { summary: "\\".repeat(800) });
+        const server = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(
+            McpHttpServer.toolkitRegistration(toolkit, handlers),
+            McpHttpServer.layerToolSearch,
+          ),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(liveThreadsLayer),
+          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-recall-test-" })),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: () =>
+                Effect.succeed({
+                  environmentId: EnvironmentId.make("recall-test"),
+                  requestNamespace: "recall-test",
+                  thread: {
+                    threadId: caller,
+                    providerSessionId: "recall-test",
+                    providerInstanceId: ProviderInstanceId.make("pi"),
+                  },
+                  client: undefined,
+                  issuedAt: 1,
+                  capabilities: new Set(["orchestration"] as const),
+                }),
+            }),
+          ),
+        );
+        yield* Layer.build(
+          HttpRouter.serve(server, { disableListenLog: true, disableLogger: true }),
+        );
+        const client = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer recall-test",
+          "t3-tool-exposure": "deferred-proxy",
+        };
+        const initialized = yield* client.post("/mcp", {
+          headers,
+          body: HttpBody.jsonUnsafe({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "probe", version: "1.0.0" },
+            },
+          }),
+        });
+        const call = (args: Record<string, string>) =>
+          client.post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": initialized.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.jsonUnsafe({
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: {
+                name: "tool_call",
+                arguments: { name: "t3_vcc_recall", arguments: args },
+              },
+            }),
+          });
+        const response = yield* call({
+          filter: 'if .itemId == "large-z" then error(.text) else .text end',
+        });
+        const text = yield* response.text;
+        const message = text
+          .split("\n")
+          .find((line) => line.startsWith("data: ") || line.startsWith("{"));
+        assert.isDefined(message);
+        const rpc = JSON.parse(message!.replace(/^data: /, ""));
+        assert.isFalse(rpc.result.isError);
+        assert.isTrue(rpc.result.structuredContent.truncated);
+        assert.lengthOf(rpc.result.structuredContent.results, 1);
+        assert.isString(rpc.result.structuredContent.next);
+        assert.equal(rpc.result.structuredContent.errors.count, 1);
+        assert.lengthOf(rpc.result.structuredContent.errors.first, 70);
+        assert.isAbove(Buffer.byteLength(JSON.stringify(rpc.result)), 7_500);
+        assert.equal(rpc.result.content[0]?.text, JSON.stringify(rpc.result.structuredContent));
+        assert.isBelow(Buffer.byteLength(JSON.stringify(rpc.result)), 8_000);
+        const malformed = yield* call({ filter: ".itemId", cursor: "not a cursor" });
+        assert.match(yield* malformed.text, /invalid_request/);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );
