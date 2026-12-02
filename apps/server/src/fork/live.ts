@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ForkHooks } from "./ForkHooks.ts";
 import { ForkReadModel } from "./ReadModel.ts";
+import { makeAgentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
@@ -13,6 +14,7 @@ export const layerWithReadModel = Layer.effect(
     const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
     const { getSettings } = yield* ServerSettingsService;
     return {
+      agentWorkspace: makeAgentWorkspace(getSettings),
       beforeAgentRun: review.beforeAgentRun,
       beforeQueuedDelivery: (input) =>
         review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),

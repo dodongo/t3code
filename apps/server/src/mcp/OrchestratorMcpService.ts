@@ -1,3 +1,4 @@
+import { checkAgentWorkspace } from "../fork/agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import {
   CommandId,
@@ -2725,7 +2726,8 @@ const make = Effect.gen(function* () {
   const scheduledTaskWorkspaceStrategy = Effect.fn(
     "OrchestratorMcpService.scheduledTaskWorkspaceStrategy",
   )(function* (boundToThread: boolean, projectId: ProjectId) {
-    if (boundToThread) return { type: "root" as const };
+    if (boundToThread || (yield* checkAgentWorkspace({ request: "default" })) === "root")
+      return { type: "root" as const };
     const { workspaceRoot } = yield* requireProject(projectId);
     return {
       type: "worktree" as const,
@@ -3461,6 +3463,11 @@ const make = Effect.gen(function* () {
         profiled = { profile };
       }
       const isolation = profiled?.profile.checkout ?? input.isolation;
+      if (isolation === "worktree" && (profiled !== undefined || environmentId === undefined))
+        yield* checkAgentWorkspace({
+          request: "explicit",
+          ...(profileName === undefined ? {} : { profile: profileName }),
+        });
       if (requestedCwd !== undefined) {
         if (isolation === "worktree") {
           return yield* failure("invalid_request", "cwd cannot be used with a worktree profile.");

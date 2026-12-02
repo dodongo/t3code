@@ -31,6 +31,8 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ForkHooks } from "../../../fork/ForkHooks.ts";
+import { makeAgentWorkspace } from "../../../fork/agentWorktrees/policy.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -769,6 +771,21 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap(({ getSettings }) => getSettings),
+      Effect.provide(dependencies),
+    );
+    const hooks = {
+      agentWorkspace: makeAgentWorkspace(
+        Effect.succeed({
+          ...settings,
+          delegation: { ...settings.delegation, agentWorktrees: false },
+        }),
+      ),
+      beforeAgentRun: ForkHooks.allowAgentRun,
+      beforeQueuedDelivery: () => Effect.void,
+      runtimeInstructions: () => Effect.undefined,
+    };
     const launchInto = (worktreePath: string, clientRequestId?: string) =>
       toolkit
         .handle("t3_thread_launch", {
@@ -777,7 +794,12 @@ it.effect("a launch binds only an existing checkout that is one of the project's
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
           workspaceStrategy: { type: "existing_worktree", worktreePath },
         })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(dependencies),
+          Effect.provideService(ForkHooks, hooks),
+        );
 
     expect((yield* launchInto(worktree, "existing-checkout")).at(-1)?.result).toMatchObject({
       projectId,
@@ -1102,10 +1124,66 @@ it.effect("a launch into an unknown project says the project was not found", () 
   }),
 );
 
+it.effect("agent worktree policy refuses explicit launches and uses root for defaults", () =>
+  Effect.gen(function* () {
+    const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "auto",
+      launched,
+      defaultThreadEnvMode: "worktree",
+      checkWorktreeBase: () => Effect.die("Must not validate a refused worktree"),
+    });
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap(({ getSettings }) => getSettings),
+      Effect.provide(dependencies),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launch = (workspaceStrategy?: { type: "root" } | { type: "worktree"; baseRef: string }) =>
+      toolkit
+        .handle("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(dependencies),
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: makeAgentWorkspace(
+              Effect.succeed({
+                ...settings,
+                delegation: { ...settings.delegation, agentWorktrees: false },
+              }),
+            ),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+    expect((yield* launch({ type: "worktree", baseRef: "main" })).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("git-repo"),
+    });
+    expect(launched).toEqual([]);
+    yield* launch();
+    yield* launch({ type: "root" });
+    expect(launched.map(({ workspaceStrategy }) => workspaceStrategy)).toEqual([
+      { type: "root" },
+      { type: "root" },
+    ]);
+  }),
+);
+
 it.effect("a retried worktree launch replays after its base ref is gone", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const base = { exists: true };
+
     const { projectId, dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "auto",
       launched,
@@ -1121,6 +1199,10 @@ it.effect("a retried worktree launch replays after its base ref is gone", () =>
               }),
             ),
     });
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap(({ getSettings }) => getSettings),
+      Effect.provide(dependencies),
+    );
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
@@ -1137,7 +1219,21 @@ it.effect("a retried worktree launch replays after its base ref is gone", () =>
 
     yield* launch;
     base.exists = false;
-    expect((yield* launch).at(-1)?.result).toMatchObject({ projectId });
+    expect(
+      (yield* launch.pipe(
+        Effect.provideService(ForkHooks, {
+          agentWorkspace: makeAgentWorkspace(
+            Effect.succeed({
+              ...settings,
+              delegation: { ...settings.delegation, agentWorktrees: false },
+            }),
+          ),
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      )).at(-1)?.result,
+    ).toMatchObject({ projectId });
     expect(launched.map((input) => input.threadId)).toEqual([
       launched[0]?.threadId,
       launched[0]?.threadId,

@@ -11,6 +11,7 @@ import {
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
+import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -393,6 +394,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               );
         // An outside caller that names no workspace follows the new-threads-in-a-worktree
         // default, as the composer does.
+        if (!replaying && workspaceStrategy?.type === "worktree")
+          yield* checkAgentWorkspace({ request: "explicit" });
         const requestedStrategy =
           workspaceStrategy === undefined &&
           caller === undefined &&
@@ -400,7 +403,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           projectSettings !== undefined &&
           (projectSettings.defaultThreadEnvMode ??
             (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
-            ? yield* defaultWorktreeStrategy(project.workspaceRoot)
+            ? (yield* checkAgentWorkspace({ request: "default" })) === "root"
+              ? { type: "root" as const }
+              : yield* defaultWorktreeStrategy(project.workspaceRoot)
             : workspaceStrategy;
         // An omitted startFromOrigin follows the new-worktree setting, as the composer and
         // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.

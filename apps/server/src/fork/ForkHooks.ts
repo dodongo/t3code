@@ -14,6 +14,10 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly agentWorkspace: (input: {
+    readonly request: "explicit" | "default";
+    readonly profile?: string;
+  }) => Effect.Effect<"worktree" | "root", ForkRefusal>;
   readonly beforeAgentRun: (input: {
     readonly kind:
       | "send"
@@ -44,7 +48,10 @@ interface ForkHooksShape {
 export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
   static readonly allowAgentRun = Effect.fn("ForkHooks.allowAgentRun")(() => Effect.void);
 
+  static readonly keepAgentWorktree = () => Effect.succeed("worktree" as const);
+
   static readonly noop = Layer.succeed(this, {
+    agentWorkspace: this.keepAgentWorktree,
     beforeAgentRun: this.allowAgentRun,
     beforeQueuedDelivery: Effect.fn("ForkHooks.beforeQueuedDelivery")(() => Effect.void),
     runtimeInstructions: Effect.fn("ForkHooks.runtimeInstructions")(() => Effect.undefined),

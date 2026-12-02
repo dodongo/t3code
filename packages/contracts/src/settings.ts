@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
+import { agentWorktreeFields } from "./fork/agentWorktrees.ts";
 import { delegationInstructionFields } from "./fork/delegationInstructions.ts";
 import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -1477,6 +1478,7 @@ const DelegationProfile = rejectUnknownProfileFields(
 );
 
 export const DelegationSettings = Schema.Struct({
+  ...agentWorktreeFields,
   ...delegationInstructionFields,
   providerByVendor: DelegationProviderByVendor,
   profiles: Schema.Record(Schema.String, DelegationProfile).check(

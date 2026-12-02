@@ -20,6 +20,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import { ForkHooks } from "../../../fork/ForkHooks.ts";
+import { makeAgentWorkspace } from "../../../fork/agentWorktrees/policy.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -79,6 +81,7 @@ const handoffFrom = <A, E>(
     >;
     readonly writeLayout: Effect.Effect<void>;
     readonly layoutRan: Effect.Effect<boolean>;
+    readonly worktreeList: Effect.Effect<string>;
     readonly setupScriptRuns: ReadonlyArray<string>;
   }) => Effect.Effect<A, E, HandoffServices>,
   managedPolicy?: ManagedPolicySummary,
@@ -218,6 +221,10 @@ const handoffFrom = <A, E>(
         )
         .pipe(Effect.orDie),
       layoutRan: fileSystem.exists(marker).pipe(Effect.orDie),
+      worktreeList: run(project, "worktree", "list", "--porcelain").pipe(
+        Effect.map(({ stdout }) => stdout),
+        Effect.orDie,
+      ),
       setupScriptRuns,
     });
   }).pipe(Effect.provide(dependencies), Effect.scoped);
@@ -254,6 +261,34 @@ it.live.each(belowFullAccess)(
         assert.deepEqual(setupScriptRuns, []);
       }),
     ),
+);
+
+it.live("agent worktree policy refuses handoff before creating a checkout", () =>
+  handoffFrom(
+    { runtimeMode: "full-access", interactionMode: "default" },
+    ({ handoff, worktreeList, setupScriptRuns }) =>
+      Effect.gen(function* () {
+        const { getSettings } = yield* ServerSettings.ServerSettingsService;
+        const before = yield* worktreeList;
+        const result = yield* handoff.pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: makeAgentWorkspace(getSettings),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+        assert.include(result.message, "git-repo");
+        assert.deepEqual(yield* worktreeList, before);
+        assert.deepEqual(setupScriptRuns, []);
+      }).pipe(
+        Effect.provide(
+          ServerSettings.layerTest({
+            delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
+          }),
+        ),
+      ),
+  ),
 );
 
 it.live("t3_worktree_handoff from a Full access thread runs an approved layout command", () =>

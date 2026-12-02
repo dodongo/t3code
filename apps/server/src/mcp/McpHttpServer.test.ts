@@ -1434,6 +1434,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       ).pipe(
         Layer.provide(
           Layer.succeed(ForkHooks, {
+            agentWorkspace: ForkHooks.keepAgentWorktree,
             beforeAgentRun: () =>
               Effect.fail(new ForkRefusal({ message: "The HTTP fork refused the tool call." })),
             beforeQueuedDelivery: () => Effect.void,

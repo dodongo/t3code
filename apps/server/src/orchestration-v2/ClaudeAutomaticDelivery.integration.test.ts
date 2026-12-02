@@ -1066,6 +1066,7 @@ it.effect.each([
     const fallbackInputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
     const hooks = refuse
       ? Layer.succeed(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: ForkHooks.allowAgentRun,
           runtimeInstructions: () => Effect.undefined,
           beforeQueuedDelivery: (input) =>

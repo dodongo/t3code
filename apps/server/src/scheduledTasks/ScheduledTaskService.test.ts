@@ -1,3 +1,6 @@
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { makeAgentWorkspace } from "../fork/agentWorktrees/policy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
 
@@ -894,6 +897,81 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
       }
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each(["agent", "user"] as const)(
+  "runs a stored worktree task created by %s without changing its saved strategy",
+  (createdBy) =>
+    Effect.gen(function* () {
+      const { getSettings } = yield* ServerSettings.ServerSettingsService;
+      const worktree = { type: "worktree", baseRef: "main" } as const;
+      const strategies = yield* Ref.make<
+        ThreadLaunchService.ThreadLaunchInput["workspaceStrategy"][]
+      >([]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ForkHooks, {
+              agentWorkspace: makeAgentWorkspace(getSettings),
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery: () => Effect.void,
+              runtimeInstructions: () => Effect.undefined,
+            }),
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(false),
+              launch: ({ workspaceStrategy }) =>
+                Ref.update(strategies, (items) => [...items, workspaceStrategy]).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("thread:scheduled"),
+                    resumed: false,
+                  } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          title: "Triage",
+          prompt: "Triage new issues",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          threadMode: "new_thread",
+          workspaceStrategy: worktree,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy,
+          creationSource: "web",
+        });
+        const ran = yield* service.runNow({ id: task.id });
+        assert.equal(ran.threadId, "thread:scheduled");
+        assert.deepEqual(yield* Ref.get(strategies), [
+          createdBy === "agent" ? { type: "root" } : worktree,
+        ]);
+        assert.deepEqual(ran.task.workspaceStrategy, worktree);
+      }).pipe(Effect.provide(layer));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          ServerSettings.layerTest({
+            delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
+          }),
+        ),
+      ),
+    ),
 );
 
 it.effect("a first run whose thread was deleted before it bound removes the task", () =>

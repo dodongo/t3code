@@ -76,6 +76,7 @@ describe("RuntimePolicyV2.resolve", () => {
     Effect.fnUntraced(function* () {
       const result = yield* resolve(
         Layer.succeed(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: () => Effect.void,
           beforeQueuedDelivery: () => Effect.void,
           runtimeInstructions: (input) =>
@@ -101,6 +102,7 @@ describe("RuntimePolicyV2.resolve", () => {
     (excluded) =>
       Effect.gen(function* () {
         const hooks = Layer.succeed(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: () => Effect.void,
           beforeQueuedDelivery: () => Effect.void,
           runtimeInstructions: (input) =>

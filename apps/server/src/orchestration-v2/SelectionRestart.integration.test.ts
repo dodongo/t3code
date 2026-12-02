@@ -630,6 +630,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           ).pipe(
             Layer.provide(
               Layer.succeed(ForkHooks, {
+                agentWorkspace: ForkHooks.keepAgentWorktree,
                 beforeAgentRun: ForkHooks.allowAgentRun,
                 beforeQueuedDelivery,
                 runtimeInstructions: () => Effect.undefined,

@@ -90,6 +90,7 @@ it.effect.each(
     const fallbackInputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
     const hooks = refuse
       ? Layer.succeed(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: ForkHooks.allowAgentRun,
           runtimeInstructions: () => Effect.undefined,
           beforeQueuedDelivery: (input) =>
@@ -1600,6 +1601,7 @@ it.effect("queues an MCP-attributed scheduled fire but refuses a direct MCP send
         layer.pipe(
           Layer.provide(
             Layer.succeed(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery,
               runtimeInstructions: () => Effect.undefined,
@@ -1623,6 +1625,7 @@ it.effect.each(["mcp", "web", "server"] as const)(
       let shouldRefuse = true;
       const inputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
       const hooks = Layer.succeed(ForkHooks, {
+        agentWorkspace: ForkHooks.keepAgentWorktree,
         beforeAgentRun: ForkHooks.allowAgentRun,
         beforeQueuedDelivery: (input) =>
           Effect.suspend(() => {
@@ -1692,6 +1695,7 @@ it.effect.each(["refuse", "noop"] as const)(
         mode === "noop"
           ? ForkHooks.noop
           : Layer.succeed(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: (input) =>
                 Effect.suspend(() => {

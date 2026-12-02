@@ -1322,6 +1322,7 @@ it.effect.each([
         Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.provideService(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: (input) => {
             expect(input).toMatchObject({
               kind: entry.kind,
@@ -1795,6 +1796,7 @@ it.effect.each([
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.provideService(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: (input) => {
             expect(input).toMatchObject({ kind: "attachmentSend", targetThreadId: sendTargetId });
             return guard ? Effect.fail(new ForkRefusal({ message: reply.message })) : Effect.void;

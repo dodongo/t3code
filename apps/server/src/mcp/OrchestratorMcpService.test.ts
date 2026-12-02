@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { makeAgentWorkspace } from "../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -5212,6 +5213,43 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
     );
 
+    it.effect("agent worktree policy stores root for new and newly unbound tasks", () =>
+      Effect.gen(function* () {
+        const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service({}, saved, {
+              ...existing,
+              threadId: ThreadId.make("thread:scheduled-base"),
+              threadMode: "continue",
+            }),
+          ),
+        );
+        const { getSettings } = yield* ServerSettings.ServerSettingsService;
+        yield* Effect.gen(function* () {
+          yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+          yield* mcp.updateScheduledTask(client, {
+            scheduledTaskId: existing.id,
+            bindToCurrentThread: false,
+          });
+        }).pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: makeAgentWorkspace(getSettings),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+        assert.deepEqual(yield* Ref.get(saved), [{ type: "root" }, { type: "root" }]);
+      }).pipe(
+        Effect.provide(
+          ServerSettings.layerTest({
+            delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
+          }),
+        ),
+      ),
+    );
+
     it.effect("follows the default branch when a task is unbound from its thread", () =>
       Effect.gen(function* () {
         const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
@@ -6611,7 +6649,7 @@ describe("OrchestratorMcpService live threads", () => {
       }),
   });
 
-  const delegationFixture = Effect.gen(function* () {
+  const makeDelegationFixture = Effect.fnUntraced(function* (allowWorkspacePreparation: boolean) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parentCwd = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-delegation-parent-" });
@@ -6701,7 +6739,11 @@ describe("OrchestratorMcpService live threads", () => {
           NodeCrypto.layer,
           adapters,
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-            prepareRun: () => Effect.die("A delegate in an existing folder must skip setup"),
+            isNonGitProject: () => Effect.succeed(true),
+            prepareRun: () =>
+              allowWorkspacePreparation
+                ? Effect.void
+                : Effect.die("A delegate in an existing folder must skip setup"),
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed(
@@ -6832,7 +6874,77 @@ describe("OrchestratorMcpService live threads", () => {
         afterSettingsRead,
       };
     }).pipe(Effect.provide(context));
-  }).pipe(Effect.provide(NodeServices.layer));
+  }, Effect.provide(NodeServices.layer));
+
+  const delegationFixture = makeDelegationFixture(false);
+
+  it.live("delegateTask replays an accepted worktree request after worktrees are turned off", () =>
+    Effect.gen(function* () {
+      const { service, scope, serverSettings, orchestration } = yield* makeDelegationFixture(true);
+      const request = {
+        task: "Review the diff",
+        isolation: "worktree",
+        clientRequestId: "retry-worktree",
+      } as const;
+      const first = yield* service.delegateTask(scope, request);
+      const retry = yield* service.delegateTask(scope, request).pipe(
+        Effect.provideService(ForkHooks, {
+          agentWorkspace: makeAgentWorkspace(
+            serverSettings.getSettings.pipe(
+              Effect.map((settings) => ({
+                ...settings,
+                delegation: { ...settings.delegation, agentWorktrees: false },
+              })),
+            ),
+          ),
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      );
+      assert.equal(retry.taskId, first.taskId);
+      assert.equal(retry.childThreadId, first.childThreadId);
+      assert.lengthOf(
+        (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+        1,
+      );
+    }),
+  );
+
+  it.live.each([{ isolation: "worktree" }, { profile: "worktree" }] as const)(
+    "delegateTask refuses new worktrees for %j",
+    (checkout) =>
+      Effect.gen(function* () {
+        const { service, scope, serverSettings, orchestration, fs, parentCwd } =
+          yield* delegationFixture;
+        const before = yield* fs.readDirectory(parentCwd);
+        const request = { task: "Review the diff", ...checkout };
+        const refused = yield* service.delegateTask(scope, request).pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: makeAgentWorkspace(
+              serverSettings.getSettings.pipe(
+                Effect.map((settings) => ({
+                  ...settings,
+                  delegation: { ...settings.delegation, agentWorktrees: false },
+                })),
+              ),
+            ),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+          Effect.flip,
+        );
+        assert.equal(refused.code, "invalid_request");
+        assert.include(refused.message, "git-repo");
+        if ("profile" in checkout) assert.include(refused.message, "profile 'worktree'");
+        assert.deepEqual(
+          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+          [],
+        );
+        assert.deepEqual(yield* fs.readDirectory(parentCwd), before);
+      }),
+  );
 
   it.live(
     "delegateTask: cwd starts children in the requested folder without setup or branch changes",
@@ -6912,6 +7024,7 @@ describe("OrchestratorMcpService live threads", () => {
       const message = "Agent run refused by the fork.";
       const { scope, service } = yield* delegationFixture.pipe(
         Effect.provideService(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: (input) =>
             Ref.update(checked, (prior) => [...prior, input]).pipe(
               Effect.andThen(Effect.fail(new ForkRefusal({ message }))),
@@ -7115,6 +7228,7 @@ describe("OrchestratorMcpService live threads", () => {
         const refuse = yield* Ref.make(false);
         const { orchestration, scope, service, sink, worker } = yield* delegationFixture.pipe(
           Effect.provideService(ForkHooks, {
+            agentWorkspace: ForkHooks.keepAgentWorktree,
             beforeAgentRun: () =>
               Effect.flatMap(Ref.get(refuse), (value) =>
                 value
@@ -7335,6 +7449,7 @@ describe("OrchestratorMcpService live threads", () => {
       const denyHook = yield* Ref.make(false);
       const checks = yield* Ref.make(0);
       const hooks = Layer.succeed(ForkHooks, {
+        agentWorkspace: ForkHooks.keepAgentWorktree,
         beforeAgentRun: () =>
           Ref.update(checks, (count) => count + 1).pipe(
             Effect.andThen(Ref.get(denyHook)),
@@ -7397,6 +7512,7 @@ describe("OrchestratorMcpService live threads", () => {
           mode === "noop"
             ? ForkHooks.noop
             : Layer.succeed(ForkHooks, {
+                agentWorkspace: ForkHooks.keepAgentWorktree,
                 beforeAgentRun: (input) =>
                   Effect.gen(function* () {
                     if (input.kind !== "delegateReplace") return;

@@ -105,5 +105,8 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
               ),
           ),
     runtimeInstructions: () => Effect.undefined,
-  } satisfies ForkHooks["Service"];
+  } satisfies Pick<
+    ForkHooks["Service"],
+    "beforeAgentRun" | "beforeQueuedDelivery" | "runtimeInstructions"
+  >;
 });

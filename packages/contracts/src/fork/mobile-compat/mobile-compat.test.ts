@@ -154,6 +154,16 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
   expect([...differences]).toEqual([]);
 });
 
+it("accepts the optional agent worktree preference without changing existing settings", () => {
+  const decode = Schema.decodeUnknownSync(settings.DelegationSettings);
+  const stable = { providerByVendor: {}, profiles: {} };
+  expect(decode(stable)).toEqual(stable);
+  expect(decode({ ...stable, agentWorktrees: false })).toEqual({
+    ...stable,
+    agentWorktrees: false,
+  });
+});
+
 it("lets stable mobile drop unknown voice keybindings without rejecting config", () => {
   const shortcut = {
     key: "v",
