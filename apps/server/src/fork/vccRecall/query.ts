@@ -21,7 +21,7 @@ const inlineResultBudget = 8_000;
 const resultEnvelopeAllowance = 256;
 const cursorAllowance = 160;
 
-const asciiLower = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+const asciiLower = (text: string) => text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
 
 const sliceCodePoints = (text: string, start: number, limit: number) =>
   Array.from(text.slice(start, start + 2 * limit))
@@ -202,15 +202,18 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
               found.push({ pattern, first });
             }
             if (found.length < needles.length) continue;
+            if (hits.length === limit) {
+              return { hits, truncated: true, scannedAll: true, next: encodeCursor(before!) };
+            }
             let index = found[0]!.first;
             let fewest = Infinity;
             if (found.length > 1) {
               for (const { pattern, first } of found) {
                 let count = 1;
                 for (
-                  let offset = lower.indexOf(pattern, first + 1);
+                  let offset = lower.indexOf(pattern, first + pattern.length);
                   offset >= 0 && count < fewest;
-                  offset = lower.indexOf(pattern, offset + 1)
+                  offset = lower.indexOf(pattern, offset + pattern.length)
                 ) {
                   count++;
                 }
@@ -219,9 +222,6 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
                   index = first;
                 }
               }
-            }
-            if (hits.length === limit) {
-              return { hits, truncated: true, scannedAll: true, next: encodeCursor(before!) };
             }
             let start = Math.max(0, index - 100);
             const first = text.charCodeAt(start);
