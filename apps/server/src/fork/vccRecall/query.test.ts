@@ -246,6 +246,27 @@ it.effect("recall: starts snippets after a surrogate pair they would split", () 
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: returns both hits when the newest has a 4.1 KB tool name", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "older-summary", "compaction", { summary: "shared needle" });
+    const toolName = "x".repeat(99) + "🙂";
+    yield* addItem(caller, "newer-tool", "dynamic_tool", {
+      toolName: toolName + "x".repeat(3997),
+      output: "shared needle",
+    });
+    const sql = yield* SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET ordinal = 1 WHERE turn_item_id = 'newer-tool'`;
+    const result = yield* recall(caller, { query: "shared needle" });
+    assert.deepEqual(
+      result.hits.map(({ itemId }) => itemId),
+      ["newer-tool", "older-summary"],
+    );
+    assert.equal(result.hits[0]?.toolName, toolName);
+    assert.isFalse(result.truncated);
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: caps the snippet for a 512-character match", () =>
   Effect.gen(function* () {
     yield* setup;

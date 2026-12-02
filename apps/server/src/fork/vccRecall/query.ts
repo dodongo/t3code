@@ -18,6 +18,11 @@ const resultEnvelopeAllowance = 256;
 
 const asciiLower = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
+const sliceCodePoints = (text: string, start: number, limit: number) =>
+  Array.from(text.slice(start, start + 2 * limit))
+    .slice(0, limit)
+    .join("");
+
 type Visibility = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
 interface RecallInput {
@@ -135,9 +140,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             let start = Math.max(0, index - 100);
             const first = text.charCodeAt(start);
             if (start > 0 && first >= 0xdc00 && first <= 0xdfff) start++;
-            const snippet = Array.from(text.slice(start, start + 600))
-              .slice(0, 300)
-              .join("");
+            const snippet = sliceCodePoints(text, start, 300);
             const hit = {
               threadId,
               itemId: item.id,
@@ -145,7 +148,9 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
               time: DateTime.formatIso(item.updatedAt),
               ...(item.type === "dynamic_tool"
                 ? {
-                    ...(item.toolName === null ? {} : { toolName: item.toolName }),
+                    ...(item.toolName === null
+                      ? {}
+                      : { toolName: sliceCodePoints(item.toolName, 0, 100) }),
                     ...(item.status === "failed" || item.status === "completed"
                       ? { isError: item.status === "failed" }
                       : {}),
