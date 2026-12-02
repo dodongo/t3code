@@ -1,4 +1,3 @@
-import { prepareDelegationWorkspace } from "../fork/withDelegationWorkspace.ts";
 import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import {
   CommandId,
@@ -3812,12 +3811,17 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
-      const prepared = yield* prepareDelegationWorkspace(forkHooks, {
-        profile: profiled?.profile,
-        cwd: requestedCwd,
-        parentThreadId: scope.thread.threadId,
-      }).pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
-      requestedCwd = prepared?.cwd ?? requestedCwd;
+      requestedCwd =
+        (yield* (
+          Option.getOrUndefined(forkHooks)
+            ?.prepareDelegationWorkspace?.({
+              profile: profiled?.profile,
+              cwd: requestedCwd,
+              parentThreadId: scope.thread.threadId,
+            })
+            .pipe(Effect.mapError((error) => failure("invalid_request", error.message))) ??
+          Effect.undefined
+        ))?.cwd ?? requestedCwd;
       const existingWorkspace =
         requestedCwd === undefined
           ? undefined
@@ -3993,7 +3997,6 @@ const make = Effect.gen(function* () {
                       `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                     ),
               ),
-              Effect.tap((result) => prepared?.recordDispatch(result) ?? Effect.void),
             );
           const result = yield* checkPersistentDelegation === undefined
             ? dispatch
@@ -4018,11 +4021,10 @@ const make = Effect.gen(function* () {
                   return yield* dispatch;
                 }),
               );
-          yield* prepared?.release ?? Effect.void;
           return yield* finishDelegation(scope, input, key, commandId, result, restore);
         }),
       );
-    }, Effect.scoped),
+    }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);

@@ -27,7 +27,8 @@ function exercise(
     | "unlocked"
     | "dirty"
     | "failure"
-    | "release-failure"
+    | "parent-symlink"
+    | "wrong-owner"
     | "success"
     | "runner-error"
     | "no-exit"
@@ -58,10 +59,15 @@ if [ "$1" = start ]; then
   [ "$(cat "$TEST_REPO_OWNERS/$GIT_REPO_OWNER")" = "$(printf 'parent\\nenvironment')" ] || { echo 'owner mapping missing before start' >&2; exit 4; }
   [ "$TEST_REPO_SCENARIO" != failure ] || { echo 'start refused' >&2; exit 3; }
   [ "$TEST_REPO_SCENARIO" != unusable ] || { echo 'not a path'; exit 0; }
-  printf '%s\\n' 'created child' "$TEST_REPO_CHILD"
-elif [ "$1" = release ]; then
-  [ "$GIT_REPO_OWNER" = parent-owner ] && [ "$PWD" = "$TEST_REPO_PARENT" ] || { echo 'wrong rollback owner or cwd' >&2; exit 5; }
-  [ "$TEST_REPO_SCENARIO" != release-failure ] || { echo 'release refused' >&2; exit 6; }
+  if [ "$TEST_REPO_SCENARIO" = parent-symlink ]; then
+    ln -s "$TEST_REPO_PARENT" "$TEST_REPO_CHILD" || exit 5
+  else
+    git worktree add --quiet --detach "$TEST_REPO_CHILD" HEAD || exit 6
+    owner="$GIT_REPO_OWNER"
+    [ "$TEST_REPO_SCENARIO" != wrong-owner ] || owner="$GIT_REPO_OWNER-other"
+    git worktree lock --reason "owner=$owner claimed=42 change=test" "$TEST_REPO_CHILD" || exit 7
+  fi
+  printf '%s\n' 'created child' "$TEST_REPO_CHILD"
 fi
 `,
       );
@@ -138,13 +144,23 @@ fi
         ),
       );
       if (outcome._tag === "Failure") {
-        expect(yield* fs.exists(log)).toBe(["failure", "no-exit", "unusable"].includes(scenario));
-        if (["failure", "runner-error", "no-exit", "unusable"].includes(scenario)) {
+        expect(yield* fs.exists(log)).toBe(
+          ["failure", "no-exit", "unusable", "parent-symlink", "wrong-owner"].includes(scenario),
+        );
+        if (
+          [
+            "failure",
+            "runner-error",
+            "no-exit",
+            "unusable",
+            "parent-symlink",
+            "wrong-owner",
+          ].includes(scenario)
+        ) {
           expect(yield* fs.readFileString(ownerFile)).toBe("parent\nenvironment\n");
         }
         if (scenario === "collision")
           expect(yield* fs.readFileString(ownerFile)).toBe("existing mapping");
-        if (scenario === "unusable") expect(yield* fs.readFileString(log)).not.toContain("release");
         return outcome.failure.message;
       }
       if (scenario === "disabled") {
@@ -178,15 +194,6 @@ fi
       expect(yield* fs.readFileString(path.join(ownerDirectory, owner))).toBe(
         "parent\nenvironment\n",
       );
-      const rollback = yield* Effect.result(prepared.rollback);
-      if (scenario === "release-failure") {
-        expect(rollback._tag === "Failure" && rollback.failure.message).toMatch(/release refused/);
-        expect(yield* fs.readDirectory(ownerDirectory)).toEqual([owner]);
-        return;
-      }
-      if (rollback._tag === "Failure") throw rollback.failure;
-      expect(yield* fs.readFileString(log)).toBe(`${before}parent-owner\nrelease\n${child}\n`);
-      expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
     }),
   ).pipe(
     Effect.provideService(ServerEnvironmentIdentity, {
@@ -210,6 +217,8 @@ describe("makePrepareDelegationWorkspace", () => {
     ["runner-error", /Failed to spawn/],
     ["no-exit", /start failed \(null\)/],
     ["unusable", /did not return an absolute child/],
+    ["parent-symlink", /returned the parent worktree/],
+    ["wrong-owner", /not locked by its assigned owner/],
     ["collision", /Unable to update git-repo owner file/],
   ] as const)("refuses a %s workspace", ([scenario, pattern]) =>
     Effect.gen(function* () {
@@ -217,16 +226,9 @@ describe("makePrepareDelegationWorkspace", () => {
       expect(message ?? "delegation unexpectedly succeeded").toMatch(pattern);
     }),
   );
-  it.live("keeps the owner mapping when release fails", () =>
+  it.live("starts the child from the parent's HEAD and registers its owner", () =>
     Effect.gen(function* () {
-      expect(yield* exercise("release-failure")).toBeUndefined();
+      expect(yield* exercise("success")).toBeUndefined();
     }),
-  );
-  it.live(
-    "starts the child from the parent's HEAD, registers its owner, and releases it on rollback",
-    () =>
-      Effect.gen(function* () {
-        expect(yield* exercise("success")).toBeUndefined();
-      }),
   );
 });

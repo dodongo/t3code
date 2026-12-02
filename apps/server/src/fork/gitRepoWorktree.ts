@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import { type ProcessRunOutput, ProcessRunner } from "../processRunner.ts";
+import { ProcessRunner } from "../processRunner.ts";
 import { type ForkHooks, ForkRefusal } from "./ForkHooks.ts";
 
 export const makePrepareDelegationWorkspace = Effect.gen(function* () {
@@ -31,31 +31,25 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
             new ForkRefusal({ message: `Unable to resolve parent worktree: ${error.message}` }),
         ),
       );
-    const runCommand = (command: string, args: ReadonlyArray<string>, operation: string) =>
+    const execute = (command: string, args: ReadonlyArray<string>, operation: string) =>
       run({ command, args, cwd: parent }).pipe(
         Effect.mapError((error) => new ForkRefusal({ message: `${operation}: ${error.message}` })),
+        Effect.flatMap((result) =>
+          result.code === 0
+            ? Effect.succeed(result)
+            : Effect.fail(
+                new ForkRefusal({
+                  message: `${operation} failed (${result.code}): ${result.stderr.trim()}`,
+                }),
+              ),
+        ),
       );
-    const checkExit = (
-      { code, stdout, stderr }: ProcessRunOutput,
-      operation: string,
-    ): Effect.Effect<string, ForkRefusal> =>
-      code === 0
-        ? Effect.succeed(stdout)
-        : Effect.fail(
-            new ForkRefusal({ message: `${operation} failed (${code}): ${stderr.trim()}` }),
-          );
-    const execute = (command: string, args: ReadonlyArray<string>, operation: string) =>
-      runCommand(command, args, operation).pipe(
-        Effect.flatMap((result) => checkExit(result, operation)),
-      );
-    const entries = (yield* execute(
+    const listWorktrees = execute(
       "git",
       ["worktree", "list", "--porcelain", "-z"],
       "List Git worktrees",
-    ))
-      .split("\0\0")
-      .map((entry) => entry.split("\0"));
-    const lock = entries
+    ).pipe(Effect.map(({ stdout }) => stdout.split("\0\0").map((entry) => entry.split("\0"))));
+    const lock = (yield* listWorktrees)
       .find((entry) => entry[0] === `worktree ${parent}`)
       ?.find((field) => field.startsWith("locked "));
     const parentOwner = lock?.match(/^locked owner=(\S+) /)?.[1];
@@ -64,7 +58,7 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
         message: "cwd must be a locked git-repo worktree with an owner.",
       });
     }
-    const status = yield* execute(
+    const { stdout: status } = yield* execute(
       "git",
       ["status", "--porcelain", "--untracked-files=all"],
       "Check parent worktree status",
@@ -78,15 +72,9 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       "git",
       ["rev-parse", "--verify", "HEAD"],
       "Read parent HEAD",
-    )).trim();
+    )).stdout.trim();
     const id = yield* Random.nextIntBetween(0, 0xffffffff);
     const owner = `child-${id.toString(16).padStart(8, "0")}`;
-    const gitRepo = (lockOwner: string, args: ReadonlyArray<string>) =>
-      runCommand(
-        "env",
-        ["-u", "T3CODE_THREAD_ID", `GIT_REPO_OWNER=${lockOwner}`, "git-repo", ...args],
-        `git-repo ${args[0]}`,
-      );
     const directory = path.join(
       (yield* HostProcess.Environment).XDG_STATE_HOME ||
         path.join(yield* HostProcess.HomeDirectory, ".local", "state"),
@@ -110,42 +98,62 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     ).pipe(Effect.mapError(ownerFileError));
     const logRetainedMapping = (cause: Cause.Cause<ForkRefusal>) =>
       Effect.logError(`Keeping git-repo owner mapping ${ownerFile}: ${Cause.pretty(cause)}`);
-    const started = yield* gitRepo(owner, [
-      "start",
-      `agent/${owner}`,
-      "--repo",
-      parent,
-      "--from",
-      head,
-      "--parent",
-      parentOwner,
-    ]).pipe(Effect.onError(logRetainedMapping));
-    const stdout = yield* checkExit(started, "git-repo start").pipe(
-      Effect.onError(logRetainedMapping),
-    );
-    const child = stdout
-      .replace(/\r?\n$/, "")
-      .split(/\r?\n/)
-      .at(-1);
-    if (
-      started.stdoutTruncated ||
-      started.stdoutInvalidUtf8 ||
-      child === undefined ||
-      !path.isAbsolute(child) ||
-      path.normalize(child) === parent
-    ) {
-      yield* logRetainedMapping(Cause.fail(new ForkRefusal({ message: "unusable start output" })));
-      return yield* new ForkRefusal({
-        message: "git-repo start did not return an absolute child worktree path.",
-      });
-    }
-    return {
-      cwd: child,
-      rollback: gitRepo(parentOwner, ["release", child]).pipe(
-        Effect.flatMap((result) => checkExit(result, "git-repo release")),
-        Effect.andThen(fs.remove(ownerFile, { force: true }).pipe(Effect.mapError(ownerFileError))),
-      ),
-    };
+    return yield* Effect.gen(function* () {
+      const started = yield* execute(
+        "env",
+        [
+          "-u",
+          "T3CODE_THREAD_ID",
+          `GIT_REPO_OWNER=${owner}`,
+          "git-repo",
+          "start",
+          `agent/${owner}`,
+          "--repo",
+          parent,
+          "--from",
+          head,
+          "--parent",
+          parentOwner,
+        ],
+        "git-repo start",
+      );
+      const lastLine = started.stdout
+        .replace(/\r?\n$/, "")
+        .split(/\r?\n/)
+        .at(-1);
+      if (
+        started.stdoutTruncated ||
+        started.stdoutInvalidUtf8 ||
+        lastLine === undefined ||
+        !path.isAbsolute(lastLine)
+      ) {
+        return yield* new ForkRefusal({
+          message: "git-repo start did not return an absolute child worktree path.",
+        });
+      }
+      const child = yield* fs.realPath(lastLine).pipe(
+        Effect.mapError(
+          (error) =>
+            new ForkRefusal({
+              message: `Unable to resolve child worktree: ${error.message}`,
+            }),
+        ),
+      );
+      if (child === parent) {
+        return yield* new ForkRefusal({ message: "git-repo start returned the parent worktree." });
+      }
+      const entries = yield* listWorktrees;
+      if (
+        !entries
+          .find((entry) => entry[0] === `worktree ${child}`)
+          ?.some((field) => field.match(/^locked owner=(\S+)(?: |$)/)?.[1] === owner)
+      ) {
+        return yield* new ForkRefusal({
+          message: "The child worktree is not locked by its assigned owner.",
+        });
+      }
+      return { cwd: child };
+    }).pipe(Effect.onError(logRetainedMapping));
   });
   return prepare;
 });

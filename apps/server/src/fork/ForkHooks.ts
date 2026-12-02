@@ -19,10 +19,7 @@ interface ForkHooksShape {
     readonly profile: DelegationSettings["profiles"][string] | undefined;
     readonly cwd: string | undefined;
     readonly parentThreadId: ThreadId;
-  }) => Effect.Effect<
-    { readonly cwd: string; readonly rollback: Effect.Effect<void, ForkRefusal> } | undefined,
-    ForkRefusal
-  >;
+  }) => Effect.Effect<{ readonly cwd: string } | undefined, ForkRefusal>;
   readonly beforeAgentRun: (input: {
     readonly kind:
       | "send"
