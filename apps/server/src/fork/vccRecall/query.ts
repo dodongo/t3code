@@ -1,4 +1,8 @@
-import { OrchestrationV2TurnItemJson, type ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2TurnItemJson,
+  OrchestratorMcpFailure,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Clock from "effect/Clock";
@@ -27,6 +31,7 @@ type Visibility = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
 interface RecallInput {
   readonly query: string;
+  readonly cursor?: string;
   readonly kind?: "all" | "messages" | "tools";
   readonly role?: "user" | "assistant";
   readonly tool?: string;
@@ -34,16 +39,42 @@ interface RecallInput {
   readonly order?: "desc" | "asc";
 }
 
-interface Candidate {
-  readonly id: string;
-  readonly ordinal: number;
-  readonly payload: string;
-}
+const Cursor = Schema.Tuple([Schema.Literal(1), Schema.Int, Schema.NonEmptyString]);
+const decodeCursor = Schema.decodeUnknownOption(Schema.fromJsonString(Cursor));
+type Position = { readonly ordinal: number; readonly id: string };
+type Candidate = Position & { readonly payload: string };
+
+const encodeCursor = ({ ordinal, id }: Position) =>
+  Buffer.from(JSON.stringify([1, ordinal, id])).toString("base64url");
+
+const invalidRequest = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
 
 export const recall = Effect.fn("VccRecall.recall")(function* (
   threadId: ThreadId,
   input: RecallInput,
 ) {
+  const terms = [
+    ...new Set(
+      Array.from(
+        input.query.matchAll(/"([^"]*)"|[^\s"]+(?:"(?=[^"]*$)[^\s]*)?|"[^\s]*/gu),
+        (match) => asciiLower(match[1] ?? match[0]),
+      ).filter(Boolean),
+    ),
+  ].sort((a, b) => b.length - a.length);
+  if (terms.length === 0 || terms.length > 12) {
+    return yield* invalidRequest("Recall requires between 1 and 12 distinct query terms.");
+  }
+  let initialCursor: Position | undefined;
+  if (input.cursor !== undefined) {
+    const decoded = decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
+    if (decoded._tag === "None") return yield* invalidRequest("Invalid recall cursor.");
+    const [, ordinal, id] = decoded.value;
+    initialCursor = { ordinal, id };
+    if (encodeCursor(initialCursor) !== input.cursor) {
+      return yield* invalidRequest("Invalid recall cursor.");
+    }
+  }
   const sql = yield* SqlClient;
   const deadline = (yield* Clock.currentTimeMillis) + 2_500;
   return yield* sql
@@ -82,8 +113,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
           attempts,
           items,
         });
-        const needle = asciiLower(input.query.trim());
-        const escaped = (yield* encodeJson(needle)).slice(1, -1);
+        const needles = terms.map((term) => ({ term, escaped: JSON.stringify(term).slice(1, -1) }));
         const ascending = input.order === "asc";
         const direction = ascending ? sql`ASC` : sql`DESC`;
         const compare = ascending ? sql`>` : sql`<`;
@@ -99,20 +129,28 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
           input.tool === undefined
             ? sql`1`
             : sql`type = 'dynamic_tool' AND json_extract(payload_json, '$.toolName') = ${input.tool} COLLATE NOCASE`;
-        const match = sql`instr(lower(payload_json), ${needle}) > 0`;
-        const prefilter =
-          escaped === needle
-            ? match
-            : sql`(${match} OR instr(lower(payload_json), ${escaped}) > 0)`;
+        const prefilter = needles.reduce(
+          (previous, { term, escaped }) => {
+            const literal = sql`instr(lower(payload_json), ${term}) > 0`;
+            return escaped === term
+              ? sql`${previous} AND ${literal}`
+              : sql`${previous} AND (${literal} OR instr(lower(payload_json), ${escaped}) > 0)`;
+          },
+          sql`1`,
+        );
         const limit = input.limit ?? 10;
         const hits = [];
         const hitBudget = inlineResultBudget - resultEnvelopeAllowance;
         let remaining = hitBudget;
         let truncated = false;
-        let cursor: Candidate | undefined;
+        let lastHit: string | undefined;
+        let lastScanned: string | undefined;
+        let cursor = initialCursor;
         while (true) {
-          if ((yield* Clock.currentTimeMillis) >= deadline)
-            return { hits, truncated, scannedAll: false };
+          if ((yield* Clock.currentTimeMillis) >= deadline) {
+            const next = lastScanned ?? lastHit;
+            return { hits, truncated, scannedAll: false, ...(next !== undefined && { next }) };
+          }
           const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
       SELECT turn_item_id AS id, ordinal, payload_json AS payload
       FROM orchestration_v2_projection_turn_items
@@ -128,17 +166,38 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             if (itemText === null) continue;
             const text = withoutWebhookUrlToken(itemText);
             const lower = asciiLower(text);
-            const literal = lower.indexOf(needle);
             const json =
               item.type === "dynamic_tool" ||
               item.type === "file_search" ||
               item.type === "web_search" ||
               item.type === "user_input_request" ||
               item.type === "checkpoint";
-            const index =
-              literal < 0 && escaped !== needle && json ? lower.indexOf(escaped) : literal;
+            let index = -1;
+            let fewest = Infinity;
+            for (const { term, escaped } of needles) {
+              const literal = lower.indexOf(term);
+              const pattern = literal < 0 && json ? escaped : term;
+              const first = pattern === term ? literal : lower.indexOf(pattern);
+              if (first < 0) {
+                index = -1;
+                break;
+              }
+              let count = 1;
+              if (needles.length > 1) {
+                for (let offset = first + 1; count < fewest; offset++) {
+                  offset = lower.indexOf(pattern, offset);
+                  if (offset < 0) break;
+                  count++;
+                }
+              }
+              if (count < fewest) {
+                fewest = count;
+                index = first;
+              }
+            }
             if (index < 0) continue;
-            if (hits.length === limit) return { hits, truncated: true, scannedAll: true };
+            if (hits.length === limit)
+              return { hits, truncated: true, scannedAll: true, next: lastHit! };
             let start = Math.max(0, index - 100);
             const first = text.charCodeAt(start);
             if (start > 0 && first >= 0xdc00 && first <= 0xdfff) start++;
@@ -164,17 +223,29 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             const structuredHit = yield* encodeJson(hit);
             const textHit = yield* encodeJson(structuredHit);
             const hitBytes = Buffer.byteLength(structuredHit) + Buffer.byteLength(textHit) - 2;
-            if (hitBytes > hitBudget) {
+            const next = encodeCursor(row);
+            const nextBytes = 2 * next.length;
+            if (hitBytes + nextBytes > hitBudget) {
               truncated = true;
               continue;
             }
             const bytes = hitBytes + (hits.length === 0 ? 0 : 2);
-            if (bytes > remaining) return { hits, truncated: true, scannedAll: true };
+            if (bytes + nextBytes > remaining) {
+              return { hits, truncated: true, scannedAll: true, next: lastHit! };
+            }
             remaining -= bytes;
             hits.push(hit);
+            lastHit = next;
+            lastScanned = undefined;
           }
           if (batch.length < 64) return { hits, truncated, scannedAll: true };
           cursor = batch.at(-1);
+          for (let index = batch.length - 1; index >= 0; index--) {
+            const next = encodeCursor(batch[index]!);
+            if (2 * next.length > remaining) continue;
+            lastScanned = next;
+            break;
+          }
         }
       }),
     )

@@ -12,9 +12,12 @@ import { recall } from "./query.ts";
 export const toolkit = Toolkit.make(
   Tool.make("t3_vcc_recall", {
     description:
-      "Search your thread's recorded history across harnesses. Search for text stored in an item, not labels added by the reader or phrases spanning multiple fields. Expand a hit with `t3_thread_read` using `threadId`, `itemId`, `textOffset: 0`, and `view: activity`.",
+      'Search your own thread\'s history, including what compaction removed from your context: messages, tool calls and output, summaries, and subagent results. Use it when the summary lacks a detail you need, such as a path, command, error, decision, or result. An item matches when it contains every whitespace-separated term, in any order, ignoring ASCII case; quote a phrase to keep it together. Start with one or two distinctive terms, such as an identifier, path, commit, or error text, and drop terms when nothing matches. Hits are newest first; `order: "asc"` starts from the oldest. For more hits, call again with the same query and `cursor` set to `next`. Open a hit with `t3_thread_read` using its `threadId` and `itemId`, `textOffset: 0`, and `view: "activity"`. For other threads, use `t3_thread_search`.',
     parameters: Schema.Struct({
       query: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+      cursor: Schema.optionalKey(
+        Schema.String.annotate({ description: "Pass the previous page’s next value to continue." }),
+      ),
       kind: Schema.optionalKey(Schema.Literals(["all", "messages", "tools"])),
       role: Schema.optionalKey(Schema.Literals(["user", "assistant"])),
       tool: Schema.optionalKey(Schema.String),
@@ -36,6 +39,9 @@ export const toolkit = Toolkit.make(
       ),
       truncated: Schema.Boolean,
       scannedAll: Schema.Boolean,
+      next: Schema.optionalKey(
+        Schema.String.annotate({ description: "Use this cursor to fetch the next page." }),
+      ),
     }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
@@ -46,6 +52,8 @@ export const toolkit = Toolkit.make(
     .annotate(Tool.Destructive, false)
     .annotate(Tool.Idempotent, true),
 );
+
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 export const handlers = McpToolAccess.toLayer(toolkit, {
   t3_vcc_recall: McpToolAccess.reads((input) =>
@@ -59,12 +67,13 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       }
       yield* readCaller();
       return yield* recall(thread.threadId, input).pipe(
-        Effect.mapError(
-          () =>
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "Could not search recorded history.",
-            }),
+        Effect.mapError((error) =>
+          isOrchestratorMcpFailure(error)
+            ? error
+            : new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Could not search recorded history.",
+              }),
         ),
       );
     }),

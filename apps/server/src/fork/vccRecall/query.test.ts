@@ -283,6 +283,51 @@ it.effect("recall: skips a hit whose exact item ID exceeds the response budget",
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: requires every term in any order and keeps quoted phrases together", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "phrase", "compaction", { summary: "Fast build, then DEPLOY" });
+    yield* addItem(caller, "separate", "compaction", {
+      summary: "Fast and safe build, then deploy",
+    });
+    yield* addItem(caller, "missing", "compaction", { summary: "Fast build only" });
+    const ids = (query: string) =>
+      recall(caller, { query }).pipe(Effect.map(({ hits }) => hits.map(({ itemId }) => itemId)));
+    assert.deepEqual(yield* ids("deploy build fast"), ["separate", "phrase"]);
+    assert.deepEqual(yield* ids('deploy "fast build"'), ["phrase"]);
+    assert.deepEqual(yield* ids('deploy"'), []);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: pages without gaps or duplicates at the limit and the byte budget", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const expected = Array.from({ length: 9 }, (_, index) => `page-${index}`);
+    for (const id of expected) {
+      yield* addItem(caller, id, "compaction", { summary: `needle ${"\\".repeat(500)}` });
+    }
+    for (const order of ["asc", "desc"] as const) {
+      for (const limit of [3, 10]) {
+        const ids = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 3; page++) {
+          const result = yield* recall(caller, {
+            query: "needle",
+            order,
+            limit,
+            ...(cursor !== undefined && { cursor }),
+          });
+          assert.lengthOf(result.hits, 3);
+          ids.push(...result.hits.map(({ itemId }) => itemId));
+          cursor = "next" in result ? result.next : undefined;
+          assert.equal(cursor !== undefined, page < 2);
+        }
+        assert.deepEqual(ids, order === "asc" ? expected : [...expected].reverse());
+      }
+    }
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: caps the snippet for a 512-character match", () =>
   Effect.gen(function* () {
     yield* setup;
@@ -410,7 +455,9 @@ it.effect("recall: stops a JSON-key search between candidate batches", () =>
   Effect.gen(function* () {
     yield* setup;
     for (let index = 0; index < 65; index++) {
-      yield* addItem(caller, `item-${index}`, "compaction", { summary: "unrelated" });
+      yield* addItem(caller, `item-${index}`, "compaction", {
+        summary: index === 0 ? "updatedAt" : "unrelated",
+      });
     }
     const clock = yield* Clock.Clock;
     let ticks = 0;
@@ -420,7 +467,17 @@ it.effect("recall: stops a JSON-key search between candidate batches", () =>
         currentTimeMillis: Effect.sync(() => (++ticks < 3 ? 0 : 2500)),
       }),
     );
-    assert.deepEqual(result, { hits: [], truncated: false, scannedAll: false });
+    assert.isEmpty(result.hits);
+    assert.isFalse(result.truncated);
+    assert.isFalse(result.scannedAll);
+    const cursor = "next" in result ? result.next : undefined;
+    assert.isDefined(cursor);
+    const resumed = yield* recall(caller, { query: "updatedAt", cursor: cursor! });
+    assert.deepEqual(
+      resumed.hits.map(({ itemId }) => itemId),
+      ["item-0"],
+    );
+    assert.notProperty(resumed, "next");
   }).pipe(Effect.provide(database)),
 );
 
@@ -598,22 +655,24 @@ it.effect("recall: stays below the inline tool_call budget with escape-heavy sni
           },
         }),
       });
-      const response = yield* client.post("/mcp", {
-        headers: {
-          ...headers,
-          "mcp-session-id": initialized.headers["mcp-session-id"]!,
-          "mcp-protocol-version": "2025-06-18",
-        },
-        body: HttpBody.jsonUnsafe({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: {
-            name: "tool_call",
-            arguments: { name: "t3_vcc_recall", arguments: { query: "cap needle" } },
+      const call = (args: Record<string, string>) =>
+        client.post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialized.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
           },
-        }),
-      });
+          body: HttpBody.jsonUnsafe({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "tool_call",
+              arguments: { name: "t3_vcc_recall", arguments: args },
+            },
+          }),
+        });
+      const response = yield* call({ query: "cap needle" });
       const text = yield* response.text;
       const message = text
         .split("\n")
@@ -625,6 +684,8 @@ it.effect("recall: stays below the inline tool_call budget with escape-heavy sni
       assert.isNotEmpty(rpc.result.structuredContent.hits);
       assert.equal(rpc.result.content[0]?.text, JSON.stringify(rpc.result.structuredContent));
       assert.isBelow(Buffer.byteLength(JSON.stringify(rpc.result)), 8_000);
+      const malformed = yield* call({ query: "cap needle", cursor: "not a cursor" });
+      assert.match(yield* malformed.text, /invalid_request/);
     }),
   ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );
