@@ -48,12 +48,13 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       runCommand(command, args, operation).pipe(
         Effect.flatMap((result) => checkExit(result, operation)),
       );
-    const listWorktrees = execute(
+    const entries = (yield* execute(
       "git",
       ["worktree", "list", "--porcelain", "-z"],
       "List Git worktrees",
-    ).pipe(Effect.map((output) => output.split("\0\0").map((entry) => entry.split("\0"))));
-    const entries = yield* listWorktrees;
+    ))
+      .split("\0\0")
+      .map((entry) => entry.split("\0"));
     const lock = entries
       .find((entry) => entry[0] === `worktree ${parent}`)
       ?.find((field) => field.startsWith("locked "));
@@ -126,11 +127,6 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     const stdout = yield* checkExit(started, "git-repo start").pipe(
       Effect.onError((cause) => (started.code === null ? logRetainedMapping(cause) : Effect.void)),
     );
-    const release = (child: string) =>
-      gitRepo(parentOwner, ["release", child]).pipe(
-        Effect.flatMap((result) => checkExit(result, "git-repo release")),
-        Effect.andThen(removeOwner),
-      );
     const child = stdout
       .replace(/\r?\n$/, "")
       .split(/\r?\n/)
@@ -142,26 +138,18 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       !path.isAbsolute(child) ||
       path.normalize(child) === parent
     ) {
-      yield* Effect.gen(function* () {
-        const lockedChildren = (yield* listWorktrees).filter((fields) =>
-          fields.some((field) => field.startsWith(`locked owner=${owner} parent=${parentOwner} `)),
-        );
-        const childPath =
-          lockedChildren.length === 1
-            ? lockedChildren[0]?.[0]?.slice("worktree ".length)
-            : undefined;
-        if (childPath === undefined || !path.isAbsolute(childPath) || childPath === parent) {
-          return yield* new ForkRefusal({
-            message: "Could not identify the child lock for rollback.",
-          });
-        }
-        yield* release(childPath);
-      }).pipe(Effect.onError(logRetainedMapping), Effect.ignore);
+      yield* logRetainedMapping(Cause.fail(new ForkRefusal({ message: "unusable start output" })));
       return yield* new ForkRefusal({
         message: "git-repo start did not return an absolute child worktree path.",
       });
     }
-    return { cwd: child, rollback: release(child) };
+    return {
+      cwd: child,
+      rollback: gitRepo(parentOwner, ["release", child]).pipe(
+        Effect.flatMap((result) => checkExit(result, "git-repo release")),
+        Effect.andThen(removeOwner),
+      ),
+    };
   });
   return prepare;
 });

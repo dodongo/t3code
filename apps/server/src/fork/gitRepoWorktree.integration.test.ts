@@ -57,15 +57,9 @@ printf '%s\\n' "$GIT_REPO_OWNER" "$@" >> "$TEST_REPO_LOG"
 if [ "$1" = start ]; then
   [ "$(cat "$TEST_REPO_OWNERS/$GIT_REPO_OWNER")" = "$(printf 'parent\\nenvironment')" ] || { echo 'owner mapping missing before start' >&2; exit 4; }
   [ "$TEST_REPO_SCENARIO" != failure ] || { echo 'start refused' >&2; exit 3; }
-  if [ "$TEST_REPO_SCENARIO" = unusable ]; then
-    git worktree add --quiet --detach "$TEST_REPO_CHILD" HEAD || exit 7
-    git worktree lock --reason "owner=$GIT_REPO_OWNER parent=parent-owner claimed=42 change=test" "$TEST_REPO_CHILD" || exit 8
-    echo 'not a path'
-    exit 0
-  fi
+  [ "$TEST_REPO_SCENARIO" != unusable ] || { echo 'not a path'; exit 0; }
   printf '%s\\n' 'created child' "$TEST_REPO_CHILD"
 elif [ "$1" = release ]; then
-  [ "$TEST_REPO_SCENARIO" != unusable ] || [ -f "$TEST_REPO_OWNERS/$(head -n 1 "$TEST_REPO_LOG")" ] || exit 9
   [ "$GIT_REPO_OWNER" = parent-owner ] && [ "$PWD" = "$TEST_REPO_PARENT" ] || { echo 'wrong rollback owner or cwd' >&2; exit 5; }
   [ "$TEST_REPO_SCENARIO" != release-failure ] || { echo 'release refused' >&2; exit 6; }
 fi
@@ -145,15 +139,12 @@ fi
       );
       if (outcome._tag === "Failure") {
         expect(yield* fs.exists(log)).toBe(["failure", "no-exit", "unusable"].includes(scenario));
-        if (scenario === "runner-error" || scenario === "no-exit") {
+        if (scenario === "runner-error" || scenario === "no-exit" || scenario === "unusable") {
           expect(yield* fs.readFileString(ownerFile)).toBe("parent\nenvironment\n");
         }
         if (scenario === "collision")
           expect(yield* fs.readFileString(ownerFile)).toBe("existing mapping");
-        if (scenario === "unusable") {
-          expect(yield* fs.readFileString(log)).toContain(`parent-owner\nrelease\n${child}\n`);
-          expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
-        }
+        if (scenario === "unusable") expect(yield* fs.readFileString(log)).not.toContain("release");
         if (scenario === "failure") expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
         return outcome.failure.message;
       }
