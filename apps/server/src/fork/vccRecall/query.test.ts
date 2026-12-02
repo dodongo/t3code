@@ -23,6 +23,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import { CurrentTransformer } from "effect/sql/Statement";
@@ -44,6 +46,19 @@ import { handlers, toolkit } from "./toolkit.ts";
 
 const decodeItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItemJson);
 const database = NodeSqliteClient.layer({ filename: ":memory:" });
+const withReaderPool = <A, E>(effect: Effect.Effect<A, E, SqlClient>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-recall-test-" });
+    const filename = path.join(directory, "state.sqlite");
+    return yield* Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* setup;
+      return yield* effect;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename, readerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 const caller = ThreadId.make("caller");
 const time = "2026-11-01T00:00:00.000Z";
 
@@ -158,6 +173,99 @@ it.effect("recall: finds a proposed plan's text after an embedded NUL", () =>
     const { hits } = yield* recall(caller, { query: "plan needle" });
     assert.equal(hits[0]?.kind, "proposed_plan");
     assert.include(hits[0]?.snippet, "plan needle");
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: excludes a queued prompt committed after visibility was read", () =>
+  withReaderPool(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const scannedVisibility = yield* Deferred.make<void>();
+      const write = yield* Deferred.await(scannedVisibility).pipe(
+        Effect.andThen(
+          sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+          INSERT INTO orchestration_v2_projection_runs
+            (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          VALUES ('late-run', ${caller}, 1, 'pi', 'queued', '{}', '{}')
+        `;
+              yield* addItem(caller, "late-prompt", "user_message", {
+                runId: "late-run",
+                messageId: "late-prompt",
+                inputIntent: "queued_turn",
+                text: "late needle",
+                attachments: [],
+              });
+              yield* addItem(caller, "late-summary", "compaction", { summary: "late needle" });
+            }),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      const clock = yield* Clock.Clock;
+      let ticks = 0;
+      const result = yield* recall(caller, { query: "late needle" }).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          currentTimeMillis: Effect.suspend(() =>
+            ++ticks === 2
+              ? Deferred.succeed(scannedVisibility, undefined).pipe(
+                  Effect.andThen(Fiber.join(write)),
+                  Effect.orDie,
+                  Effect.as(0),
+                )
+              : Effect.succeed(0),
+          ),
+        }),
+      );
+      assert.isEmpty(result.hits);
+      assert.deepEqual(
+        (yield* recall(caller, { query: "late needle" })).hits.map(({ itemId }) => itemId),
+        ["late-summary"],
+      );
+    }),
+  ),
+);
+
+it.effect("recall: keeps match offsets after expanding Unicode case folds", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "unicode", "compaction", { summary: `${"İ".repeat(200)}needle` });
+    const { hits } = yield* recall(caller, { query: "NEEDLE" });
+    assert.equal(hits[0]?.snippet, `${"İ".repeat(100)}needle`);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: starts snippets after a surrogate pair they would split", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "emoji", "compaction", { summary: `🙂${"x".repeat(99)}needle` });
+    const { hits } = yield* recall(caller, { query: "needle" });
+    assert.equal(hits[0]?.snippet, `${"x".repeat(99)}needle`);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: includes matches longer than the default snippet", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const query = "x".repeat(512);
+    yield* addItem(caller, "long", "compaction", { summary: `before ${query} after` });
+    const { hits } = yield* recall(caller, { query });
+    assert.include(hits[0]?.snippet, query);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: matches NUL literally in decoded summaries", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "escape", "compaction", { summary: String.raw`literal \u0000` });
+    yield* addItem(caller, "nul", "compaction", { summary: "real \0" });
+    const { hits } = yield* recall(caller, { query: "\0" });
+    assert.deepEqual(
+      hits.map(({ itemId }) => itemId),
+      ["nul"],
+    );
   }).pipe(Effect.provide(database)),
 );
 
@@ -297,7 +405,42 @@ it.effect("recall: finds a deep match in an old tool output larger than 64 KiB",
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: keeps the permit until a cancelled statement finishes", () =>
+it.effect("recall: cancels while every reader is still busy", () =>
+  withReaderPool(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const holders = yield* Effect.forEach([0, 1, 2, 3], () =>
+        Effect.gen(function* () {
+          const held = yield* Deferred.make<void>();
+          const holder = yield* sql
+            .withTransaction(
+              sql`SELECT 1`.pipe(
+                Effect.andThen(Deferred.succeed(held, undefined)),
+                Effect.andThen(Effect.never),
+              ),
+            )
+            .pipe(NodeSqliteClient.readOnly, Effect.forkChild);
+          yield* Deferred.await(held);
+          return holder;
+        }),
+      );
+      const waiting = yield* recall(caller, { query: "needle" }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      assert.isUndefined(waiting.pollUnsafe());
+      const cancelled = yield* Fiber.interrupt(waiting).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Effect.yieldNow;
+      const cancelledWhileBusy = cancelled.pollUnsafe() !== undefined;
+      yield* Effect.forEach(holders, Fiber.interrupt);
+      yield* Fiber.join(cancelled);
+      assert.isTrue(cancelledWhileBusy);
+    }),
+  ),
+);
+
+it.effect("recall: keeps the permit until cancelled statement cleanup finishes", () =>
   Effect.gen(function* () {
     yield* setup;
     const entered = yield* Deferred.make<void>();
@@ -308,7 +451,7 @@ it.effect("recall: keeps the permit until a cancelled statement finishes", () =>
       Effect.provideService(CurrentTransformer, (statement) =>
         Effect.sync(() => ++firstStatements).pipe(
           Effect.andThen(Deferred.succeed(entered, undefined)),
-          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(Effect.never.pipe(Effect.ensuring(Deferred.await(release)))),
           Effect.as(statement),
         ),
       ),

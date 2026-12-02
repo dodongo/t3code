@@ -14,6 +14,8 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 const semaphore = Semaphore.makeUnsafe(1);
 
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 type Visibility = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
 interface RecallInput {
@@ -37,103 +39,134 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
 ) {
   const sql = yield* SqlClient;
   const deadline = (yield* Clock.currentTimeMillis) + 2_500;
-  const runs = yield* sql<
-    Omit<Visibility["runs"][number], "startedAt"> & { startedAt: string | null }
-  >`
+  return yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const live = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId} AND deleted_at IS NULL
+    `;
+        if (live.length === 0) return { hits: [], truncated: false, scannedAll: true };
+        const runs = yield* sql<
+          Omit<Visibility["runs"][number], "startedAt"> & { startedAt: string | null }
+        >`
     SELECT run_id AS id, status, json_extract(payload_json, '$.startedAt') AS startedAt
     FROM orchestration_v2_projection_runs
     WHERE thread_id = ${threadId} AND status IN ('rolled_back', 'queued', 'cancelled')
-  `.pipe(readOnly, Effect.uninterruptible);
-  const attempts = yield* sql<Visibility["attempts"][number]>`
+  `;
+        const attempts = yield* sql<Visibility["attempts"][number]>`
     SELECT run_id AS runId, root_node_id AS rootNodeId, status
     FROM orchestration_v2_projection_run_attempts
     WHERE thread_id = ${threadId} AND status = 'superseded'
-  `.pipe(readOnly, Effect.uninterruptible);
-  const items =
-    attempts.length === 0
-      ? []
-      : yield* sql<Visibility["items"][number]>`
+  `;
+        const items =
+          attempts.length === 0
+            ? []
+            : yield* sql<Visibility["items"][number]>`
     SELECT type, run_id AS runId, node_id AS nodeId
     FROM orchestration_v2_projection_turn_items
     WHERE thread_id = ${threadId} AND type = 'run_interrupt_request'
-  `.pipe(readOnly, Effect.uninterruptible);
-  const visible = createOrchestrationV2TurnItemVisibility({
-    runs: runs.map(({ startedAt, ...run }) => ({
-      ...run,
-      startedAt: startedAt === null ? null : DateTime.makeUnsafe(startedAt),
-    })),
-    attempts,
-    items,
-  });
-  const needle = input.query.trim().toLowerCase();
-  const escaped = (yield* encodeJson(needle)).slice(1, -1).toLowerCase();
-  const ascending = input.order === "asc";
-  const direction = ascending ? sql`ASC` : sql`DESC`;
-  const compare = ascending ? sql`>` : sql`<`;
-  const messages = sql`type IN ('user_message', 'assistant_message')`;
-  const kind =
-    input.kind === "messages" ? messages : input.kind === "tools" ? sql`NOT (${messages})` : sql`1`;
-  const role = input.role === undefined ? sql`1` : sql`type = ${`${input.role}_message`}`;
-  const tool =
-    input.tool === undefined
-      ? sql`1`
-      : sql`type = 'dynamic_tool' AND json_extract(payload_json, '$.toolName') = ${input.tool} COLLATE NOCASE`;
-  const match = sql`instr(lower(payload_json), ${needle}) > 0`;
-  const prefilter =
-    escaped === needle ? match : sql`(${match} OR instr(lower(payload_json), ${escaped}) > 0)`;
-  const limit = input.limit ?? 10;
-  const hits = [];
-  let remaining = 4_000 - 64;
-  let cursor: Candidate | undefined;
-  while (true) {
-    if ((yield* Clock.currentTimeMillis) >= deadline)
-      return { hits, truncated: false, scannedAll: false };
-    const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
+  `;
+        const visible = createOrchestrationV2TurnItemVisibility({
+          runs: runs.map(({ startedAt, ...run }) => ({
+            ...run,
+            startedAt: startedAt === null ? null : DateTime.makeUnsafe(startedAt),
+          })),
+          attempts,
+          items,
+        });
+        const needle = asciiLower(input.query.trim());
+        const escaped = (yield* encodeJson(needle)).slice(1, -1);
+        const ascending = input.order === "asc";
+        const direction = ascending ? sql`ASC` : sql`DESC`;
+        const compare = ascending ? sql`>` : sql`<`;
+        const messages = sql`type IN ('user_message', 'assistant_message')`;
+        const kind =
+          input.kind === "messages"
+            ? messages
+            : input.kind === "tools"
+              ? sql`NOT (${messages})`
+              : sql`1`;
+        const role = input.role === undefined ? sql`1` : sql`type = ${`${input.role}_message`}`;
+        const tool =
+          input.tool === undefined
+            ? sql`1`
+            : sql`type = 'dynamic_tool' AND json_extract(payload_json, '$.toolName') = ${input.tool} COLLATE NOCASE`;
+        const match = sql`instr(lower(payload_json), ${needle}) > 0`;
+        const prefilter =
+          escaped === needle
+            ? match
+            : sql`(${match} OR instr(lower(payload_json), ${escaped}) > 0)`;
+        const limit = input.limit ?? 10;
+        const hits = [];
+        let remaining = 4_000 - 64;
+        let cursor: Candidate | undefined;
+        while (true) {
+          if ((yield* Clock.currentTimeMillis) >= deadline)
+            return { hits, truncated: false, scannedAll: false };
+          const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
       SELECT turn_item_id AS id, ordinal, payload_json AS payload
       FROM orchestration_v2_projection_turn_items
       INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
       WHERE thread_id = ${threadId} AND ${kind} AND ${role} AND ${tool} AND ${prefilter}
-        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
-          WHERE thread_id = ${threadId} AND deleted_at IS NULL)
         ${cursor === undefined ? sql`` : sql`AND (ordinal, turn_item_id) ${compare} (${cursor.ordinal}, ${cursor.id})`}
       ORDER BY ordinal ${direction}, turn_item_id ${direction} LIMIT 64
-    `.pipe(readOnly, Effect.uninterruptible);
-    for (const row of batch) {
-      const item = yield* decodeItem(row.payload);
-      if (!visible(item)) continue;
-      const itemText = turnItemText(item);
-      if (itemText === null) continue;
-      const text = withoutWebhookUrlToken(itemText);
-      const lower = text.toLowerCase();
-      const literal = lower.indexOf(needle);
-      const index = literal >= 0 || escaped === needle ? literal : lower.indexOf(escaped);
-      if (index < 0) continue;
-      if (hits.length === limit) return { hits, truncated: true, scannedAll: true };
-      const start = Math.max(0, index - 100);
-      const snippet = Array.from(text.slice(start, start + 600))
-        .slice(0, 300)
-        .join("");
-      const hit = {
-        threadId,
-        itemId: item.id,
-        kind: item.type,
-        time: DateTime.formatIso(item.updatedAt),
-        ...(item.type === "dynamic_tool"
-          ? {
-              ...(item.toolName === null ? {} : { toolName: item.toolName }),
-              ...(item.status === "failed" || item.status === "completed"
-                ? { isError: item.status === "failed" }
+    `;
+          for (const row of batch) {
+            const item = yield* decodeItem(row.payload);
+            if (!visible(item)) continue;
+            const itemText = turnItemText(item);
+            if (itemText === null) continue;
+            const text = withoutWebhookUrlToken(itemText);
+            const lower = asciiLower(text);
+            const literal = lower.indexOf(needle);
+            const json =
+              item.type === "dynamic_tool" ||
+              item.type === "file_search" ||
+              item.type === "web_search" ||
+              item.type === "user_input_request" ||
+              item.type === "checkpoint";
+            const index =
+              literal < 0 && escaped !== needle && json ? lower.indexOf(escaped) : literal;
+            if (index < 0) continue;
+            if (hits.length === limit) return { hits, truncated: true, scannedAll: true };
+            let start = Math.max(0, index - 100);
+            const first = text.charCodeAt(start);
+            if (start > 0 && first >= 0xdc00 && first <= 0xdfff) start++;
+            const context = Array.from(text.slice(start, start + 600))
+              .slice(0, 300)
+              .join("");
+            let end = Math.max(
+              start + context.length,
+              index + (literal < 0 ? escaped : needle).length,
+            );
+            const next = text.charCodeAt(end);
+            if (next >= 0xdc00 && next <= 0xdfff) end++;
+            const snippet = text.slice(start, end);
+            const hit = {
+              threadId,
+              itemId: item.id,
+              kind: item.type,
+              time: DateTime.formatIso(item.updatedAt),
+              ...(item.type === "dynamic_tool"
+                ? {
+                    ...(item.toolName === null ? {} : { toolName: item.toolName }),
+                    ...(item.status === "failed" || item.status === "completed"
+                      ? { isError: item.status === "failed" }
+                      : {}),
+                  }
                 : {}),
-            }
-          : {}),
-        snippet,
-        totalChars: text.length,
-      };
-      remaining -= Buffer.byteLength(yield* encodeJson(hit)) + 1;
-      if (remaining < 0) return { hits, truncated: true, scannedAll: true };
-      hits.push(hit);
-    }
-    if (batch.length < 64) return { hits, truncated: false, scannedAll: true };
-    cursor = batch.at(-1);
-  }
+              snippet,
+              totalChars: text.length,
+            };
+            remaining -= Buffer.byteLength(yield* encodeJson(hit)) + 1;
+            if (remaining < 0) return { hits, truncated: true, scannedAll: true };
+            hits.push(hit);
+          }
+          if (batch.length < 64) return { hits, truncated: false, scannedAll: true };
+          cursor = batch.at(-1);
+        }
+      }),
+    )
+    .pipe(readOnly);
 }, semaphore.withPermit);
