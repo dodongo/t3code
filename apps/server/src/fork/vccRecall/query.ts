@@ -239,13 +239,9 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             lastScanned = undefined;
           }
           if (batch.length < 64) return { hits, truncated, scannedAll: true };
-          cursor = batch.at(-1);
-          for (let index = batch.length - 1; index >= 0; index--) {
-            const next = encodeCursor(batch[index]!);
-            if (2 * next.length > remaining) continue;
-            lastScanned = next;
-            break;
-          }
+          cursor = batch.at(-1)!;
+          const end = encodeCursor(cursor);
+          if (2 * end.length <= remaining) lastScanned = end;
         }
       }),
     )
