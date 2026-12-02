@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { handlers, toolkit } from "./toolkit.ts";
 
 it.effect("t3_vcc_recall: rejects callers without a thread", () =>
@@ -18,6 +19,7 @@ it.effect("t3_vcc_recall: rejects callers without a thread", () =>
     Effect.provide(
       Layer.mergeAll(
         HandlersLayer.layer(handlers),
+        Layer.mock(ThreadManagementService)({}),
         NodeSqliteClient.layer({ filename: ":memory:" }),
       ),
     ),

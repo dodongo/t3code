@@ -74,6 +74,7 @@ it.effect("recall: adds ancestors and delegated descendants without adding sibli
       ["child", caller],
       ["sibling", "parent"],
       ["native", caller],
+      ["deleted", caller],
     ] as const) {
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads
@@ -86,6 +87,7 @@ it.effect("recall: adds ancestors and delegated descendants without adding sibli
       [caller, "child", "app_owned"],
       ["parent", "sibling", "app_owned"],
       [caller, "native", "provider_native"],
+      [caller, "deleted", "app_owned"],
     ] as const) {
       yield* sql`
         INSERT INTO orchestration_v2_projection_subagents
@@ -93,10 +95,61 @@ it.effect("recall: adds ancestors and delegated descendants without adding sibli
         VALUES (${child}, ${parent}, 'node', 'pi', ${child}, ${origin}, 'completed', ${time}, '{}')
       `;
     }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = 'deleted'`;
     const result = yield* recall(caller, { query: "needle", scope: "lineage", order: "asc" });
     assert.deepEqual(
       result.hits.map((hit) => hit.threadId),
       [caller, "child", "grandparent", "parent"],
+    );
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: withholds a relative's signing secret but finds the caller's own secret", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const sql = yield* SqlClient;
+    for (const thread of [caller, "parent"]) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+        VALUES (${thread}, 'project', ${thread}, 'pi', 'full-access', 'default', ${time}, ${time},
+          ${JSON.stringify({ lineage: { parentThreadId: thread === caller ? "parent" : null } })})
+      `;
+      yield* addItem(thread, `webhook-${thread}`, "dynamic_tool", {
+        toolName: "scheduled_task_create",
+        input: {
+          label: "webhook surrounding text",
+          schedule: { signature: { secret: `token-${thread}` } },
+        },
+      });
+    }
+    assert.lengthOf((yield* recall(caller, { query: "token-caller" })).hits, 1);
+    assert.isEmpty((yield* recall(caller, { query: "token-parent", scope: "lineage" })).hits);
+    const surrounding = yield* recall(caller, {
+      query: "webhook surrounding text",
+      scope: "lineage",
+    });
+    assert.lengthOf(surrounding.hits, 2);
+    assert.notInclude(
+      surrounding.hits.find((hit) => hit.threadId === "parent")?.snippet,
+      "token-parent",
+    );
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect.each([
+  ["command_execution", { input: "pwd", output: "command needle" }, "command needle"],
+  ["file_change", { fileName: "notes", diffStr: "diff needle" }, "diff needle"],
+  ["file_search", { pattern: "file needle", results: [] }, "file needle"],
+  ["web_search", { patterns: ["web needle"], results: [] }, "web needle"],
+  ["dynamic_tool", { output: { text: 'quoted "value"\nnext line' } }, '"value"\nnext line'],
+] as const)("recall: searches visible %s text", ([type, body, query]) =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    yield* addItem(caller, type, type, body);
+    assert.deepEqual(
+      (yield* recall(caller, { query })).hits.map((hit) => hit.itemId),
+      [type],
     );
   }).pipe(Effect.provide(database)),
 );
@@ -136,7 +189,8 @@ it.effect("recall: returns partial hits when its clock passes the deadline", () 
     yield* sql`
       INSERT INTO orchestration_v2_projection_threads
         (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-      VALUES (${caller}, 'project', ${caller}, 'pi', 'full-access', 'default', ${time}, ${time}, '{"lineage":{"parentThreadId":"recall-parent"}}')
+      VALUES (${caller}, 'project', ${caller}, 'pi', 'full-access', 'default', ${time}, ${time}, '{"lineage":{"parentThreadId":"recall-parent"}}'),
+             ('recall-parent', 'project', 'parent', 'pi', 'full-access', 'default', ${time}, ${time}, '{}')
     `;
     const clock = yield* Clock.Clock;
     let ticks = 0;
@@ -147,7 +201,7 @@ it.effect("recall: returns partial hits when its clock passes the deadline", () 
     }).pipe(
       Effect.provideService(Clock.Clock, {
         ...clock,
-        currentTimeMillis: Effect.sync(() => (++ticks < 3 ? 0 : 2500)),
+        currentTimeMillis: Effect.sync(() => (++ticks < 4 ? 0 : 2500)),
       }),
     );
     assert.deepEqual(
@@ -261,6 +315,21 @@ it.effect("recall: activity can expand a hit on a thread forked from a run", () 
       limit: 1,
     });
     assert.equal(read.items[0]?.sourceItemId, id);
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run-origin', 'origin', 1, 'pi', 'completed', ${time}, '{}'),
+             ('run-after-fork', 'origin', 2, 'pi', 'completed', ${time}, '{}')
+    `;
+    yield* addItem("origin", "inherited-summary", "compaction", { summary: "fork point needle" });
+    yield* addItem("origin", "later-summary", "compaction", { summary: "fork point needle" });
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-origin' WHERE turn_item_id = 'inherited-summary'`;
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = 'run-after-fork' WHERE turn_item_id = 'later-summary'`;
+    const inherited = yield* recall(caller, { query: "fork point needle" });
+    assert.deepEqual(
+      inherited.hits.map(({ itemId, threadId }) => ({ itemId, threadId })),
+      [{ itemId: "inherited-summary", threadId: "origin" }],
+    );
   }).pipe(Effect.provide(projection)),
 );
 
@@ -292,6 +361,15 @@ it.effect("recall: searches tool output across providers and caps the response",
     const capped = yield* recall(caller, { query: "cap needle", limit: 30 });
     assert.isTrue(capped.truncated);
     assert.isBelow(capped.hits.length, 30);
-    assert.isAtMost(Buffer.byteLength(JSON.stringify(capped)), 32 * 1024);
+    const encoded = JSON.stringify(capped);
+    assert.isAtMost(
+      Buffer.byteLength(
+        JSON.stringify({
+          structuredContent: capped,
+          content: [{ type: "text", text: encoded }],
+        }),
+      ),
+      10_000,
+    );
   }).pipe(Effect.provide(database)),
 );

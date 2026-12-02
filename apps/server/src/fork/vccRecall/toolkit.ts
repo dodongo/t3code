@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { readCaller } from "../../mcp/threadAccess.ts";
 import { recall } from "./query.ts";
 
 export const toolkit = Toolkit.make(
@@ -38,7 +40,7 @@ export const toolkit = Toolkit.make(
     }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
-    dependencies: [SqlClient, McpInvocationContext],
+    dependencies: [SqlClient, McpInvocationContext, ThreadManagementService],
   })
     .annotate(Tool.Title, "Recall thread history")
     .annotate(Tool.Readonly, true)
@@ -56,6 +58,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
           message: "Recall requires a calling thread.",
         });
       }
+      yield* readCaller();
       return yield* recall(thread.threadId, input).pipe(
         Effect.mapError(
           () =>
