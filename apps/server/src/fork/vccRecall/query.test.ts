@@ -1,6 +1,9 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Layer from "effect/Layer";
@@ -98,27 +101,97 @@ it.effect("recall: adds ancestors and delegated descendants without adding sibli
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: reports clipped windows and skips oversized payloads", () =>
+it.effect("recall: searches the oldest item and tool outputs larger than 64 KiB", () =>
   Effect.gen(function* () {
     yield* runMigrations();
     const sql = yield* SqlClient;
     yield* sql`
-      WITH RECURSIVE positions(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM positions WHERE n < 2049)
+      WITH RECURSIVE positions(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM positions WHERE n < 2050)
       INSERT INTO orchestration_v2_projection_turn_items
         (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
-      SELECT 'item-' || n, ${caller}, n, 'compaction', 'completed', ${time},
-        CASE n WHEN 1 THEN '{"summary":"old needle"}'
-          WHEN 2049 THEN json_object('summary', 'needle' || hex(zeroblob(20000))) ELSE '{}' END
+      SELECT 'item-' || n, ${caller}, n, 'dynamic_tool', 'completed', ${time},
+        CASE n WHEN 1 THEN json_object('output', hex(zeroblob(40000)) || 'deep needle') ELSE '{}' END
       FROM positions
     `;
-    const recent = yield* recall(caller, { query: "needle", kind: "tools" });
-    assert.deepEqual(recent, { hits: [], truncated: false, scannedAll: false });
-    const oldest = yield* recall(caller, { query: "needle", kind: "tools", order: "asc" });
+    const result = yield* recall(caller, { query: "deep needle", kind: "tools" });
     assert.deepEqual(
-      oldest.hits.map(({ itemId }) => itemId),
+      result.hits.map(({ itemId }) => itemId),
       ["item-1"],
     );
-    assert.isFalse(oldest.scannedAll);
+    assert.isAbove(result.hits[0]!.totalChars, 64 * 1024);
+    assert.isTrue(result.scannedAll);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: returns partial hits when its clock passes the deadline", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const sql = yield* SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      VALUES ('caller-hit', ${caller}, 1, 'compaction', 'completed', ${time}, '{"summary":"deadline needle"}'),
+             ('parent-hit', 'recall-parent', 1, 'compaction', 'completed', ${time}, '{"summary":"deadline needle"}')
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+      VALUES (${caller}, 'project', ${caller}, 'pi', 'full-access', 'default', ${time}, ${time}, '{"lineage":{"parentThreadId":"recall-parent"}}')
+    `;
+    const clock = yield* Clock.Clock;
+    let ticks = 0;
+    const result = yield* recall(caller, {
+      query: "deadline needle",
+      kind: "tools",
+      scope: "lineage",
+    }).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillis: Effect.sync(() => (++ticks < 3 ? 0 : 2500)),
+      }),
+    );
+    assert.deepEqual(
+      result.hits.map(({ itemId }) => itemId),
+      ["caller-hit"],
+    );
+    assert.isFalse(result.scannedAll);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: concurrent calls enter the search one at a time", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const clock = yield* Clock.Clock;
+    const input = { query: "needle", kind: "tools" } as const;
+    const first = yield* recall(caller, input).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillis: Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(0),
+        ),
+      }),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(entered);
+    let secondEntered = false;
+    const second = yield* recall(caller, input).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillis: Effect.sync(() => {
+          secondEntered = true;
+          return 0;
+        }),
+      }),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    assert.isFalse(secondEntered);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(first);
+    yield* Fiber.join(second);
+    assert.isTrue(secondEntered);
   }).pipe(Effect.provide(database)),
 );
 

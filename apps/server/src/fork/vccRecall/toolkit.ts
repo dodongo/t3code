@@ -10,7 +10,7 @@ import { recall } from "./query.ts";
 export const toolkit = Toolkit.make(
   Tool.make("t3_vcc_recall", {
     description:
-      "Search your thread's recorded history across harnesses. Expand a hit with `t3_thread_read` using `threadId`, `itemId`, `textOffset: 0`, and `view: activity`. `scannedAll: false` means the search window or payload size limit omitted records.",
+      "Search your thread's recorded history across harnesses. Expand a hit with `t3_thread_read` using `threadId`, `itemId`, `textOffset: 0`, and `view: activity`. `scannedAll: false` means the search deadline left part of the scope unsearched.",
     parameters: Schema.Struct({
       query: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
       kind: Schema.optionalKey(Schema.Literals(["all", "messages", "tools"])),
