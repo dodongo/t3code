@@ -35,7 +35,10 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
       run({ command, args, cwd: parent }).pipe(
         Effect.mapError((error) => new ForkRefusal({ message: `${operation}: ${error.message}` })),
       );
-    const checkExit = ({ code, stdout, stderr }: ProcessRunOutput, operation: string) =>
+    const checkExit = (
+      { code, stdout, stderr }: ProcessRunOutput,
+      operation: string,
+    ): Effect.Effect<string, ForkRefusal> =>
       code === 0
         ? Effect.succeed(stdout)
         : Effect.fail(
@@ -53,7 +56,7 @@ export const makePrepareDelegationWorkspace = Effect.gen(function* () {
     const entries = yield* listWorktrees;
     const lock = entries
       .find((entry) => entry[0] === `worktree ${parent}`)
-      .find((field) => field.startsWith("locked "));
+      ?.find((field) => field.startsWith("locked "));
     const parentOwner = lock?.match(/^locked owner=(\S+) /)?.[1];
     if (parentOwner === undefined || !/\bclaimed=\d+ change=/.test(lock ?? "")) {
       return yield* new ForkRefusal({
