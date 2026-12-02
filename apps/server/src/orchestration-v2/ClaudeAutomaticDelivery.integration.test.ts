@@ -339,6 +339,7 @@ it.effect.each(deliveries)(
           }).pipe(
             Effect.provide(
               ScheduledTaskService.layer.pipe(
+                Layer.provide(ForkHooks.noop),
                 Layer.provide(ThreadManagementService.layer),
                 Layer.provide(ServerSettings.layerTest()),
                 Layer.provide(

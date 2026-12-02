@@ -1,5 +1,4 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
-import * as Fork from "../fork/live.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -1867,4 +1866,4 @@ export const layer = layerMcpTransport(
       Layer.provide(ReviewApprovals.layerReadModel),
     ),
   ),
-).pipe(Layer.provide(Fork.layer));
+);
