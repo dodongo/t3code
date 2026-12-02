@@ -6,8 +6,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import { ProcessRunner, layer as processRunnerLayer } from "../processRunner.ts";
+import { ProcessRunner, ProcessSpawnError, layer as processRunnerLayer } from "../processRunner.ts";
 import { makePrepareDelegationWorkspace } from "./gitRepoWorktree.ts";
 
 const parentThreadId = ThreadId.make("parent");
@@ -27,7 +28,11 @@ function exercise(
     | "dirty"
     | "failure"
     | "release-failure"
-    | "success",
+    | "success"
+    | "runner-error"
+    | "no-exit"
+    | "unusable"
+    | "collision",
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -52,8 +57,15 @@ printf '%s\\n' "$GIT_REPO_OWNER" "$@" >> "$TEST_REPO_LOG"
 if [ "$1" = start ]; then
   [ "$(cat "$TEST_REPO_OWNERS/$GIT_REPO_OWNER")" = "$(printf 'parent\\nenvironment')" ] || { echo 'owner mapping missing before start' >&2; exit 4; }
   [ "$TEST_REPO_SCENARIO" != failure ] || { echo 'start refused' >&2; exit 3; }
+  if [ "$TEST_REPO_SCENARIO" = unusable ]; then
+    git worktree add --quiet --detach "$TEST_REPO_CHILD" HEAD || exit 7
+    git worktree lock --reason "owner=$GIT_REPO_OWNER parent=parent-owner claimed=42 change=test" "$TEST_REPO_CHILD" || exit 8
+    echo 'not a path'
+    exit 0
+  fi
   printf '%s\\n' 'created child' "$TEST_REPO_CHILD"
 elif [ "$1" = release ]; then
+  [ "$TEST_REPO_SCENARIO" != unusable ] || [ -f "$TEST_REPO_OWNERS/$(head -n 1 "$TEST_REPO_LOG")" ] || exit 9
   [ "$GIT_REPO_OWNER" = parent-owner ] && [ "$PWD" = "$TEST_REPO_PARENT" ] || { echo 'wrong rollback owner or cwd' >&2; exit 5; }
   [ "$TEST_REPO_SCENARIO" != release-failure ] || { echo 'release refused' >&2; exit 6; }
 fi
@@ -94,18 +106,54 @@ fi
         expect(result.code, result.stderr).toBe(0);
       }
       if (scenario === "dirty") yield* fs.writeFileString(path.join(cwd, "dirty"), "untracked");
+      const id = yield* Random.nextIntBetween(0, 0xffffffff).pipe(
+        Random.withSeed("worktree-owner"),
+      );
+      const mappedOwner = `child-${id.toString(16).padStart(8, "0")}`;
+      const ownerFile = path.join(ownerDirectory, mappedOwner);
+      if (scenario === "collision") {
+        yield* fs.makeDirectory(ownerDirectory, { recursive: true });
+        yield* fs.writeFileString(ownerFile, "existing mapping");
+      }
       const prepare = yield* makePrepareDelegationWorkspace.pipe(
-        Effect.provideService(ProcessRunner, { run: (input) => run({ ...input, env }) }),
+        Effect.provideService(ProcessRunner, {
+          run: (input) => {
+            if (input.command !== "env") return run({ ...input, env });
+            if (scenario === "runner-error") {
+              return Effect.fail(
+                new ProcessSpawnError({ command: "env", argumentCount: 0, cause: "test" }),
+              );
+            }
+            if (scenario === "no-exit") {
+              return run({ ...input, env }).pipe(
+                Effect.map((result) => ({ ...result, code: null })),
+              );
+            }
+            return run({ ...input, env });
+          },
+        }),
       );
       const outcome = yield* Effect.result(
         prepare({
           profile: scenario === "disabled" ? undefined : profile,
           cwd: scenario === "missing" || scenario === "disabled" ? undefined : cwd,
           parentThreadId,
-        }).pipe(Effect.provideService(HostProcess.Environment, env)),
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, env),
+          Random.withSeed("worktree-owner"),
+        ),
       );
       if (outcome._tag === "Failure") {
-        expect(yield* fs.exists(log)).toBe(scenario === "failure");
+        expect(yield* fs.exists(log)).toBe(["failure", "no-exit", "unusable"].includes(scenario));
+        if (scenario === "runner-error" || scenario === "no-exit") {
+          expect(yield* fs.readFileString(ownerFile)).toBe("parent\nenvironment\n");
+        }
+        if (scenario === "collision")
+          expect(yield* fs.readFileString(ownerFile)).toBe("existing mapping");
+        if (scenario === "unusable") {
+          expect(yield* fs.readFileString(log)).toContain(`parent-owner\nrelease\n${child}\n`);
+          expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
+        }
         if (scenario === "failure") expect(yield* fs.readDirectory(ownerDirectory)).toEqual([]);
         return outcome.failure.message;
       }
@@ -169,6 +217,10 @@ describe("makePrepareDelegationWorkspace", () => {
     ["unlocked", /locked git-repo worktree/],
     ["dirty", /parent worktree is dirty/],
     ["failure", /start refused/],
+    ["runner-error", /Failed to spawn/],
+    ["no-exit", /start failed \(null\)/],
+    ["unusable", /did not return an absolute child/],
+    ["collision", /Unable to update git-repo owner file/],
   ] as const)("refuses a %s workspace", ([scenario, pattern]) =>
     Effect.gen(function* () {
       const message = yield* exercise(scenario);
