@@ -1,4 +1,6 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -70,6 +72,9 @@ function run(options: {
     }),
     ConfigProvider.layer(ConfigProvider.fromUnknown({ XDG_STATE_HOME: "/state" })),
     Path.layer,
+    Layer.succeed(ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("test")),
+    }),
   );
   return Effect.gen(function* () {
     const hooks = yield* ForkHooks;
@@ -88,7 +93,11 @@ function run(options: {
           }),
     );
     return { message: Result.isFailure(result) ? result.failure.message : undefined, findings };
-  }).pipe(Effect.provide(layerWithReadModel.pipe(Layer.provide(layer))));
+  }).pipe(
+    Effect.provide(
+      layerWithReadModel.pipe(Layer.provide(layer), Layer.provide(NodeServices.layer)),
+    ),
+  );
 }
 
 describe("makeReviewLoopHooks", () => {

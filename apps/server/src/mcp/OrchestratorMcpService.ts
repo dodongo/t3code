@@ -1,3 +1,4 @@
+import { withDelegationWorkspace } from "../fork/withDelegationWorkspace.ts";
 import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import {
   CommandId,
@@ -3811,12 +3812,12 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
-      const existingWorkspace =
-        requestedCwd === undefined
-          ? undefined
-          : yield* Effect.gen(function* () {
+      const readExistingWorkspace = (workspaceCwd: string | undefined) =>
+        workspaceCwd === undefined
+          ? Effect.undefined
+          : Effect.gen(function* () {
               const gitContext = {
-                cwd: requestedCwd,
+                cwd: workspaceCwd,
                 operation: "OrchestratorMcpService.delegateTask.branch",
               };
               const inWorkTree = yield* gitDriver
@@ -3852,16 +3853,16 @@ const make = Effect.gen(function* () {
                 : null;
               return {
                 worktreePath:
-                  requestedCwd === requestedCwd.trimEnd()
-                    ? requestedCwd
-                    : `${requestedCwd}${path.sep}`,
+                  workspaceCwd === workspaceCwd.trimEnd()
+                    ? workspaceCwd
+                    : `${workspaceCwd}${path.sep}`,
                 branch,
               };
             }).pipe(
               Effect.mapError(() =>
                 failure(
                   "invalid_request",
-                  `Unable to read the checkout branch in cwd "${requestedCwd}".`,
+                  `Unable to read the checkout branch in cwd "${workspaceCwd}".`,
                 ),
               ),
             );
@@ -3947,46 +3948,61 @@ const make = Effect.gen(function* () {
           // ThreadManagementService.dispatch is the chokepoint for this command
           // type's own enablement check, using the same command id and its
           // receipt-replay exemption, so no separate assert runs here.
-          const dispatch = threadManagement
-            .dispatch(
-              {
-                type: "delegated_task.request",
-                createdBy: "agent",
-                creationSource: "mcp",
-                commandId,
+          const dispatch = withDelegationWorkspace(
+            (
+              Option.getOrUndefined(forkHooks)?.prepareDelegationWorkspace?.({
+                profile: profiled?.profile,
+                cwd: requestedCwd,
                 parentThreadId: scope.thread.threadId,
-                parentRunId: parentRun.id,
-                parentNodeId,
-                task,
-                ...(input.title === undefined ? {} : { title: input.title }),
-                ...(profiled === undefined
-                  ? {}
-                  : {
-                      delegationProfile: profileName,
-                      deniedSkills: profiled.profile.deniedSkills,
-                    }),
-                modelSelection,
-                runtimeMode,
-                interactionMode,
-                ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-                ...(existingWorkspace === undefined ? {} : { existingWorkspace }),
-                // Async delegations wake the parent on every child terminal; wait
-                // delegations deliver through the blocking tool call until `awaitTask`
-                // gives up the wait (timeout, cancelled call) and upgrades the wake.
-                completionWake: input.mode === "wait" ? "settled_only" : "always",
-              },
-              delegatedFirstMessage,
-            )
-            .pipe(
-              Effect.mapError((error) =>
-                error._tag === "ThreadManagementProviderInstanceDisabledError"
-                  ? threadManagementFailure(error)
-                  : failure(
-                      "orchestration_error",
-                      `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+              }) ?? Effect.undefined
+            ).pipe(Effect.mapError((error) => failure("invalid_request", error.message))),
+            (prepared) =>
+              Effect.gen(function* () {
+                const existingWorkspace = yield* readExistingWorkspace(
+                  prepared?.cwd ?? requestedCwd,
+                );
+                return yield* threadManagement
+                  .dispatch(
+                    {
+                      type: "delegated_task.request",
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      commandId,
+                      parentThreadId: scope.thread.threadId,
+                      parentRunId: parentRun.id,
+                      parentNodeId,
+                      task,
+                      ...(input.title === undefined ? {} : { title: input.title }),
+                      ...(profiled === undefined
+                        ? {}
+                        : {
+                            delegationProfile: profileName,
+                            deniedSkills: profiled.profile.deniedSkills,
+                          }),
+                      modelSelection,
+                      runtimeMode,
+                      interactionMode,
+                      ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+                      ...(existingWorkspace === undefined ? {} : { existingWorkspace }),
+                      // Async delegations wake the parent on every child terminal; wait
+                      // delegations deliver through the blocking tool call until `awaitTask`
+                      // gives up the wait (timeout, cancelled call) and upgrades the wake.
+                      completionWake: input.mode === "wait" ? "settled_only" : "always",
+                    },
+                    delegatedFirstMessage,
+                  )
+                  .pipe(
+                    Effect.mapError((error) =>
+                      error._tag === "ThreadManagementProviderInstanceDisabledError"
+                        ? threadManagementFailure(error)
+                        : failure(
+                            "orchestration_error",
+                            `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                          ),
                     ),
-              ),
-            );
+                  );
+              }),
+          );
           const result = yield* checkPersistentDelegation === undefined
             ? dispatch
             : Effect.scoped(

@@ -1,4 +1,5 @@
 import type {
+  DelegationSettings,
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
   ScheduledTaskId,
@@ -14,6 +15,14 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly prepareDelegationWorkspace?: (input: {
+    readonly profile: DelegationSettings["profiles"][string] | undefined;
+    readonly cwd: string | undefined;
+    readonly parentThreadId: ThreadId;
+  }) => Effect.Effect<
+    { readonly cwd: string; readonly rollback: Effect.Effect<void, ForkRefusal> } | undefined,
+    ForkRefusal
+  >;
   readonly beforeAgentRun: (input: {
     readonly kind:
       | "send"
