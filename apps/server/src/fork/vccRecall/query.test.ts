@@ -283,6 +283,64 @@ it.effect("recall: skips a hit whose exact item ID exceeds the response budget",
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: returns a lone hit whose long item ID would not fit a cursor", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const id = "x".repeat(2000);
+    yield* addItem(caller, id, "compaction", { summary: "shared needle" });
+    const result = yield* recall(caller, { query: "shared needle" });
+    assert.deepEqual(
+      result.hits.map(({ itemId }) => itemId),
+      [id],
+    );
+    assert.isFalse(result.truncated);
+    assert.notProperty(result, "next");
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: advances at least one row per call when the deadline already passed", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const expected = ["late-0", "late-1", "late-2"];
+    for (const id of expected) yield* addItem(caller, id, "compaction", { summary: "needle" });
+    const clock = yield* Clock.Clock;
+    const ids = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 3; page++) {
+      let ticks = 0;
+      const result = yield* recall(caller, {
+        query: "needle",
+        order: "asc",
+        ...(cursor !== undefined && { cursor }),
+      }).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          currentTimeMillis: Effect.sync(() => (++ticks < 2 ? 0 : 2500)),
+        }),
+      );
+      ids.push(...result.hits.map(({ itemId }) => itemId));
+      cursor = "next" in result ? result.next : undefined;
+      assert.equal(result.scannedAll, page === 2);
+    }
+    assert.deepEqual(ids, expected);
+    assert.isUndefined(cursor);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: rejects a cursor for a row outside the caller's thread", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem("other", "foreign", "compaction", { summary: "needle" });
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{ ordinal: number; rowid: number }>`
+      SELECT ordinal, rowid FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'foreign'
+    `;
+    const cursor = Buffer.from(JSON.stringify([1, row!.ordinal, row!.rowid])).toString("base64url");
+    const failure = yield* Effect.flip(recall(caller, { query: "needle", cursor }));
+    assert.propertyVal(failure, "code", "invalid_request");
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: requires every term in any order and keeps quoted phrases together", () =>
   Effect.gen(function* () {
     yield* setup;
@@ -451,7 +509,7 @@ it.effect("recall: matches escaped text but never the withheld webhook URL token
   }).pipe(Effect.provide(database)),
 );
 
-it.effect("recall: stops a JSON-key search between candidate batches", () =>
+it.effect("recall: stops a JSON-key search at the deadline and resumes after the last row", () =>
   Effect.gen(function* () {
     yield* setup;
     for (let index = 0; index < 65; index++) {

@@ -19,6 +19,7 @@ const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(Orchestratio
 const semaphore = Semaphore.makeUnsafe(1);
 const inlineResultBudget = 8_000;
 const resultEnvelopeAllowance = 256;
+const cursorAllowance = 160;
 
 const asciiLower = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
@@ -39,13 +40,13 @@ interface RecallInput {
   readonly order?: "desc" | "asc";
 }
 
-const Cursor = Schema.Tuple([Schema.Literal(1), Schema.Int, Schema.NonEmptyString]);
+const Cursor = Schema.Tuple([Schema.Literal(1), Schema.Int, Schema.Int]);
 const decodeCursor = Schema.decodeUnknownOption(Schema.fromJsonString(Cursor));
-type Position = { readonly ordinal: number; readonly id: string };
+type Position = { readonly ordinal: number; readonly rowid: number; readonly id: string };
 type Candidate = Position & { readonly payload: string };
 
-const encodeCursor = ({ ordinal, id }: Position) =>
-  Buffer.from(JSON.stringify([1, ordinal, id])).toString("base64url");
+const encodeCursor = ({ ordinal, rowid }: Pick<Position, "ordinal" | "rowid">) =>
+  Buffer.from(JSON.stringify([1, ordinal, rowid])).toString("base64url");
 
 const invalidRequest = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -65,13 +66,13 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
   if (terms.length === 0 || terms.length > 12) {
     return yield* invalidRequest("Recall requires between 1 and 12 distinct query terms.");
   }
-  let initialCursor: Position | undefined;
+  let resume: Pick<Position, "ordinal" | "rowid"> | undefined;
   if (input.cursor !== undefined) {
     const decoded = decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
     if (decoded._tag === "None") return yield* invalidRequest("Invalid recall cursor.");
-    const [, ordinal, id] = decoded.value;
-    initialCursor = { ordinal, id };
-    if (encodeCursor(initialCursor) !== input.cursor) {
+    const [, ordinal, rowid] = decoded.value;
+    resume = { ordinal, rowid };
+    if (encodeCursor(resume) !== input.cursor) {
       return yield* invalidRequest("Invalid recall cursor.");
     }
   }
@@ -85,6 +86,19 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
       WHERE thread_id = ${threadId} AND deleted_at IS NULL
     `;
         if (live.length === 0) return { hits: [], truncated: false, scannedAll: true };
+        let cursor: Position | undefined;
+        if (resume !== undefined) {
+          const [position] = yield* sql<Position>`
+      SELECT ordinal, rowid, turn_item_id AS id FROM orchestration_v2_projection_turn_items
+      WHERE rowid = ${resume.rowid} AND thread_id = ${threadId}
+    `;
+          if (position?.ordinal !== resume.ordinal) {
+            return yield* invalidRequest(
+              "Recall cursor no longer matches this thread; search again.",
+            );
+          }
+          cursor = position;
+        }
         const runs = yield* sql<
           Omit<Visibility["runs"][number], "startedAt"> & { startedAt: string | null }
         >`
@@ -140,19 +154,20 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
         );
         const limit = input.limit ?? 10;
         const hits = [];
-        const hitBudget = inlineResultBudget - resultEnvelopeAllowance;
+        const hitBudget = inlineResultBudget - resultEnvelopeAllowance - cursorAllowance;
         let remaining = hitBudget;
         let truncated = false;
-        let lastHit: string | undefined;
-        let lastScanned: string | undefined;
-        let cursor = initialCursor;
+        let scanned = 0;
+        const expired = Effect.map(
+          Clock.currentTimeMillis,
+          (now) => scanned > 0 && now >= deadline,
+        );
         while (true) {
-          if ((yield* Clock.currentTimeMillis) >= deadline) {
-            const next = lastScanned ?? lastHit;
-            return { hits, truncated, scannedAll: false, ...(next !== undefined && { next }) };
+          if (yield* expired) {
+            return { hits, truncated, scannedAll: false, next: encodeCursor(cursor!) };
           }
           const batch: ReadonlyArray<Candidate> = yield* sql<Candidate>`
-      SELECT turn_item_id AS id, ordinal, payload_json AS payload
+      SELECT turn_item_id AS id, rowid, ordinal, payload_json AS payload
       FROM orchestration_v2_projection_turn_items
       INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
       WHERE thread_id = ${threadId} AND ${kind} AND ${role} AND ${tool} AND ${prefilter}
@@ -160,6 +175,12 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
       ORDER BY ordinal ${direction}, turn_item_id ${direction} LIMIT 64
     `;
           for (const row of batch) {
+            const before = cursor;
+            if (yield* expired) {
+              return { hits, truncated, scannedAll: false, next: encodeCursor(before!) };
+            }
+            cursor = row;
+            scanned++;
             const item = yield* decodeItem(row.payload);
             if (!visible(item)) continue;
             const itemText = turnItemText(item);
@@ -172,32 +193,36 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
               item.type === "web_search" ||
               item.type === "user_input_request" ||
               item.type === "checkpoint";
-            let index = -1;
-            let fewest = Infinity;
+            const found = [];
             for (const { term, escaped } of needles) {
               const literal = lower.indexOf(term);
               const pattern = literal < 0 && json ? escaped : term;
               const first = pattern === term ? literal : lower.indexOf(pattern);
-              if (first < 0) {
-                index = -1;
-                break;
-              }
-              let count = 1;
-              if (needles.length > 1) {
-                for (let offset = first + 1; count < fewest; offset++) {
-                  offset = lower.indexOf(pattern, offset);
-                  if (offset < 0) break;
+              if (first < 0) break;
+              found.push({ pattern, first });
+            }
+            if (found.length < needles.length) continue;
+            let index = found[0]!.first;
+            let fewest = Infinity;
+            if (found.length > 1) {
+              for (const { pattern, first } of found) {
+                let count = 1;
+                for (
+                  let offset = lower.indexOf(pattern, first + pattern.length);
+                  offset >= 0 && count < fewest;
+                  offset = lower.indexOf(pattern, offset + pattern.length)
+                ) {
                   count++;
                 }
-              }
-              if (count < fewest) {
-                fewest = count;
-                index = first;
+                if (count < fewest) {
+                  fewest = count;
+                  index = first;
+                }
               }
             }
-            if (index < 0) continue;
-            if (hits.length === limit)
-              return { hits, truncated: true, scannedAll: true, next: lastHit! };
+            if (hits.length === limit) {
+              return { hits, truncated: true, scannedAll: true, next: encodeCursor(before!) };
+            }
             let start = Math.max(0, index - 100);
             const first = text.charCodeAt(start);
             if (start > 0 && first >= 0xdc00 && first <= 0xdfff) start++;
@@ -223,25 +248,18 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             const structuredHit = yield* encodeJson(hit);
             const textHit = yield* encodeJson(structuredHit);
             const hitBytes = Buffer.byteLength(structuredHit) + Buffer.byteLength(textHit) - 2;
-            const next = encodeCursor(row);
-            const nextBytes = 2 * next.length;
-            if (hitBytes + nextBytes > hitBudget) {
+            if (hitBytes > hitBudget) {
               truncated = true;
               continue;
             }
             const bytes = hitBytes + (hits.length === 0 ? 0 : 2);
-            if (bytes + nextBytes > remaining) {
-              return { hits, truncated: true, scannedAll: true, next: lastHit! };
+            if (bytes > remaining) {
+              return { hits, truncated: true, scannedAll: true, next: encodeCursor(before!) };
             }
             remaining -= bytes;
             hits.push(hit);
-            lastHit = next;
-            lastScanned = undefined;
           }
           if (batch.length < 64) return { hits, truncated, scannedAll: true };
-          cursor = batch.at(-1)!;
-          const end = encodeCursor(cursor);
-          if (2 * end.length <= remaining) lastScanned = end;
         }
       }),
     )
