@@ -341,6 +341,18 @@ it.effect("recall: rejects a cursor for a row outside the caller's thread", () =
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: centers the snippet on the term with the fewest overlapping occurrences", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "overlap", "compaction", {
+      summary: `aaaaaa${"-".repeat(300)}marker${"-".repeat(10)}marker`,
+    });
+    const { hits } = yield* recall(caller, { query: "aaaa marker" });
+    assert.isTrue(hits[0]?.snippet.startsWith("-"));
+    assert.include(hits[0]?.snippet, "marker");
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: requires every term in any order and keeps quoted phrases together", () =>
   Effect.gen(function* () {
     yield* setup;

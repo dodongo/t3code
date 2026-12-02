@@ -208,9 +208,9 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
               for (const { pattern, first } of found) {
                 let count = 1;
                 for (
-                  let offset = lower.indexOf(pattern, first + pattern.length);
+                  let offset = lower.indexOf(pattern, first + 1);
                   offset >= 0 && count < fewest;
-                  offset = lower.indexOf(pattern, offset + pattern.length)
+                  offset = lower.indexOf(pattern, offset + 1)
                 ) {
                   count++;
                 }
