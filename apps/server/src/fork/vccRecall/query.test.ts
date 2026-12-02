@@ -37,8 +37,8 @@ it.effect("recall: scopes messages and returns their activity item identifier", 
       const messageId = `message-${thread}`;
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages
-          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
-        VALUES (${messageId}, ${thread}, 'user', 0, ${time}, ${time}, ${JSON.stringify({ text: "shared needle" })})
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json, search_text)
+        VALUES (${messageId}, ${thread}, 'user', 0, ${time}, ${time}, ${JSON.stringify({ text: "raw text" })}, 'shared needle')
       `;
       yield* addItem(thread, `item-${thread}`, "user_message", { messageId });
     }
@@ -55,6 +55,7 @@ it.effect("recall: scopes messages and returns their activity item identifier", 
         },
       ],
       truncated: false,
+      scannedAll: true,
     });
   }).pipe(Effect.provide(database)),
 );
@@ -94,6 +95,30 @@ it.effect("recall: adds ancestors and delegated descendants without adding sibli
       result.hits.map((hit) => hit.threadId),
       [caller, "child", "grandparent", "parent"],
     );
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: reports clipped windows and skips oversized payloads", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const sql = yield* SqlClient;
+    yield* sql`
+      WITH RECURSIVE positions(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM positions WHERE n < 2049)
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      SELECT 'item-' || n, ${caller}, n, 'compaction', 'completed', ${time},
+        CASE n WHEN 1 THEN '{"summary":"old needle"}'
+          WHEN 2049 THEN json_object('summary', 'needle' || hex(zeroblob(20000))) ELSE '{}' END
+      FROM positions
+    `;
+    const recent = yield* recall(caller, { query: "needle", kind: "tools" });
+    assert.deepEqual(recent, { hits: [], truncated: false, scannedAll: false });
+    const oldest = yield* recall(caller, { query: "needle", kind: "tools", order: "asc" });
+    assert.deepEqual(
+      oldest.hits.map(({ itemId }) => itemId),
+      ["item-1"],
+    );
+    assert.isFalse(oldest.scannedAll);
   }).pipe(Effect.provide(database)),
 );
 
