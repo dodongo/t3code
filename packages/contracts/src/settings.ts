@@ -1,4 +1,3 @@
-import { gitRepoWorktreeFields } from "./fork/gitRepoWorktree.ts";
 import { reviewLoopFields, validateReviewLoopAdvisors } from "./fork/reviewLoop.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1470,7 +1469,6 @@ const DelegationProfile = rejectUnknownProfileFields(
     checkout: Schema.Literals(["shared", "worktree"]),
     persistent: Schema.optionalKey(Schema.Boolean),
     inheritContext: Schema.optionalKey(Schema.Boolean),
-    ...gitRepoWorktreeFields,
     ...reviewLoopFields(DelegationProfileName),
     allowedProfiles: Schema.optionalKey(
       Schema.Array(DelegationProfileName).check(Schema.isUnique(), Schema.isMaxLength(256)),

@@ -3401,7 +3401,7 @@ const make = Effect.gen(function* () {
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope, "delegate_task");
-      let { cwd: requestedCwd } = input;
+      const { cwd: requestedCwd } = input;
       if (requestedCwd !== undefined) {
         if (input.isolation === "worktree") {
           return yield* failure("invalid_request", 'cwd cannot be used with isolation "worktree".');
@@ -3811,17 +3811,6 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
-      requestedCwd =
-        (yield* (
-          Option.getOrUndefined(forkHooks)
-            ?.prepareDelegationWorkspace?.({
-              profile: profiled?.profile,
-              cwd: requestedCwd,
-              parentThreadId: scope.thread.threadId,
-            })
-            .pipe(Effect.mapError((error) => failure("invalid_request", error.message))) ??
-          Effect.undefined
-        ))?.cwd ?? requestedCwd;
       const existingWorkspace =
         requestedCwd === undefined
           ? undefined
