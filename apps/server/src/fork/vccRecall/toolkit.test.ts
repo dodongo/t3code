@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -12,7 +13,7 @@ import { handlers, toolkit } from "./toolkit.ts";
 it.effect("t3_vcc_recall: rejects callers without a thread", () =>
   Effect.gen(function* () {
     const tools = yield* toolkit;
-    const response = yield* tools.handle("t3_vcc_recall", { query: "needle" });
+    const response = yield* tools.handle("t3_vcc_recall", { filter: "." });
     const results = yield* Stream.runCollect(response);
     assert.match(JSON.stringify(results), /invalid_request/);
   }).pipe(
@@ -21,6 +22,7 @@ it.effect("t3_vcc_recall: rejects callers without a thread", () =>
         HandlersLayer.layer(handlers),
         Layer.mock(ThreadManagementService)({}),
         NodeSqliteClient.layer({ filename: ":memory:" }),
+        NodeServices.layer,
       ),
     ),
     Effect.provideService(McpInvocationContext, {

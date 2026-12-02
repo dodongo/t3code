@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { Tool, Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { ChildProcessSpawner } from "effect/process";
 import { SqlClient } from "effect/sql/SqlClient";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
@@ -12,40 +13,31 @@ import { recall } from "./query.ts";
 export const toolkit = Toolkit.make(
   Tool.make("t3_vcc_recall", {
     description:
-      'Search your own thread\'s history, including what compaction removed from your context: messages, tool calls and output, summaries, and subagent results. Use it when the summary lacks a detail you need, such as a path, command, error, decision, or result. An item matches when it contains every whitespace-separated term, in any order, ignoring ASCII case; quote a phrase to keep it together. Start with one or two distinctive terms, such as an identifier, path, commit, or error text, and drop terms when nothing matches. Hits are newest first; `order: "asc"` starts from the oldest. While `next` is present, even with no hits, call again with the same arguments and `cursor` set to `next`. Open a hit with `t3_thread_read` using its `threadId` and `itemId`, `textOffset: 0`, and `view: "activity"`. For other threads, use `t3_thread_search`.',
+      'Search your own thread, including what compaction removed. The jq filter runs once per item on {itemId, ordinal, harness, kind, toolName, mcpServer, mcpTool, isError, time, text}. toolName is the name as the harness called it. mcpServer and mcpTool identify the MCP tool across harnesses and are null when unknown. Examples: `select((.text // "") | ascii_downcase | contains("needle")) | {itemId, kind, text: .text[:300]}` and `select(.mcpServer == "codemode") | {itemId, isError}`. Results stop at about 8 KB, so project only needed fields. Newest first unless order is "asc". While next is present, repeat with the same arguments and cursor set to next. Open a hit with t3_thread_read using your threadId, itemId, textOffset: 0, and view: "activity". Use t3_thread_search for other threads.',
     parameters: Schema.Struct({
-      query: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+      filter: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
       cursor: Schema.optionalKey(
-        Schema.String.annotate({ description: "Pass the previous page’s next value to continue." }),
+        Schema.String.annotate({ description: "Pass the previous page's next value to continue." }),
       ),
-      kind: Schema.optionalKey(Schema.Literals(["all", "messages", "tools"])),
-      role: Schema.optionalKey(Schema.Literals(["user", "assistant"])),
-      tool: Schema.optionalKey(Schema.String),
-      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 }))),
       order: Schema.optionalKey(Schema.Literals(["desc", "asc"])),
     }),
     success: Schema.Struct({
-      hits: Schema.Array(
-        Schema.Struct({
-          threadId: Schema.String,
-          itemId: Schema.String,
-          kind: Schema.String,
-          time: Schema.String,
-          toolName: Schema.optionalKey(Schema.String),
-          isError: Schema.optionalKey(Schema.Boolean),
-          snippet: Schema.String,
-          totalChars: Schema.Int,
-        }),
-      ),
+      results: Schema.Array(Schema.Json),
       truncated: Schema.Boolean,
       scannedAll: Schema.Boolean,
+      errors: Schema.optionalKey(Schema.Struct({ first: Schema.String, count: Schema.Int })),
       next: Schema.optionalKey(
         Schema.String.annotate({ description: "Use this cursor to fetch the next page." }),
       ),
     }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
-    dependencies: [SqlClient, McpInvocationContext, ThreadManagementService],
+    dependencies: [
+      ChildProcessSpawner.ChildProcessSpawner,
+      SqlClient,
+      McpInvocationContext,
+      ThreadManagementService,
+    ],
   })
     .annotate(Tool.Title, "Recall thread history")
     .annotate(Tool.Readonly, true)
