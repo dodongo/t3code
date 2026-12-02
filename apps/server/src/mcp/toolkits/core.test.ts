@@ -1392,7 +1392,7 @@ it.effect.each([
   );
 });
 
-it.effect.each(["race", "ui", "agent"] as const)(
+it.effect.each(["race", "ui", "system", "agent"] as const)(
   "run_scheduled_task_now checks the dispatched %s task",
   (scenario) =>
     Effect.gen(function* () {
@@ -1427,7 +1427,7 @@ it.effect.each(["race", "ui", "agent"] as const)(
           runtimeMode: "full-access",
           interactionMode: "default",
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-          createdBy: scenario === "agent" ? "agent" : "user",
+          createdBy: scenario === "agent" || scenario === "system" ? scenario : "user",
           creationSource: "web",
           threadMode: "continue",
         } as const;

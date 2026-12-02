@@ -145,7 +145,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         function* (active: ScheduledTask) {
           const { threadId } = active;
           if (threadId === null) {
-            if (active.createdBy === "user" && active.workspaceStrategy.type === "worktree")
+            if (active.createdBy !== "agent" && active.workspaceStrategy.type === "worktree")
               yield* checkWorkspace;
           } else if (Option.isSome(hooks)) {
             const { thread } = yield* threads.getThreadRecords(threadId, []);
