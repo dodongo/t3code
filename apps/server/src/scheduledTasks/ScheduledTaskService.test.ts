@@ -722,8 +722,8 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
 
       const before = yield* service.list();
       const refusal = yield* service
-        .runNow({ id: task.id }, (binding) => {
-          assert.equal(binding, threadId);
+        .runNow({ id: task.id }, (active) => {
+          assert.equal(active.threadId, threadId);
           return Effect.fail(new ScheduledTaskError({ message: "Manual run refused" }));
         })
         .pipe(Effect.flip);

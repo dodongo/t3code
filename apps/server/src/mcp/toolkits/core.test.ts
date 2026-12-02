@@ -57,6 +57,12 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
+import * as Scheduler from "../../scheduling/Scheduler.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
@@ -1373,9 +1379,12 @@ it.effect.each([
                 ],
               }),
             runNow: (_input, check) =>
-              (check?.(threadId) ?? Effect.void).pipe(
-                Effect.andThen(Effect.die("Ran the schedule after refusal")),
-              ),
+              (
+                check?.({
+                  ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
+                  threadId,
+                }) ?? Effect.void
+              ).pipe(Effect.andThen(Effect.die("Ran the schedule after refusal"))),
           }),
         ),
       ),
@@ -1383,92 +1392,154 @@ it.effect.each([
   );
 });
 
-it.effect.each([
-  { name: "refuses an unbound UI worktree task", off: true, createdBy: "user" },
-  { name: "runs an unbound agent worktree task", off: true, createdBy: "agent" },
-  { name: "reports a dispatch failure with the policy unset", off: false, createdBy: "user" },
-] as const)("run_scheduled_task_now $name", ({ off, createdBy }) =>
-  Effect.gen(function* () {
-    const { getSettings } = yield* ServerSettings.ServerSettingsService;
-    const refused = off && createdBy === "user";
-    const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({ name: "run_scheduled_task_now", arguments: { taskId: "task-full-access" } })
-      .pipe(
-        Effect.provideService(
-          McpInvocationContext.McpInvocationContext,
-          clientScope("full-access"),
-        ),
-        Effect.provideService(McpSchema.McpServerClient, client),
-        Effect.provideService(ForkHooks, {
-          agentWorkspace: makeAgentWorkspace(getSettings),
-          beforeAgentRun: ForkHooks.allowAgentRun,
-          beforeQueuedDelivery: () => Effect.void,
-          runtimeInstructions: () => Effect.undefined,
-        }),
-      );
-    if (refused) {
-      expect(declaredFailure(result)).toMatchObject({
-        code: "invalid_request",
-        message: expect.stringContaining("git-repo"),
+it.effect.each(["race", "ui", "agent"] as const)(
+  "run_scheduled_task_now checks the dispatched %s task",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { getSettings } = yield* ServerSettings.ServerSettingsService;
+      const hooks = {
+        agentWorkspace: makeAgentWorkspace(getSettings),
+        beforeAgentRun: ForkHooks.allowAgentRun,
+        beforeQueuedDelivery: () => Effect.void,
+        runtimeInstructions: () => Effect.undefined,
+      };
+      const projectId = ProjectId.make("project-a");
+      const threadId = ThreadId.make("scheduled-thread");
+      const launches = yield* Ref.make<
+        ThreadLaunchService.ThreadLaunchInput["workspaceStrategy"][]
+      >([]);
+      const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: () =>
+          Effect.succeed({ projectId, deletedAt: null, archivedAt: null } as never),
+        getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
       });
-      return;
-    }
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({
-      threadId: null,
-      lastRunStatus: "failed",
-      lastRunError: "the provider is disabled",
-    });
-  }).pipe(
-    Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provideMerge(
-          ServerSettings.layerTest(
-            off
-              ? { delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false } }
-              : {},
+      yield* Effect.gen(function* () {
+        const scheduler = yield* ScheduledTaskService.ScheduledTaskService;
+        const sql = yield* SqlClient.SqlClient;
+        const worktree = { type: "worktree", baseRef: "main", startFromOrigin: true } as const;
+        const input = {
+          title: "Check the build",
+          prompt: "Check the build",
+          enabled: true,
+          projectId,
+          schedule: { type: "interval", everyMs: 3_600_000 },
+          workspaceStrategy: worktree,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          createdBy: scenario === "agent" ? "agent" : "user",
+          creationSource: "web",
+          threadMode: "continue",
+        } as const;
+        const { task } = yield* scheduler.upsert({
+          ...input,
+          ...(scenario === "race" ? { threadId } : {}),
+        });
+        const result = yield* Effect.gen(function* () {
+          const server = yield* McpServer.McpServer;
+          return yield* server.callTool({
+            name: "run_scheduled_task_now",
+            arguments: { taskId: task.id },
+          });
+        }).pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(ForkHooks, hooks),
+          Effect.provideService(ScheduledTaskService.ScheduledTaskService, {
+            ...scheduler,
+            list: () =>
+              scheduler.list().pipe(
+                Effect.tap(({ tasks }) => {
+                  expect(tasks[0]?.threadId).toBe(scenario === "race" ? threadId : null);
+                  return scenario === "race"
+                    ? sql`UPDATE scheduled_tasks SET thread_id = NULL WHERE task_id = ${task.id}`.pipe(
+                        Effect.asVoid,
+                        Effect.orDie,
+                      )
+                    : Effect.void;
+                }),
+              ),
+          }),
+          Effect.provide(
+            McpHttpServer.layerThreadToolkit.pipe(
+              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+              Layer.provide(NodeCrypto.layer),
+              Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+              Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+              Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+              Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+              Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+              Layer.provide(threads),
+            ),
+          ),
+        );
+        const [current] = (yield* scheduler.list()).tasks;
+        expect(current?.workspaceStrategy).toEqual(task.workspaceStrategy);
+        if (scenario === "agent") {
+          expect(result.isError).toBe(false);
+          expect(result.structuredContent).toMatchObject({
+            threadId,
+            runCount: 1,
+            lastRunStatus: "succeeded",
+          });
+          expect(yield* Ref.get(launches)).toEqual([{ type: "root" }]);
+        } else {
+          expect(declaredFailure(result)).toMatchObject({
+            code: "invalid_request",
+            message: expect.stringContaining("git-repo"),
+          });
+          expect(yield* Ref.get(launches)).toEqual([]);
+          expect(current).toMatchObject({
+            threadId: null,
+            runCount: task.runCount,
+            lastRunStatus: task.lastRunStatus,
+          });
+          expect((yield* scheduler.runNow({ id: task.id })).threadId).toBe(threadId);
+          expect(yield* Ref.get(launches)).toEqual([worktree]);
+        }
+      }).pipe(
+        Effect.provide(
+          ScheduledTaskService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ForkHooks, hooks),
+                ManagedPolicy.layerTest(),
+                threads,
+                Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+                  isNonGitProject: () => Effect.succeed(false),
+                  launch: ({ workspaceStrategy }) =>
+                    Ref.update(launches, (items) => [...items, workspaceStrategy]).pipe(
+                      Effect.as({ threadId, resumed: false } as never),
+                    ),
+                }),
+                Layer.mock(SecretRequests.SecretRequests)({}),
+                Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                  namedProjectsRoot: "/projects",
+                  isScratchProject: () => Effect.succeed(false),
+                }),
+                NodeCrypto.layer,
+                Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+              ),
+            ),
           ),
         ),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-            list: () =>
-              Effect.succeed({
-                tasks: [scheduledTask("task-full-access", "full-access", createdBy)],
-              }),
-            runNow: (input) =>
-              Effect.sync(() => {
-                expect(off && createdBy === "user").toBe(false);
-                expect(input).toEqual({ id: "task-full-access" });
-                return {
-                  threadId: null,
-                  task: {
-                    ...(scheduledTask("task-full-access", "full-access") as object),
-                    lastRunStatus: "failed" as const,
-                    lastRunError: "the provider is disabled",
-                  },
-                } as never;
-              }),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          ServerSettings.layerTest({
+            delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
           }),
         ),
       ),
     ),
-  ),
 );
 
-function scheduledTask(
-  id: string,
-  runtimeMode: "auto" | "full-access",
-  createdBy: "agent" | "user" = "user",
-): never {
+function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
   return {
     id,
     title: id,
@@ -1481,8 +1552,7 @@ function scheduledTask(
     modelSelection: { instanceId: "codex", model: "gpt-5" },
     runtimeMode,
     interactionMode: "default",
-    createdBy,
-    threadMode: "continue",
+    createdBy: "user",
     creationSource: "web",
     nextRunAt: null,
     lastRunStatus: "never",

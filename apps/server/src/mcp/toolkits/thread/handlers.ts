@@ -5,6 +5,7 @@ import {
   type RuntimeRequestId,
   ThreadId,
   ScheduledTaskError,
+  type ScheduledTask,
   type OrchestrationV2ThreadProjection,
   type RunId,
   OrchestratorMcpFailure,
@@ -132,37 +133,35 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      const scheduled = tasks.find((task) => task.id === input.taskId);
-      if (scheduled === undefined)
+      if (!tasks.some((task) => task.id === input.taskId))
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
-      if (
-        scheduled.threadId === null &&
-        scheduled.createdBy === "user" &&
-        scheduled.workspaceStrategy.type === "worktree"
-      )
-        yield* checkAgentWorkspace({ request: "explicit" });
       const hooks = yield* agentRunHooks;
       const threads = yield* ThreadManagement.ThreadManagementService;
-      const checkBinding = Option.isNone(hooks)
-        ? undefined
-        : Effect.fn("mcp.checkScheduledBinding")(
-            function* (threadId: ThreadId) {
-              const { thread } = yield* threads.getThreadRecords(threadId, []);
-              const { delegationProfile: profile } = thread;
-              yield* beforeAgentRun(hooks, {
-                kind: "scheduledRunNow",
-                targetThreadId: threadId,
-                parentThreadId: thread.lineage.parentThreadId,
-                ...(profile === undefined ? {} : { profile }),
-              });
-            },
-            Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })),
-          );
+      const checkWorkspace = checkAgentWorkspace({ request: "explicit" }).pipe(Effect.asVoid);
+      const beforeRun = Effect.fn("mcp.checkScheduledRun")(
+        function* (active: ScheduledTask) {
+          const { threadId } = active;
+          if (threadId === null) {
+            if (active.createdBy === "user" && active.workspaceStrategy.type === "worktree")
+              yield* checkWorkspace;
+          } else if (Option.isSome(hooks)) {
+            const { thread } = yield* threads.getThreadRecords(threadId, []);
+            const { delegationProfile: profile } = thread;
+            yield* beforeAgentRun(hooks, {
+              kind: "scheduledRunNow",
+              targetThreadId: threadId,
+              parentThreadId: thread.lineage.parentThreadId,
+              ...(profile === undefined ? {} : { profile }),
+            });
+          }
+        },
+        Effect.mapError((cause) => new ScheduledTaskError({ message: cause.message, cause })),
+      );
       const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId }, checkBinding)
+        .runNow({ id: input.taskId }, beforeRun)
         .pipe(
           Effect.mapError((error) =>
             isMcpFailure(error.cause)
