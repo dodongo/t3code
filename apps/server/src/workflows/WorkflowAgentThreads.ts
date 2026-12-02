@@ -48,6 +48,7 @@ const failed = (reason: string) => (cause: unknown) =>
   });
 
 const make = Effect.gen(function* () {
+  const resolveWorkspace = yield* workflowWorkspace;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
@@ -216,7 +217,7 @@ const make = Effect.gen(function* () {
           modelSelection,
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: yield* workflowWorkspace(input.launch?.workspace),
+          workspaceStrategy: yield* resolveWorkspace(input.launch?.workspace),
           initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
           createdBy: "system",
           creationSource: "server",

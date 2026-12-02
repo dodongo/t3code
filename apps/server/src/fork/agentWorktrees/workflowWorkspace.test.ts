@@ -24,10 +24,10 @@ const worktree = { type: "worktree", baseRef: "main" } as const;
 const root = { type: "root", branch: "main" } as const;
 const existing = { type: "existing_worktree", worktreePath: "/work/existing" } as const;
 
-it.effect("passes through worktree requests with absent or noop hooks", () =>
+it.effect("passes through worktree requests with noop hooks", () =>
   Effect.gen(function* () {
-    expect(yield* workflowWorkspace(worktree)).toBe(worktree);
-    expect(yield* workflowWorkspace(worktree).pipe(Effect.provide(ForkHooks.noop))).toBe(worktree);
+    const resolveWorkspace = yield* workflowWorkspace.pipe(Effect.provide(ForkHooks.noop));
+    expect(yield* resolveWorkspace(worktree)).toBe(worktree);
   }),
 );
 
@@ -111,7 +111,7 @@ it.effect("checks worktree policy before launching a local workflow agent", () =
               Digest.layerWebCrypto,
             ),
           ),
-          Layer.provideMerge(hooks),
+          Layer.provide(hooks),
         ),
       ),
     );
