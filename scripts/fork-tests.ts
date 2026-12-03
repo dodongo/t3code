@@ -17,6 +17,31 @@ export interface KnownFailure {
 }
 
 const root = NodePath.resolve(import.meta.dirname, "..");
+export const forkTestRoots = ["apps/server/src/fork/", "packages/contracts/src/fork/"] as const;
+export const integrationTestFile = /\.integration\.test\.[cm]?[jt]sx?$/;
+export const postPushSeamFiles = [
+  "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
+  "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+  "apps/server/src/orchestration-v2/SelectionRestart.integration.test.ts",
+  "apps/server/src/mcp/OrchestratorMcpService.test.ts",
+];
+
+export function postPushTestFiles(): ReadonlyArray<string> {
+  return [
+    ...postPushSeamFiles,
+    ...forkTestRoots.flatMap((dir) =>
+      NodeFS.readdirSync(NodePath.join(root, dir), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && integrationTestFile.test(entry.name))
+        .map((entry) =>
+          NodePath.relative(root, NodePath.join(entry.parentPath, entry.name))
+            .split(NodePath.sep)
+            .join("/"),
+        )
+        .sort(),
+    ),
+  ];
+}
+
 const targetedIdleLimitMs = 30_000;
 const fullSuiteIdleLimitMs = 150_000;
 const nodeTestFiles = ".github/scripts/*.test.cjs";
@@ -283,6 +308,15 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     throw new Error("fork-tests sets -t itself; run vp test directly to filter by name.");
   }
   const filterArgs = failures.length === 0 ? [] : ["-t", skipPattern(failures)];
+  if (argv[0] === "--post-push") {
+    const files = postPushTestFiles();
+    for (const file of files) {
+      if (!NodeFS.statSync(NodePath.join(root, file), { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`Post-push list names a missing test file: ${file}`);
+      }
+    }
+    return runVitest([...files, ...filterArgs]);
+  }
   return argv.length === 0 ? runFullSuite(filterArgs) : runVitest([...argv, ...filterArgs]);
 }
 

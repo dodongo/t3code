@@ -40,7 +40,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
-import { readKnownFailures, skipPattern } from "./fork-tests.ts";
+import {
+  forkTestRoots,
+  integrationTestFile,
+  postPushSeamFiles,
+  readKnownFailures,
+  skipPattern,
+} from "./fork-tests.ts";
 
 const GiB = 1024 ** 3;
 
@@ -275,8 +281,13 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 
-const forkRoot = "apps/server/src/fork/";
-const mobileCompatRoot = "packages/contracts/src/fork/mobile-compat/";
+const [forkRoot, contractsForkRoot] = forkTestRoots;
+const mobileCompatRoot = `${contractsForkRoot}mobile-compat/`;
+
+const isPrePushTest = (file: string) =>
+  TEST.test(file) &&
+  !integrationTestFile.test(file) &&
+  !postPushSeamFiles.some((slow) => slow === file);
 const seamFiles = {
   [`${forkRoot}seams/RuntimePolicy.seam.test.ts`]: [
     "apps/server/src/orchestration-v2/RuntimePolicy.ts",
@@ -284,7 +295,7 @@ const seamFiles = {
     "packages/provider-core/src/server/ProviderAdapter.ts",
   ],
   "apps/server/src/mcp/McpHttpServer.test.ts": ["apps/server/src/mcp/McpHttpServer.ts"],
-  "apps/server/src/mcp/OrchestratorMcpService.test.ts": [
+  [`${forkRoot}seams/OrchestratorMcpService.seam.test.ts`]: [
     "apps/server/src/mcp/McpHttpServer.ts",
     "apps/server/src/mcp/OrchestratorMcpService.ts",
   ],
@@ -294,10 +305,7 @@ const seamFiles = {
     "apps/server/src/mcp/toolkits/thread/handlers.ts",
     "apps/server/src/scheduledTasks/ScheduledTaskService.ts",
   ],
-  "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts": [
-    "apps/server/src/orchestration-v2/Orchestrator.ts",
-  ],
-  "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts": [
+  [`${forkRoot}seams/QueuedDelivery.seam.test.ts`]: [
     "apps/server/src/orchestration-v2/Orchestrator.ts",
     "apps/server/src/orchestration-v2/EffectWorker.ts",
   ],
@@ -389,6 +397,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // Ignored generated sources, declarations, env files, and install state affect check results.
   // Include them in the key, but skip large ignored folders that no check reads.
   // Recompute after a passing run so edits made during it are never cached as passing.
+  const started = yield* Clock.currentTimeMillis;
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
   const inputKey = Effect.gen(function* () {
     const hash = NodeCrypto.createHash("sha256");
@@ -446,8 +455,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const { forkOnly, runForkTests, runMobileCompat, seamTests } = selectForkTests(files);
-  const tests = new Set(forkOnly ? [] : code.filter((file) => TEST.test(file)));
-  for (const test of seamTests) tests.add(test);
+  const tests = new Set(forkOnly ? [] : code.filter(isPrePushTest));
+  for (const test of seamTests.filter(isPrePushTest)) tests.add(test);
   if (runMobileCompat) {
     tests.add("apps/server/src/orchestration-v2/WireProjection.test.ts");
     tests.add("apps/server/src/peer/PeerThreadRelay.test.ts");
@@ -456,7 +465,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
+      const candidate = path.join(dir, entry).replaceAll("\\", "/");
+      if (entry.startsWith(prefix) && isPrePushTest(candidate)) tests.add(candidate);
     }
   }
   for (const test of docReaderTests(files)) tests.add(test);
@@ -464,12 +474,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (!forkOnly && affected.includes("t3")) {
     tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   }
+  const forkSuite = new Set<string>();
+  for (const dir of [
+    ...(runForkTests ? [forkRoot] : []),
+    ...(runMobileCompat ? [mobileCompatRoot] : []),
+  ]) {
+    if (!(yield* fs.exists(inRoot(dir)))) continue;
+    for (const entry of yield* fs.readDirectory(inRoot(dir), { recursive: true })) {
+      const candidate = `${dir}${entry.replaceAll("\\", "/")}`;
+      if (isPrePushTest(candidate) && (yield* fs.stat(inRoot(candidate))).type === "File") {
+        forkSuite.add(candidate);
+      }
+    }
+  }
   const { vitestTests, nodeTests } = splitTests(
-    [...tests].filter(
-      (file) =>
-        (!runForkTests || !file.startsWith(forkRoot)) &&
-        (!runMobileCompat || !file.startsWith(mobileCompatRoot)),
-    ),
+    [...tests].filter((file) => !forkSuite.has(file)).sort(),
   );
   const selectedVitestFiles = new Set(vitestTests);
   const knownFailures = readKnownFailures(
@@ -551,7 +570,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
 
   // Output is piped, so keep the colors a terminal would get.
-  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+  const env = {
+    ...(process.stdout.isTTY ? { FORCE_COLOR: "1" } : {}),
+    CHECK_CHANGED_FORK_TEST_LIMIT_MS: "2000",
+  };
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -616,8 +638,31 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "packages/source-control-github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
-  const typecheckWorkers = Math.min(concurrency, affected.length);
+  const typecheckWorkers = Math.min(affected.length, Math.max(1, concurrency - 3));
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+  const vitestGroups =
+    knownFailures.length === 0
+      ? [{ files: [...vitestTests, ...forkSuite].sort(), filter: [] }]
+      : [
+          { files: [...forkSuite].sort(), filter: [] },
+          { files: vitestTests, filter: ["-t", skipPattern(knownFailures)] },
+        ];
+  const vitestSteps = vitestGroups.flatMap(({ files, filter }) =>
+    files.length === 0
+      ? []
+      : [
+          {
+            ...command(`test (${files.length} files)`, [
+              "test",
+              "run",
+              "--passWithNoTests",
+              ...filter,
+              ...files,
+            ]),
+            serial: true,
+          },
+        ],
+  );
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -634,6 +679,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
+    ...vitestSteps,
     ...(affected.length > 0
       ? [
           {
@@ -649,27 +695,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "typecheck",
             ]),
             weight: typecheckWorkers,
-          },
-        ]
-      : []),
-    // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(runForkTests
-      ? [{ ...command("fork tests", ["test", "run", forkRoot]), serial: true }]
-      : []),
-    ...(runMobileCompat
-      ? [{ ...command("mobile compatibility", ["test", "run", mobileCompatRoot]), serial: true }]
-      : []),
-    ...(vitestTests.length > 0
-      ? [
-          {
-            ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              ...(knownFailures.length === 0 ? [] : ["-t", skipPattern(knownFailures)]),
-              ...vitestTests,
-            ]),
-            serial: true,
           },
         ]
       : []),
@@ -699,9 +724,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
   ];
 
+  for (const { files } of vitestGroups) {
+    if (files.length > 0) yield* Console.log(`Vitest files:\n  ${files.join("\n  ")}`);
+  }
   const results = yield* runSteps(steps, { concurrency, timeoutSeconds });
 
-  const summary = ["check:changed summary"];
+  const totalSeconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
+  const summary = [`check:changed summary (${totalSeconds.toFixed(1)}s total)`];
   for (const result of results) {
     summary.push(`  ${result.outcome}  ${result.name}  ${result.time}`);
   }

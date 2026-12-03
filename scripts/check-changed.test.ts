@@ -27,6 +27,7 @@ import {
   splitTests,
   type Step,
 } from "./check-changed.ts";
+import { forkTestRoots, postPushTestFiles } from "./fork-tests.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 const GiB = 1024 ** 3;
@@ -35,11 +36,44 @@ describe("selectForkTests", () => {
   const allSeams = [
     "apps/server/src/fork/seams/RuntimePolicy.seam.test.ts",
     "apps/server/src/mcp/McpHttpServer.test.ts",
-    "apps/server/src/mcp/OrchestratorMcpService.test.ts",
+    "apps/server/src/fork/seams/OrchestratorMcpService.seam.test.ts",
     "apps/server/src/mcp/toolkits/core.test.ts",
-    "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
-    "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
+    "apps/server/src/fork/seams/QueuedDelivery.seam.test.ts",
   ];
+
+  it("maps seam triggers to existing non-integration tests", () => {
+    for (const file of selectForkTests(["apps/server/src/fork/live.ts"]).seamTests) {
+      expect(NodeFS.statSync(NodePath.join(import.meta.dirname, "..", file)).isFile()).toBe(true);
+      expect(file).not.toMatch(/\.integration\.test\./);
+    }
+  });
+
+  it("runs all removed seam files and fork integration files post-push", () => {
+    const root = NodePath.join(import.meta.dirname, "..");
+    const files = postPushTestFiles();
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "apps/server/src/mcp/OrchestratorMcpService.test.ts",
+        "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+        "apps/server/src/orchestration-v2/SelectionRestart.integration.test.ts",
+        "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
+        "apps/server/src/fork/ReadModel.integration.test.ts",
+        "apps/server/src/fork/vccRecall/query.integration.test.ts",
+      ]),
+    );
+    for (const file of files) {
+      expect(NodeFS.statSync(NodePath.join(root, file)).isFile()).toBe(true);
+    }
+    for (const dir of forkTestRoots) {
+      for (const entry of NodeFS.readdirSync(NodePath.join(root, dir), {
+        recursive: true,
+        encoding: "utf8",
+      })) {
+        if (/\.integration\.test\.[cm]?[jt]sx?$/.test(entry))
+          expect(files).toContain(`${dir}${entry}`);
+      }
+    }
+  });
 
   it("uses the fork-only tier for changes confined to fork code", () => {
     assert.deepStrictEqual(selectForkTests(["apps/server/src/fork/ForkHooks.ts"]), {
@@ -507,6 +541,7 @@ function launcherFixture() {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
   }
   write("scripts/fork-known-failures.json", "[]\n");
+  write("packages/contracts/src/fork/mobile-compat/mobile-compat.test.ts", "export {};\n");
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write(
@@ -647,7 +682,8 @@ it("applies the baseline exclusions for selected test files", () => {
   expect(testCalls.map((call) => call.args)).toContainEqual([
     "test",
     "run",
-    "packages/contracts/src/fork/mobile-compat/",
+    "--passWithNoTests",
+    "packages/contracts/src/fork/mobile-compat/mobile-compat.test.ts",
   ]);
   const args = testCalls.find((call) => call.args.includes(file))?.args ?? [];
   expect(args).toContain(file);
@@ -656,6 +692,52 @@ it("applies the baseline exclusions for selected test files", () => {
   expect(pattern.test("suite fails on baseline (macOS)")).toBe(false);
   expect(pattern.test("suite elsewhere")).toBe(true);
 });
+
+it.each(["apps/server/src/fork", "packages/example"])(
+  "does not run integration tests beside a change in %s",
+  (dir) => {
+    using project = launcherFixture();
+    for (const name of ["value.ts", "value.test.ts", "value.integration.test.ts"]) {
+      project.write(`${dir}/${name}`, "export {};\n");
+    }
+    project.write(`${dir}/nested/other.integration.test.ts`, "export {};\n");
+    const result = project.run();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const args = project
+      .calls()
+      .filter(({ args }) => args[0] === "test")
+      .flatMap(({ args }) => args);
+    expect(args).toContain(`${dir}/value.test.ts`);
+    expect(args).not.toContain(`${dir}/`);
+    expect(args.join(" ")).not.toMatch(/\.integration\.test\./);
+  },
+);
+
+it.each(forkTestRoots)(
+  "forkTestTimeLimit distinguishes slow fork tests from fast or upstream tests under %s",
+  (dir) => {
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+      import assert from "node:assert/strict";
+      import { forkTestTimeLimit } from "./apps/server/src/fork/testTimeLimit.ts";
+      const forkFile = ${JSON.stringify(`/repo/${dir}Example.test.ts`)};
+      const upstreamFile = "/repo/apps/server/src/orchestration-v2/Example.test.ts";
+      assert.throws(() => forkTestTimeLimit(forkFile, "slow case", 2001.2, 2000), {
+        message: "slow case took 2001.2 ms (fork test limit: 2000 ms)",
+      });
+      forkTestTimeLimit(forkFile, "fast case", 1999, 2000);
+      forkTestTimeLimit(upstreamFile, "slow upstream case", 2001, 2000);
+    `,
+      ],
+      { cwd: NodePath.join(import.meta.dirname, ".."), encoding: "utf8", env },
+    );
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  },
+);
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();

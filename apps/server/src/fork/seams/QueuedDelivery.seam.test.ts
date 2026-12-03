@@ -1,0 +1,399 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  TurnItemId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Digest from "effect/crypto/Digest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
+import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
+import * as CommandPolicy from "../../orchestration-v2/CommandPolicy.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderSwitchService from "../../orchestration-v2/ProviderSwitchService.ts";
+import { RuntimePolicyV2 } from "../../orchestration-v2/RuntimePolicy.ts";
+import * as ThreadForkService from "../../orchestration-v2/ThreadForkService.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
+import { WorkspaceFolders } from "../../workspace/WorkspaceFolders.ts";
+import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
+import { CheckpointRollbackServiceV2 } from "../../orchestration-v2/CheckpointRollbackService.ts";
+import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
+import { ProjectionMaintenanceV2 } from "../../orchestration-v2/ProjectionMaintenance.ts";
+import {
+  ProviderTurnControlError,
+  ProviderTurnControlServiceV2,
+} from "../../orchestration-v2/ProviderTurnControlService.ts";
+import { ProviderTurnStartServiceV2 } from "../../orchestration-v2/ProviderTurnStartService.ts";
+import { RunFinalizationService } from "../../orchestration-v2/RunFinalizationService.ts";
+import { RuntimeRequestServiceV2 } from "../../orchestration-v2/RuntimeRequestService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ThreadTitleRegenerationService } from "../../orchestration-v2/ThreadTitleRegenerationService.ts";
+import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
+import { undeliveredSteerEvents } from "../undeliveredSteer.ts";
+
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test-model" };
+const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("Queue planning must not open a provider session"),
+};
+
+it.effect("OrchestratorV2.dispatch: a refused queue request can retry its command id", () => {
+  const threadId = ThreadId.make("thread:queue-seam");
+  const refusal = "Queue delivery refused by the fork";
+  const calls: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+  const hooks = Layer.succeed(ForkHooks, {
+    agentWorkspace: ForkHooks.keepAgentWorktree,
+    beforeAgentRun: ForkHooks.allowAgentRun,
+    runtimeInstructions: () => Effect.undefined,
+    beforeQueuedDelivery: (input) =>
+      Effect.suspend(() => {
+        calls.push(input);
+        return calls.length === 1
+          ? Effect.fail(new ForkRefusal({ message: refusal }))
+          : Effect.void;
+      }),
+  });
+  const stores = Layer.mergeAll(
+    CommandReceiptStore.layer,
+    EffectOutbox.layer,
+    ProjectStore.layer,
+    TaskFolderStore.layer.pipe(Layer.provide(Layer.merge(FileSystem.layerNoop({}), Path.layer))),
+    EventSink.layer.pipe(Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer))),
+    ProjectionStore.layer,
+  ).pipe(Layer.provide(Sqlite.layerMemory));
+  const dependencies = Layer.mergeAll(
+    stores,
+    hooks,
+    FileSystem.layerNoop({}),
+    Path.layer,
+    CommandPolicy.layer,
+    ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+    IdAllocator.layer,
+    ThreadForkService.layer,
+    ServerSettings.layerTest({}),
+    CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(CheckpointStore)({}),
+          Layer.mock(WorkspaceFolders)({}),
+          FileSystem.layerNoop({}),
+          Path.layer,
+          Digest.layerWebCrypto,
+          IdAllocator.layer,
+        ),
+      ),
+    ),
+    Layer.mock(ProviderAdapterRegistryV2)({ get: () => Effect.succeed(adapter) }),
+    Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeedNone }),
+    Layer.mock(ProviderSwitchService.ProviderSwitchServiceV2)({}),
+    Layer.mock(RuntimePolicyV2)({
+      resolve: ({ thread }) =>
+        Effect.succeed({
+          cwd: "/project",
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+        }),
+    }),
+  );
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("queue-seam:create"),
+      threadId,
+      projectId: ProjectId.make("project:queue-seam"),
+      title: "Queue seam",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: "/project",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const first = {
+      type: "message.dispatch",
+      commandId: CommandId.make("queue-seam:first"),
+      threadId,
+      messageId: MessageId.make("queue-seam:message:first"),
+      text: "First message",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    yield* projections.apply({
+      type: "provider-thread.updated",
+      id: EventId.make("queue-seam:provider-thread"),
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: modelSelection.instanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      type: "run.created",
+      id: EventId.make("queue-seam:first-run"),
+      threadId,
+      occurredAt: now,
+      payload: { ...source, threadId, userMessageId: first.messageId },
+    });
+    const queued = {
+      ...first,
+      commandId: CommandId.make("queue-seam:queued"),
+      messageId: MessageId.make("queue-seam:message:queued"),
+      dispatchMode: { type: "queue_after_active" },
+    } as const;
+    const error = yield* orchestrator.dispatch(queued).pipe(Effect.flip);
+    assert.propertyVal(error, "retryableRefusal", refusal);
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(queued.commandId)));
+    yield* orchestrator.dispatch(queued);
+    const receipt = yield* receipts.getByCommandId(queued.commandId);
+    assert.isTrue(Option.exists(receipt, ({ status }) => status === "accepted"));
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(
+      projection.runs.find((run) => run.userMessageId === queued.messageId)?.status,
+      "queued",
+    );
+    assert.deepEqual(calls, [
+      { threadId, creationSource: "web", reason: "dispatch" },
+      { threadId, creationSource: "web", reason: "dispatch" },
+    ]);
+  }).pipe(Effect.provide(Orchestrator.layer.pipe(Layer.provideMerge(dependencies))));
+});
+
+const now = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+const providerThreadId = ProviderThreadId.make("provider-thread:steer-source");
+const source: OrchestrationV2Run = {
+  id: RunId.make("run:steer-source"),
+  threadId: ThreadId.make("thread:steer-source"),
+  ordinal: 1,
+  providerInstanceId: modelSelection.instanceId,
+  modelSelection,
+  providerThreadId,
+  userMessageId: MessageId.make("message:original"),
+  rootNodeId: NodeId.make("node:steer-source"),
+  activeAttemptId: null,
+  status: "running",
+  requestedAt: now,
+  startedAt: now,
+  completedAt: null,
+  checkpointId: null,
+  contextHandoffId: null,
+};
+const message: OrchestrationV2ConversationMessage = {
+  id: MessageId.make("message:steer"),
+  threadId: source.threadId,
+  runId: source.id,
+  nodeId: source.rootNodeId,
+  role: "user",
+  text: "Follow up",
+  attachments: [],
+  streaming: false,
+  createdBy: "agent",
+  creationSource: "mcp",
+  createdAt: now,
+  updatedAt: now,
+};
+
+it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallback", () => {
+  const providerTurnId = ProviderTurnId.make("provider-turn:steer-source");
+  const projection = {
+    ...idleThreadProjection(liveThreadShell(source.threadId)),
+    runs: [source],
+    messages: [message],
+  };
+  const dispatches: boolean[] = [];
+  const layer = EffectWorker.layerExecutor.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ProviderTurnControlServiceV2)({
+          steer: () =>
+            Effect.fail(
+              new ProviderTurnControlError({
+                threadId: source.threadId,
+                operation: "steer",
+                providerTurnId,
+                steerDeclined: true,
+              }),
+            ),
+        }),
+        Layer.mock(ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(projection),
+          dispatch: (command) =>
+            Effect.gen(function* () {
+              dispatches.push(yield* SteerQueueFallback);
+              assert.include(command, {
+                type: "message.dispatch",
+                threadId: source.threadId,
+                messageId: message.id,
+                steerFollowUpOfRunId: source.id,
+              });
+              assert.nestedPropertyVal(command, "dispatchMode.type", "queue_after_active");
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProviderSessionManagerV2)({}),
+        Layer.mock(RunFinalizationService)({}),
+        Layer.mock(CheckpointRollbackServiceV2)({}),
+        Layer.mock(ProviderTurnStartServiceV2)({}),
+        Layer.mock(RuntimeRequestServiceV2)({}),
+        Layer.mock(ThreadTitleRegenerationService)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(ProjectionMaintenanceV2)({}),
+        ServerSettings.layerTest({}),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+    const timestamp = DateTime.formatIso(now);
+    yield* executor.execute({
+      id: "effect:steer-fallback",
+      commandId: CommandId.make("command:steer-fallback"),
+      threadId: source.threadId,
+      request: {
+        type: "provider-turn.steer",
+        providerThreadId,
+        providerTurnId,
+        providerSessionId: ProviderSessionId.make("session:steer-source"),
+        messageId: message.id,
+      },
+      attemptCount: 1,
+      status: "running",
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    });
+    assert.deepEqual(dispatches, [true]);
+  }).pipe(Effect.provide(layer));
+});
+
+it("undeliveredSteerEvents: cancels only the matching uncancelled message and notifies its runs", () => {
+  const senderRun = {
+    ...source,
+    threadId: ThreadId.make("thread:sender"),
+    id: RunId.make("run:sender"),
+  };
+  const noticeId = (run: OrchestrationV2Run) => TurnItemId.make(`notice:${run.id}`);
+  const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
+    type: "user_message",
+    id: TurnItemId.make("item:steer"),
+    threadId: source.threadId,
+    runId: source.id,
+    nodeId: source.rootNodeId,
+    providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+    messageId: message.id,
+    inputIntent: "steer",
+    text: message.text,
+    attachments: [],
+    createdBy: "agent",
+    creationSource: "mcp",
+  };
+  const input = { messageId: message.id, source, now, refusal: "Blocked by fork", noticeId };
+  const [cancelled, ...notices] = undeliveredSteerEvents({
+    ...input,
+    turnItems: [item],
+    senderRun,
+  });
+  assert.deepEqual(cancelled?.payload, {
+    ...item,
+    status: "cancelled",
+    completedAt: now,
+    updatedAt: now,
+  });
+  assert.deepEqual(
+    notices.map(({ threadId, runId, payload }) => ({
+      threadId,
+      runId,
+      id: payload.id,
+      type: payload.type,
+    })),
+    [source, senderRun].map((run) => ({
+      threadId: run.threadId,
+      runId: run.id,
+      id: noticeId(run),
+      type: "system_notice" as const,
+    })),
+  );
+  assert.propertyVal(notices[0]?.payload, "level", "error");
+  assert.propertyVal(
+    notices[1]?.payload,
+    "message",
+    `The provider did not accept message ${message.id} to thread ${source.threadId}. Blocked by fork`,
+  );
+  for (const turnItems of [
+    [],
+    [{ ...item, messageId: source.userMessageId }],
+    [{ ...item, status: "cancelled" as const }],
+  ]) {
+    assert.deepEqual(
+      undeliveredSteerEvents({ ...input, turnItems, senderRun: null }),
+      notices.slice(0, 1),
+    );
+  }
+});
