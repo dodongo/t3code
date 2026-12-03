@@ -10,7 +10,6 @@ import { turnItemText } from "../../mcp/OrchestratorMcpService.ts";
 import { withoutWebhookUrlToken } from "../../scheduledTasks/webhookUrlToken.ts";
 
 import { invalidRequest, JqLimits, runJq, type RecallPage } from "./jq.ts";
-import { mcpToolIdentity } from "./toolName.ts";
 
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 const semaphore = Semaphore.makeUnsafe(1);
@@ -24,25 +23,33 @@ interface RecallInput {
 
 type Visibility = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
-const Cursor = Schema.Tuple([Schema.Literal(1), Schema.Int, Schema.Int]);
+const Cursor = Schema.Tuple([
+  Schema.Literal(2),
+  Schema.Literals(["asc", "desc"]),
+  Schema.Int,
+  Schema.Int,
+]);
 const decodeCursor = Schema.decodeUnknownOption(Schema.fromJsonString(Cursor));
 type Position = { readonly ordinal: number; readonly rowid: number; readonly id: string };
 type Candidate = Position & { readonly payload: string };
 
-const encodeCursor = ({ ordinal, rowid }: Pick<Position, "ordinal" | "rowid">) =>
-  Buffer.from(JSON.stringify([1, ordinal, rowid])).toString("base64url");
+const encodeCursor = (
+  order: "asc" | "desc",
+  { ordinal, rowid }: Pick<Position, "ordinal" | "rowid">,
+) => Buffer.from(JSON.stringify([2, order, ordinal, rowid])).toString("base64url");
 
 export const recall = Effect.fn("VccRecall.recall")(function* (
   threadId: ThreadId,
   input: RecallInput,
 ) {
+  const order = input.order ?? "desc";
   let resume: Pick<Position, "ordinal" | "rowid"> | undefined;
   if (input.cursor !== undefined) {
     const decoded = decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
     if (decoded._tag === "None") return yield* invalidRequest("Invalid recall cursor.");
-    const [, ordinal, rowid] = decoded.value;
+    const [, cursorOrder, ordinal, rowid] = decoded.value;
     resume = { ordinal, rowid };
-    if (encodeCursor(resume) !== input.cursor) {
+    if (cursorOrder !== order || encodeCursor(order, resume) !== input.cursor) {
       return yield* invalidRequest("Invalid recall cursor.");
     }
   }
@@ -98,7 +105,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
           attempts,
           items,
         });
-        const ascending = input.order === "asc";
+        const ascending = order === "asc";
         const direction = ascending ? sql`ASC` : sql`DESC`;
         const compare = ascending ? sql`>` : sql`<`;
         return yield* runJq(
@@ -124,17 +131,12 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
                   const rendered = turnItemText(item);
                   const harness = /^turn-item:provider:([^:]+):/u.exec(item.id)?.[1] ?? null;
                   const toolName = item.type === "dynamic_tool" ? item.toolName : null;
-                  const identity = mcpToolIdentity(
-                    toolName,
-                    item.type === "dynamic_tool" ? item.toolSource?.key : undefined,
-                  );
-                  const completed = yield* evaluate(encodeCursor(row), {
+                  const completed = yield* evaluate(encodeCursor(order, row), {
                     itemId: item.id,
                     ordinal: row.ordinal,
                     kind: item.type,
                     harness,
                     toolName,
-                    ...identity,
                     isError: item.status === "failed",
                     time: DateTime.formatIso(item.updatedAt),
                     text: rendered === null ? null : withoutWebhookUrlToken(rendered),
@@ -149,7 +151,6 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
     )
     .pipe(
       readOnly,
-      semaphore.withPermit,
       Effect.timeoutOrElse({
         duration: deadlineMs,
         orElse: () => {
@@ -159,5 +160,6 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
             : Effect.succeed(page);
         },
       }),
+      semaphore.withPermit,
     );
 });

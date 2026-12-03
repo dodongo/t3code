@@ -16,7 +16,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
@@ -114,7 +114,7 @@ it.effect("recall: projects visible caller items with the documented shape", () 
     });
     const result = yield* recall(caller, {
       filter:
-        'select((.text // "") | ascii_downcase | contains("needle")) | {itemId, ordinal, harness, kind, toolName, mcpServer, mcpTool, isError, time, text: (.text | type)}',
+        'select((.text // "") | ascii_downcase | contains("needle")) | {itemId, ordinal, harness, kind, toolName, isError, time, text: (.text | type)}',
     });
     assert.deepEqual(result.results, [
       {
@@ -123,8 +123,6 @@ it.effect("recall: projects visible caller items with the documented shape", () 
         kind: "dynamic_tool",
         harness: null,
         toolName: "read",
-        mcpServer: null,
-        mcpTool: null,
         isError: false,
         time,
         text: "string",
@@ -294,7 +292,9 @@ it.effect("recall: rejects a cursor for a row outside the caller's thread", () =
     const [row] = yield* sql<{ ordinal: number; rowid: number }>`
       SELECT ordinal, rowid FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'foreign'
     `;
-    const cursor = Buffer.from(JSON.stringify([1, row!.ordinal, row!.rowid])).toString("base64url");
+    const cursor = Buffer.from(JSON.stringify([2, "desc", row!.ordinal, row!.rowid])).toString(
+      "base64url",
+    );
     const failure = yield* Effect.flip(recall(caller, { filter: ".itemId", cursor }));
     assert.propertyVal(failure, "code", "invalid_request");
   }).pipe(Effect.provide(database)),
@@ -584,6 +584,7 @@ it.effect("recall: rejects wrapper escapes and accepts complete jq expressions",
       ".) | [$__seq], [$__seq + 5] | (.",
       "$__seq",
       "[$__seq]",
+      'empty; "hi" | halt_error(1) | def __z: 1',
     ]) {
       const error = yield* Effect.flip(recall(caller, { filter }));
       assert.propertyVal(error, "code", "invalid_request");
@@ -665,4 +666,105 @@ it.effect("recall: the deadline includes executable resolution", () =>
     Effect.provideService(JqLimits, { deadlineMs: 80, rssKiB: 512 * 1024 }),
     Effect.provide(database),
   ),
+);
+
+it.effect("recall: rejects a cursor made for the opposite order", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "one" });
+    yield* addItem(caller, "two", "compaction", { summary: "two" });
+    const filter = ' .itemId + ("x" * 2500) ';
+    const page = yield* recall(caller, { filter });
+    assert.isDefined(page.next);
+    const error = yield* Effect.flip(recall(caller, { filter, order: "asc", cursor: page.next! }));
+    assert.propertyVal(error, "code", "invalid_request");
+    assert.equal(error.message, "Invalid recall cursor.");
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: skips an overflowing stream and resumes at the next item marker", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "one" });
+    yield* addItem(caller, "two", "compaction", { summary: "two" });
+    const filter = 'if .itemId == "two" then range(100000) else .itemId end';
+    assert.deepEqual(yield* recall(caller, { filter }), {
+      results: ["one"],
+      truncated: true,
+      scannedAll: true,
+    });
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: starts the deadline only after acquiring the permit", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "one" });
+    const resolve = yield* SpawnExecutableResolution;
+    let entered!: () => void;
+    const resolving = new Promise<void>((signal) => {
+      entered = signal;
+    });
+    let release!: () => void;
+    const wait = new Promise<void>((signal) => {
+      release = signal;
+    });
+    const first = yield* recall(caller, { filter: ".itemId" }).pipe(
+      Effect.provideService(SpawnExecutableResolution, async (...args) => {
+        entered();
+        await wait;
+        return resolve(...args);
+      }),
+      Effect.forkChild,
+    );
+    yield* Effect.promise(() => resolving);
+    const second = yield* recall(caller, { filter: ".itemId" }).pipe(
+      Effect.provideService(JqLimits, { deadlineMs: 80, rssKiB: 512 * 1024 }),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("100 millis");
+    release();
+    assert.deepEqual((yield* Fiber.join(first)).results, ["one"]);
+    assert.deepEqual((yield* Fiber.join(second)).results, ["one"]);
+  }).pipe(Effect.provide(database)),
+);
+
+it.live("recall: fails closed when a running jq cannot be sampled", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "one" });
+    const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+    for (const script of ["printf 1024; exit 1", "exit 0", "printf invalid"]) {
+      const spawner = ChildProcessSpawner.make((command) =>
+        real.spawn(
+          command._tag === "StandardCommand" && command.command === "/bin/ps"
+            ? ChildProcess.make("/bin/sh", ["-c", script])
+            : command,
+        ),
+      );
+      const error = yield* Effect.flip(recall(caller, { filter: "range(1e12)" })).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.propertyVal(error, "code", "orchestration_error");
+      assert.match(error.message, /Could not measure jq memory/);
+    }
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("recall: a fast filter does not sample memory", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "one" });
+    const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+    let samples = 0;
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand" && command.command === "/bin/ps") samples++;
+      return real.spawn(command);
+    });
+    const result = yield* recall(caller, { filter: ".itemId" }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    assert.deepEqual(result.results, ["one"]);
+    assert.equal(samples, 0);
+  }).pipe(Effect.provide(database)),
 );

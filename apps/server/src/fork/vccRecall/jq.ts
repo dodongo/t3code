@@ -64,7 +64,6 @@ const maxLine = 8_192;
 const decodeFrame = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Union([
-      Schema.Tuple([Schema.Int]),
       Schema.Tuple([Schema.Int, Schema.Json]),
       Schema.Tuple([Schema.Int, Schema.Null, Schema.String]),
     ]),
@@ -95,7 +94,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
   const limits = yield* JqLimits;
   const jq = yield* Effect.promise(async () => resolve("jq", platform, environment));
   if (jq === undefined) return yield* invalidRequest("jq was not found on the server PATH.");
-  const wrapped = `.seq as $__seq | (try (.item | (def input: error("input is not available"); def inputs: error("inputs is not available"); def input_line_number: error("input_line_number is not available"); def now: error("now is not available; filter on .time instead");\n${filter}\n) | [$__seq, .]) catch [$__seq, null, (tostring | .[:200])]), [$__seq]`;
+  const wrapped = `.seq as $__seq | (try (.item | (def input: error("input is not available"); def inputs: error("inputs is not available"); def input_line_number: error("input_line_number is not available"); def now: error("now is not available; filter on .time instead"); (\n${filter}\n)) | [$__seq, .]) catch [$__seq, null, (tostring | .[:200])]), [$__seq]`;
   const options = {
     shell: false,
     env: {},
@@ -107,15 +106,39 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
     child: ChildProcessSpawner.ChildProcessHandle,
   ) {
     while (true) {
-      const rss = yield* spawner
-        .string(ChildProcess.make("/bin/ps", ["-o", "rss=", "-p", String(child.pid)], options))
-        .pipe(Effect.option);
-      if (rss._tag === "Some" && Number(rss.value.trim()) > limits.rssKiB) {
+      yield* Effect.sleep("50 millis");
+      const rss = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const sample = yield* spawner.spawn(
+            ChildProcess.make("/bin/ps", ["-o", "rss=", "-p", String(child.pid)], options),
+          );
+          return yield* Effect.all(
+            [
+              sample.exitCode,
+              sample.stdout.pipe(
+                Stream.drainFork(sample.stderr),
+                Stream.decodeText(),
+                Stream.mkString,
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+        }),
+      ).pipe(Effect.option);
+      const sample = rss._tag === "Some" && rss.value[0] === 0 ? rss.value[1].trim() : "";
+      if (!/^\d+$/u.test(sample)) {
+        const running = yield* child.isRunning.pipe(Effect.orElseSucceed(() => true));
+        if (!running) return yield* Effect.never;
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Could not measure jq memory while the filter was running.",
+        });
+      }
+      if (Number(sample) > limits.rssKiB) {
         return yield* invalidRequest(
           "jq filter used too much memory. Project fewer fields or avoid collecting the whole stream.",
         );
       }
-      yield* Effect.sleep("50 millis");
     }
   });
   yield* Effect.scoped(
@@ -124,7 +147,12 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
         .spawn(
           ChildProcess.make(
             jq,
-            [...sandboxArgs, "-n", "--", `def __check:\n${filter}\n; empty | __check`],
+            [
+              ...sandboxArgs,
+              "-n",
+              "--",
+              `def __check_grouped: (\n${filter}\n); def __check: \n${filter}\n; empty | (__check_grouped, __check)`,
+            ],
             options,
           ),
         )
@@ -165,7 +193,9 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
             while (offset < chunk.length) {
               const end = chunk.indexOf("\n", offset);
               const stop = end === -1 ? chunk.length : end;
-              if (!oversizedLine && pending.length + stop - offset <= maxLine) {
+              const marker = `[${seq}]`;
+              const limit = group.size > groupBudget ? marker.length : maxLine;
+              if (!oversizedLine && pending.length + stop - offset <= limit) {
                 pending += chunk.slice(offset, stop);
               } else {
                 oversizedLine = true;
@@ -174,7 +204,10 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
               }
               if (end === -1) break;
               offset = end + 1;
-              if (!oversizedLine) {
+              if (!oversizedLine && pending === marker) {
+                yield* Queue.offer(markers, group);
+                group = { values: [], size: 0 };
+              } else if (!oversizedLine && group.size <= groupBudget) {
                 let lossyNumber = false;
                 const frame = decodeFrame(
                   pending.replace(jsonTokens, (token, number: string | undefined) => {
@@ -186,14 +219,11 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
                 if (frame._tag === "None" || frame.value[0] !== seq) {
                   return yield* invalidRequest("jq filter returned an invalid stream frame.");
                 }
-                if (frame.value.length === 1) {
-                  yield* Queue.offer(markers, group);
-                  group = { values: [], size: 0 };
-                } else if (frame.value.length === 3) {
+                if (frame.value.length === 3) {
                   group.error ??= frame.value[2].replace(/[\p{Cc}\p{Cs}]/gu, " ").slice(0, 70);
                 } else if (lossyNumber) {
                   group.error ??= "jq returned a number that cannot round-trip through JSON.";
-                } else if (group.size <= groupBudget) {
+                } else {
                   const value = frame.value[1];
                   const json = yield* encodeJson(value);
                   const escaped = yield* encodeJson(json);
