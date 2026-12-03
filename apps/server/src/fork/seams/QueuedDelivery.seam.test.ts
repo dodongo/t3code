@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  DelegationProfileName,
   EventId,
   NodeId,
   ProviderSessionId,
@@ -57,6 +58,7 @@ import {
 import { ProviderTurnStartServiceV2 } from "../../orchestration-v2/ProviderTurnStartService.ts";
 import { RunFinalizationService } from "../../orchestration-v2/RunFinalizationService.ts";
 import { RuntimeRequestServiceV2 } from "../../orchestration-v2/RuntimeRequestService.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ThreadTitleRegenerationService } from "../../orchestration-v2/ThreadTitleRegenerationService.ts";
 import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
@@ -82,6 +84,7 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
   ).pipe(Layer.provide(Sqlite.layerMemory));
   const dependencies = Layer.mergeAll(
     stores,
+    ThreadCommandExecutor.layer,
     hooks,
     FileSystem.layerNoop({}),
     Path.layer,
@@ -400,6 +403,111 @@ const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
   createdBy: "agent",
   creationSource: "mcp",
 };
+
+it.effect("OrchestratorV2.recoverDelegatedTasks: a refused unread steer is not requeued", () => {
+  const calls: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+  const hooks = Layer.succeed(ForkHooks, {
+    agentWorkspace: ForkHooks.keepAgentWorktree,
+    beforeAgentRun: ForkHooks.allowAgentRun,
+    runtimeInstructions: () => Effect.undefined,
+    beforeQueuedDelivery: (input) =>
+      Effect.sync(() => calls.push(input)).pipe(
+        Effect.andThen(Effect.fail(new ForkRefusal({ message: "Recovery refused" }))),
+      ),
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId } = source;
+    yield* createThread(orchestrator, threadId);
+    yield* projections.apply({
+      type: "run.created",
+      id: EventId.make("recovery:run"),
+      threadId,
+      occurredAt: now,
+      payload: { ...source, status: "completed", completedAt: now },
+    });
+    yield* projections.apply({
+      type: "message.updated",
+      id: EventId.make("recovery:message"),
+      threadId,
+      occurredAt: now,
+      payload: message,
+    });
+    yield* projections.apply({
+      type: "turn-item.updated",
+      id: EventId.make("recovery:item"),
+      threadId,
+      runId: source.id,
+      occurredAt: now,
+      payload: { ...item, status: "pending" },
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    assert.deepEqual(calls, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      projection.runs.map(({ id, status }) => ({ id, status })),
+      [{ id: source.id, status: "completed" }],
+    );
+    assert.equal(projection.turnItems.find(({ id }) => id === item.id)?.status, "cancelled");
+  }).pipe(Effect.provide(orchestratorLayer(hooks)));
+});
+
+it.effect(
+  "OrchestratorV2.refreshPersistentChildSelection: a locked reuse guard aborts configuration",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:persistent-child");
+      const profileName = DelegationProfileName.make("reviewer");
+      yield* createThread(orchestrator, source.threadId);
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const parent = yield* projections.getThread(source.threadId);
+      yield* projections.apply({
+        type: "thread.created",
+        id: EventId.make("persistent:profile"),
+        threadId,
+        occurredAt: now,
+        payload: { ...parent, id: threadId, delegationProfile: profileName },
+      });
+      yield* projections.apply({
+        type: "run.created",
+        id: EventId.make("persistent:parent-run"),
+        threadId: source.threadId,
+        occurredAt: now,
+        payload: source,
+      });
+      const refusal = new ForkRefusal({ message: "Reuse refused" });
+      const input = {
+        parentThreadId: source.threadId,
+        parentRun: source,
+        profileName,
+        validateSettings: Effect.void,
+        command: {
+          type: "provider.switch",
+          commandId: CommandId.make("persistent:switch"),
+          threadId,
+          modelSelection: { ...modelSelection, model: "another-model" },
+        },
+        configure: () => Effect.die("A rejected reuse must not configure the child"),
+      } as const;
+      const error = yield* orchestrator
+        .refreshPersistentChildSelection({
+          ...input,
+          beforeReuse: (shell) =>
+            Effect.gen(function* () {
+              assert.equal(shell.id, threadId);
+              assert.deepEqual(shell.modelSelection, modelSelection);
+              assert.sameMembers([...(yield* executor.activeKeys)], [source.threadId, threadId]);
+              return yield* refusal;
+            }),
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(error, refusal);
+      assert.deepEqual(yield* executor.activeKeys, []);
+    }).pipe(Effect.provide(orchestratorLayer(ForkHooks.noop))),
+);
 
 it("undeliveredSteerEvents: cancels only the matching uncancelled message and notifies its runs", () => {
   const noticeId = (run: OrchestrationV2Run) => TurnItemId.make(`notice:${run.id}`);

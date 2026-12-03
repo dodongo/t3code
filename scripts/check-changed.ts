@@ -31,7 +31,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -41,12 +40,15 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import {
-  forkTestRoots,
+  codeFile,
+  comparisonBase,
+  git,
+  gitLines,
   integrationTestFile,
-  postPushSeamFiles,
-  readKnownFailures,
-  skipPattern,
-} from "./fork-tests.ts";
+  selectAdjacentTests,
+  workingChanges,
+} from "./changed-test-selection.ts";
+import { forkTestRoots, postPushSeamFiles, readKnownFailures, skipPattern } from "./fork-tests.ts";
 
 const GiB = 1024 ** 3;
 
@@ -144,38 +146,6 @@ const decodeRootPackageJson = Schema.decodeEffect(
   ),
 );
 
-const collectBytes = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
-  Stream.runCollect(stream).pipe(Effect.map((chunks) => Buffer.concat(chunks)));
-
-// Fails on a nonzero exit: an empty file list from a broken index would
-// otherwise pass as "no changes". quotePath=false keeps non-ASCII paths as real
-// paths instead of quoted escapes.
-export const git = Effect.fn("checkChanged.git")(function* (
-  cwd: string,
-  args: ReadonlyArray<string>,
-) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const handle = yield* spawner.spawn(
-        ChildProcess.make("git", ["-c", "core.quotePath=false", ...args], { cwd }),
-      );
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [collectBytes(handle.stdout), collectBytes(handle.stderr), handle.exitCode],
-        { concurrency: "unbounded" },
-      );
-      if (exitCode !== 0) {
-        return yield* Effect.fail(
-          `check:changed: git ${args.join(" ")} exited with ${exitCode}: ${stderr.toString().trim()}`,
-        );
-      }
-      return stdout;
-    }),
-  );
-});
-export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
-  git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
-
 // Ignored files that checks read: generated sources, declarations, and env files.
 const checkInput = /(^|\/)\.(generated|astro)\/|\.d\.ts$|(^|\/)\.env[^/]*$/;
 const inNodeModules = /(^|\/)node_modules\//;
@@ -217,52 +187,8 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
     .sort();
 });
 
-export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function* (
-  root: string,
-  explicitRef: Option.Option<string>,
-) {
-  const candidates = Option.isSome(explicitRef)
-    ? [{ ref: explicitRef.value, rev: explicitRef.value }]
-    : yield* Effect.gen(function* () {
-        const [remotes, config] = yield* Effect.all(
-          [
-            gitLines(root, ["remote"]),
-            git(root, ["config", "--get", "--default", "", "git-repo.pushBranch"]),
-          ],
-          { concurrency: 2 },
-        );
-        const pushBranch = config.toString().trim();
-        const branches =
-          pushBranch === "" || pushBranch === "main" ? ["main"] : ["main", pushBranch];
-        return remotes.flatMap((remote) =>
-          branches.map((branch) => {
-            const ref = `${remote}/${branch}`;
-            return { ref, rev: `refs/remotes/${ref}` };
-          }),
-        );
-      });
-  let closest: { ref: string; base: string; ahead: number } | undefined;
-  for (const { ref, rev } of candidates) {
-    const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(
-      Effect.map((stdout) => stdout.toString().trim()),
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (!base) continue;
-    const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
-    if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
-  }
-  if (!closest) {
-    const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
-    return yield* Effect.fail(
-      "check:changed: no merge base with " + tried + ". Run git fetch or pass a ref.",
-    );
-  }
-  return closest;
-});
-
-// CI's lint and knip also read Astro components' frontmatter.
-const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
+
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
@@ -397,10 +323,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       `check:changed: apps/mobile must match upstream:\n${[...mobileChanges, ...untrackedMobile].join("\n")}`,
     );
   }
-  // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
-  const files = [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+  const { changedFiles, untrackedFiles, files } = yield* workingChanges(root, base);
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -432,8 +355,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     for (const file of [
       // Raw bytes of changed files too: .gitattributes normalizes line endings in
       // the diff, but the formatter reads the file as it is on disk.
-      ...(yield* changedFiles),
-      ...(yield* untrackedFiles),
+      ...changedFiles,
+      ...untrackedFiles,
       ...ignored,
       "node_modules/.modules.yaml",
       "node_modules/.pnpm/lock.yaml",
@@ -460,7 +383,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
-  const code = present.filter((file) => CODE.test(file));
+  const code = present.filter((file) => codeFile.test(file));
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
 
@@ -469,20 +392,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const { forkOnly, runForkTests, runMobileCompat, seamTests } = selectForkTests(files);
-  const tests = new Set(forkOnly ? [] : code.filter(isPrePushTest));
+  const tests = new Set(yield* selectAdjacentTests(root, forkOnly ? [] : code, isPrePushTest));
   for (const test of seamTests.filter(isPrePushTest)) tests.add(test);
   if (runMobileCompat) {
     tests.add("apps/server/src/orchestration-v2/WireProjection.test.ts");
     tests.add("apps/server/src/peer/PeerThreadRelay.test.ts");
   }
-  for (const file of forkOnly ? [] : code) {
-    const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      const candidate = path.join(dir, entry).replaceAll("\\", "/");
-      if (entry.startsWith(prefix) && isPrePushTest(candidate)) tests.add(candidate);
-    }
-  }
+
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (!forkOnly && affected.includes("t3")) {
@@ -551,7 +467,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // export, or dependency unused (removing the last import of a helper does), so
   // it runs whenever code or a manifest changes.
   const runKnip = files.some(
-    (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
+    (file) =>
+      codeFile.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
   // CI runs knip:check as a task that depends on one script per pass. The passes
   // do not depend on each other, so they run side by side here.

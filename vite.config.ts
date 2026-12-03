@@ -166,15 +166,7 @@ export default defineConfig({
     ...(isRepoRootTestRun
       ? {
           projects: [
-            ...TEST_CONFIG_PACKAGES.map((dir) =>
-              prePushExclusions.length === 0 || dir === "apps/server"
-                ? dir
-                : {
-                    extends: `./${dir}/vite.config.ts`,
-                    root: dir,
-                    test: { exclude: TEST_EXCLUDE },
-                  },
-            ),
+            ...TEST_CONFIG_PACKAGES,
             {
               extends: true,
               test: {

@@ -11,22 +11,23 @@ import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
-  comparisonBase,
   defaultConcurrency,
   docReaderTests,
-  gitLines,
   ignoredCheckInputs,
   runSteps,
   selectForkTests,
   splitTests,
   type Step,
 } from "./check-changed.ts";
+import { comparisonBase, gitLines, selectPostPushTests } from "./changed-test-selection.ts";
 import { forkTestRoots, postPushTestFiles } from "./fork-tests.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
@@ -457,7 +458,13 @@ function fixture(remotes: Record<string, "A" | "B">) {
   };
 }
 
-const inFixture = <A, E>(effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>) =>
+const inFixture = <A, E>(
+  effect: Effect.Effect<
+    A,
+    E,
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+  >,
+) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     return yield* effect.pipe(
@@ -494,6 +501,32 @@ it("considers the configured push branch on each remote but leaves explicit refs
   const explicit = await compare(project.root, Option.some("origin/main"));
   assert.strictEqual(explicit.base, project.commits.A);
   assert.strictEqual(explicit.ref, "origin/main");
+});
+
+it("selectPostPushTests: keeps the floor when the diff is empty", async () => {
+  using project = fixture({});
+  const floor = postPushTestFiles();
+  const files = await inFixture(selectPostPushTests(project.root, Option.some("HEAD"), floor));
+  assert.deepEqual(files, floor);
+});
+
+it("selectPostPushTests: adds changed upstream integration tests and adjacent integration tests", async () => {
+  using project = fixture({ origin: "B" });
+  const dir = "apps/server/src/orchestration-v2/Adapters";
+  NodeFS.mkdirSync(NodePath.join(project.root, dir), { recursive: true });
+  const changed = `${dir}/ClaudeAdapterV2.integration.test.ts`;
+  const adjacent = `${dir}/CodexAdapterV2.integration.test.ts`;
+  for (const file of [changed, adjacent, `${dir}/CodexAdapterV2.test.ts`]) {
+    NodeFS.writeFileSync(NodePath.join(project.root, file), "");
+  }
+  project.git("add", ".");
+  project.git("commit", "-m", "Add adapter tests");
+  project.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  NodeFS.writeFileSync(NodePath.join(project.root, changed), "// changed");
+  NodeFS.writeFileSync(NodePath.join(project.root, `${dir}/CodexAdapterV2.ts`), "");
+  const floor = postPushTestFiles();
+  const files = await inFixture(selectPostPushTests(project.root, Option.none(), floor));
+  assert.deepEqual(files, [...floor, changed, adjacent]);
 });
 
 it("lists the ignored inputs that main's pathspecs list, without entering node_modules", async () => {
@@ -546,6 +579,7 @@ function launcherFixture() {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
+    "scripts/changed-test-selection.ts",
     "scripts/fork-tests.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {

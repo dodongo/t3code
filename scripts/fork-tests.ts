@@ -9,6 +9,10 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { integrationTestFile, selectPostPushTests } from "./changed-test-selection.ts";
 
 export interface KnownFailure {
   readonly file: string;
@@ -18,7 +22,6 @@ export interface KnownFailure {
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 export const forkTestRoots = ["apps/server/src/fork/", "packages/contracts/src/fork/"] as const;
-export const integrationTestFile = /\.integration\.test\.[cm]?[jt]sx?$/;
 export const postPushSeamFiles = [
   "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
   "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
@@ -309,7 +312,13 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   }
   const filterArgs = failures.length === 0 ? [] : ["-t", skipPattern(failures)];
   if (argv[0] === "--post-push") {
-    const files = postPushTestFiles();
+    if (argv.length > 2) throw new Error("Usage: fork-tests --post-push [ref]");
+
+    const files = await selectPostPushTests(
+      root,
+      Option.fromNullishOr(argv[1]),
+      postPushTestFiles(),
+    ).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
     for (const file of files) {
       if (!NodeFS.statSync(NodePath.join(root, file), { throwIfNoEntry: false })?.isFile()) {
         throw new Error(`Post-push list names a missing test file: ${file}`);
