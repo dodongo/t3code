@@ -625,7 +625,7 @@ it.effect(
         const malformed = yield* call({ filter: ".itemId", cursor: "not a cursor" });
         assert.match(yield* malformed.text, /invalid_request/);
         const oversized = yield* call({ filter: ".itemId", cursor: "a".repeat(129) });
-        assert.match(yield* oversized.text, /128/);
+        assert.match(yield* oversized.text, /Invalid recall cursor/);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );

@@ -45,6 +45,7 @@ export const recall = Effect.fn("VccRecall.recall")(function* (
   const order = input.order ?? "desc";
   let resume: Pick<Position, "ordinal" | "rowid"> | undefined;
   if (input.cursor !== undefined) {
+    if (input.cursor.length > 128) return yield* invalidRequest("Invalid recall cursor.");
     const decoded = decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
     if (decoded._tag === "None") return yield* invalidRequest("Invalid recall cursor.");
     const [, cursorOrder, ordinal, rowid] = decoded.value;
