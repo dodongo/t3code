@@ -16,6 +16,7 @@ const layer = Layer.mergeAll(
     delegation: {
       profiles: {
         advisor: profile,
+        worker: profile,
         reviewer: {
           ...profile,
           reviewLoop: { maxRounds: 3, maxLowScores: 2, lowScore: 7, escalateTo: "advisor" },
@@ -26,7 +27,7 @@ const layer = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerMemory));
 
 it.effect(
-  "t3_review_approvals: returns approvals from the newest 50 completed reviewer runs without delivering a child result",
+  "t3_review_approvals: returns approvals from the newest 50 completed reviewer and escalation advisor runs without delivering a child result",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient;
@@ -35,6 +36,7 @@ it.effect(
       const newest = "a".repeat(40);
       const oldest = "b".repeat(40);
       const rejected = "c".repeat(40);
+      const advised = "e".repeat(40);
       const approve = (head: string, score = 9) =>
         `VERDICT: APPROVE\nSCORE: ${score}/10\nHEAD: ${head}`;
       const modelSelection = { instanceId: "pi", model: "replay" };
@@ -43,6 +45,7 @@ it.effect(
         ["fork", undefined, undefined],
         ["reviewer", "reviewer", "app_owned"],
         ["advisor", "advisor", "app_owned"],
+        ["worker", "worker", "app_owned"],
         ["native", "reviewer", "provider_native"],
         ["second", "reviewer", "app_owned"],
       ] as const) {
@@ -95,8 +98,10 @@ it.effect(
         { text: `Quoted reply:\n${approve(rejected)}` },
         { text: approve(rejected), status: "failed" },
         { text: approve(rejected), status: "interrupted" },
-        { text: approve(rejected), threadId: "advisor" },
+        { text: approve(rejected), threadId: "worker" },
         { text: approve(rejected), threadId: "native" },
+        { text: `Ruling:\n${approve(rejected)}`, threadId: "advisor" },
+        { text: approve(advised), threadId: "advisor" },
         { text: ` \n${approve(newest)}\n\nReviewed.`, threadId: "second" },
       ].entries()) {
         const id = `run-${index}`;
@@ -145,7 +150,7 @@ it.effect(
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
       const before = yield* delivery;
       expect(yield* call("main")).toMatchObject([
-        { result: { isChild: false, approvedHeads: [newest, oldest] } },
+        { result: { isChild: false, approvedHeads: [newest, advised, oldest] } },
       ]);
       expect(yield* call("fork")).toMatchObject([
         { result: { isChild: false, approvedHeads: [] } },
