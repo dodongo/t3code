@@ -74,7 +74,7 @@ const readDiagnostic = (child: ChildProcessSpawner.ChildProcessHandle) =>
   );
 
 const groupBudget = 7_200;
-const maxLine = 8_192;
+const maxLine = 6 * groupBudget + 64;
 const decodeFrame = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Union([
@@ -101,6 +101,9 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
   scan: (evaluate: Evaluate) => Effect.Effect<boolean, E, R>,
 ) {
   if (filter.includes("\0")) return yield* invalidRequest("jq filter cannot contain NUL.");
+  if (!filter.isWellFormed()) {
+    return yield* invalidRequest("jq filter must be well-formed Unicode.");
+  }
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const resolve = yield* SpawnExecutableResolution;
   const platform = yield* HostProcess.Platform;

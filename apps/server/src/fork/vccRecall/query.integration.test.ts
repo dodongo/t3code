@@ -454,19 +454,15 @@ it.effect("recall: never exposes a withheld webhook token in text", () =>
 it.effect("recall: repairs lone surrogates in stored item text", () =>
   Effect.gen(function* () {
     yield* setup;
-    yield* addItem(caller, "first", "compaction", { summary: "first" });
-    yield* addItem(caller, "middle", "compaction", { summary: "middle\ud83d", "k\ud83d": "v" });
-    yield* addItem(caller, "last", "compaction", { summary: "last" });
+    yield* addItem(caller, "a", "compaction", { summary: "first" });
+    yield* addItem(caller, "b", "compaction", { summary: "middle\ud83d", "k\ud83d": "v" });
+    yield* addItem(caller, "c", "compaction", { summary: "last" });
     assert.deepEqual((yield* recall(caller, { filter: ".text" })).results, [
+      "last",
       "middle�",
-      "last",
       "first",
     ]);
-    assert.deepEqual((yield* recall(caller, { filter: ".itemId" })).results, [
-      "middle",
-      "last",
-      "first",
-    ]);
+    assert.deepEqual((yield* recall(caller, { filter: ".itemId" })).results, ["c", "b", "a"]);
   }).pipe(Effect.provide(database)),
 );
 
@@ -478,6 +474,31 @@ it.effect("jq recall: repairs nested input keys and values before encoding", () 
       (evaluate) => evaluate("cursor", { nested: [{ "k\ud83d": "v\ud83d" }] }),
     );
     assert.deepEqual(result.results, [{ "k�": "v�" }]);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("jq recall: keeps a result whose jq escapes exceed the reply budget", () =>
+  Effect.gen(function* () {
+    const text = "\u007f".repeat(1_500);
+    const result = yield* runJq(
+      ".text",
+      () => {},
+      (evaluate) => evaluate("cursor", { text }),
+    );
+    assert.deepEqual(result.results, [text]);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("jq recall: rejects a filter that is not well-formed Unicode", () =>
+  Effect.gen(function* () {
+    const failure = yield* Effect.flip(
+      runJq(
+        '"\ud83d"',
+        () => {},
+        (evaluate) => evaluate("cursor", {}),
+      ),
+    );
+    assert.equal(failure.message, "jq filter must be well-formed Unicode.");
   }).pipe(Effect.provide(database)),
 );
 
@@ -625,7 +646,7 @@ it.effect(
         const malformed = yield* call({ filter: ".itemId", cursor: "not a cursor" });
         assert.match(yield* malformed.text, /invalid_request/);
         const oversized = yield* call({ filter: ".itemId", cursor: "a".repeat(129) });
-        assert.match(yield* oversized.text, /Invalid recall cursor/);
+        assert.match(yield* oversized.text, /Recall cursor is too long/);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );
