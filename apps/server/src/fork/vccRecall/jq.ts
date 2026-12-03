@@ -46,6 +46,9 @@ const changesNumericValue = (source: string) => {
   return source !== encoded && normalizeDecimal(source) !== normalizeDecimal(encoded);
 };
 
+const sanitizeDiagnostic = (message: string, limit: number) =>
+  message.replace(/[\p{Cc}\p{Cs}]/gu, " ").slice(0, limit);
+
 const readDiagnostic = (child: ChildProcessSpawner.ChildProcessHandle) =>
   Stream.runFold(
     child.stderr,
@@ -55,7 +58,7 @@ const readDiagnostic = (child: ChildProcessSpawner.ChildProcessHandle) =>
         ? bytes
         : Buffer.concat([bytes, chunk.subarray(0, 2_048 - bytes.length)]),
   ).pipe(
-    Effect.map((bytes) => bytes.toString().split("\n", 1)[0] ?? ""),
+    Effect.map((bytes) => sanitizeDiagnostic(bytes.toString().split("\n", 1)[0] ?? "", 300)),
     Effect.orElseSucceed(() => ""),
   );
 
@@ -124,7 +127,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
             { concurrency: "unbounded" },
           );
         }),
-      ).pipe(Effect.option);
+      ).pipe(Effect.timeout("1 second"), Effect.option);
       const sample = rss._tag === "Some" && rss.value[0] === 0 ? rss.value[1].trim() : "";
       if (!/^\d+$/u.test(sample)) {
         const running = yield* child.isRunning.pipe(Effect.orElseSucceed(() => true));
@@ -220,7 +223,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
                   return yield* invalidRequest("jq filter returned an invalid stream frame.");
                 }
                 if (frame.value.length === 3) {
-                  group.error ??= frame.value[2].replace(/[\p{Cc}\p{Cs}]/gu, " ").slice(0, 70);
+                  group.error ??= sanitizeDiagnostic(frame.value[2], 70);
                 } else if (lossyNumber) {
                   group.error ??= "jq returned a number that cannot round-trip through JSON.";
                 } else {

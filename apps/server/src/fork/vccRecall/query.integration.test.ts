@@ -568,6 +568,18 @@ it.effect(
         assert.isAbove(Buffer.byteLength(JSON.stringify(rpc.result)), 7_500);
         assert.equal(rpc.result.content[0]?.text, JSON.stringify(rpc.result.structuredContent));
         assert.isBelow(Buffer.byteLength(JSON.stringify(rpc.result)), 8_000);
+        const fatal = yield* call({
+          filter: '("jq: error: " + ("\u0001" * 2047)) | halt_error(1)',
+        });
+        const fatalText = yield* fatal.text;
+        const fatalMessage = fatalText
+          .split("\n")
+          .find((line) => line.startsWith("data: ") || line.startsWith("{"));
+        assert.isDefined(fatalMessage);
+        const fatalRpc = JSON.parse(fatalMessage!.replace(/^data: /, ""));
+        assert.include(JSON.stringify(fatalRpc.result), "jq: error:");
+        assert.notInclude(JSON.stringify(fatalRpc.result), "\\u0001");
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(fatalRpc.result)), 8_000);
         const malformed = yield* call({ filter: ".itemId", cursor: "not a cursor" });
         assert.match(yield* malformed.text, /invalid_request/);
       }),
@@ -734,19 +746,35 @@ it.live("recall: fails closed when a running jq cannot be sampled", () =>
     yield* setup;
     yield* addItem(caller, "one", "compaction", { summary: "one" });
     const real = yield* ChildProcessSpawner.ChildProcessSpawner;
-    for (const script of ["printf 1024; exit 1", "exit 0", "printf invalid"]) {
+    for (const script of [
+      "printf 1024; exit 1",
+      "exit 0",
+      "printf invalid",
+      "exec /bin/sleep 30",
+    ]) {
+      const sampler = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
       const spawner = ChildProcessSpawner.make((command) =>
-        real.spawn(
-          command._tag === "StandardCommand" && command.command === "/bin/ps"
-            ? ChildProcess.make("/bin/sh", ["-c", script])
-            : command,
-        ),
+        real
+          .spawn(
+            command._tag === "StandardCommand" && command.command === "/bin/ps"
+              ? ChildProcess.make("/bin/sh", ["-c", script], { killSignal: "SIGKILL" })
+              : command,
+          )
+          .pipe(
+            Effect.tap((child) =>
+              command._tag === "StandardCommand" && command.command === "/bin/ps"
+                ? Deferred.succeed(sampler, child)
+                : Effect.void,
+            ),
+          ),
       );
       const error = yield* Effect.flip(recall(caller, { filter: "range(1e12)" })).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
       assert.propertyVal(error, "code", "orchestration_error");
       assert.match(error.message, /Could not measure jq memory/);
+      const sampled = yield* Deferred.await(sampler);
+      assert.isFalse(yield* sampled.isRunning);
     }
   }).pipe(Effect.provide(database)),
 );
