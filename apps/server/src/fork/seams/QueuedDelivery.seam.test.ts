@@ -47,7 +47,6 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
 import { WorkspaceFolders } from "../../workspace/WorkspaceFolders.ts";
-import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import { CheckpointRollbackServiceV2 } from "../../orchestration-v2/CheckpointRollbackService.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import { ProjectionMaintenanceV2 } from "../../orchestration-v2/ProjectionMaintenance.ts";
@@ -72,22 +71,7 @@ const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
   openSession: () => Effect.die("Queue planning must not open a provider session"),
 };
 
-it.effect("OrchestratorV2.dispatch: a refused queue request can retry its command id", () => {
-  const threadId = ThreadId.make("thread:queue-seam");
-  const refusal = "Queue delivery refused by the fork";
-  const calls: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
-  const hooks = Layer.succeed(ForkHooks, {
-    agentWorkspace: ForkHooks.keepAgentWorktree,
-    beforeAgentRun: ForkHooks.allowAgentRun,
-    runtimeInstructions: () => Effect.undefined,
-    beforeQueuedDelivery: (input) =>
-      Effect.suspend(() => {
-        calls.push(input);
-        return calls.length === 1
-          ? Effect.fail(new ForkRefusal({ message: refusal }))
-          : Effect.void;
-      }),
-  });
+const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
   const stores = Layer.mergeAll(
     CommandReceiptStore.layer,
     EffectOutbox.layer,
@@ -130,25 +114,47 @@ it.effect("OrchestratorV2.dispatch: a refused queue request can retry its comman
         }),
     }),
   );
+  return Orchestrator.layer.pipe(Layer.provideMerge(dependencies));
+};
+
+const createThread = (orchestrator: Orchestrator.OrchestratorV2["Service"], threadId: ThreadId) =>
+  orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create:${threadId}`),
+    threadId,
+    projectId: ProjectId.make("project:queue-seam"),
+    title: "Queue seam",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: "/project",
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+it.effect("OrchestratorV2.dispatch: a refused queue request can retry its command id", () => {
+  const threadId = ThreadId.make("thread:queue-seam");
+  const refusal = "Queue delivery refused by the fork";
+  const calls: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+  const hooks = Layer.succeed(ForkHooks, {
+    agentWorkspace: ForkHooks.keepAgentWorktree,
+    beforeAgentRun: ForkHooks.allowAgentRun,
+    runtimeInstructions: () => Effect.undefined,
+    beforeQueuedDelivery: (input) =>
+      Effect.suspend(() => {
+        calls.push(input);
+        return calls.length === 1
+          ? Effect.fail(new ForkRefusal({ message: refusal }))
+          : Effect.void;
+      }),
+  });
 
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("queue-seam:create"),
-      threadId,
-      projectId: ProjectId.make("project:queue-seam"),
-      title: "Queue seam",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: "/project",
-      createdBy: "user",
-      creationSource: "web",
-    });
+    yield* createThread(orchestrator, threadId);
     const first = {
       type: "message.dispatch",
       commandId: CommandId.make("queue-seam:first"),
@@ -211,7 +217,7 @@ it.effect("OrchestratorV2.dispatch: a refused queue request can retry its comman
       { threadId, creationSource: "web", reason: "dispatch" },
       { threadId, creationSource: "web", reason: "dispatch" },
     ]);
-  }).pipe(Effect.provide(Orchestrator.layer.pipe(Layer.provideMerge(dependencies))));
+  }).pipe(Effect.provide(orchestratorLayer(hooks)));
 });
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
@@ -239,6 +245,7 @@ const message: OrchestrationV2ConversationMessage = {
   runId: source.id,
   nodeId: source.rootNodeId,
   role: "user",
+  senderThreadId: ThreadId.make("thread:sender"),
   text: "Follow up",
   attachments: [],
   streaming: false,
@@ -250,12 +257,17 @@ const message: OrchestrationV2ConversationMessage = {
 
 it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallback", () => {
   const providerTurnId = ProviderTurnId.make("provider-turn:steer-source");
-  const projection = {
-    ...idleThreadProjection(liveThreadShell(source.threadId)),
-    runs: [source],
-    messages: [message],
-  };
   const dispatches: boolean[] = [];
+  const refusal = "Blocked by fork";
+  const hooks = Layer.succeed(ForkHooks, {
+    agentWorkspace: ForkHooks.keepAgentWorktree,
+    beforeAgentRun: ForkHooks.allowAgentRun,
+    runtimeInstructions: () => Effect.undefined,
+    beforeQueuedDelivery: (input) =>
+      Effect.sync(() => {
+        assert.equal(input.reason, "declinedSteer");
+      }).pipe(Effect.andThen(Effect.fail(new ForkRefusal({ message: refusal })))),
+  });
   const layer = EffectWorker.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -270,21 +282,19 @@ it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallbac
               }),
             ),
         }),
-        Layer.mock(ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
-          dispatch: (command) =>
-            Effect.gen(function* () {
-              dispatches.push(yield* SteerQueueFallback);
-              assert.include(command, {
-                type: "message.dispatch",
-                threadId: source.threadId,
-                messageId: message.id,
-                steerFollowUpOfRunId: source.id,
-              });
-              assert.nestedPropertyVal(command, "dispatchMode.type", "queue_after_active");
-              return { sequence: 1, storedEvents: [] };
-            }),
-        }),
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            return Layer.mock(ThreadManagementService)({
+              getThreadRecords: orchestrator.getThreadRecords,
+              dispatch: (command) =>
+                Effect.gen(function* () {
+                  dispatches.push(yield* SteerQueueFallback);
+                  return yield* orchestrator.dispatch(command);
+                }),
+            });
+          }),
+        ),
         Layer.mock(ProviderSessionManagerV2)({}),
         Layer.mock(RunFinalizationService)({}),
         Layer.mock(CheckpointRollbackServiceV2)({}),
@@ -299,6 +309,33 @@ it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallbac
   );
   return Effect.gen(function* () {
     const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    for (const run of [source, senderRun]) {
+      yield* createThread(orchestrator, run.threadId);
+      yield* projections.apply({
+        type: "run.created",
+        id: EventId.make(`create:${run.id}`),
+        threadId: run.threadId,
+        occurredAt: now,
+        payload: run,
+      });
+    }
+    yield* projections.apply({
+      type: "message.updated",
+      id: EventId.make("seed:steered-message"),
+      threadId: source.threadId,
+      occurredAt: now,
+      payload: message,
+    });
+    yield* projections.apply({
+      type: "turn-item.updated",
+      id: EventId.make("seed:steered-item"),
+      threadId: source.threadId,
+      runId: source.id,
+      occurredAt: now,
+      payload: item,
+    });
     const timestamp = DateTime.formatIso(now);
     yield* executor.execute({
       id: "effect:steer-fallback",
@@ -321,39 +358,51 @@ it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallbac
       lastError: null,
     });
     assert.deepEqual(dispatches, [true]);
-  }).pipe(Effect.provide(layer));
+    const target = yield* orchestrator.getThreadProjection(source.threadId);
+    assert.equal(target.turnItems.find(({ id }) => id === item.id)?.status, "cancelled");
+    const sender = yield* orchestrator.getThreadProjection(senderRun.threadId);
+    const notice = sender.turnItems.find(
+      (entry) => entry.type === "system_notice" && entry.title === "Message not delivered",
+    );
+    assert.equal(notice?.runId, senderRun.id);
+    assert.equal(
+      notice?.type === "system_notice" && notice.message,
+      `The provider did not accept message ${message.id} to thread ${source.threadId}. ${refusal}`,
+    );
+  }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(orchestratorLayer(hooks)))));
 });
 
+const senderRun = {
+  ...source,
+  threadId: ThreadId.make("thread:sender"),
+  id: RunId.make("run:sender"),
+};
+const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
+  type: "user_message",
+  id: TurnItemId.make("item:steer"),
+  threadId: source.threadId,
+  runId: source.id,
+  nodeId: source.rootNodeId,
+  providerThreadId,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal: 1,
+  status: "completed",
+  title: null,
+  startedAt: now,
+  completedAt: null,
+  updatedAt: now,
+  messageId: message.id,
+  inputIntent: "steer",
+  text: message.text,
+  attachments: [],
+  createdBy: "agent",
+  creationSource: "mcp",
+};
+
 it("undeliveredSteerEvents: cancels only the matching uncancelled message and notifies its runs", () => {
-  const senderRun = {
-    ...source,
-    threadId: ThreadId.make("thread:sender"),
-    id: RunId.make("run:sender"),
-  };
   const noticeId = (run: OrchestrationV2Run) => TurnItemId.make(`notice:${run.id}`);
-  const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
-    type: "user_message",
-    id: TurnItemId.make("item:steer"),
-    threadId: source.threadId,
-    runId: source.id,
-    nodeId: source.rootNodeId,
-    providerThreadId,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 1,
-    status: "completed",
-    title: null,
-    startedAt: now,
-    completedAt: null,
-    updatedAt: now,
-    messageId: message.id,
-    inputIntent: "steer",
-    text: message.text,
-    attachments: [],
-    createdBy: "agent",
-    creationSource: "mcp",
-  };
   const input = { messageId: message.id, source, now, refusal: "Blocked by fork", noticeId };
   const [cancelled, ...notices] = undeliveredSteerEvents({
     ...input,

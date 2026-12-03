@@ -697,7 +697,7 @@ it.each(["apps/server/src/fork", "packages/example"])(
   "does not run integration tests beside a change in %s",
   (dir) => {
     using project = launcherFixture();
-    for (const name of ["value.ts", "value.test.ts", "value.integration.test.ts"]) {
+    for (const name of ["value.ts", "value.test.ts", "value.test.ts.integration.test.ts"]) {
       project.write(`${dir}/${name}`, "export {};\n");
     }
     project.write(`${dir}/nested/other.integration.test.ts`, "export {};\n");

@@ -3,7 +3,15 @@ import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import { postPushSeamFiles } from "./scripts/fork-tests.ts";
 
+const prePushExclusions =
+  process.env.CHECK_CHANGED_FORK_TEST_LIMIT_MS === undefined
+    ? []
+    : [
+        "**/*.integration.test.*",
+        ...postPushSeamFiles.map((file) => `**/${file.replace(/^apps\/server\//, "")}`),
+      ];
 const TEST_EXCLUDE = [
   "**/.repos/**",
   "**/.t3/**",
@@ -11,6 +19,7 @@ const TEST_EXCLUDE = [
   "**/dist/**",
   "**/dist-electron/**",
   "**/.{idea,git,cache,output,temp}/**",
+  ...prePushExclusions,
 ];
 
 // Directories whose tests belong to a package's own test config. desktop also
@@ -157,7 +166,15 @@ export default defineConfig({
     ...(isRepoRootTestRun
       ? {
           projects: [
-            ...TEST_CONFIG_PACKAGES,
+            ...TEST_CONFIG_PACKAGES.map((dir) =>
+              prePushExclusions.length === 0 || dir === "apps/server"
+                ? dir
+                : {
+                    extends: `./${dir}/vite.config.ts`,
+                    root: dir,
+                    test: { exclude: TEST_EXCLUDE },
+                  },
+            ),
             {
               extends: true,
               test: {
