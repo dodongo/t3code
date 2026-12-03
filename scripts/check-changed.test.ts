@@ -612,7 +612,9 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    const record = path.join(process.env.RECORDS, process.pid + '.json');
+    fs.writeFileSync(record + '.tmp', JSON.stringify({ args, cwd: process.cwd() }));
+    fs.renameSync(record + '.tmp', record);
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
@@ -667,9 +669,9 @@ function launcherFixture() {
       });
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
-      NodeFS.readdirSync(records).map((file) =>
-        JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
-      ),
+      NodeFS.readdirSync(records)
+        .filter((file) => file.endsWith(".json"))
+        .map((file) => JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8"))),
     [Symbol.dispose]() {
       NodeFS.rmSync(root, { recursive: true, force: true });
     },
