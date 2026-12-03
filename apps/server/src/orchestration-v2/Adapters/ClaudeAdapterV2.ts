@@ -4424,6 +4424,45 @@ function isClaudeLocalCommandEcho(message: SDKMessage): boolean {
   return typeof content === "string" && content.startsWith("<local-command-stdout>");
 }
 
+interface ClaudeCompactionLedger {
+  compactions: number;
+  readonly firstSeenAt: Map<string, number>;
+}
+
+function claudeRootFrameIds(message: SDKMessage): ReadonlyArray<string> {
+  if (message.type === "assistant" && message.parent_tool_use_id === null) {
+    return [message.message.id];
+  }
+  if (message.type === "user" && message.parent_tool_use_id === null) {
+    const content = message.message.content;
+    return typeof content === "string"
+      ? []
+      : content.flatMap((block) => (block.type === "tool_result" ? [block.tool_use_id] : []));
+  }
+  return [];
+}
+
+function claudeRootToolUseIds(message: SDKMessage): ReadonlyArray<string> {
+  return message.type === "assistant" && message.parent_tool_use_id === null
+    ? message.message.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
+    : [];
+}
+
+// Claude Code re-sends the messages a compaction keeps under new uuids, with their original
+// message and tool call ids, so any id first seen before the latest compaction marks a copy.
+function isClaudeCompactionKeptCopy(ledger: ClaudeCompactionLedger, message: SDKMessage): boolean {
+  const ids = claudeRootFrameIds(message);
+  const isCopy =
+    ids.length > 0 &&
+    ids.every((id) => (ledger.firstSeenAt.get(id) ?? ledger.compactions) < ledger.compactions);
+  if (!isCopy) {
+    for (const id of [...ids, ...claudeRootToolUseIds(message)]) {
+      if (!ledger.firstSeenAt.has(id)) ledger.firstSeenAt.set(id, ledger.compactions);
+    }
+  }
+  return isCopy;
+}
+
 function claudePendingBackgroundTasksFromRoster(
   roster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>,
   awaitedTaskIds: ReadonlySet<string>,
@@ -6688,6 +6727,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
+        const compactionLedgers = new Map<string, ClaudeCompactionLedger>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
@@ -11731,6 +11771,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return;
           }
+          const ledger = compactionLedgers.get(context.nativeThreadId) ?? {
+            compactions: 0,
+            firstSeenAt: new Map(),
+          };
+          compactionLedgers.set(context.nativeThreadId, ledger);
+          if (isClaudeCompactionKeptCopy(ledger, message)) {
+            if (message.type === "assistant" && input.replayed !== true) {
+              context.nativeMessageCursor = message.uuid;
+            }
+            return;
+          }
           if (context === (yield* Ref.get(activeTurn))) {
             const lifecycle = claudePromptLifecycle(message);
             if (
@@ -12148,6 +12199,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               budget.compacting = null;
               yield* persistAttachmentBudget(context.nativeThreadId);
             }
+            ledger.compactions += 1;
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
