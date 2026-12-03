@@ -23,7 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "effect/sql/SqlClient";
 import { runMigrations } from "../../persistence/Migrations.ts";
-import { JqLimits } from "./jq.ts";
+import { JqLimits, runJq } from "./jq.ts";
 import { recall } from "./query.ts";
 
 const database = Layer.mergeAll(
@@ -451,6 +451,36 @@ it.effect("recall: never exposes a withheld webhook token in text", () =>
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: repairs lone surrogates in stored item text", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "first", "compaction", { summary: "first" });
+    yield* addItem(caller, "middle", "compaction", { summary: "middle\ud83d", "k\ud83d": "v" });
+    yield* addItem(caller, "last", "compaction", { summary: "last" });
+    assert.deepEqual((yield* recall(caller, { filter: ".text" })).results, [
+      "middle�",
+      "last",
+      "first",
+    ]);
+    assert.deepEqual((yield* recall(caller, { filter: ".itemId" })).results, [
+      "middle",
+      "last",
+      "first",
+    ]);
+  }).pipe(Effect.provide(database)),
+);
+
+it.effect("jq recall: repairs nested input keys and values before encoding", () =>
+  Effect.gen(function* () {
+    const result = yield* runJq(
+      ".nested[0]",
+      () => {},
+      (evaluate) => evaluate("cursor", { nested: [{ "k\ud83d": "v\ud83d" }] }),
+    );
+    assert.deepEqual(result.results, [{ "k�": "v�" }]);
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: searches full text beyond 64 KiB and skips a group with a 4 KiB item ID", () =>
   Effect.gen(function* () {
     yield* setup;
@@ -594,6 +624,8 @@ it.effect(
         assert.notMatch(serialized, /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/u);
         const malformed = yield* call({ filter: ".itemId", cursor: "not a cursor" });
         assert.match(yield* malformed.text, /invalid_request/);
+        const oversized = yield* call({ filter: ".itemId", cursor: "a".repeat(129) });
+        assert.match(yield* oversized.text, /128/);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(database, NodeHttpServer.layerTest))),
 );

@@ -17,6 +17,17 @@ export const JqLimits = Context.Reference("t3/VccRecall/JqLimits", {
   defaultValue: () => ({ deadlineMs: 5_000, rssKiB: 512 * 1024 }),
 });
 
+const toWellFormedJson = (value: Schema.Json): Schema.Json => {
+  if (typeof value === "string") return value.toWellFormed();
+  if (Array.isArray(value)) return value.map(toWellFormedJson);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key.toWellFormed(), toWellFormedJson(entry)]),
+    );
+  }
+  return value;
+};
+
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const isFailure = Schema.is(OrchestratorMcpFailure);
 export interface RecallPage {
@@ -277,7 +288,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
         const scannedAll = yield* scan((cursor, item) =>
           Effect.gen(function* () {
             seq++;
-            const line = yield* encodeJson({ seq, item }).pipe(
+            const line = yield* encodeJson({ seq, item: toWellFormedJson(item) }).pipe(
               Effect.mapError(() => invalidRequest("Could not encode a jq input item.")),
             );
             if (!(yield* Queue.offer(input, encoder.encode(line + "\n")))) {

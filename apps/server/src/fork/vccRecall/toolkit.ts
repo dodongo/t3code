@@ -17,7 +17,9 @@ export const toolkit = Toolkit.make(
     parameters: Schema.Struct({
       filter: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
       cursor: Schema.optionalKey(
-        Schema.String.annotate({ description: "Pass the previous page's next value to continue." }),
+        Schema.String.check(Schema.isMaxLength(128)).annotate({
+          description: "Pass the previous page's next value to continue.",
+        }),
       ),
       order: Schema.optionalKey(Schema.Literals(["desc", "asc"])),
     }),
