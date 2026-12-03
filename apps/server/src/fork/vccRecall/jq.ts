@@ -46,7 +46,9 @@ const normalizeDecimal = (value: string) => {
   const [whole = "", fraction = ""] = (negative ? mantissa.slice(1) : mantissa).split(".");
   const digits = (whole + fraction).replace(/^0+/u, "");
   if (digits.length === 0) return "0";
-  const significant = digits.replace(/0+$/u, "");
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  const significant = digits.slice(0, end);
   return `${negative ? "-" : ""}${significant}e${BigInt(exponent) + BigInt(digits.length - significant.length - fraction.length)}`;
 };
 
@@ -233,10 +235,11 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
                     return "null";
                   }),
                 );
-                if (frame._tag === "None" || frame.value[0] !== seq) {
+                if (frame._tag === "None" && pending.startsWith(`[${seq},`)) {
+                  group.error ??= "jq could not print this value as JSON.";
+                } else if (frame._tag === "None" || frame.value[0] !== seq) {
                   return yield* invalidRequest("jq filter returned an invalid stream frame.");
-                }
-                if (frame.value.length === 3) {
+                } else if (frame.value.length === 3) {
                   group.error ??= sanitizeDiagnostic(frame.value[2], 70);
                 } else if (lossyNumber) {
                   group.error ??= "jq returned a number that cannot round-trip through JSON.";

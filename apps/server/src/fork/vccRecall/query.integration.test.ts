@@ -674,6 +674,22 @@ it.effect("recall: rejects wrapper escapes and accepts complete jq expressions",
   }).pipe(Effect.provide(database)),
 );
 
+it.effect("recall: reports 40,000-digit decimals as lossy and keeps the page", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* addItem(caller, "one", "compaction", { summary: "first" });
+    const result = yield* recall(caller, {
+      filter: '"kept", (range(10) | "1." + "0" * 40000 + "1" | tonumber)',
+    });
+    assert.isTrue(result.scannedAll);
+    assert.deepEqual(result.results, ["kept"]);
+    assert.deepEqual(result.errors, {
+      first: "jq returned a number that cannot round-trip through JSON.",
+      count: 1,
+    });
+  }).pipe(Effect.provide(database)),
+);
+
 it.effect("recall: hides input line numbers, caps diagnostics and rejects lossy numbers", () =>
   Effect.gen(function* () {
     yield* setup;
@@ -687,6 +703,11 @@ it.effect("recall: hides input line numbers, caps diagnostics and rejects lossy 
       first: "now is not available; filter on .time instead",
       count: 1,
     });
+    const deep = yield* recall(caller, {
+      filter: '"kept", reduce range(10001) as $x (1; [.])',
+    });
+    assert.deepEqual(deep.results, ["kept"]);
+    assert.deepEqual(deep.errors, { first: "jq could not print this value as JSON.", count: 1 });
     const long = yield* recall(caller, { filter: '"kept", error("x" * 8192)' });
     assert.deepEqual(long.results, ["kept"]);
     assert.deepEqual(long.errors, { first: "x".repeat(70), count: 1 });
