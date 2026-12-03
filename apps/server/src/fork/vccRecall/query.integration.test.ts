@@ -580,6 +580,18 @@ it.effect(
         assert.include(JSON.stringify(fatalRpc.result), "jq: error:");
         assert.notInclude(JSON.stringify(fatalRpc.result), "\\u0001");
         assert.isAtMost(Buffer.byteLength(JSON.stringify(fatalRpc.result)), 8_000);
+        const boundary = yield* call({
+          filter: '("jq: error: " + ("x" * 288) + "😀") | halt_error(1)',
+        });
+        const boundaryText = yield* boundary.text;
+        const boundaryMessage = boundaryText
+          .split("\n")
+          .find((line) => line.startsWith("data: ") || line.startsWith("{"));
+        assert.isDefined(boundaryMessage);
+        const boundaryRpc = JSON.parse(boundaryMessage!.replace(/^data: /, ""));
+        const serialized = JSON.stringify(boundaryRpc.result);
+        assert.include(serialized, `jq: error: ${"x".repeat(288)}`);
+        assert.notMatch(serialized, /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/u);
         const malformed = yield* call({ filter: ".itemId", cursor: "not a cursor" });
         assert.match(yield* malformed.text, /invalid_request/);
       }),
@@ -629,6 +641,11 @@ it.effect("recall: hides input line numbers, caps diagnostics and rejects lossy 
       filter: '"9007199254740993", 9007199254740992, {value: 9007199254740993}, "kept"',
     });
     assert.deepEqual(numeric.results, ["9007199254740993", 9007199254740992, "kept"]);
+    const boundary = yield* recall(caller, { filter: '"kept", error(("x" * 69) + "😀")' });
+    const boundaryReply = JSON.parse(JSON.stringify(boundary));
+    assert.deepEqual(boundaryReply.results, ["kept"]);
+    assert.deepEqual(boundaryReply.errors, { first: `${"x".repeat(69)} `, count: 1 });
+    assert.notMatch(boundaryReply.errors.first, /\p{Cs}/u);
     const exact = yield* recall(caller, { filter: "1.2300, 1 / 100000" });
     assert.deepEqual(exact.results, [1.23, 0.00001]);
     assert.notProperty(exact, "errors");

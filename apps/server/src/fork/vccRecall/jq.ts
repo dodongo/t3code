@@ -47,7 +47,7 @@ const changesNumericValue = (source: string) => {
 };
 
 const sanitizeDiagnostic = (message: string, limit: number) =>
-  message.replace(/[\p{Cc}\p{Cs}]/gu, " ").slice(0, limit);
+  message.slice(0, limit).replace(/[\p{Cc}\p{Cs}]/gu, " ");
 
 const readDiagnostic = (child: ChildProcessSpawner.ChildProcessHandle) =>
   Stream.runFold(
