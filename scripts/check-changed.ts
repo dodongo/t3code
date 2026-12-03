@@ -223,10 +223,24 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 ) {
   const candidates = Option.isSome(explicitRef)
     ? [{ ref: explicitRef.value, rev: explicitRef.value }]
-    : (yield* gitLines(root, ["remote"])).map((name) => ({
-        ref: name + "/main",
-        rev: "refs/remotes/" + name + "/main",
-      }));
+    : yield* Effect.gen(function* () {
+        const [remotes, config] = yield* Effect.all(
+          [
+            gitLines(root, ["remote"]),
+            git(root, ["config", "--get", "--default", "", "git-repo.pushBranch"]),
+          ],
+          { concurrency: 2 },
+        );
+        const pushBranch = config.toString().trim();
+        const branches =
+          pushBranch === "" || pushBranch === "main" ? ["main"] : ["main", pushBranch];
+        return remotes.flatMap((remote) =>
+          branches.map((branch) => {
+            const ref = `${remote}/${branch}`;
+            return { ref, rev: `refs/remotes/${ref}` };
+          }),
+        );
+      });
   let closest: { ref: string; base: string; ahead: number } | undefined;
   for (const { ref, rev } of candidates) {
     const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(

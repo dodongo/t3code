@@ -424,14 +424,14 @@ function fixture(remotes: Record<string, "A" | "B">) {
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-check-changed-")),
   );
   const commits: Record<string, string> = {};
+  const git = (...args: Array<string>) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8", env }).trim();
   try {
     const write = (file: string, content: string) => {
       const path = NodePath.join(root, file);
       NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
       NodeFS.writeFileSync(path, content);
     };
-    const git = (...args: Array<string>) =>
-      NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8", env }).trim();
     git("init");
     for (const name of ["A", "B", "C"]) {
       write(`${name}.txt`, name);
@@ -449,6 +449,7 @@ function fixture(remotes: Record<string, "A" | "B">) {
   }
   return {
     commits,
+    git,
     root,
     [Symbol.dispose]() {
       NodeFS.rmSync(root, { recursive: true, force: true });
@@ -478,11 +479,21 @@ it.each(["upstream", "team/upstream"])(
   },
 );
 
-it("compares against an explicit ref instead of the closest remote main", async () => {
-  using project = fixture({ origin: "A", upstream: "B" });
-  const result = await compare(project.root, Option.some("origin/main"));
-  assert.strictEqual(result.base, project.commits.A);
-  assert.strictEqual(result.ref, "origin/main");
+it("considers the configured push branch on each remote but leaves explicit refs unchanged", async () => {
+  using project = fixture({ origin: "A", upstream: "A" });
+  project.git("update-ref", "refs/remotes/upstream/fork/custom", project.commits.B!);
+  const unconfigured = await compare(project.root, Option.none());
+  assert.strictEqual(unconfigured.base, project.commits.A);
+  assert.strictEqual(unconfigured.ref, "origin/main");
+
+  project.git("config", "git-repo.pushBranch", "fork/custom");
+  const configured = await compare(project.root, Option.none());
+  assert.strictEqual(configured.base, project.commits.B);
+  assert.strictEqual(configured.ref, "upstream/fork/custom");
+
+  const explicit = await compare(project.root, Option.some("origin/main"));
+  assert.strictEqual(explicit.base, project.commits.A);
+  assert.strictEqual(explicit.ref, "origin/main");
 });
 
 it("lists the ignored inputs that main's pathspecs list, without entering node_modules", async () => {
