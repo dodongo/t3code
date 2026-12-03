@@ -29,11 +29,21 @@ export interface RecallPage {
 
 const sandboxArgs = ["-c", "--unbuffered", "-L", "/dev/null"] as const;
 const jsonTokens = /"(?:[^"\\]|\\.)*"|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/gu;
-const lossyNumber = (line: string) => {
-  for (const [, number] of line.matchAll(jsonTokens)) {
-    if (number !== undefined && JSON.stringify(Number(number)) !== number) return true;
-  }
-  return false;
+const normalizeDecimal = (value: string) => {
+  const [mantissa = "", exponent = "0"] = value.toLowerCase().split("e");
+  const negative = mantissa.startsWith("-");
+  const [whole = "", fraction = ""] = (negative ? mantissa.slice(1) : mantissa).split(".");
+  const digits = (whole + fraction).replace(/^0+/u, "");
+  if (digits.length === 0) return "0";
+  const significant = digits.replace(/0+$/u, "");
+  return `${negative ? "-" : ""}${significant}e${BigInt(exponent) + BigInt(digits.length - significant.length - fraction.length)}`;
+};
+
+const changesNumericValue = (source: string) => {
+  const value = Number(source);
+  if (!Number.isFinite(value)) return true;
+  const encoded = JSON.stringify(value);
+  return source !== encoded && normalizeDecimal(source) !== normalizeDecimal(encoded);
 };
 
 const readDiagnostic = (child: ChildProcessSpawner.ChildProcessHandle) =>
@@ -85,7 +95,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
   const limits = yield* JqLimits;
   const jq = yield* Effect.promise(async () => resolve("jq", platform, environment));
   if (jq === undefined) return yield* invalidRequest("jq was not found on the server PATH.");
-  const wrapped = `.seq as $__seq | (try (.item | (def input: error("input is not available"); def inputs: error("inputs is not available"); def input_line_number: error("input_line_number is not available");\n${filter}\n) | [$__seq, .]) catch [$__seq, null, (tostring | .[:200])]), [$__seq]`;
+  const wrapped = `.seq as $__seq | (try (.item | (def input: error("input is not available"); def inputs: error("inputs is not available"); def input_line_number: error("input_line_number is not available"); def now: error("now is not available; filter on .time instead");\n${filter}\n) | [$__seq, .]) catch [$__seq, null, (tostring | .[:200])]), [$__seq]`;
   const options = {
     shell: false,
     env: {},
@@ -165,8 +175,14 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
               if (end === -1) break;
               offset = end + 1;
               if (!oversizedLine) {
-                const line = pending;
-                const frame = decodeFrame(line);
+                let lossyNumber = false;
+                const frame = decodeFrame(
+                  pending.replace(jsonTokens, (token, number: string | undefined) => {
+                    if (number === undefined || !changesNumericValue(number)) return token;
+                    lossyNumber = true;
+                    return "null";
+                  }),
+                );
                 if (frame._tag === "None" || frame.value[0] !== seq) {
                   return yield* invalidRequest("jq filter returned an invalid stream frame.");
                 }
@@ -175,7 +191,7 @@ export const runJq = Effect.fn("VccRecall.runJq")(function* <E, R>(
                   group = { values: [], size: 0 };
                 } else if (frame.value.length === 3) {
                   group.error ??= frame.value[2].replace(/[\p{Cc}\p{Cs}]/gu, " ").slice(0, 70);
-                } else if (lossyNumber(line)) {
+                } else if (lossyNumber) {
                   group.error ??= "jq returned a number that cannot round-trip through JSON.";
                 } else if (group.size <= groupBudget) {
                   const value = frame.value[1];

@@ -18,7 +18,8 @@ it.each([
   [null, undefined, null, null],
   ["cua_repl.js", "native:computer-use", null, null],
   ["other.codemode", "mcp:codemode", "codemode", null],
-  ["mcp__other__read", "mcp:codemode", "codemode", null],
+  ["mcp__other__read", "mcp:codemode", "other", "read"],
+  ["mcp__claude_ai_Linear__list_issues", "mcp:Linear", "claude_ai_Linear", "list_issues"],
   ["codemode", "mcp:codemode", "codemode", null],
 ] as const)("mcpToolIdentity: identifies %s with source %s", (raw, source, mcpServer, mcpTool) => {
   expect(mcpToolIdentity(raw, source)).toEqual({ mcpServer, mcpTool });

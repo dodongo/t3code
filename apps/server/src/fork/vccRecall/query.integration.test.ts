@@ -579,7 +579,12 @@ it.effect("recall: rejects wrapper escapes and accepts complete jq expressions",
     yield* setup;
     yield* addItem(caller, "one", "compaction", { summary: "first" });
     yield* addItem(caller, "two", "compaction", { summary: "second" });
-    for (const filter of [".) | input | (.", ".) | [$__seq], [$__seq + 5] | (.", "$__seq"]) {
+    for (const filter of [
+      ".) | input | (.",
+      ".) | [$__seq], [$__seq + 5] | (.",
+      "$__seq",
+      "[$__seq]",
+    ]) {
       const error = yield* Effect.flip(recall(caller, { filter }));
       assert.propertyVal(error, "code", "invalid_request");
       assert.match(error.message, /^jq: error:/);
@@ -598,6 +603,12 @@ it.effect("recall: hides input line numbers, caps diagnostics and rejects lossy 
     const position = yield* recall(caller, { filter: "input_line_number" });
     assert.deepEqual(position.results, []);
     assert.deepEqual(position.errors, { first: "input_line_number is not available", count: 1 });
+    const clock = yield* recall(caller, { filter: "now" });
+    assert.deepEqual(clock.results, []);
+    assert.deepEqual(clock.errors, {
+      first: "now is not available; filter on .time instead",
+      count: 1,
+    });
     const long = yield* recall(caller, { filter: '"kept", error("x" * 8192)' });
     assert.deepEqual(long.results, ["kept"]);
     assert.deepEqual(long.errors, { first: "x".repeat(70), count: 1 });
@@ -605,6 +616,15 @@ it.effect("recall: hides input line numbers, caps diagnostics and rejects lossy 
       filter: '"9007199254740993", 9007199254740992, {value: 9007199254740993}, "kept"',
     });
     assert.deepEqual(numeric.results, ["9007199254740993", 9007199254740992, "kept"]);
+    const exact = yield* recall(caller, { filter: "1.2300, 1 / 100000" });
+    assert.deepEqual(exact.results, [1.23, 0.00001]);
+    assert.notProperty(exact, "errors");
+    const overflow = yield* recall(caller, { filter: '"kept", 1e1000' });
+    assert.deepEqual(overflow.results, ["kept"]);
+    assert.deepEqual(overflow.errors, {
+      first: "jq returned a number that cannot round-trip through JSON.",
+      count: 1,
+    });
     assert.deepEqual(numeric.errors, {
       first: "jq returned a number that cannot round-trip through JSON.",
       count: 1,
