@@ -4,7 +4,7 @@ export const reviewLoopFields = (profileName: Schema.String) => ({
   reviewLoop: Schema.optionalKey(
     Schema.Struct({
       maxRounds: Schema.Int.check(Schema.isGreaterThan(0)),
-      lowScore: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 10 })),
+      lowScore: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
       maxLowScores: Schema.Int.check(Schema.isGreaterThan(0)),
       escalateTo: profileName,
     }),

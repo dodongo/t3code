@@ -54,12 +54,12 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         const replies = yield* store.finalReplies(child, ids);
         for (const [index, id] of ids.entries()) {
           const header =
-            /^\s*VERDICT: APPROVE\r?\nSCORE: (\d+(?:\.\d+)?)\/10\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(
+            /^\s*VERDICT: APPROVE\r?\nSCORE: ([1-5])\/5\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(
               replies[index] ?? "",
             );
           const score = Number(header?.[1]);
           const head = header?.[2];
-          if (head !== undefined && score >= 9 && score <= 10) approvals.set(id, head);
+          if (head !== undefined && score >= 4) approvals.set(id, head);
         }
       }
       const approvedHeads = runs.flatMap(({ runId }) => approvals.get(runId) ?? []);

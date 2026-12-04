@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import { DelegationSettings } from "../settings.ts";
 
 const profile = { model: "openai:review", checkout: "shared", deniedSkills: [] };
-const reviewLoop = { maxRounds: 2, lowScore: 8, maxLowScores: 1, escalateTo: "advisor" };
+const reviewLoop = { maxRounds: 2, lowScore: 3, maxLowScores: 1, escalateTo: "advisor" };
 const reviewer = { ...profile, reviewLoop };
 const decode = Schema.decodeUnknownSync(DelegationSettings);
 
@@ -44,4 +44,5 @@ it("DelegationSettings: rejects self escalation, unknown advisors, and invalid l
     /different configured delegation profile/,
   );
   expect(() => decodeReviewer({ maxRounds: 0 })).toThrow();
+  for (const lowScore of [0, 2.5, 6]) expect(() => decodeReviewer({ lowScore })).toThrow();
 });

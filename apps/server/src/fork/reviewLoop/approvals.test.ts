@@ -19,7 +19,7 @@ const layer = Layer.mergeAll(
         worker: profile,
         reviewer: {
           ...profile,
-          reviewLoop: { maxRounds: 3, maxLowScores: 2, lowScore: 7, escalateTo: "advisor" },
+          reviewLoop: { maxRounds: 3, maxLowScores: 2, lowScore: 3, escalateTo: "advisor" },
         },
       },
     },
@@ -37,8 +37,8 @@ it.effect(
       const oldest = "b".repeat(40);
       const rejected = "c".repeat(40);
       const advised = "e".repeat(40);
-      const approve = (head: string, score = 9) =>
-        `VERDICT: APPROVE\nSCORE: ${score}/10\nHEAD: ${head}`;
+      const approve = (head: string, score = 4) =>
+        `VERDICT: APPROVE\nSCORE: ${score}/5\nHEAD: ${head}`;
       const modelSelection = { instanceId: "pi", model: "replay" };
       for (const [id, delegationProfile, origin] of [
         ["main", undefined, undefined],
@@ -87,11 +87,14 @@ it.effect(
         { text: approve("d".repeat(40)) },
         ...Array.from({ length: 39 }, () => ({ text: "No approval" })),
         { text: approve(oldest) },
-        { text: "VERDICT: APPROVE\nSCORE: 9/10" },
+        { text: "VERDICT: APPROVE\nSCORE: 4/5" },
+        { text: `VERDICT: APPROVE\nSCORE: 9/10\nHEAD: ${rejected}` },
+        { text: approve(rejected, 4.5) },
+        { text: approve(rejected, 6) },
         { text: approve("f".repeat(39)) },
         { text: approve("g".repeat(40)) },
         { text: approve("f".repeat(41)) },
-        { text: approve(rejected, 8) },
+        { text: approve(rejected, 3) },
         { text: approve(rejected).replace("VERDICT: ", "VERDICT:  ") },
         { text: `${approve(rejected)} ` },
         { text: approve(rejected).replace("APPROVE", "CHANGES") },
@@ -101,7 +104,7 @@ it.effect(
         { text: approve(rejected), threadId: "worker" },
         { text: approve(rejected), threadId: "native" },
         { text: `Ruling:\n${approve(rejected)}`, threadId: "advisor" },
-        { text: approve(advised), threadId: "advisor" },
+        { text: approve(advised, 5), threadId: "advisor" },
         { text: ` \n${approve(newest)}\n\nReviewed.`, threadId: "second" },
       ].entries()) {
         const id = `run-${index}`;

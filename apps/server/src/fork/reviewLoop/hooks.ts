@@ -41,12 +41,11 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     const rounds = [];
     for (const text of replies) {
       const header =
-        /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+(\d+(?:\.\d+)?)\/10[ \t]*(?:\r?\n|$)/.exec(
+        /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+([1-5])\/5[ \t]*(?:\r?\n|$)/.exec(
           text,
         );
-      const parsed = Number(header?.[2]);
-      const score = Number.isFinite(parsed) && parsed <= 10 ? parsed : null;
-      if (header?.[1] === "APPROVE" && score !== null && score >= 9) break;
+      const score = header === null ? null : Number(header[2]);
+      if (header?.[1] === "APPROVE" && score !== null && score >= 4) break;
 
       rounds.push({ text, score });
     }
@@ -58,7 +57,7 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
       rounds.length >= limits.maxRounds
         ? `${rounds.length} ${rounds.length === 1 ? "round" : "rounds"} without approval`
         : lowScores >= limits.maxLowScores
-          ? `${lowScores} ${lowScores === 1 ? "score" : "scores"} below ${limits.lowScore}/10`
+          ? `${lowScores} ${lowScores === 1 ? "score" : "scores"} below ${limits.lowScore}/5`
           : undefined;
     if (reason === undefined) return;
     const findings = path.join(directory, "review-findings");
