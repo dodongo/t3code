@@ -133,7 +133,9 @@ type Scenario =
   | "unprofiled"
   | "no-limit"
   | "native"
-  | "queue-race";
+  | "queue-race"
+  | "starting"
+  | "queued";
 
 it.effect.each([
   "running",
@@ -147,6 +149,8 @@ it.effect.each([
   "no-limit",
   "native",
   "queue-race",
+  "starting",
+  "queued",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -205,7 +209,12 @@ it.effect.each([
       ...base(childId),
       payload: {
         ...run,
-        status: scenario === "waiting" || scenario === "waiting-run" ? "waiting" : "running",
+        status:
+          scenario === "waiting" || scenario === "waiting-run"
+            ? "waiting"
+            : scenario === "starting" || scenario === "queued"
+              ? scenario
+              : "running",
       },
     });
     yield* projections.apply({
@@ -304,7 +313,7 @@ it.effect.each([
       }
       assert.lengthOf(attempts, 2);
       assert.lengthOf(delivered, 1);
-      assert.isTrue(attempts.every((command) => command.commandId.endsWith(":task:100")));
+      assert.isTrue(attempts.every((command) => command.commandId.endsWith(":task:100:child-run")));
       return;
     }
     yield* startReactor;
@@ -320,10 +329,12 @@ it.effect.each([
     }
     yield* TestClock.adjust("1 second");
     const sends = scenario === "running" || scenario === "queue-race";
+    const stops =
+      sends || scenario === "unsupported" || scenario === "no-turn" || scenario === "starting";
     assert.lengthOf(attempts, sends ? 1 : 0);
     yield* TestClock.adjust("15 seconds");
-    assert.lengthOf(attempts, sends ? 2 : 0);
-    if (scenario === "waiting" || scenario === "waiting-run") {
+    assert.lengthOf(attempts, (sends ? 1 : 0) + (stops ? 1 : 0));
+    if (scenario === "waiting" || scenario === "waiting-run" || scenario === "queued") {
       if (scenario === "waiting")
         yield* projections.apply({
           type: "subagent.updated",
@@ -336,20 +347,28 @@ it.effect.each([
       yield* publish({ type: "run.updated", ...base(childId), payload: run });
       yield* TestClock.adjust("1 second");
       assert.lengthOf(attempts, 1);
-      assert.isTrue(attempts[0]?.commandId.endsWith(":task:100"));
+      assert.isTrue(attempts[0]?.commandId.endsWith(":task:100:child-run"));
     }
     if (sends) {
       assert.isTrue(attempts[0]?.commandId.endsWith(":task:75"));
-      assert.isTrue(attempts[1]?.commandId.endsWith(":task:100"));
+      assert.isTrue(attempts[1]?.commandId.endsWith(":task:100:child-run"));
       assert.lengthOf(delivered, scenario === "queue-race" ? 1 : 2);
     }
     for (const command of attempts) {
-      assert.equal(command.type, "message.dispatch");
       if (command.type === "message.dispatch") {
         assert.equal(command.threadId, childId);
+        assert.isTrue(command.commandId.endsWith(":75"));
         assert.deepEqual(command.dispatchMode, {
           type: "steer_active",
           targetRunId: run.id,
+        });
+      } else {
+        assert.deepEqual(command, {
+          type: "run.interrupt",
+          commandId: command.commandId,
+          threadId: childId,
+          runId: run.id,
+          reason: "time limit",
         });
       }
     }

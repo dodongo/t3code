@@ -20,10 +20,8 @@ const messagePrefix = "message:delegated-task-time-limit:";
 export const isTimeLimitMessage = (messageId: MessageId): boolean =>
   messageId.startsWith(messagePrefix);
 
-const texts = {
-  75: "You have used 75% of your time limit. Wrap up and return your result before time runs out.",
-  100: "Time limit reached. Stop now: commit any finished work and report done, remaining and blockers in at most 80 words.",
-};
+const reminder =
+  "You have used 75% of your time limit. Wrap up and return your result before time runs out.";
 
 export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* () {
   const engine = yield* OrchestratorV2;
@@ -51,7 +49,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
               return Queue.offer(updates, event.payload.childThreadId);
             }
             if (
-              event.type === "run.updated" &&
+              (event.type === "run.updated" || event.type === "run.created") &&
               (event.payload.delegatedTaskId !== undefined || tracked.has(event.threadId))
             ) {
               return Queue.offer(updates, event.threadId);
@@ -109,7 +107,8 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           if (stage > state.stage && stage !== 0) {
             const { run, providerTurn, providerThread } =
               yield* projections.getRunningTurnContext(threadId);
-            if (run?.delegatedTaskId !== task.id) {
+            let target = run?.delegatedTaskId === task.id ? run : undefined;
+            if (target === undefined) {
               const { runs, messages, contextTransfers } = yield* projections.getThreadRecords(
                 threadId,
                 ["runs", "messages", "contextTransfers"],
@@ -141,25 +140,56 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                 yield* FiberMap.remove(timers, threadId);
                 return;
               }
+              target =
+                run ??
+                owned.find((candidate) =>
+                  ["preparing", "starting", "running"].includes(candidate.status),
+                );
             }
-            if (
-              run !== undefined &&
-              providerTurn !== undefined &&
-              providerThread?.providerSessionId != null
-            ) {
-              const session = yield* sessions.get(providerThread.providerSessionId);
+            if (stage === 100) {
+              if (target === undefined) {
+                yield* FiberMap.remove(timers, threadId);
+                return;
+              }
+              yield* engine
+                .dispatch({
+                  type: "run.interrupt",
+                  commandId: CommandId.make(
+                    `server:delegated-task-time-limit:${task.id}:100:${target.id}`,
+                  ),
+                  threadId,
+                  runId: target.id,
+                  reason: "time limit",
+                })
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Delegated task time limit did not stop the run", {
+                      threadId,
+                      taskId: task.id,
+                      cause,
+                    }),
+                  ),
+                );
+            } else {
+              const session =
+                run !== undefined &&
+                providerTurn !== undefined &&
+                providerThread?.providerSessionId != null
+                  ? yield* sessions.get(providerThread.providerSessionId)
+                  : Option.none();
               if (
+                run !== undefined &&
                 Option.isSome(session) &&
                 session.value.providerSession.capabilities.turns.supportsActiveSteering
               ) {
-                const key = `${task.id}:${stage}`;
+                const key = `${task.id}:75`;
                 yield* engine
                   .dispatch({
                     type: "message.dispatch",
                     commandId: CommandId.make(`server:delegated-task-time-limit:${key}`),
                     messageId: MessageId.make(`${messagePrefix}${key}`),
                     threadId,
-                    text: texts[stage],
+                    text: reminder,
                     attachments: [],
                     dispatchMode: { type: "steer_active", targetRunId: run.id },
                     createdBy: "agent",
@@ -170,11 +200,15 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                       Effect.logWarning("Delegated task time reminder was not delivered", {
                         threadId,
                         taskId: task.id,
-                        stage,
                         cause,
                       }),
                     ),
                   );
+              } else {
+                yield* Effect.logWarning(
+                  "Delegated task time reminder was not delivered: the child's turn cannot be steered",
+                  { threadId, taskId: task.id },
+                );
               }
             }
             state.stage = stage;
