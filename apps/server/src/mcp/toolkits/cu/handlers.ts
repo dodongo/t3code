@@ -13,24 +13,13 @@ const requireMacOs = Effect.gen(function* () {
   if (driver.platform !== "darwin") {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: "Desktop computer use (cu_call / cu_request_fill) is supported only on macOS.",
+      message: "Desktop computer use (cu_request_fill) is supported only on macOS.",
     });
   }
   return driver;
 });
 
 const handlers = {
-  cu_call: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const driver = yield* requireMacOs;
-      const args = input.args ?? {};
-      const saveScreenshot = args["include_screenshot"] === true;
-      return yield* driver.call(input.tool, args, {
-        timeoutMs: input.timeoutMs,
-        saveScreenshot,
-      });
-    }),
-  ),
   cu_request_fill: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const driver = yield* requireMacOs;

@@ -122,6 +122,7 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
+import * as DevicePanelRoute from "../fork/DevicePanelRoute.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -414,6 +415,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
     const request = yield* HttpServerRequest.HttpServerRequest;
+    if (Option.getOrUndefined(requestUrl(request))?.pathname === DevicePanelRoute.path) {
+      const token = parseBearerToken(request);
+      if (!token || request.headers.origin !== undefined) return DevicePanelRoute.unauthorized;
+      const scope = yield* registry.resolve(token);
+      if (scope === undefined) return DevicePanelRoute.unauthorized;
+      return yield* httpEffect.pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      );
+    }
     // The transport allows no browser Origin; refuse it before credentials, as the MCP spec requires.
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const admitted = yield* authenticateRequest(request);
@@ -1596,7 +1606,6 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
-  layerDeviceToolkit,
   layerCuToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
@@ -1865,6 +1874,11 @@ export const layerForkTools = toolkitRegistration(
   ReviewApprovals.handlers,
 ).pipe(Layer.provide(ReviewApprovals.layerReadModel));
 
-export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents),
+export const layerDevicePanel = DevicePanelRoute.layer.pipe(Layer.provide(layerMcpAuthMiddleware));
+
+export const layer = Layer.merge(
+  layerMcpTransport(
+    Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents),
+  ),
+  layerDevicePanel,
 );

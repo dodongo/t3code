@@ -31,7 +31,7 @@ const invocationScope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 1,
 };
 
-const runTool = <Name extends "cu_call" | "cu_request_fill">(
+const runTool = <Name extends "cu_request_fill">(
   name: Name,
   input: Record<string, unknown>,
   options: {
@@ -96,43 +96,13 @@ const runTool = <Name extends "cu_call" | "cu_request_fill">(
   );
 };
 
-it.effect(
-  "cu_call forwards args and enables screenshot saving when include_screenshot is true",
-  () =>
-    Effect.gen(function* () {
-      const { result, calls } = yield* runTool(
-        "cu_call",
-        {
-          tool: "get_window_state",
-          args: { pid: 123, window_id: 456, include_screenshot: true, session: "s1" },
-        },
-        {
-          onCall: () =>
-            Effect.succeed({
-              result: { snapshot_id: "s00000001" },
-              screenshotPath: "/tmp/cu-shot.png",
-            }),
-        },
-      );
-      expect(result).toEqual({
-        result: { snapshot_id: "s00000001" },
-        screenshotPath: "/tmp/cu-shot.png",
-      });
-      expect(calls).toEqual([
-        {
-          tool: "get_window_state",
-          args: { pid: 123, window_id: 456, include_screenshot: true, session: "s1" },
-          opts: { timeoutMs: undefined, saveScreenshot: true },
-        },
-      ]);
-    }),
-);
-
-it.effect("cu_call rejects non-macOS hosts", () =>
+it.effect("cu_request_fill rejects non-macOS hosts", () =>
   Effect.gen(function* () {
-    const failure = yield* runTool("cu_call", { tool: "list_apps" }, { platform: "linux" }).pipe(
-      Effect.flip,
-    );
+    const failure = yield* runTool(
+      "cu_request_fill",
+      { label: "Password", reason: "Sign in", pid: 123 },
+      { platform: "linux" },
+    ).pipe(Effect.flip);
     expect(failure).toBeInstanceOf(OrchestratorMcpFailure);
     expect(failure.message).toContain("only on macOS");
   }),

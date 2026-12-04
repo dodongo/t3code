@@ -137,6 +137,18 @@ const layerAdvertisedTools = Layer.mergeAll(
   Layer.provide(toolHandlerServices),
 );
 
+it.effect(
+  "advertised tools keep secure desktop fill but omit direct device and desktop control",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const names = mcp.tools.map(({ tool }) => tool.name);
+      expect(names.filter((name) => name.startsWith("device_") || name.startsWith("cu_"))).toEqual([
+        "cu_request_fill",
+      ]);
+    }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
 it.effect("no tool asks Claude Code to load it up front", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
