@@ -145,6 +145,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
       readonly agentVersion?: string;
+      readonly agentSource?: string;
     } = {},
   ) {
     const directory = path.join(root, name);
@@ -152,6 +153,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     yield* fs.makeDirectory(directory, { recursive: true });
     const authorizationUrl =
       "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=fixture-state";
+    const agentPath =
+      options.agentSource === undefined ? mockAgentPath : path.join(directory, "agent.cjs");
+    if (options.agentSource !== undefined)
+      yield* fs.writeFileString(agentPath, options.agentSource);
     yield* fs.writeFileString(
       executablePath,
       [
@@ -168,7 +173,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           ? []
           : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
         `export T3_ACP_AGENT_VERSION=${shellQuote(options.agentVersion ?? "1.5.12")}`,
-        `exec ${shellQuote(nodePath)} ${shellQuote(mockAgentPath)} "$@"`,
+        `exec ${shellQuote(nodePath)} ${shellQuote(agentPath)} "$@"`,
         "",
       ].join("\n"),
     );
@@ -461,6 +466,67 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     );
   }
 
+  it.effect.skipIf(windowsHost)(
+    "probes thinking levels even when the starting model has none",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.selected = yield* h.makeExecutable("mixed-thinking", {
+          agentSource: String.raw`
+          const fs = require('node:fs');
+          const readline = require('node:readline');
+          let model = 'gemini-test-low';
+          const configOptions = () => [
+            { id: 'model', name: 'Model', category: 'model', type: 'select',
+              currentValue: model, options: [
+                { value: 'gemini-test-low', name: 'Gemini Test Low' },
+                { value: 'gemini-test-high', name: 'Gemini Test High' },
+              ] },
+            ...(model === 'gemini-test-high' ? [
+              { id: 'thought_level', name: 'Thinking Level', category: 'thought_level',
+                type: 'select', currentValue: 'high', options: [{ value: 'high', name: 'High' }] },
+            ] : []),
+          ];
+          readline.createInterface({ input: process.stdin }).on('line', (line) => {
+            const { id, method, params } = JSON.parse(line);
+            if (id === undefined) return;
+            fs.appendFileSync(process.env.T3_ACP_REQUEST_LOG_PATH, JSON.stringify({ method, params }) + '\n');
+            let result;
+            switch (method) {
+              case 'initialize': result = { protocolVersion: 2, agentInfo: { name: 'agy', version: '1.5.12' } }; break;
+              case 'authenticate': result = {}; break;
+              case 'session/new': result = { sessionId: 'catalog', configOptions: configOptions() }; break;
+              case 'session/set_config_option':
+                model = params.value;
+                result = { configOptions: configOptions() };
+                break;
+              default: throw new Error(method);
+            }
+            console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+          });
+        `,
+        });
+        yield* h.refresh();
+        expect(
+          (yield* h.instance.snapshot.getSnapshot).models.map((model) => ({
+            slug: model.slug,
+            thinking: model.capabilities?.optionDescriptors?.find(
+              (option) => option.id === "thought_level",
+            ),
+          })),
+        ).toEqual([
+          { slug: "gemini-test-low", thinking: undefined },
+          { slug: "gemini-test-high", thinking: expect.objectContaining({ currentValue: "high" }) },
+        ]);
+        expect(
+          (yield* h.readRequests)
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => request.params?.value),
+        ).toEqual(["gemini-test-high", "gemini-test-low"]);
+        yield* h.assertClosed;
+      }),
+  );
+
   it.effect.skipIf(windowsHost)("logs a catalog repair failure without retrying", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ statusCache: savedStatus });
@@ -580,9 +646,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "initialize",
           "auth/login",
           "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
           "initialize",
           "auth/login",
           "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
         ]);
         expect(
           requests

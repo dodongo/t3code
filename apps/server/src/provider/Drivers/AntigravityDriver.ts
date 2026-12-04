@@ -54,7 +54,6 @@ import {
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
-  antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
   type AntigravityAcpRuntimeInput,
@@ -573,7 +572,7 @@ export const AntigravityDriver: ProviderDriver<
       // Thinking levels differ per model and are reported only for the selected one.
       const configOptions = started.sessionSetupResult.configOptions ?? [];
       const current = configOptions.find((option) => option.id === "model")?.currentValue;
-      if (antigravityThinkingConfig(configOptions) !== undefined && typeof current === "string") {
+      if (typeof current === "string") {
         for (const model of [...antigravityModelOptions(configOptions), { value: current }]) {
           yield* runtime.setModel(model.value).pipe(Effect.ignore);
         }
