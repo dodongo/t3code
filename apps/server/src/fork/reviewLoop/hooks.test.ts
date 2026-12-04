@@ -1,10 +1,6 @@
 import { RunId, ThreadId } from "@t3tools/contracts";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "@effect/vitest";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -19,39 +15,21 @@ const parent = ThreadId.make("parent-thread");
 function run(options: {
   readonly texts: ReadonlyArray<string>;
   readonly queuedFrom?: "mcp" | "server";
-  readonly writeFails?: boolean;
   readonly queuedReason?: "dispatch" | "declinedSteer";
   readonly maxRounds?: number;
+  readonly profile?: string;
 }) {
-  const findings: Array<string> = [];
+  const profileName = options.profile ?? "reviewer";
   const profile = { model: "openai:replay", checkout: "shared", deniedSkills: [] } as const;
   const store = mockReadModel({
     runs: options.texts.map((text, index) => ({
       id: RunId.make(`run-${index}`),
       text,
     })),
-    thread: { profile: "reviewer", parentThreadId: parent },
+    thread: { profile: profileName, parentThreadId: parent },
   });
   const layer = Layer.mergeAll(
     Layer.succeed(ForkReadModel, store),
-    Layer.succeed(
-      FileSystem.FileSystem,
-      FileSystem.makeNoop({
-        makeDirectory: () => Effect.void,
-        writeFileString: (_, text) =>
-          options.writeFails
-            ? Effect.fail(
-                PlatformError.systemError({
-                  _tag: "PermissionDenied",
-                  module: "FileSystem",
-                  method: "writeFileString",
-                }),
-              )
-            : Effect.sync(() => {
-                findings.push(text);
-              }),
-      }),
-    ),
     ServerSettingsService.layerTest({
       delegation: {
         profiles: {
@@ -61,15 +39,12 @@ function run(options: {
               maxRounds: options.maxRounds ?? 2,
               maxLowScores: 1,
               lowScore: 3,
-              escalateTo: "advisor",
             },
           },
-          advisor: profile,
+          worker: profile,
         },
       },
     }),
-    ConfigProvider.layer(ConfigProvider.fromUnknown({ XDG_STATE_HOME: "/state" })),
-    Path.layer,
   );
   return Effect.gen(function* () {
     const hooks = yield* ForkHooks;
@@ -84,22 +59,20 @@ function run(options: {
             kind: "send",
             targetThreadId: reviewer,
             parentThreadId: parent,
-            profile: "reviewer",
+            profile: profileName,
           }),
     );
-    return { message: Result.isFailure(result) ? result.failure.message : undefined, findings };
+    return { message: Result.isFailure(result) ? result.failure.message : undefined };
   }).pipe(Effect.provide(layerWithReadModel.pipe(Layer.provide(layer))));
 }
 
 describe("makeReviewLoopHooks", () => {
   it.effect(
-    "counts replies without a verdict or score and writes all counted rounds",
+    "counts replies without a verdict or score and tells the parent to decide",
     Effect.fnUntraced(function* () {
-      const stopped = yield* run({ texts: ["first", "second"] });
-      expect(stopped.message ?? "").toMatch(
-        /^REVIEW STOP: 2 rounds.*\/state\/git-repo\/review-findings\/reviewer-thread.txt.*advisor/,
+      expect((yield* run({ texts: ["first", "second"] })).message).toBe(
+        "REVIEW STOP: 2 rounds without approval. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the approach and review the new design with new reviewers.",
       );
-      expect(stopped.findings).toEqual(["Round 1\nfirst\n\nRound 2\nsecond"]);
     }),
   );
 
@@ -143,11 +116,11 @@ describe("makeReviewLoopHooks", () => {
   );
 
   it.effect(
-    "keeps the refusal when writing findings fails",
+    "applies no limit to a profile without a review loop",
     Effect.fnUntraced(function* () {
-      expect((yield* run({ texts: ["first", "second"], writeFails: true })).message).toMatch(
-        /^REVIEW STOP: .*Could not write.*reviewer thread.*advisor/,
-      );
+      expect(
+        (yield* run({ texts: ["first", "second", "third"], profile: "worker" })).message,
+      ).toBeUndefined();
     }),
   );
 

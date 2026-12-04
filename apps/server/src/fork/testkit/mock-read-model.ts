@@ -16,7 +16,7 @@ export function mockReadModel(input: {
         parentThreadId: input.thread?.parentThreadId ?? null,
         isDelegatedChild: input.thread !== undefined,
       }),
-    completedReviewRuns: (_, __, ___, limit) =>
+    completedReviewRuns: (_, limit) =>
       Effect.succeed(
         input.runs
           .slice(-limit)

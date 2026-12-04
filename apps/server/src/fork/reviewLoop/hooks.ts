@@ -1,9 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts";
-import * as NodeOS from "node:os";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";
@@ -14,13 +10,6 @@ const isReviewRefusal = Schema.is(ForkRefusal);
 export const makeReviewLoopHooks = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const store = yield* ForkReadModel;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const directory = path.join(
-    (yield* Config.String("XDG_STATE_HOME").pipe(Config.withDefault(""))) ||
-      path.join(NodeOS.homedir(), ".local", "state"),
-    "git-repo",
-  );
   const check = Effect.fn("ReviewLoop.check")(function* (
     threadId: ThreadId,
     profile: string | undefined,
@@ -30,15 +19,10 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
     const { delegation } = yield* settings.getSettings;
     const limits = delegation.profiles[profile]?.reviewLoop;
     if (limits === undefined) return;
-    const completed = yield* store.completedReviewRuns(
-      threadId,
-      parentThreadId,
-      limits.escalateTo,
-      limits.maxRounds,
-    );
+    const completed = yield* store.completedReviewRuns(threadId, limits.maxRounds);
     if (completed.length < Math.min(limits.maxRounds, limits.maxLowScores)) return;
     const replies = yield* store.finalReplies(threadId, completed);
-    const rounds = [];
+    const scores = [];
     for (const text of replies) {
       const header =
         /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+([1-5])\/5[ \t]*(?:\r?\n|$)/.exec(
@@ -46,39 +30,19 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
         );
       const score = header === null ? null : Number(header[2]);
       if (header?.[1] === "APPROVE" && score !== null && score >= 4) break;
-
-      rounds.push({ text, score });
+      scores.push(score);
     }
-    rounds.reverse();
-    const lowScores = rounds.filter(
-      ({ score }) => score !== null && score < limits.lowScore,
-    ).length;
+    const lowScores = scores.filter((score) => score !== null && score < limits.lowScore).length;
     const reason =
-      rounds.length >= limits.maxRounds
-        ? `${rounds.length} ${rounds.length === 1 ? "round" : "rounds"} without approval`
+      scores.length >= limits.maxRounds
+        ? `${scores.length} ${scores.length === 1 ? "round" : "rounds"} without approval`
         : lowScores >= limits.maxLowScores
           ? `${lowScores} ${lowScores === 1 ? "score" : "scores"} below ${limits.lowScore}/5`
           : undefined;
     if (reason === undefined) return;
-    const findings = path.join(directory, "review-findings");
-    const file = path.join(findings, `${encodeURIComponent(threadId)}.txt`);
-    const write = yield* fileSystem
-      .makeDirectory(findings, { recursive: true })
-      .pipe(
-        Effect.andThen(
-          fileSystem.writeFileString(
-            file,
-            rounds.map(({ text }, index) => `Round ${index + 1}\n${text}`).join("\n\n"),
-            { mode: 0o600 },
-          ),
-        ),
-        Effect.result,
-      );
-    const instructions =
-      write._tag === "Success"
-        ? `Send the findings at ${file} to the ${limits.escalateTo} profile.`
-        : `Could not write the findings file at ${file}. Read the findings from the reviewer thread and send them to the ${limits.escalateTo} profile.`;
-    return yield* new ForkRefusal({ message: `REVIEW STOP: ${reason}. ${instructions}` });
+    return yield* new ForkRefusal({
+      message: `REVIEW STOP: ${reason}. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the approach and review the new design with new reviewers.`,
+    });
   });
   const guard = (effect: Effect.Effect<void, Error>) =>
     effect.pipe(

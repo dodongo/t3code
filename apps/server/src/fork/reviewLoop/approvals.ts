@@ -13,7 +13,7 @@ export const layerReadModel = ForkReadModel.layer;
 export const toolkit = Toolkit.make(
   Tool.make("t3_review_approvals", {
     description:
-      "Read approved Git heads from completed reviewer and escalation advisor runs for a T3 thread without acknowledging child results.",
+      "Read approved Git heads from completed runs of every review loop profile for a T3 thread without acknowledging child results.",
     parameters: Schema.Struct({ threadId: ThreadId }),
     success: Schema.Struct({ isChild: Schema.Boolean, approvedHeads: Schema.Array(Schema.String) }),
     failure: OrchestratorMcpFailure,
@@ -33,16 +33,10 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const { isDelegatedChild } = yield* store.thread(threadId);
       const settings = yield* ServerSettingsService;
       const { delegation } = yield* settings.getSettings;
-      const profiles = new Set(
-        Object.entries(delegation.profiles).flatMap(([name, { reviewLoop }]) =>
-          reviewLoop === undefined ? [] : [name, reviewLoop.escalateTo],
-        ),
+      const profiles = Object.entries(delegation.profiles).flatMap(([name, { reviewLoop }]) =>
+        reviewLoop === undefined ? [] : [name],
       );
-      const runs = yield* store.completedChildReviewRuns(
-        threadId,
-        [...profiles],
-        recentReviewRunLimit,
-      );
+      const runs = yield* store.completedChildReviewRuns(threadId, profiles, recentReviewRunLimit);
       const byThread = new Map<ThreadId, RunId[]>();
       for (const run of runs) {
         const ids = byThread.get(run.threadId);

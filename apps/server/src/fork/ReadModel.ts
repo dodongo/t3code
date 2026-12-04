@@ -20,8 +20,6 @@ export class ForkReadModel extends Context.Service<
     >;
     readonly completedReviewRuns: (
       id: ThreadId,
-      parent: ThreadId,
-      advisorProfile: string,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<RunId>, Error>;
     readonly completedChildReviewRuns: (
@@ -53,19 +51,11 @@ export class ForkReadModel extends Context.Service<
           };
         }),
         completedReviewRuns: Effect.fn("ForkReadModel.completedReviewRuns")(
-          function* (threadId, parent, advisorProfile, limit) {
+          function* (threadId, limit) {
             const rows = yield* sql<{ id: string }>`
             SELECT run_id AS id
             FROM orchestration_v2_projection_runs INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-            WHERE thread_id = ${threadId} AND status = 'completed' AND rowid > (
-              SELECT COALESCE(MAX(r.rowid), 0)
-              FROM orchestration_v2_projection_subagents s
-              JOIN orchestration_v2_projection_threads t ON t.thread_id = s.child_thread_id
-              JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                ON r.thread_id = t.thread_id AND r.status = 'completed'
-              WHERE s.thread_id = ${parent} AND s.origin = 'app_owned'
-                AND json_extract(t.payload_json, '$.delegationProfile') = ${advisorProfile}
-            )
+            WHERE thread_id = ${threadId} AND status = 'completed'
             ORDER BY ordinal DESC LIMIT ${limit}
           `.pipe(readOnly);
             return rows.map(({ id }) => RunId.make(id));
