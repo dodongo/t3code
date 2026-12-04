@@ -167,7 +167,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: "2.1.314",
       advisory: "current",
-      npm: false,
+      install: "native",
     },
     {
       name: "explicit latest channel",
@@ -177,7 +177,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: "2.1.314",
       advisory: "current",
-      npm: false,
+      install: "native",
     },
     {
       name: "stable channel",
@@ -187,7 +187,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: "2.1.308",
       advisory: "current",
-      npm: false,
+      install: "native",
     },
     {
       name: "new native release",
@@ -197,7 +197,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: "2.1.315",
       advisory: "behind_latest",
-      npm: false,
+      install: "native",
     },
     {
       name: "unavailable feed",
@@ -207,7 +207,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 503,
       expected: null,
       advisory: "unknown",
-      npm: false,
+      install: "native",
     },
     {
       name: "malformed feed",
@@ -217,7 +217,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: null,
       advisory: "unknown",
-      npm: false,
+      install: "native",
     },
     {
       name: "empty feed",
@@ -227,7 +227,17 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: null,
       advisory: "unknown",
-      npm: false,
+      install: "native",
+    },
+    {
+      name: "wrapper script",
+      settings: '{"autoUpdatesChannel":"stable"}',
+      channel: "stable",
+      body: "2.1.308",
+      status: 200,
+      expected: "2.1.308",
+      advisory: "current",
+      install: "wrapper",
     },
     {
       name: "npm install",
@@ -237,11 +247,12 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       status: 200,
       expected: "2.1.316",
       advisory: "behind_latest",
-      npm: true,
+      install: "npm",
     },
-  ])("advertises the installable version for $name", (row) =>
+  ] as const)("advertises the installable version for $name", (row) =>
     Effect.gen(function* () {
-      const f = yield* fixture(row.npm ? "npm" : "native");
+      const npm = row.install === "npm";
+      const f = yield* fixture(row.install);
       if (row.settings) yield* f.fs.writeFileString(f.settingsPath, row.settings);
       const requests: string[] = [];
       const client = HttpClient.make((request) => {
@@ -269,9 +280,9 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
         latestVersion: row.expected,
       });
       // npm installs ask `npm outdated`, which applies npm's release-age settings.
-      const lookups = row.npm ? f.npmProbes : requests;
+      const lookups = npm ? f.npmProbes : requests;
       expect(lookups).toHaveLength(1);
-      if (row.npm) {
+      if (npm) {
         expect(requests).toEqual([]);
         expect(f.npmProbes[0]?.[0]).toBe("outdated");
       } else {
