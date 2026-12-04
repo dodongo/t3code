@@ -57,18 +57,6 @@ export function deviceHubReadiness(state: DeviceServiceState) {
   return { ready, busy };
 }
 
-/** Agents drive this machine through the fork's own device server, and remote hosts through agent-device. */
-export function agentDeviceToolsReady(state: DeviceServiceState) {
-  return (
-    state.agentAccessEnabled &&
-    state.hosts.some(
-      (host) =>
-        state.hostStatuses[host.id]?.status === "ready" &&
-        (host.kind === "local" || host.agentDeviceInstalled),
-    )
-  );
-}
-
 /** A ready host keeps its devices usable but may still carry a discovery warning. */
 function deviceHostDiagnostics(
   hosts: ReadonlyArray<Pick<DeviceServiceState["hosts"][number], "id" | "label">>,
@@ -429,7 +417,11 @@ export function AgentDeviceSetupStatus(props: {
       </p>
     );
   }
-  if (agentDeviceToolsReady(props.state)) {
+  if (
+    props.state.agentAccessEnabled &&
+    deviceHubReadiness(props.state).ready &&
+    props.state.hosts.some((host) => host.agentDeviceInstalled)
+  ) {
     return (
       <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
         <Check className="size-3 text-success" />

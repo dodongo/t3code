@@ -481,13 +481,7 @@ describe("device setup consent", () => {
         reason: "daemon_lock_not_directory",
         cause: { stdout: "private startup diagnostics", code: 1 },
       });
-      const { service, settings, connection } = yield* fixture(
-        Effect.void,
-        undefined,
-        false,
-        startupError,
-      );
-      connection.kind = "ssh";
+      const { service, settings } = yield* fixture(Effect.void, undefined, false, startupError);
       yield* Ref.update(settings, (current) => ({
         ...current,
         enableDeviceSupport: true,
@@ -585,13 +579,7 @@ describe("device setup consent", () => {
             }),
           }),
         });
-        const { service, settings, connection } = yield* fixture(
-          Effect.void,
-          undefined,
-          false,
-          failure,
-        );
-        connection.kind = "ssh";
+        const { service, settings } = yield* fixture(Effect.void, undefined, false, failure);
         yield* Ref.update(settings, (current) => ({
           ...current,
           enableDeviceSupport: true,
@@ -762,7 +750,7 @@ describe("device setup consent", () => {
     }),
   );
 
-  it.effect("never starts local agent support even with both permissions", () =>
+  it.effect("installs agent support only after the separate agent permission", () =>
     Effect.gen(function* () {
       const { service, agentStarts, agentStops, settings } = yield* fixture();
       yield* service.configure({ enabled: true });
@@ -770,8 +758,7 @@ describe("device setup consent", () => {
       expect(yield* service.agentReadinessIfSupported()).toBeNull();
 
       yield* service.configure({ agentAccessEnabled: true });
-      expect(yield* service.agentReadinessIfSupported()).toBeNull();
-      expect(agentStarts).toEqual([]);
+      expect(agentStarts).toEqual(["start"]);
       expect((yield* Ref.get(settings)).enableAgentDeviceAccess).toBe(true);
       expect((yield* service.state).agentAccessEnabled).toBe(true);
 
@@ -1482,7 +1469,7 @@ it.effect("leaves a session its host leases to every thread open when one thread
       label: "Pool",
       summary: Effect.succeed({
         id: LOCAL_DEVICE_HOST_ID,
-        kind: "ssh",
+        kind: "local",
         label: "Pool",
         platforms: [{ platform: "ios", available: true }],
         hubInstalled: true,
@@ -1787,7 +1774,7 @@ it.effect("retry keeps device and agent consent unchanged", () =>
     yield* service.configure({ agentAccessEnabled: true });
     const before = agentStarts.length;
     yield* service.retryHost(LOCAL_DEVICE_HOST_ID);
-    expect(agentStarts.length).toBe(before);
+    expect(agentStarts.length).toBe(before + 1);
   }),
 );
 
@@ -2064,14 +2051,6 @@ it.effect.each(["exit", "missing"] as const)(
 );
 
 describe("agent session release on close", () => {
-  const sshFixture = (...args: Parameters<typeof fixture>) =>
-    fixture(...args).pipe(
-      Effect.tap(({ connection }) =>
-        Effect.sync(() => {
-          connection.kind = "ssh";
-        }),
-      ),
-    );
   const openClaim = (
     service: DeviceService.DeviceService["Service"],
     threadId: ThreadId,
@@ -2080,7 +2059,7 @@ describe("agent session release on close", () => {
 
   it.effect("releases only the caller's session, keeps the device booted, and is idempotent", () =>
     Effect.gen(function* () {
-      const { service, closedSessions, requests } = yield* sshFixture();
+      const { service, closedSessions, requests } = yield* fixture();
       yield* service.configure({ enabled: true, agentAccessEnabled: true });
       const threadId = ThreadId.make("closing");
       const other = ThreadId.make("other");
@@ -2111,7 +2090,7 @@ describe("agent session release on close", () => {
     (failure) =>
       Effect.gen(function* () {
         let fail = true;
-        const { service, requests, closedSessions } = yield* sshFixture(
+        const { service, requests, closedSessions } = yield* fixture(
           Effect.void,
           undefined,
           false,
@@ -2136,7 +2115,7 @@ describe("agent session release on close", () => {
 
   it.effect.each([false, true])("accepts a missing agent session, shutdown=%s", (shutdown) =>
     Effect.gen(function* () {
-      const { service, requests } = yield* sshFixture(
+      const { service, requests } = yield* fixture(
         Effect.void,
         undefined,
         false,
@@ -2157,7 +2136,7 @@ describe("agent session release on close", () => {
   it.effect("retries shutdown after the first attempt already released the agent session", () =>
     Effect.gen(function* () {
       let released = false;
-      const { service, connection } = yield* sshFixture(
+      const { service, connection } = yield* fixture(
         Effect.void,
         undefined,
         false,
@@ -2188,7 +2167,7 @@ describe("agent session release on close", () => {
 
   it.effect("releases the post-boot agentTarget session for a cold Android AVD", () =>
     Effect.gen(function* () {
-      const { service, closedSessions } = yield* sshFixture();
+      const { service, closedSessions } = yield* fixture();
       yield* service.configure({ enabled: true, agentAccessEnabled: true });
       const threadId = ThreadId.make("cold-avd");
       const before = yield* service.agentTarget({
@@ -2213,7 +2192,8 @@ describe("agent session release on close", () => {
 
   it.effect("retains an SSH record during reconnect and releases it on retry", () =>
     Effect.gen(function* () {
-      const { service, connection, closedSessions, agentStarts } = yield* sshFixture();
+      const { service, connection, closedSessions, agentStarts } = yield* fixture();
+      connection.kind = "ssh";
       yield* service.configure({ enabled: true, agentAccessEnabled: true });
       const threadId = ThreadId.make("ssh-reconnect");
       yield* openClaim(service, threadId);
@@ -2231,7 +2211,7 @@ describe("agent session release on close", () => {
   );
   it.effect("releases peer claims before a close shuts down", () =>
     Effect.gen(function* () {
-      const { service, closedSessions } = yield* sshFixture();
+      const { service, closedSessions } = yield* fixture();
       yield* service.configure({ enabled: true, agentAccessEnabled: true });
       const threadId = ThreadId.make("shutting-down");
       const other = ThreadId.make("peer");
@@ -2255,7 +2235,7 @@ describe("agent session release on close", () => {
       const entered = yield* Queue.unbounded<void>();
       const releasing = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
-      const { service } = yield* sshFixture(
+      const { service } = yield* fixture(
         Effect.void,
         undefined,
         false,

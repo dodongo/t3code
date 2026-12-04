@@ -138,12 +138,16 @@ const layerAdvertisedTools = Layer.mergeAll(
 );
 
 it.effect(
-  "advertised tools keep secure desktop fill but omit direct device and desktop control",
+  "advertised tools keep T3 Code's device tools and secure desktop fill but omit direct desktop control",
   () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
       const names = mcp.tools.map(({ tool }) => tool.name);
       expect(names.filter((name) => name.startsWith("device_") || name.startsWith("cu_"))).toEqual([
+        "device_list",
+        "device_open",
+        "device_close",
+        "device_screenshot",
         "cu_request_fill",
       ]);
     }).pipe(Effect.provide(layerAdvertisedTools)),
