@@ -1,7 +1,7 @@
 import type { DeviceServiceState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deviceHubReadiness, platformSetupStatus } from "./DeviceSetup";
+import { agentDeviceToolsReady, deviceHubReadiness, platformSetupStatus } from "./DeviceSetup";
 
 const deviceState = (overrides: Partial<DeviceServiceState> = {}): DeviceServiceState => ({
   hosts: [
@@ -47,6 +47,23 @@ describe("device setup guidance", () => {
         "ios",
       ).message,
     ).toContain("discovery reported a problem");
+  });
+
+  it("reports agent tools ready on this machine without the agent-device install", () => {
+    const local = deviceState({ agentAccessEnabled: true });
+    expect(agentDeviceToolsReady(local)).toBe(true);
+    expect(agentDeviceToolsReady({ ...local, agentAccessEnabled: false })).toBe(false);
+    const remote = deviceState({
+      agentAccessEnabled: true,
+      hosts: [{ ...deviceState().hosts[0]!, id: "macmini", kind: "ssh" }],
+    });
+    expect(agentDeviceToolsReady(remote)).toBe(false);
+    expect(
+      agentDeviceToolsReady({
+        ...remote,
+        hosts: [{ ...remote.hosts[0]!, agentDeviceInstalled: true }],
+      }),
+    ).toBe(true);
   });
 
   it("counts a remote device host when this machine has no simulator tooling", () => {

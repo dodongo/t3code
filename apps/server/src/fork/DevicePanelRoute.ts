@@ -1,4 +1,5 @@
-import { DeviceId, DevicePlatform, LOCAL_DEVICE_HOST_ID } from "@t3tools/contracts";
+import { DeviceId, DevicePlatform, LOCAL_DEVICE_HOST_ID, type ThreadId } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -9,6 +10,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 
 export const path = "/mcp/device-panel";
 
@@ -31,6 +33,20 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const devices = yield* DeviceService;
     const workspaceServices = yield* Effect.context<ThreadManagementService | ProjectService>();
+    const settingsService = yield* ServerSettingsService;
+    const threads = yield* ThreadManagementService;
+    const agentAccess = Effect.fn("DevicePanelRoute.agentAccess")(
+      function* (threadId: ThreadId) {
+        const settings = yield* settingsService.getSettings;
+        const shell = yield* threads.getThreadShell(threadId);
+        return (
+          shell !== null &&
+          settings.enableDeviceSupport &&
+          resolveProjectSettings(settings, shell.projectId).settings.enableAgentDeviceAccess
+        );
+      },
+      Effect.orElseSucceed(() => false),
+    );
     return HttpRouter.add(
       "POST",
       path,
@@ -40,7 +56,7 @@ export const layer = Layer.unwrap(
         const allowed = yield* McpInvocationContext.requireThreadMcpCapability("device").pipe(
           Effect.result,
         );
-        if (allowed._tag === "Failure") {
+        if (allowed._tag === "Failure" || !(yield* agentAccess(allowed.success.thread.threadId))) {
           return failure(
             403,
             "agent_access_off",
@@ -62,10 +78,12 @@ export const layer = Layer.unwrap(
                 Effect.flatMap((workspaceRoot) =>
                   devices.open({ ...target, platform: input.platform }, { workspaceRoot }),
                 ),
+                Effect.map((session) =>
+                  HttpServerResponse.jsonUnsafe({ ok: true, deviceId: session.deviceId }),
+                ),
               )
-            : devices.close(target);
-        return yield* Effect.asVoid(operation).pipe(
-          Effect.as(ok),
+            : devices.close(target).pipe(Effect.as(ok));
+        return yield* operation.pipe(
           Effect.catch((error) =>
             Effect.succeed(
               error._tag === "DeviceNotFoundError"

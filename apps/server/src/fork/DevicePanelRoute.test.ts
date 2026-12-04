@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings as Settings } from "@t3tools/contracts";
 import {
   DeviceNotFoundError,
   DeviceOperationError,
@@ -38,8 +39,19 @@ const scope: McpThreadInvocationScope = {
 const fixture = Effect.acquireRelease(
   Effect.sync(() => {
     const calls: unknown[] = [];
+    const settings = {
+      current: {
+        ...DEFAULT_SERVER_SETTINGS,
+        enableDeviceSupport: true,
+        enableAgentDeviceAccess: true,
+      } as Settings,
+    };
     const routes = layerDevicePanel.pipe(
-      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.sync(() => settings.current),
+        }),
+      ),
       Layer.provide(
         Layer.mock(McpSessionRegistry)({
           resolve: (token) =>
@@ -67,7 +79,12 @@ const fixture = Effect.acquireRelease(
           open: (target, context) =>
             Effect.sync(() => {
               calls.push(["show", target, context]);
-              return { ...target, hostId: LOCAL_DEVICE_HOST_ID, openedAt: "2026-10-23T00:00:00Z" };
+              return {
+                ...target,
+                deviceId: target.deviceId === "Pixel_AVD" ? "emulator-5554" : target.deviceId,
+                hostId: LOCAL_DEVICE_HOST_ID,
+                openedAt: "2026-10-23T00:00:00Z",
+              };
             }),
           close: (target) =>
             Effect.gen(function* () {
@@ -100,7 +117,7 @@ const fixture = Effect.acquireRelease(
         );
         return [response.status, await response.json()];
       });
-    return { calls, post, dispose };
+    return { calls, post, dispose, settings };
   }),
   ({ dispose }) => Effect.promise(dispose),
 );
@@ -112,11 +129,11 @@ it.effect("device panel handles check, show and hide with the authenticated thre
     expect(calls).toEqual([]);
     expect(yield* post('{"action":"show","deviceId":"udid","platform":"ios"}')).toEqual([
       200,
-      { ok: true },
+      { ok: true, deviceId: "udid" },
     ]);
     expect(yield* post('{"action":"show","deviceId":"udid","platform":"android"}')).toEqual([
       200,
-      { ok: true },
+      { ok: true, deviceId: "udid" },
     ]);
     expect(yield* post('{"action":"hide","deviceId":"udid"}')).toEqual([200, { ok: true }]);
     const target = { threadId, hostId: LOCAL_DEVICE_HOST_ID, deviceId: "udid" };
@@ -167,6 +184,45 @@ it.effect(
       }
       expect(calls).toEqual([]);
     }),
+);
+
+it.effect("device panel returns the booted device ID that hide then targets", () =>
+  Effect.gen(function* () {
+    const { calls, post } = yield* fixture;
+    const shown = yield* post('{"action":"show","deviceId":"Pixel_AVD","platform":"android"}');
+    expect(shown).toEqual([200, { ok: true, deviceId: "emulator-5554" }]);
+    expect(yield* post('{"action":"hide","deviceId":"emulator-5554"}')).toEqual([
+      200,
+      { ok: true },
+    ]);
+    expect(calls.at(-1)).toEqual([
+      "hide",
+      { threadId, hostId: LOCAL_DEVICE_HOST_ID, deviceId: "emulator-5554" },
+    ]);
+  }),
+);
+
+it.effect("device panel refuses an issued token once agent device access is turned off", () =>
+  Effect.gen(function* () {
+    const { calls, post, settings } = yield* fixture;
+    expect(yield* post('{"action":"check"}')).toEqual([200, { ok: true }]);
+    const refused = [403, { error: { code: "agent_access_off", message: expect.any(String) } }];
+    for (const patch of [{ enableAgentDeviceAccess: false }, { enableDeviceSupport: false }]) {
+      const before = settings.current;
+      settings.current = { ...before, ...patch };
+      expect(yield* post('{"action":"check"}')).toEqual(refused);
+      expect(yield* post('{"action":"show","deviceId":"udid","platform":"ios"}')).toEqual(refused);
+      settings.current = before;
+    }
+    settings.current = {
+      ...settings.current,
+      projectSettingsOverrides: {
+        [liveThreadShell(threadId).projectId]: { enableAgentDeviceAccess: false },
+      },
+    } as Settings;
+    expect(yield* post('{"action":"hide","deviceId":"udid"}')).toEqual(refused);
+    expect(calls).toEqual([]);
+  }),
 );
 
 it.effect("device panel maps device failures and preserves their messages", () =>
