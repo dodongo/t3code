@@ -4431,21 +4431,23 @@ interface ClaudeCompactionLedger {
 
 function claudeRootFrameIds(message: SDKMessage): ReadonlyArray<string> {
   if (message.type === "assistant" && message.parent_tool_use_id === null) {
-    return [message.message.id];
+    return [`message:${message.message.id}`];
   }
   if (message.type === "user" && message.parent_tool_use_id === null) {
     const content = message.message.content;
+    const kind =
+      typeof message.tool_use_result === "object" &&
+      message.tool_use_result !== null &&
+      Reflect.get(message.tool_use_result, "detachedToolCall") === true
+        ? "detached"
+        : "result";
     return typeof content === "string"
       ? []
-      : content.flatMap((block) => (block.type === "tool_result" ? [block.tool_use_id] : []));
+      : content.flatMap((block) =>
+          block.type === "tool_result" ? [`${kind}:${block.tool_use_id}`] : [],
+        );
   }
   return [];
-}
-
-function claudeRootToolUseIds(message: SDKMessage): ReadonlyArray<string> {
-  return message.type === "assistant" && message.parent_tool_use_id === null
-    ? message.message.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
-    : [];
 }
 
 // Claude Code re-sends the messages a compaction keeps under new uuids, with their original
@@ -4456,7 +4458,7 @@ function isClaudeCompactionKeptCopy(ledger: ClaudeCompactionLedger, message: SDK
     ids.length > 0 &&
     ids.every((id) => (ledger.firstSeenAt.get(id) ?? ledger.compactions) < ledger.compactions);
   if (!isCopy) {
-    for (const id of [...ids, ...claudeRootToolUseIds(message)]) {
+    for (const id of ids) {
       if (!ledger.firstSeenAt.has(id)) ledger.firstSeenAt.set(id, ledger.compactions);
     }
   }
@@ -6728,6 +6730,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
         const compactionLedgers = new Map<string, ClaudeCompactionLedger>();
+        const compactionCopies = new WeakSet<SDKMessage>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
@@ -11771,6 +11774,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return;
           }
+          if (compactionCopies.has(message)) {
+            if (message.type === "assistant" && input.replayed !== true) {
+              context.nativeMessageCursor = message.uuid;
+            }
+            return;
+          }
           if (context === (yield* Ref.get(activeTurn))) {
             const lifecycle = claudePromptLifecycle(message);
             if (
@@ -14460,6 +14469,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     firstSeenAt: new Map(),
                   };
                   compactionLedgers.set(context.nativeThreadId, ledger);
+                  if (message.type === "system" && message.subtype === "compact_boundary") {
+                    ledger.compactions += 1;
+                  } else if (isClaudeCompactionKeptCopy(ledger, message)) {
+                    compactionCopies.add(message);
+                  }
+                  let firstInit = false;
                   if (
                     (message.type === "assistant" || message.type === "user") &&
                     message.parent_tool_use_id === null &&
@@ -14467,20 +14482,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ) {
                     context.emittedMessageUuids.add(message.uuid);
                   }
-                  if (message.type === "system" && message.subtype === "compact_boundary") {
-                    ledger.compactions += 1;
-                  } else if (isClaudeCompactionKeptCopy(ledger, message)) {
-                    return message.type === "assistant"
-                      ? Ref.get(activeTurn).pipe(
-                          Effect.map((turn) => {
-                            if (turn?.nativeThreadId === context.nativeThreadId) {
-                              turn.nativeMessageCursor = message.uuid;
-                            }
-                          }),
-                        )
-                      : Effect.void;
-                  }
-                  let firstInit = false;
                   if (
                     message.type === "system" &&
                     message.subtype === "init" &&

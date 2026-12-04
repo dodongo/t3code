@@ -7380,7 +7380,13 @@ describe("OrchestratorMcpService live threads", () => {
             },
           ],
         });
-        const currentTitle = (yield* orchestration.getThreadProjection(childThreadId)).thread.title;
+        const currentTitle = `Review ${"b".repeat(90)}`;
+        yield* orchestration.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("send-title-long-name"),
+          threadId: childThreadId,
+          title: currentTitle,
+        });
         const expectedTitle = scenario === "explicit" ? "Second review" : currentTitle;
         const request = {
           threadId: childThreadId,
@@ -7412,7 +7418,7 @@ describe("OrchestratorMcpService live threads", () => {
           after.turnItems.find(({ nodeId }) => nodeId === first.taskId)?.title,
           expectedTitle,
         );
-        assert.lengthOf(commands, 2);
+        assert.lengthOf(commands, scenario === "explicit" ? 2 : 1);
         const manualTitle = "Manually renamed child";
         yield* orchestration.dispatch({
           type: "thread.metadata.update",
@@ -7447,7 +7453,7 @@ describe("OrchestratorMcpService live threads", () => {
           (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
           manualTitle,
         );
-        assert.lengthOf(commands, 4);
+        assert.lengthOf(commands, scenario === "explicit" ? 4 : 2);
       }),
   );
 

@@ -4787,12 +4787,15 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
-      const delegatedTaskTitle = threadTitle({
-        title: input.title ?? target.thread.title,
-        prompt: input.message,
-        parentTitle: parent?.thread.title ?? target.thread.title,
-        index: 1,
-      });
+      const delegatedTaskTitle =
+        input.title === undefined
+          ? target.thread.title
+          : threadTitle({
+              title: input.title,
+              prompt: input.message,
+              parentTitle: parent?.thread.title ?? target.thread.title,
+              index: 1,
+            });
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4828,7 +4831,11 @@ const make = Effect.gen(function* () {
         );
       const { delegationProfile, modelSelection } = result.projection.thread;
       let title = result.projection.thread.title;
-      if (result.delivery === "started" && result.run.delegatedTaskId !== undefined) {
+      if (
+        input.title !== undefined &&
+        result.delivery === "started" &&
+        result.run.delegatedTaskId !== undefined
+      ) {
         const rename = yield* threadManagement
           .dispatch({
             type: "thread.metadata.update",
