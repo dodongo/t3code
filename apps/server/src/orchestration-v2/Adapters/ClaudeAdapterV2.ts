@@ -14460,6 +14460,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     firstSeenAt: new Map(),
                   };
                   compactionLedgers.set(context.nativeThreadId, ledger);
+                  if (
+                    (message.type === "assistant" || message.type === "user") &&
+                    message.parent_tool_use_id === null &&
+                    message.uuid !== undefined
+                  ) {
+                    context.emittedMessageUuids.add(message.uuid);
+                  }
                   if (message.type === "system" && message.subtype === "compact_boundary") {
                     ledger.compactions += 1;
                   } else if (isClaudeCompactionKeptCopy(ledger, message)) {
@@ -14474,13 +14481,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       : Effect.void;
                   }
                   let firstInit = false;
-                  if (
-                    (message.type === "assistant" || message.type === "user") &&
-                    message.parent_tool_use_id === null &&
-                    message.uuid !== undefined
-                  ) {
-                    context.emittedMessageUuids.add(message.uuid);
-                  }
                   if (
                     message.type === "system" &&
                     message.subtype === "init" &&

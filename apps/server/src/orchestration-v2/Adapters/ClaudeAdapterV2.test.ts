@@ -12396,6 +12396,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readonly scheduledWakeup?: boolean;
       readonly wakeFiresDuringRead?: boolean;
       readonly pinnedHead?: string;
+      readonly compactionCopy?: string;
     }) {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -12457,7 +12458,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         }
       }
       yield* harness.offerAndWait(makeAssistantTextFrame({ uuid: firstReply, text: "Working." }));
-      yield* harness.offerAndWait(makeAssistantTextFrame({ uuid: secondReply, text: "Done." }));
+      const done = makeAssistantTextFrame({ uuid: secondReply, text: "Done." });
+      yield* harness.offerAndWait(done);
+      if (input.compactionCopy !== undefined) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "compact_boundary",
+            compact_metadata: { trigger: "auto", pre_tokens: 2_000, post_tokens: 400 },
+            uuid: "00000000-0000-4000-8000-000000000c07",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.offerAndWait(claudeSdkFrame({ ...done, uuid: input.compactionCopy }));
+      }
       yield* harness.offerAndWait(turnOneResult);
       assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
       if (input.transcript !== null) {
@@ -12557,6 +12571,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         name: "its scheduled wakeup fires while the transcript is read",
         transcript: (promptUuid: string) => t3Turn(promptUuid) + terminalExchange,
         wakeFiresDuringRead: true,
+      },
+      {
+        name: "the transcript ends with a compaction's copy of its reply",
+        transcript: (promptUuid: string) =>
+          t3Turn(promptUuid) +
+          entry("assistant", "00000000-0000-4000-8000-000000000c08", secondReply, [
+            { type: "text", text: "Done." },
+          ]),
+        compactionCopy: "00000000-0000-4000-8000-000000000c08",
       },
       {
         // Longer than the tail T3 reads, and the process's own messages are not written yet.
