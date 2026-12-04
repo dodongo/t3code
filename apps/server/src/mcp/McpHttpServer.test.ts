@@ -228,6 +228,7 @@ it.effect.each([
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...invocation,
           capabilities: new Set(["device"] as const),
+          deviceMount: true,
         }),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.withTracer(traced.tracer),
@@ -2319,6 +2320,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
+        ["mountToken", scopeFor("mountToken")],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -2421,12 +2423,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+      const session = (
+        token: string,
+        exposure?: "deferred" | "deferred-proxy",
+        deviceMount = false,
+      ) =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
             ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
+            ...(deviceMount ? { "t3-device-mount": "1" } : {}),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2492,11 +2499,19 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         });
 
       const deferring = yield* session("deferringToken", "deferred");
-      const proxying = yield* session("proxyToken", "deferred-proxy");
+      const proxying = yield* session("proxyToken", "deferred-proxy", true);
       const other = yield* session("otherToken");
+      const mount = yield* session("mountToken", undefined, true);
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
+        "delegate_task",
+        "oversized_budget_tool",
+        "preview_open",
+        "schedule_task",
+        "small_budget_tool",
+      ]);
+      expect(yield* mount.listed).toEqual([
         "delegate_task",
         "device_close",
         "device_list",
@@ -2507,6 +2522,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+      expect((yield* other.call("device_screenshot", {})).error?.message).toContain(
+        "Tool 'device_screenshot' not found",
+      );
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
@@ -2600,10 +2618,6 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
       expect(yield* other.listed).toEqual([
         "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",

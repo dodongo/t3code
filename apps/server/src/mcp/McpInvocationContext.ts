@@ -173,6 +173,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** True when the request comes from the owned `device` server, which mounts the device tools. */
+  readonly deviceMount?: boolean;
 }
 
 /**

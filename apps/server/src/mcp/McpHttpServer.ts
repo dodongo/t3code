@@ -1,5 +1,6 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
+import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -409,6 +410,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
+      ...(request.headers[DEVICE_MOUNT_HEADER] === "1" ? { deviceMount: true } : {}),
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.

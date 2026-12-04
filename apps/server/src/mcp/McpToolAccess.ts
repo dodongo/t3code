@@ -19,6 +19,7 @@ import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
 import { hiddenFromOutsideClientsWhileAgentWorktreesOff } from "../fork/agentWorktrees/visibility.ts";
+import { hiddenOutsideDeviceMount } from "../fork/deviceMount/visibility.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -438,6 +439,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   hiddenFromOutsideClientsWhileAgentWorktreesOff,
+  hiddenOutsideDeviceMount,
 ]);
 
 /**
