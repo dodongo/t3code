@@ -49,19 +49,27 @@ describe("device setup guidance", () => {
     ).toContain("discovery reported a problem");
   });
 
-  it("reports agent tools ready on this machine without the agent-device install", () => {
-    const local = deviceState({ agentAccessEnabled: true });
+  it("reports agent tools ready only for a ready host that has them", () => {
+    const local = deviceState({
+      agentAccessEnabled: true,
+      hostStatuses: { local: { status: "ready" } },
+    });
     expect(agentDeviceToolsReady(local)).toBe(true);
     expect(agentDeviceToolsReady({ ...local, agentAccessEnabled: false })).toBe(false);
-    const remote = deviceState({
+    expect(agentDeviceToolsReady({ ...local, hostStatuses: { local: { status: "idle" } } })).toBe(
+      false,
+    );
+    const remote = { ...deviceState().hosts[0]!, id: "macmini", kind: "ssh" as const };
+    const mixed = deviceState({
       agentAccessEnabled: true,
-      hosts: [{ ...deviceState().hosts[0]!, id: "macmini", kind: "ssh" }],
+      hosts: [deviceState().hosts[0]!, remote],
+      hostStatuses: { local: { status: "idle" }, macmini: { status: "ready" } },
     });
-    expect(agentDeviceToolsReady(remote)).toBe(false);
+    expect(agentDeviceToolsReady(mixed)).toBe(false);
     expect(
       agentDeviceToolsReady({
-        ...remote,
-        hosts: [{ ...remote.hosts[0]!, agentDeviceInstalled: true }],
+        ...mixed,
+        hosts: [deviceState().hosts[0]!, { ...remote, agentDeviceInstalled: true }],
       }),
     ).toBe(true);
   });

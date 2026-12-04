@@ -61,8 +61,11 @@ export function deviceHubReadiness(state: DeviceServiceState) {
 export function agentDeviceToolsReady(state: DeviceServiceState) {
   return (
     state.agentAccessEnabled &&
-    deviceHubReadiness(state).ready &&
-    state.hosts.some((host) => host.kind === "local" || host.agentDeviceInstalled)
+    state.hosts.some(
+      (host) =>
+        state.hostStatuses[host.id]?.status === "ready" &&
+        (host.kind === "local" || host.agentDeviceInstalled),
+    )
   );
 }
 
