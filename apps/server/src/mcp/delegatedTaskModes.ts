@@ -1,7 +1,6 @@
 import {
   type ModelSelection,
   OrchestratorMcpFailure,
-  type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpRuntimeMode,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
@@ -146,10 +145,3 @@ export const providerOptionDescriptors = (
     | undefined,
 ): ReadonlyArray<ProviderOptionDescriptor> =>
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
-
-/** The task as its child receives it, with the role the caller asked for. */
-export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
-  return input.role === undefined || input.role === "general"
-    ? input.task
-    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
-}

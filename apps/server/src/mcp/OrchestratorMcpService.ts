@@ -151,7 +151,6 @@ import {
   resolveInteractionMode,
   resolveRuntimeMode,
   runtimeModeRank,
-  taskPrompt,
 } from "./delegatedTaskModes.ts";
 import { assertSameLink } from "./linkOrigin.ts";
 import {
@@ -3872,7 +3871,7 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
-      const task = taskPrompt(input);
+      const task = input.task;
       let delegatedFirstMessage: string | undefined;
       if ((profiled?.profile ?? callerProfile)?.inheritContext === true) {
         const callerThreadId = scope.thread.threadId;
