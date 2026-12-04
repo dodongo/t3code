@@ -3332,10 +3332,12 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const agentFeedback = yield* agentFeedbackMode;
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
                   adapter.openSession({
+                    agentFeedback,
                     threadId: input.threadId,
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,

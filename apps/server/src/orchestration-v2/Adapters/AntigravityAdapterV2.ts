@@ -21,6 +21,7 @@ import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   ANTIGRAVITY_PROFILE_THINKING_OPTION,
+  antigravityAppendsSystemPrompt,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
@@ -29,6 +30,7 @@ import {
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
@@ -165,6 +167,12 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
+            sessionSystemPromptAppend: buildRuntimeInstructions({
+              harness: "Antigravity",
+              runtimePolicy: input.runtimePolicy,
+              instructions: input.runtimePolicy.instructions,
+              agentFeedback: input.mcpServers.length > 0 ? (input.agentFeedback ?? "off") : "off",
+            }),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -236,6 +244,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
     omitAcpMcpFallbackInstructions: true,
+    appendsSystemPrompt: antigravityAppendsSystemPrompt,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
