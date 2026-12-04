@@ -2305,6 +2305,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
+          unattributed: true,
         });
       }),
   );

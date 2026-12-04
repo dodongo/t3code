@@ -44,7 +44,7 @@ const snapshot: ServerProvider = {
 };
 
 const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
-  install: "native" | "xdgNative" | "npm" | "wrapper" = "native",
+  install: "native" | "xdgNative" | "npm" | "wrapper" | "macports" = "native",
   platform: NodeJS.Platform = "linux",
   programFiles?: string,
 ) {
@@ -54,7 +54,9 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
   const binaryPath =
     install === "npm"
       ? path.join(directory, "lib/node_modules/@anthropic-ai/claude-code/cli.js")
-      : path.join(directory, ".local/bin", platform === "win32" ? "claude.exe" : "claude");
+      : install === "macports"
+        ? path.join(directory, "bin/claude")
+        : path.join(directory, ".local/bin", platform === "win32" ? "claude.exe" : "claude");
   // Unix native installs link the launcher to a versioned binary; Windows places a real .exe.
   const realBinaryPath =
     install === "native" && platform !== "win32"
@@ -83,7 +85,13 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
   yield* fs.makeDirectory(path.dirname(npmPath), { recursive: true });
   yield* fs.writeFileString(npmPath, "#!/bin/sh\n");
   yield* fs.chmod(npmPath, 0o755);
+  const portPath = path.join(directory, "bin/port");
+  if (install === "macports") {
+    yield* fs.writeFileString(portPath, "#!/bin/sh\n");
+    yield* fs.chmod(portPath, 0o755);
+  }
   const npmProbes: Array<ReadonlyArray<string>> = [];
+  const portProbes: Array<ReadonlyArray<string>> = [];
   let installationReads = 0;
   const testFs = FileSystem.makeNoop({
     ...fs,
@@ -113,6 +121,7 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
     managedDirectory,
     settingsPath,
     npmProbes,
+    portProbes,
     installationReads: () => installationReads,
     makeResolution: makeClaudeMaintenanceResolution({
       binaryPath,
@@ -121,6 +130,24 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.command === portPath) {
+            portProbes.push(command.args.map(String));
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(2),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          }
           if (!ChildProcess.isStandardCommand(command) || command.command !== npmPath) {
             return Effect.die("version checks may only ask npm");
           }
@@ -367,6 +394,31 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
         ),
       );
       expect((yield* resolve()).update?.lockKey).toBe(row.lockKey);
+    }),
+  );
+
+  it.effect("keeps the npm lookup for a MacPorts install whose registry is unreadable", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture("macports", "darwin");
+      yield* f.fs.writeFileString(f.settingsPath, '{"autoUpdatesChannel":"stable"}');
+      const requests: string[] = [];
+      const client = HttpClient.make((request) => {
+        requests.push(request.url);
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("2.1.308")));
+      });
+      const resolve = yield* f.makeResolution.pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      const maintenance = yield* resolve();
+      expect(maintenance.update).toBeNull();
+      expect(maintenance.unattributed).toBeUndefined();
+      yield* enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenance).pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+        Effect.provide(ProviderLatestVersions.layer),
+      );
+      expect(f.portProbes.map((args) => args[0])).toEqual(["provides"]);
+      expect(f.npmProbes.map((args) => args[0])).toEqual(["view"]);
+      expect(requests).toEqual([]);
     }),
   );
 

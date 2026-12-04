@@ -19,6 +19,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly installPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
+  /** True when no package manager or installer T3 Code knows claims the executable. */
+  readonly unattributed?: boolean;
 }
 
 export interface ProviderMaintenanceCommandAction {

@@ -1115,7 +1115,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     );
   }
 
-  return fallback;
+  return fallback === manual ? { ...manual, unattributed: true } : fallback;
 });
 
 /**
