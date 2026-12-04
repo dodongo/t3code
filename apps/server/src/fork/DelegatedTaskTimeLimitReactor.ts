@@ -1,10 +1,4 @@
-import {
-  CommandId,
-  MessageId,
-  type NodeId,
-  type OrchestrationV2Run,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, type NodeId, type ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -19,16 +13,12 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { ForkRefusal, type ForkHooks } from "./ForkHooks.ts";
+import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
 
 const messagePrefix = "message:delegated-task-time-limit:";
 
-export const refuseTimeLimitQueue: ForkHooks["Service"]["beforeQueuedDelivery"] = ({ messageId }) =>
-  messageId.startsWith(messagePrefix)
-    ? Effect.fail(
-        new ForkRefusal({ message: "Delegated task time reminders require an active turn." }),
-      )
-    : Effect.void;
+export const isTimeLimitMessage = (messageId: MessageId): boolean =>
+  messageId.startsWith(messagePrefix);
 
 const texts = {
   75: "You have used 75% of your time limit. Wrap up and return your result before time runs out.",
@@ -119,22 +109,23 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           if (stage > state.stage && stage !== 0) {
             const { run, providerTurn, providerThread } =
               yield* projections.getRunningTurnContext(threadId);
-            const ownsRun = (run: OrchestrationV2Run) =>
-              run.delegatedTaskId === task.id ||
-              (run.delegatedTaskId === undefined &&
-                child.forkedFrom?.type === "node" &&
-                child.forkedFrom.nodeId === task.id);
-            if (run === undefined || !ownsRun(run)) {
-              const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
-              if (runs.some((run) => run.status === "waiting" && ownsRun(run))) {
+            if (run?.delegatedTaskId !== task.id) {
+              const records = yield* projections.getThreadRecords(threadId, ["runs", "messages"], {
+                messageRoles: ["user"],
+                delegatedTaskMessagesOnly: true,
+              });
+              const owned = delegatedTaskRuns(records, task.id);
+              if (
+                run === undefined
+                  ? owned.some((candidate) => candidate.status === "waiting")
+                  : !owned.some((candidate) => candidate.id === run.id)
+              ) {
                 yield* FiberMap.remove(timers, threadId);
                 return;
               }
             }
-            state.stage = stage;
             if (
               run !== undefined &&
-              ownsRun(run) &&
               providerTurn !== undefined &&
               providerThread?.providerSessionId != null
             ) {
@@ -168,6 +159,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                   );
               }
             }
+            state.stage = stage;
           }
           if (state.stage === 100) {
             yield* FiberMap.remove(timers, threadId);

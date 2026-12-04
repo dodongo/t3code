@@ -35,7 +35,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { refuseTimeLimitQueue, start } from "./DelegatedTaskTimeLimitReactor.ts";
+import { isTimeLimitMessage, start } from "./DelegatedTaskTimeLimitReactor.ts";
 
 const parentId = ThreadId.make("parent");
 const childId = ThreadId.make("child");
@@ -125,6 +125,7 @@ const thread: OrchestrationV2AppThread = {
 type Scenario =
   | "running"
   | "completed"
+  | "continuation"
   | "waiting"
   | "waiting-run"
   | "no-turn"
@@ -138,6 +139,7 @@ type Scenario =
 it.effect.each([
   "running",
   "completed",
+  "continuation",
   "waiting",
   "waiting-run",
   "no-turn",
@@ -205,7 +207,12 @@ it.effect.each([
       ...base(childId),
       payload: {
         ...run,
-        status: scenario === "waiting" || scenario === "waiting-run" ? "waiting" : "running",
+        status:
+          scenario === "continuation"
+            ? "completed"
+            : scenario === "waiting" || scenario === "waiting-run"
+              ? "waiting"
+              : "running",
       },
     });
     yield* projections.apply({
@@ -218,6 +225,44 @@ it.effect.each([
         origin: scenario === "native" ? "provider_native" : "app_owned",
       },
     });
+    const continuationId = RunId.make("continuation");
+    if (scenario === "continuation") {
+      const messageId = MessageId.make("grandchild-wake");
+      yield* projections.apply({
+        type: "run.created",
+        ...base(childId),
+        payload: {
+          ...run,
+          id: continuationId,
+          ordinal: 2,
+          delegatedTaskId: undefined,
+          userMessageId: messageId,
+        },
+      });
+      yield* projections.apply({
+        type: "message.updated",
+        ...base(childId),
+        payload: {
+          id: messageId,
+          threadId: childId,
+          runId: continuationId,
+          nodeId: rootNodeId,
+          role: "user",
+          text: "Grandchild finished",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "server",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          delegatedCompletion: {
+            parentRunId: run.id,
+            generation: 1,
+            taskIds: [NodeId.make("grandchild-task")],
+          },
+        },
+      });
+    }
     if (scenario !== "no-turn") {
       yield* projections.apply({ type: "provider-turn.updated", ...base(childId), payload: turn });
     }
@@ -233,23 +278,14 @@ it.effect.each([
             if (
               command.type === "message.dispatch" &&
               scenario === "queue-race" &&
-              attempts.length === 1
+              attempts.length === 1 &&
+              isTimeLimitMessage(command.messageId)
             ) {
-              yield* refuseTimeLimitQueue({
-                threadId: childId,
-                creationSource: "server",
-                reason: "dispatch",
-                messageId: command.messageId,
-              }).pipe(
-                Effect.mapError(
-                  (refusal) =>
-                    new OrchestratorCommandRejectedError({
-                      commandId: command.commandId,
-                      commandType: command.type,
-                      retryableRefusal: refusal.message,
-                    }),
-                ),
-              );
+              return yield* new OrchestratorCommandRejectedError({
+                commandId: command.commandId,
+                commandType: command.type,
+                retryableRefusal: "This message requires an active turn.",
+              });
             }
             delivered.add(command.commandId);
             return { sequence: 1, storedEvents: [] };
@@ -328,7 +364,8 @@ it.effect.each([
       });
     }
     yield* TestClock.adjust("1 second");
-    const sends = scenario === "running" || scenario === "queue-race";
+    const sends =
+      scenario === "running" || scenario === "queue-race" || scenario === "continuation";
     assert.lengthOf(attempts, sends ? 1 : 0);
     yield* TestClock.adjust("15 seconds");
     assert.lengthOf(attempts, sends ? 2 : 0);
@@ -356,7 +393,10 @@ it.effect.each([
       assert.equal(command.type, "message.dispatch");
       if (command.type === "message.dispatch") {
         assert.equal(command.threadId, childId);
-        assert.deepEqual(command.dispatchMode, { type: "steer_active", targetRunId: run.id });
+        assert.deepEqual(command.dispatchMode, {
+          type: "steer_active",
+          targetRunId: scenario === "continuation" ? continuationId : run.id,
+        });
       }
     }
     if (scenario === "running") {

@@ -61,7 +61,7 @@ import { RuntimeRequestServiceV2 } from "../../orchestration-v2/RuntimeRequestSe
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ThreadTitleRegenerationService } from "../../orchestration-v2/ThreadTitleRegenerationService.ts";
-import { refuseTimeLimitQueue } from "../DelegatedTaskTimeLimitReactor.ts";
+import { isTimeLimitMessage } from "../DelegatedTaskTimeLimitReactor.ts";
 import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
 import { undeliveredSteerEvents } from "../undeliveredSteer.ts";
 
@@ -250,7 +250,8 @@ it.effect(
       agentWorkspace: ForkHooks.keepAgentWorktree,
       beforeAgentRun: ForkHooks.allowAgentRun,
       runtimeInstructions: () => Effect.undefined,
-      beforeQueuedDelivery: refuseTimeLimitQueue,
+      steerOnly: isTimeLimitMessage,
+      beforeQueuedDelivery: () => Effect.void,
     });
     return Effect.gen(function* () {
       const engine = yield* Orchestrator.OrchestratorV2;
@@ -278,11 +279,7 @@ it.effect(
           creationSource: "server",
         })
         .pipe(Effect.flip);
-      assert.propertyVal(
-        refusal,
-        "retryableRefusal",
-        "Delegated task time reminders require an active turn.",
-      );
+      assert.propertyVal(refusal, "retryableRefusal", "This message requires an active turn.");
       const after = yield* engine.getThreadProjection(threadId);
       assert.isFalse(after.runs.some((run) => run.userMessageId === messageId));
       assert.isFalse(after.messages.some((message) => message.id === messageId));
