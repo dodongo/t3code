@@ -709,7 +709,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const message = projection.messages.find((candidate) => candidate.id === messageId);
       assert.deepEqual(message?.delegatedCompletion?.taskIds, [firstTaskId, secondTaskId]);
-      assert.include(message?.text ?? "", String(firstTaskId));
+      assert.include(message?.text ?? "", `Delegated task ${firstTaskId} [completed]:`);
       assert.include(message?.text ?? "", String(secondTaskId));
       assert.include(message?.text ?? "", "task_status");
       assert.include(message?.text ?? "", "child finished");
@@ -3699,7 +3699,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           const title = settled?.title == null ? "" : ` (${settled.title})`;
           assert.equal(
             wakeMessage?.text,
-            `Delegated task ${currentTaskId}${title} in child thread ${child.childThreadId} [completed]:\n${expectedReport}`,
+            `Delegated task${title} in child thread ${child.childThreadId} [completed]:\n${expectedReport}`,
           );
         }),
     );
