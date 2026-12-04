@@ -4050,6 +4050,10 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           interactionMode: "default",
           cwd: workspace,
           instructions: "Use the workspace policy.",
+          workspace: {
+            folders: [{ name: "App", path: workspace, isGitRepository: true }],
+            extraRoots: [],
+          },
         });
         const threadId = ThreadId.make("thread-antigravity-system-prompt");
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
@@ -4059,7 +4063,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           modelSelection,
           runtimePolicy,
         });
-        const providerThread = yield* session.ensureThread({
+        let providerThread = yield* session.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
@@ -4068,6 +4072,22 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           const runtime = yield* Deferred.await(nativeRuntime);
           yield* runtime.resumeSession("mock-session-1");
           yield* runtime.loadSession("mock-session-1");
+          const docs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-docs-" });
+          providerThread = yield* session.ensureThread({
+            threadId,
+            modelSelection,
+            forceNewNativeThread: true,
+            runtimePolicy: {
+              ...runtimePolicy,
+              workspace: {
+                folders: [
+                  { name: "App", path: workspace, isGitRepository: true },
+                  { name: "Docs", path: docs, isGitRepository: false },
+                ],
+                extraRoots: [docs],
+              },
+            },
+          });
         }
         const now = yield* DateTime.now;
         yield* session
@@ -4126,6 +4146,13 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           assert.notInclude(sent, "Use the workspace policy.");
           assert.include(append, "through the Antigravity harness.");
           assert.include(append, "Use the workspace policy.");
+          const newSessions = requests.filter((request) => request.method === "session/new");
+          assert.lengthOf(newSessions, 2);
+          const replacementAppend = JSON.stringify(newSessions[1]?.params?._meta ?? null);
+          assert.include(replacementAppend, "<workspace_folders>");
+          assert.include(replacementAppend, "App");
+          assert.include(replacementAppend, "Docs");
+          assert.notInclude(append, "Docs");
           for (const method of ["session/resume", "session/load"]) {
             const setup = requests.find((request) => request.method === method);
             assert.deepEqual(setup?.params?._meta, sessionNew?.params?._meta);
