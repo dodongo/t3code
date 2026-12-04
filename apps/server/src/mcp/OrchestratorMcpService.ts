@@ -1487,14 +1487,13 @@ const make = Effect.gen(function* () {
     Option.isSome(problem) && problem.value.runningOn === "defaults"
       ? failure("invalid_request", describeSettingsFileProblem(problem.value))
       : Effect.void;
-  const readDelegationSettings = Effect.gen(function* () {
-    const snapshot = yield* settingsSnapshot;
-    yield* requireDelegationSettings(snapshot.problem);
-    return snapshot;
-  }).pipe(
+  const readSettingsSnapshot = settingsSnapshot.pipe(
     Effect.catchTags({
       ServerSettingsError: () => failure("orchestration_error", "Unable to read server settings."),
     }),
+  );
+  const readDelegationSettings = readSettingsSnapshot.pipe(
+    Effect.tap((snapshot) => requireDelegationSettings(snapshot.problem)),
   );
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
@@ -3460,7 +3459,11 @@ const make = Effect.gen(function* () {
       const receipt = yield* replay;
       if (Option.isSome(receipt))
         return yield* finishDelegation(scope, input, key, commandId, receipt.value);
-      const { settings, problem } = yield* readDelegationSettings;
+      const { settings, problem } = yield* input.target !== undefined &&
+      environmentId !== undefined &&
+      input.profile === undefined
+        ? readSettingsSnapshot
+        : readDelegationSettings;
       const callerThread = (yield* loadCallerRecords(scope.thread.threadId, [])).thread;
       const callerProfileName = callerThread.delegationProfile;
       const callerProfile =

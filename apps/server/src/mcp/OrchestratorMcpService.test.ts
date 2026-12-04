@@ -4306,9 +4306,31 @@ describe("OrchestratorMcpService provider resolution", () => {
           layerRegistry,
           { databaseLayer: layerDatabase, runEffectWorker: false },
         );
-        const layerSettings = ServerSettings.layerTest({
+        const layerValidSettings = ServerSettings.layerTest({
           providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
         });
+        // A linked delegation without a profile keeps working while local settings are on defaults.
+        const layerSettings =
+          placement === "remote"
+            ? Layer.effect(
+                ServerSettings.ServerSettingsService,
+                ServerSettings.ServerSettingsService.pipe(
+                  Effect.map((service) => ({
+                    ...service,
+                    getSettingsSnapshot: service.getSettingsSnapshot.pipe(
+                      Effect.map((snapshot) => ({
+                        ...snapshot,
+                        problem: Option.some({
+                          path: "/config/settings.json",
+                          issues: "Invalid JSON.",
+                          runningOn: "defaults" as const,
+                        }),
+                      })),
+                    ),
+                  })),
+                ),
+              ).pipe(Layer.provide(layerValidSettings))
+            : layerValidSettings;
         const layerThreads = ThreadManagementService.layer.pipe(
           Layer.provideMerge(layerOrchestrator),
           Layer.provide(

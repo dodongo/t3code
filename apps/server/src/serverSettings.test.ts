@@ -670,6 +670,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }),
   );
 
+  it.effect("emits defaults once while repeated edits stay invalid", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const settingsLayer = layerServerSettings().pipe(
+        Layer.provide(
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fs,
+            watch: (_path, options) =>
+              Stream.unwrap(
+                Effect.sync(() => {
+                  options?.onReady?.();
+                  return Stream.fromQueue(events);
+                }),
+              ),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(settingsPath, '{"defaultAutoPull": tru');
+        yield* service.start;
+        const changes = yield* service.subscribeChanges;
+        const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+        const edit = (contents: string) =>
+          Effect.gen(function* () {
+            yield* fs.writeFileString(settingsPath, contents);
+            yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+            yield* TestClock.adjust("1 second");
+            yield* service.withSettingsSnapshot(() => Effect.void);
+          });
+        yield* edit('{"usageHistoryRetentionDays": 0}');
+        assert.equal(
+          Option.getOrThrow((yield* service.getSettingsSnapshot).problem).runningOn,
+          "defaults",
+        );
+        yield* edit('{"responseStreamingMode":"paragraph"}');
+        assert.equal(
+          Option.getOrThrow(yield* Fiber.join(firstChange)).responseStreamingMode,
+          "paragraph",
+        );
+      }).pipe(Effect.provide(settingsLayer));
+    }),
+  );
+
   it.effect("retries settings.json and keeps watching after start cannot read it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -1358,8 +1358,13 @@ const make = Effect.gen(function* () {
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
+      const previous = yield* Cache.getOption(settingsCache, cacheKey);
       const { settings, parseFailure } = yield* reloadSettings;
-      if (Option.isNone(parseFailure) || parseFailure.value.runningOn === "defaults") {
+      if (
+        Option.isNone(parseFailure) ||
+        (parseFailure.value.runningOn === "defaults" &&
+          (Option.isNone(previous) || !Equal.equals(previous.value.settings, settings)))
+      ) {
         yield* emitChange(settings);
       }
     }),
