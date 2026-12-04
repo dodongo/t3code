@@ -9588,6 +9588,143 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("skips compaction copies received while idle after a background wake", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const start = (attempt: string, wake = false) =>
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(attempt),
+            text: "Continue.",
+            attachments: [],
+            ...(wake
+              ? {
+                  providerTurnOrdinal: 2,
+                  messageCreatedBy: "agent" as const,
+                  messageCreationSource: "provider" as const,
+                }
+              : {}),
+          }),
+        );
+      yield* start("wake-compaction-before");
+      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* harness.awaitTerminal(1);
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(wakeTurnInit);
+      const stream = (event: unknown) =>
+        claudeSdkFrame({
+          type: "stream_event",
+          uuid: "wake-compaction-stream",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          event,
+        });
+      const thinking = { type: "thinking", thinking: "Check status.", signature: "" };
+      const reply = { type: "text", text: "Checked." };
+      const tool = {
+        type: "tool_use",
+        name: "Bash",
+        id: "wake-kept-tool",
+        input: { command: "true" },
+      };
+      const kept = [thinking, reply, tool].map((block, index) =>
+        claudeSdkFrame({
+          type: "assistant",
+          uuid: `wake-kept-${index}`,
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: { id: "wake-kept-message", model: "claude-sonnet-4-6", content: [block] },
+        }),
+      );
+      kept.push(
+        claudeSdkFrame({
+          type: "user",
+          uuid: "wake-kept-result",
+          session_id: WAKE_NATIVE_SESSION,
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: tool.id, content: "OK" }],
+          },
+        }),
+      );
+      yield* harness.offerAndWait(
+        stream({ type: "message_start", message: { id: "wake-kept-message" } }),
+      );
+      for (const [index, content_block] of [thinking, reply, tool].entries()) {
+        yield* harness.offerAndWait(stream({ type: "content_block_start", index, content_block }));
+        yield* harness.offerAndWait(kept[index]!);
+        yield* harness.offerAndWait(stream({ type: "content_block_stop", index }));
+      }
+      yield* harness.offerAndWait(stream({ type: "message_stop" }));
+      yield* harness.offerAndWait(kept[3]!);
+      yield* harness.offerAndWait(wakeResult);
+      yield* start("wake-compaction-wake", true);
+      yield* harness.awaitTerminal(2);
+      assert.isTrue(
+        harness.events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "wake-kept-1",
+        ),
+      );
+
+      const eventOffset = harness.events.length;
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 2_000, post_tokens: 400 },
+          uuid: "wake-compaction-boundary",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      const copies = kept.map((frame, index) =>
+        claudeSdkFrame({ ...frame, uuid: `wake-copy-${index}` }),
+      );
+      for (const copy of copies) yield* harness.offerAndWait(copy);
+      assert.lengthOf(harness.continuationRequests, 1);
+      yield* start("wake-compaction-after");
+      for (const copy of copies) yield* Queue.offer(harness.sdkMessages, copy);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeAssistantTextFrame({ uuid: "wake-compaction-new", text: "Done." }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "wake-compaction-result", result: "" }),
+      );
+      yield* harness.awaitTerminal(3);
+      assert.deepEqual(
+        [
+          ...new Set(
+            harness.events
+              .slice(eventOffset)
+              .flatMap((event) =>
+                event.type === "turn_item.updated" ? [event.turnItem.nativeItemRef?.nativeId] : [],
+              ),
+          ),
+        ],
+        ["wake-compaction-new"],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("skips the messages a compaction keeps when Claude re-sends them", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;

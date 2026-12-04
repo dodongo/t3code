@@ -11771,17 +11771,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return;
           }
-          const ledger = compactionLedgers.get(context.nativeThreadId) ?? {
-            compactions: 0,
-            firstSeenAt: new Map(),
-          };
-          compactionLedgers.set(context.nativeThreadId, ledger);
-          if (isClaudeCompactionKeptCopy(ledger, message)) {
-            if (message.type === "assistant" && input.replayed !== true) {
-              context.nativeMessageCursor = message.uuid;
-            }
-            return;
-          }
           if (context === (yield* Ref.get(activeTurn))) {
             const lifecycle = claudePromptLifecycle(message);
             if (
@@ -12199,7 +12188,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               budget.compacting = null;
               yield* persistAttachmentBudget(context.nativeThreadId);
             }
-            ledger.compactions += 1;
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
@@ -14467,6 +14455,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
                 Effect.suspend(() => {
+                  const ledger = compactionLedgers.get(context.nativeThreadId) ?? {
+                    compactions: 0,
+                    firstSeenAt: new Map(),
+                  };
+                  compactionLedgers.set(context.nativeThreadId, ledger);
+                  if (message.type === "system" && message.subtype === "compact_boundary") {
+                    ledger.compactions += 1;
+                  } else if (isClaudeCompactionKeptCopy(ledger, message)) {
+                    return message.type === "assistant"
+                      ? Ref.get(activeTurn).pipe(
+                          Effect.map((turn) => {
+                            if (turn?.nativeThreadId === context.nativeThreadId) {
+                              turn.nativeMessageCursor = message.uuid;
+                            }
+                          }),
+                        )
+                      : Effect.void;
+                  }
                   let firstInit = false;
                   if (
                     (message.type === "assistant" || message.type === "user") &&
