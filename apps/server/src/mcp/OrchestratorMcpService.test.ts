@@ -7326,8 +7326,8 @@ describe("OrchestratorMcpService live threads", () => {
       }),
   );
 
-  it.effect.each(["message", "explicit"] as const)(
-    "sendToThread: names a fresh delegated task from %s and replays the send",
+  it.effect.each(["current", "explicit"] as const)(
+    "sendToThread: names a fresh delegated task from the %s title and replays the send",
     (scenario) =>
       Effect.gen(function* () {
         const refuse = yield* Ref.make(false);
@@ -7380,7 +7380,8 @@ describe("OrchestratorMcpService live threads", () => {
             },
           ],
         });
-        const expectedTitle = scenario === "explicit" ? "Second review" : `${"a".repeat(77)}...`;
+        const currentTitle = (yield* orchestration.getThreadProjection(childThreadId)).thread.title;
+        const expectedTitle = scenario === "explicit" ? "Second review" : currentTitle;
         const request = {
           threadId: childThreadId,
           message: "a".repeat(100),

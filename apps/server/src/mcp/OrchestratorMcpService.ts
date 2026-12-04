@@ -4788,7 +4788,7 @@ const make = Effect.gen(function* () {
         operation: "thread-send",
       });
       const delegatedTaskTitle = threadTitle({
-        title: input.title,
+        title: input.title ?? target.thread.title,
         prompt: input.message,
         parentTitle: parent?.thread.title ?? target.thread.title,
         index: 1,
