@@ -428,6 +428,7 @@ const fixture = Effect.fn("fixture")(function* (
         start: Effect.void,
         ready: Effect.void,
         getSettings: Ref.get(settings),
+        getSettingsFileProblem: Effect.succeedNone,
         updateSettings: (patch) =>
           Ref.updateAndGet(settings, (current) => ({
             ...current,

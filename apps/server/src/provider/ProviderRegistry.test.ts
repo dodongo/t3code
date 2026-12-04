@@ -458,6 +458,7 @@ function makeMutableServerSettingsService(
           return next;
         }),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
+      getSettingsFileProblem: Effect.succeedNone,
       get streamChanges() {
         return Stream.fromPubSub(changes);
       },
