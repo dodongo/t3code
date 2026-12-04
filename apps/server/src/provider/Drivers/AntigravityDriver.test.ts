@@ -18,7 +18,9 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -67,6 +69,45 @@ const blockedCredentialKeys = new Set([
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
+
+function savedStatus(
+  instanceId: ProviderInstanceId,
+  models: ServerProvider["models"] = [],
+  type = "oauth-personal",
+): ServerProvider {
+  return {
+    instanceId,
+    driver: ProviderDriverKind.make("antigravity"),
+    status: "ready",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated", type },
+    checkedAt: "2026-11-30T00:00:00.000Z",
+    version: "1.5.20",
+    models,
+    slashCommands: [{ name: "compact" }],
+    skills: [],
+  };
+}
+
+const completeModels = ["gemini-test-low", "gemini-test-high"].map((slug) => ({
+  slug,
+  name: slug,
+  isCustom: false,
+  capabilities: {
+    optionDescriptors: [
+      {
+        id: "thought_level",
+        type: "select" as const,
+        role: "reasoning" as const,
+        label: "Thinking Level",
+        options: [{ id: "high", label: "High" }],
+      },
+    ],
+  },
+}));
+
+const completeStatus = (instanceId: ProviderInstanceId) => savedStatus(instanceId, completeModels);
 
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
@@ -148,10 +189,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     beforeAcquire: Effect.Effect<void>;
+    onRelease: Effect.Effect<void>;
   } = {
     selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
     failResolution: false,
     beforeAcquire: Effect.void,
+    onRelease: Effect.void,
   };
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
@@ -203,7 +246,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             releases.push(selected.version);
-          }),
+          }).pipe(Effect.andThen(controls.onRelease)),
         );
         return selected;
       }),
@@ -279,8 +322,27 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
   });
+  const startThread = (id: string) =>
+    Effect.gen(function* () {
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-repair-" });
+      const threadId = ThreadId.make(id);
+      const modelSelection = { instanceId, model: "gemini-test-low" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd,
+      });
+      const session = yield* instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(id),
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+    });
   return {
     instance,
+    startThread,
     refresh,
     makeExecutable,
     fs,
@@ -326,24 +388,113 @@ const layerTest = ProviderHostLive.layer.pipe(
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
+  for (const [label, statusCache] of [
+    ["empty", savedStatus],
+    [
+      "partial",
+      (instanceId: ProviderInstanceId) =>
+        savedStatus(
+          instanceId,
+          completeModels.map((model, index) =>
+            index === 0 ? model : { ...model, capabilities: null },
+          ),
+        ),
+    ],
+    ["missing", undefined],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(
+      `repairs a ${label} cached catalog only after the first session starts`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness({
+            ...(statusCache ? { statusCache } : {}),
+            environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+          });
+          const released = yield* Deferred.make<void>();
+          h.controls.onRelease = Deferred.succeed(released, undefined).pipe(Effect.asVoid);
+          yield* h.instance.snapshot.refresh;
+          expect(h.acquisitions).toHaveLength(0);
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* h.startThread("first");
+              yield* Deferred.await(released);
+              expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
+              expect(
+                (yield* h.instance.snapshot.getSnapshot).models.map((model) => ({
+                  slug: model.slug,
+                  options: model.capabilities?.optionDescriptors,
+                })),
+              ).toEqual([
+                {
+                  slug: "gemini-test-low",
+                  options: [expect.objectContaining({ id: "thought_level", currentValue: "high" })],
+                },
+                {
+                  slug: "gemini-test-high",
+                  options: [
+                    expect.objectContaining({ id: "thought_level", currentValue: "medium" }),
+                  ],
+                },
+              ]);
+              yield* h.startThread("second");
+            }),
+          );
+          expect(h.acquisitions).toHaveLength(3);
+          expect(h.launches.filter((launch) => launch.agent)).toHaveLength(3);
+          yield* h.assertClosed;
+        }),
+    );
+  }
+
+  for (const [label, enabled, statusCache] of [
+    ["complete", true, completeStatus],
+    ["disabled", false, savedStatus],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(`does not repair a ${label} instance when a session starts`, () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ enabled, statusCache });
+        yield* Effect.scoped(h.startThread("first"));
+        expect(h.acquisitions).toHaveLength(1);
+        yield* h.assertClosed;
+      }),
+    );
+  }
+
+  it.effect.skipIf(windowsHost)("logs a catalog repair failure without retrying", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ statusCache: savedStatus });
+      const warning = yield* Deferred.make<ReadonlyArray<unknown>>();
+      const logger = Logger.make(({ message }) => {
+        if (
+          Array.isArray(message) &&
+          message[0] === "Could not repair the Antigravity model catalog."
+        ) {
+          Deferred.doneUnsafe(warning, Effect.succeed(message));
+        }
+      });
+      h.controls.beforeAcquire = Effect.sync(() => {
+        h.controls.failResolution = h.acquisitions.length === 2;
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* h.startThread("first");
+          expect(yield* Deferred.await(warning)).toEqual([
+            "Could not repair the Antigravity model catalog.",
+            { instanceId: h.instance.instanceId, detail: "Fixture resolution failed." },
+          ]);
+          yield* h.startThread("second");
+        }),
+      ).pipe(Effect.provide(Logger.layer([logger])));
+      expect(h.acquisitions).toHaveLength(3);
+      expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
+      yield* h.assertClosed;
+    }),
+  );
+
   it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
     Effect.gen(function* () {
-      const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
-        ({
-          instanceId,
-          driver: ProviderDriverKind.make("antigravity"),
-          status: "ready",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated", type },
-          checkedAt: "2026-11-30T00:00:00.000Z",
-          version: "1.5.20",
-          models: [],
-          slashCommands: [{ name: "compact" }],
-          skills: [],
-        }) satisfies ServerProvider;
-
-      const h = yield* makeHarness({ statusCache: saved, pathRuntime: true });
+      const h = yield* makeHarness({ statusCache: savedStatus, pathRuntime: true });
       expect(yield* h.instance.snapshot.refresh).toMatchObject({
         installed: true,
         version: "1.5.20",
@@ -352,7 +503,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
 
       const otherSignIn = yield* makeHarness({
-        statusCache: (instanceId) => saved(instanceId, "gemini-api-key"),
+        statusCache: (instanceId) => savedStatus(instanceId, [], "gemini-api-key"),
         pathRuntime: true,
       });
       expect(yield* otherSignIn.instance.snapshot.refresh).toMatchObject({
@@ -385,7 +536,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "refreshes the selected executable and limits form capabilities to chat",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ statusCache: completeStatus });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("ready");
@@ -536,6 +687,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({
+          statusCache: completeStatus,
           environment: [
             { name: "T3CODE_THREAD_ID", value: "thread-antigravity-ambient" },
             { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:9/ambient" },
@@ -789,6 +941,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({
+          statusCache: completeStatus,
           environment: [
             { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
             { name: "T3_ACP_RESUME_THOUGHT_LEVEL", value: "xhigh" },
