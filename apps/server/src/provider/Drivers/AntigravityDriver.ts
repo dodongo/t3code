@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -210,12 +211,27 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-    const rememberedMetadata =
+    const matchingCachedStatus =
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        ? cachedStatus
         : undefined;
+    const rememberedMetadata = matchingCachedStatus
+      ? { version: matchingCachedStatus.version, slashCommands: matchingCachedStatus.slashCommands }
+      : undefined;
+    const cachedModels = matchingCachedStatus?.models ?? [];
+    const catalogRepairPending = yield* Ref.make(
+      enabled &&
+        (cachedModels.length === 0 ||
+          cachedModels.some(
+            (model) =>
+              !model.capabilities?.optionDescriptors?.some(
+                (descriptor) => descriptor.type === "select" && descriptor.role === "reasoning",
+              ),
+          )),
+    );
+    const instanceScope = yield* Scope.Scope;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -672,50 +688,6 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
-      instanceId,
-      selfInvocation,
-      makeRuntime,
-      withProcess: authFlow.withProcess,
-      defaultModel,
-      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
-        Effect.map(
-          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
-        ),
-      ),
-      profileDirectory,
-      onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
-      onSessionEvent: (event, cwd) => {
-        if (event._tag === "ConfigOptionsUpdated") {
-          return provider.onConfigOptionsUpdated(event.configOptions);
-        }
-        return event._tag === "AvailableCommandsUpdated"
-          ? provider.onAvailableCommands(event.availableCommands, cwd)
-          : Effect.void;
-      },
-      continuationRequests,
-      nativeLogging: (threadId) =>
-        makeNativeLogger({
-          nativeEventLogger: loggers.native,
-          provider: DRIVER,
-          threadId,
-        }),
-    });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      defaultModel,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
-    });
-
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
         const processScope = yield* Scope.make();
@@ -768,6 +740,68 @@ export const AntigravityDriver: ProviderDriver<
             }),
       ),
     );
+
+    const repairCatalogAfterSessionStart = Effect.gen(function* () {
+      if (yield* Ref.getAndSet(catalogRepairPending, false)) {
+        yield* refreshModels().pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not repair the Antigravity model catalog.", {
+              instanceId,
+              detail: error.detail,
+            }),
+          ),
+          Effect.interruptible,
+          Effect.forkIn(instanceScope),
+        );
+      }
+    }).pipe(Effect.uninterruptible);
+
+    const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+      instanceId,
+      selfInvocation,
+      makeRuntime,
+      withProcess: authFlow.withProcess,
+      defaultModel,
+      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
+        Effect.map(
+          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+        ),
+      ),
+      profileDirectory,
+      onSessionStarted: (started, cwd, session) =>
+        provider
+          .onSessionStarted(started, cwd, session)
+          .pipe(
+            Effect.andThen(authFlow.onSignedInElsewhere),
+            Effect.andThen(repairCatalogAfterSessionStart),
+          ),
+      onSessionEvent: (event, cwd) => {
+        if (event._tag === "ConfigOptionsUpdated") {
+          return provider.onConfigOptionsUpdated(event.configOptions);
+        }
+        return event._tag === "AvailableCommandsUpdated"
+          ? provider.onAvailableCommands(event.availableCommands, cwd)
+          : Effect.void;
+      },
+      continuationRequests,
+      nativeLogging: (threadId) =>
+        makeNativeLogger({
+          nativeEventLogger: loggers.native,
+          provider: DRIVER,
+          threadId,
+        }),
+    });
+    const textGeneration = yield* makeAntigravityTextGeneration({
+      profileDirectory,
+      defaultModel,
+      withProcess: authFlow.withProcess,
+      makeRuntime: (cwd) =>
+        makeRuntime({
+          cwd,
+          mcpServers: [],
+        }),
+    });
 
     return {
       instanceId,
