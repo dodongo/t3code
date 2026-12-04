@@ -38,6 +38,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
@@ -268,6 +269,12 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+interface SettingsFileProblem {
+  readonly path: string;
+  readonly issues: string;
+  readonly runningOn: "defaults" | "kept-settings";
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -279,6 +286,11 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    readonly getSettingsFileProblem?: Effect.Effect<
+      Option.Option<SettingsFileProblem>,
+      ServerSettingsError
+    >;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
@@ -453,6 +465,20 @@ export function decodeSettingsFile(
           defaultRuntimeMode: "approval-required",
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+}
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
+export function describeIssues(failure: Cause.Cause<Schema.SchemaError>): string {
+  const error = Cause.findErrorOption(failure);
+  if (Option.isNone(error)) return "Could not decode settings.";
+  return formatIssue(error.value.issue)
+    .issues.map(({ path = [], message }) =>
+      path.length > 0
+        ? `${path.map((part) => String(typeof part === "object" ? part.key : part)).join(".")}: ${message}`
+        : message,
+    )
+    .join("\n");
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -840,11 +866,13 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const loadSettingsFromDisk = Effect.gen(function* () {
+  const loadSettingsFromDisk = Effect.fn("serverSettings.loadSettingsFromDisk")(function* (
+    previousValidSettings?: ServerSettings,
+  ) {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
-    let parseFailure = Option.none<unknown>();
+    let parseFailure = Option.none<SettingsFileProblem & { readonly cause: unknown }>();
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
@@ -854,12 +882,21 @@ const make = Effect.gen(function* () {
       }
       settings = file.settings;
       if (file.failure !== undefined) {
-        parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+        const problem = {
           path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
-        });
+          issues: describeIssues(file.failure),
+          runningOn: previousValidSettings === undefined ? "defaults" : "kept-settings",
+        } as const;
+        parseFailure = Option.some({ ...problem, cause: Cause.squash(file.failure) });
+        yield* Effect.logWarning(
+          previousValidSettings === undefined
+            ? "failed to parse settings.json, using defaults"
+            : "failed to parse settings.json, keeping the last valid settings",
+          problem,
+        );
+        if (previousValidSettings !== undefined) {
+          return { settings: previousValidSettings, parseFailure };
+        }
       }
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
@@ -969,7 +1006,7 @@ const make = Effect.gen(function* () {
     return { settings: migrated, parseFailure };
   });
 
-  const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
+  const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk(), {
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
@@ -977,9 +1014,18 @@ const make = Effect.gen(function* () {
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
     Effect.map((loaded) => loaded.settings),
   );
-  const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
-    Effect.andThen(Cache.get(settingsCache, cacheKey)),
-  );
+  const reloadSettings = Effect.gen(function* () {
+    const previous = yield* Cache.getOption(settingsCache, cacheKey);
+    if (Option.isNone(previous)) return yield* Cache.get(settingsCache, cacheKey);
+    const previousValidSettings =
+      Option.isNone(previous.value.parseFailure) ||
+      previous.value.parseFailure.value.runningOn === "kept-settings"
+        ? previous.value.settings
+        : undefined;
+    const loaded = yield* loadSettingsFromDisk(previousValidSettings);
+    yield* Cache.set(settingsCache, cacheKey, loaded);
+    return loaded;
+  });
 
   const materializeSettingsSecrets = Effect.fn("serverSettings.materializeSettingsSecrets")(
     function* (settings: ServerSettings): Effect.fn.Return<ServerSettings, ServerSettingsError> {
@@ -1237,7 +1283,7 @@ const make = Effect.gen(function* () {
           return yield* new ServerSettingsError({
             settingsPath,
             operation: "read-file",
-            cause: parseFailure.value,
+            cause: parseFailure.value.cause,
           });
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
@@ -1310,8 +1356,8 @@ const make = Effect.gen(function* () {
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const { settings } = yield* reloadSettings;
-      yield* emitChange(settings);
+      const { settings, parseFailure } = yield* reloadSettings;
+      if (Option.isNone(parseFailure)) yield* emitChange(settings);
     }),
   );
 
@@ -1437,8 +1483,12 @@ const make = Effect.gen(function* () {
       yield* writeSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const previous = yield* Cache.getOption(settingsCache, cacheKey);
-          const { settings } = yield* reloadSettings;
-          if (Option.isSome(previous) && !Equal.equals(previous.value.settings, settings)) {
+          const { settings, parseFailure } = yield* reloadSettings;
+          if (
+            Option.isNone(parseFailure) &&
+            Option.isSome(previous) &&
+            !Equal.equals(previous.value.settings, settings)
+          ) {
             yield* emitChange(settings);
           }
         }),
@@ -1459,6 +1509,11 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getSettingsFileProblem: Cache.get(settingsCache, cacheKey).pipe(
+      Effect.map(({ parseFailure }) =>
+        Option.map(parseFailure, ({ path, issues, runningOn }) => ({ path, issues, runningOn })),
+      ),
+    ),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(

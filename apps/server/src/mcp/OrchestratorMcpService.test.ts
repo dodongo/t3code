@@ -6709,11 +6709,17 @@ describe("OrchestratorMcpService live threads", () => {
         },
       },
     });
+    const settingsFileProblem = yield* Ref.make<
+      Effect.Success<
+        NonNullable<ServerSettings.ServerSettingsService["Service"]["getSettingsFileProblem"]>
+      >
+    >(Option.none());
     const settings = Layer.effect(
       ServerSettings.ServerSettingsService,
       ServerSettings.ServerSettingsService.pipe(
         Effect.map((service) => ({
           ...service,
+          getSettingsFileProblem: Ref.get(settingsFileProblem),
           getSettings: service.getSettings.pipe(
             Effect.tap(() => Ref.getAndSet(afterSettingsRead, Effect.void).pipe(Effect.flatten)),
           ),
@@ -6872,11 +6878,60 @@ describe("OrchestratorMcpService live threads", () => {
         otherPi,
         beforeProviderRead,
         afterSettingsRead,
+        settingsFileProblem,
       };
     }).pipe(Effect.provide(context));
   }, Effect.provide(NodeServices.layer));
 
   const delegationFixture = makeDelegationFixture(false);
+
+  it.live(
+    "reports invalid settings when delegation would use startup defaults or a missing profile",
+    () =>
+      Effect.gen(function* () {
+        const { service, scope, settingsFileProblem } = yield* delegationFixture;
+        const path = "/config/settings.json";
+        const issues = "delegation.instructions: Instructions exceed 3,500 UTF-8 bytes.";
+        const check = "Check a fix with `t3 settings check /config/settings.json`.";
+        const capabilities = (profile: string) => service.capabilities(client, { profile });
+        const delegate = (profile: string) =>
+          service.delegateTask(scope, { task: "Review", profile });
+        yield* Ref.set(settingsFileProblem, Option.some({ path, issues, runningOn: "defaults" }));
+        for (const call of [
+          Effect.asVoid(service.capabilities(scope)),
+          Effect.asVoid(delegate("shared")),
+        ]) {
+          const error = yield* Effect.flip(call);
+          assert.equal(
+            error.message,
+            `settings.json at ${path} is invalid, so T3 is running on default settings: ${issues} ${check}`,
+          );
+        }
+        yield* Ref.set(
+          settingsFileProblem,
+          Option.some({ path, issues, runningOn: "kept-settings" }),
+        );
+        for (const call of [
+          Effect.asVoid(capabilities("missing")),
+          Effect.asVoid(delegate("missing")),
+        ]) {
+          const error = yield* Effect.flip(call);
+          assert.equal(
+            error.message,
+            `Unknown delegation profile missing. settings.json at ${path} is invalid, so T3 kept the last valid settings: ${issues} ${check}`,
+          );
+        }
+        const available = yield* capabilities("shared");
+        assert.deepEqual(
+          available.profiles?.map(({ name }) => name),
+          ["shared"],
+        );
+        yield* delegate("shared");
+        yield* Ref.set(settingsFileProblem, Option.none());
+        const error = yield* Effect.flip(capabilities("missing"));
+        assert.equal(error.message, "Unknown delegation profile missing.");
+      }),
+  );
 
   it.live("delegateTask replays an accepted worktree request after worktrees are turned off", () =>
     Effect.gen(function* () {
