@@ -80,11 +80,9 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
         ? "/Library/Application Support/ClaudeCode"
         : "/etc/claude-code";
   const npmPath = path.join(directory, "bin/npm");
-  if (install === "npm") {
-    yield* fs.makeDirectory(path.dirname(npmPath), { recursive: true });
-    yield* fs.writeFileString(npmPath, "#!/bin/sh\n");
-    yield* fs.chmod(npmPath, 0o755);
-  }
+  yield* fs.makeDirectory(path.dirname(npmPath), { recursive: true });
+  yield* fs.writeFileString(npmPath, "#!/bin/sh\n");
+  yield* fs.chmod(npmPath, 0o755);
   const npmProbes: Array<ReadonlyArray<string>> = [];
   let installationReads = 0;
   const testFs = FileSystem.makeNoop({
@@ -149,7 +147,7 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
       Effect.provideService(FileSystem.FileSystem, testFs),
       Effect.provideService(HostProcess.Platform, platform),
       Effect.provideService(HostProcess.Environment, {
-        PATH: "",
+        PATH: path.dirname(npmPath),
         CLAUDE_CONFIG_DIR: configDirectory,
         ...(programFiles ? { PROGRAMFILES: programFiles } : {}),
       }),
@@ -286,6 +284,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
         expect(requests).toEqual([]);
         expect(f.npmProbes[0]?.[0]).toBe("outdated");
       } else {
+        expect(f.npmProbes).toEqual([]);
         expect(requests[0]).toMatch(new RegExp(`claude-code-releases/${row.channel}$`));
       }
       yield* enrich;

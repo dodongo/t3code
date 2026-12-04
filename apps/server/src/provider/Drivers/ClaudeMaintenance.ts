@@ -82,7 +82,7 @@ const resolveClaudeMaintenance = Effect.fn("ClaudeMaintenance.resolve")(function
 ) {
   const followsChannel =
     capabilities.update === null
-      ? capabilities.lookupLatestVersion === undefined
+      ? capabilities.manualCommand === undefined
       : capabilities.update.lockKey === "claudeAgent-native";
   if (!followsChannel) return capabilities;
   const channel = yield* readUpdateChannel();
