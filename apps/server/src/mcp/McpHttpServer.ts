@@ -1,6 +1,5 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
-import * as VccRecall from "../fork/vccRecall/toolkit.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1861,12 +1860,10 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-export const layerForkTools = Layer.mergeAll(
-  toolkitRegistration(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
-    Layer.provide(ReviewApprovals.layerReadModel),
-  ),
-  toolkitRegistration(VccRecall.toolkit, VccRecall.handlers),
-);
+export const layerForkTools = toolkitRegistration(
+  ReviewApprovals.toolkit,
+  ReviewApprovals.handlers,
+).pipe(Layer.provide(ReviewApprovals.layerReadModel));
 
 export const layer = layerMcpTransport(
   Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents),

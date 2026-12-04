@@ -59,7 +59,6 @@ describe("selectForkTests", () => {
         "apps/server/src/orchestration-v2/SelectionRestart.integration.test.ts",
         "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
         "apps/server/src/fork/ReadModel.integration.test.ts",
-        "apps/server/src/fork/vccRecall/query.integration.test.ts",
       ]),
     );
     for (const file of files) {
