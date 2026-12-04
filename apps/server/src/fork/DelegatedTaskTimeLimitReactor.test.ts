@@ -135,7 +135,8 @@ type Scenario =
   | "native"
   | "queue-race"
   | "starting"
-  | "queued";
+  | "queued"
+  | "second-run";
 
 it.effect.each([
   "running",
@@ -151,6 +152,7 @@ it.effect.each([
   "queue-race",
   "starting",
   "queued",
+  "second-run",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -328,7 +330,7 @@ it.effect.each([
       });
     }
     yield* TestClock.adjust("1 second");
-    const sends = scenario === "running" || scenario === "queue-race";
+    const sends = scenario === "running" || scenario === "queue-race" || scenario === "second-run";
     const stops =
       sends || scenario === "unsupported" || scenario === "no-turn" || scenario === "starting";
     assert.lengthOf(attempts, sends ? 1 : 0);
@@ -370,6 +372,25 @@ it.effect.each([
           runId: run.id,
           reason: "time limit",
         });
+      }
+    }
+    if (scenario === "second-run") {
+      const secondRun = { ...run, id: RunId.make("second-run"), ordinal: 2 };
+      yield* publish({
+        type: "run.updated",
+        ...base(childId),
+        payload: { ...run, status: "interrupted" },
+      });
+      yield* publish({ type: "run.created", ...base(childId), payload: secondRun });
+      yield* TestClock.adjust("1 second");
+      yield* publish({ type: "run.updated", ...base(childId), payload: secondRun });
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(attempts, 3);
+      const second = attempts[2];
+      assert.equal(second?.type, "run.interrupt");
+      if (second?.type === "run.interrupt") {
+        assert.equal(second.commandId, "server:delegated-task-time-limit:task:100:second-run");
+        assert.equal(second.runId, secondRun.id);
       }
     }
     if (scenario === "running") {

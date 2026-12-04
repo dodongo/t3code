@@ -496,14 +496,17 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
           completedAt: null,
         },
       });
-      const attempts: Array<{ messageId: MessageId; dispatchMode: unknown }> = [];
+      const attempts: Array<unknown> = [];
       const unused = () => Effect.die("Deadline test does not call provider operations");
       yield* startTimeLimit().pipe(
         Effect.provideService(Orchestrator.OrchestratorV2, {
           ...orchestrator,
           dispatch: (command) => {
             if (command.type === "message.dispatch" && command.threadId === childId) {
-              attempts.push(command);
+              attempts.push({ messageId: command.messageId, dispatchMode: command.dispatchMode });
+            }
+            if (command.type === "run.interrupt" && command.threadId === childId) {
+              attempts.push({ type: command.type, runId: command.runId, reason: command.reason });
             }
             return Effect.succeed({ sequence: 1, storedEvents: [] });
           },
@@ -563,12 +566,15 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
       assert.lengthOf(attempts, sends ? 1 : 0);
       yield* TestClock.adjust("15 seconds");
       assert.deepEqual(
-        attempts.map(({ messageId, dispatchMode }) => ({ messageId, dispatchMode })),
+        attempts,
         sends
-          ? [75, 100].map((stage) => ({
-              messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:${stage}`),
-              dispatchMode: { type: "steer_active", targetRunId: activeId },
-            }))
+          ? [
+              {
+                messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:75`),
+                dispatchMode: { type: "steer_active", targetRunId: activeId },
+              },
+              { type: "run.interrupt", runId: activeId, reason: "time limit" },
+            ]
           : [],
       );
     }).pipe(Effect.provide(layerTest)),

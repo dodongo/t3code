@@ -1,4 +1,4 @@
-import { CommandId, MessageId, type NodeId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, type NodeId, type RunId, type ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -35,7 +35,10 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
         const timers = yield* FiberMap.make<ThreadId>();
         const updates = yield* Queue.unbounded<ThreadId>();
         const reactions = yield* KeyedLock.makeRunner<ThreadId>();
-        const tracked = new Map<ThreadId, { taskId: NodeId; stage: 0 | 75 | 100 }>();
+        const tracked = new Map<
+          ThreadId,
+          { taskId: NodeId; stage: 0 | 75 | 100; stopped: Set<RunId> }
+        >();
         const logFailure = (cause: unknown) =>
           Effect.logWarning("Delegated task time limit reaction failed", { cause });
 
@@ -94,9 +97,11 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           }
           const previous = tracked.get(threadId);
           const state =
-            previous?.taskId === task.id ? previous : { taskId: task.id, stage: 0 as const };
+            previous?.taskId === task.id
+              ? previous
+              : { taskId: task.id, stage: 0 as const, stopped: new Set<RunId>() };
           tracked.set(threadId, state);
-          if (task.status === "waiting" || state.stage === 100) {
+          if (task.status === "waiting") {
             yield* FiberMap.remove(timers, threadId);
             return;
           }
@@ -104,7 +109,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           const warning = deadline - limit * 15_000;
           const now = yield* Clock.currentTimeMillis;
           const stage = now >= deadline ? 100 : now >= warning ? 75 : 0;
-          if (stage > state.stage && stage !== 0) {
+          if (stage === 100 || (stage > state.stage && stage !== 0)) {
             const { run, providerTurn, providerThread } =
               yield* projections.getRunningTurnContext(threadId);
             let target = run?.delegatedTaskId === task.id ? run : undefined;
@@ -147,10 +152,11 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                 );
             }
             if (stage === 100) {
-              if (target === undefined) {
+              if (target === undefined || state.stopped.has(target.id)) {
                 yield* FiberMap.remove(timers, threadId);
                 return;
               }
+              state.stopped.add(target.id);
               yield* engine
                 .dispatch({
                   type: "run.interrupt",
