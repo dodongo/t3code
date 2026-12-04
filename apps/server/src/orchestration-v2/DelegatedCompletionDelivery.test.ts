@@ -9,6 +9,8 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   CommandId,
+  DelegationProfileName,
+  RunAttemptId,
   EventId,
   MessageId,
   type ModelSelection,
@@ -49,6 +51,9 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { start as startTimeLimit } from "../fork/DelegatedTaskTimeLimitReactor.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
@@ -128,6 +133,7 @@ const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
   ProjectionMaintenance.layer,
+  ProjectionStore.layer,
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,
 ).pipe(
@@ -333,6 +339,240 @@ const seedParentWithTerminalTask = (input: {
       ],
     });
   });
+
+it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
+  "delegated task deadline ownership: %s run",
+  (kind) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make(`deadline-${kind}`);
+      const parentRunId = RunId.make(`deadline-parent-run-${kind}`);
+      const parentNodeId = NodeId.make(`deadline-parent-node-${kind}`);
+      const grandchildId = NodeId.make("grandchild");
+      const profile = DelegationProfileName.make("worker");
+      yield* seedParentWithTerminalTask({
+        threadId: parentId,
+        projectId: ProjectId.make(`deadline-project-${kind}`),
+        runId: parentRunId,
+        rootNodeId: parentNodeId,
+        taskId: grandchildId,
+        deliveryState: "disposed",
+        now,
+      });
+      yield* projections.apply({
+        type: "node.updated",
+        id: EventId.make(`deadline-parent-node-event-${kind}`),
+        threadId: parentId,
+        runId: parentRunId,
+        nodeId: parentNodeId,
+        occurredAt: now,
+        payload: {
+          id: parentNodeId,
+          threadId: parentId,
+          runId: parentRunId,
+          parentNodeId: null,
+          rootNodeId: parentNodeId,
+          kind: "root_turn",
+          status: "running",
+          countsForRun: true,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make(`deadline-spawn-${kind}`),
+        parentThreadId: parentId,
+        parentRunId,
+        parentNodeId,
+        task: "Work within the time limit",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        delegationProfile: profile,
+      });
+      const task = (yield* orchestrator.getThreadProjection(parentId)).subagents.find(
+        (task) => task.childThreadId !== null,
+      )!;
+      const childId = task.childThreadId!;
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const initial = child.runs[0]!;
+      assert.deepInclude(child.thread.forkedFrom, { type: "node", nodeId: task.id });
+      assert.isUndefined(initial.delegatedTaskId);
+      assert.equal(
+        child.contextTransfers.find((transfer) => transfer.type === "subagent_spawn")?.targetRunId,
+        initial.id,
+      );
+      const activeId = kind === "initial" ? initial.id : RunId.make(`deadline-${kind}-run`);
+      const base = {
+        threadId: childId,
+        id: EventId.make(`deadline-event-${kind}`),
+        occurredAt: now,
+      };
+      if (kind !== "initial") {
+        yield* projections.apply({
+          ...base,
+          type: "run.updated",
+          payload: { ...initial, status: "completed", completedAt: now },
+        });
+      }
+      const providerSessionId = ProviderSessionId.make(`deadline-session-${kind}`);
+      const providerThread = child.providerThreads.find(
+        (thread) => thread.id === initial.providerThreadId,
+      )!;
+      const activeAttemptId = RunAttemptId.make(`deadline-attempt-${kind}`);
+      const rootNodeId = NodeId.make(`deadline-root-${kind}`);
+      const messageId = MessageId.make(`deadline-message-${kind}`);
+      yield* projections.apply({
+        ...base,
+        type: "run.updated",
+        payload: {
+          ...initial,
+          id: activeId,
+          ordinal: kind === "initial" ? initial.ordinal : initial.ordinal + 1,
+          status: "running",
+          startedAt: now,
+          rootNodeId,
+          activeAttemptId,
+          ...(kind === "initial" ? {} : { userMessageId: messageId }),
+          ...(kind === "follow-up" ? { delegatedTaskId: NodeId.make("follow-up") } : {}),
+        },
+      });
+      if (kind === "wake" || kind === "manual") {
+        yield* projections.apply({
+          ...base,
+          type: "message.updated",
+          payload: {
+            id: messageId,
+            threadId: childId,
+            runId: activeId,
+            nodeId: rootNodeId,
+            role: "user",
+            text: kind === "wake" ? "Grandchild finished" : "Manual follow-up message",
+            attachments: [],
+            streaming: false,
+            createdBy: kind === "wake" ? "agent" : "user",
+            creationSource: kind === "wake" ? "server" : "web",
+            createdAt: now,
+            updatedAt: now,
+            ...(kind === "wake"
+              ? {
+                  delegatedCompletion: {
+                    parentRunId: initial.id,
+                    generation: 1,
+                    taskIds: [grandchildId],
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+      yield* projections.apply({
+        ...base,
+        type: "provider-thread.updated",
+        payload: { ...providerThread, providerSessionId },
+      });
+      yield* projections.apply({
+        ...base,
+        type: "provider-turn.updated",
+        payload: {
+          id: ProviderTurnId.make(`deadline-turn-${kind}`),
+          providerThreadId: providerThread.id,
+          nodeId: rootNodeId,
+          runAttemptId: activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      const attempts: Array<{ messageId: MessageId; dispatchMode: unknown }> = [];
+      const unused = () => Effect.die("Deadline test does not call provider operations");
+      yield* startTimeLimit().pipe(
+        Effect.provideService(Orchestrator.OrchestratorV2, {
+          ...orchestrator,
+          dispatch: (command) => {
+            if (command.type === "message.dispatch" && command.threadId === childId) {
+              attempts.push(command);
+            }
+            return Effect.succeed({ sequence: 1, storedEvents: [] });
+          },
+        }),
+        Effect.provide(
+          Layer.merge(
+            ServerSettings.layerTest({
+              delegation: {
+                profiles: {
+                  worker: {
+                    model: "openai:worker",
+                    checkout: "shared",
+                    deniedSkills: [],
+                    timeLimitMinutes: 1,
+                  },
+                },
+              },
+            }),
+            Layer.mock(ProviderSessionManagerV2)({
+              get: () =>
+                Effect.succeedSome({
+                  instanceId: modelSelection.instanceId,
+                  driver,
+                  providerSessionId,
+                  events: Stream.empty,
+                  providerSession: {
+                    id: providerSessionId,
+                    driver,
+                    providerInstanceId: modelSelection.instanceId,
+                    status: "running",
+                    cwd: "/workspace",
+                    model: null,
+                    capabilities: CodexProviderCapabilitiesV2,
+                    createdAt: now,
+                    updatedAt: now,
+                    lastError: null,
+                    extensionStatuses: [],
+                  },
+                  ensureThread: unused,
+                  resumeThread: unused,
+                  startTurn: unused,
+                  steerTurn: unused,
+                  interruptTurn: unused,
+                  respondToRuntimeRequest: unused,
+                  readThreadSnapshot: unused,
+                  rollbackThread: unused,
+                  forkThread: unused,
+                }),
+            }),
+          ),
+        ),
+      );
+      const sends = kind === "initial" || kind === "wake";
+      yield* TestClock.adjust("44 seconds");
+      assert.lengthOf(attempts, 0);
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(attempts, sends ? 1 : 0);
+      yield* TestClock.adjust("15 seconds");
+      assert.deepEqual(
+        attempts.map(({ messageId, dispatchMode }) => ({ messageId, dispatchMode })),
+        sends
+          ? [75, 100].map((stage) => ({
+              messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:${stage}`),
+              dispatchMode: { type: "steer_active", targetRunId: activeId },
+            }))
+          : [],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.layer(layerTest)("delegated completion delivery repairs", (it) => {
   it.effect(

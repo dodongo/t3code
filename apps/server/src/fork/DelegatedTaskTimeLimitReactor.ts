@@ -110,11 +110,29 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
             const { run, providerTurn, providerThread } =
               yield* projections.getRunningTurnContext(threadId);
             if (run?.delegatedTaskId !== task.id) {
-              const records = yield* projections.getThreadRecords(threadId, ["runs", "messages"], {
-                messageRoles: ["user"],
-                delegatedTaskMessagesOnly: true,
-              });
-              const owned = delegatedTaskRuns(records, task.id);
+              const { runs, messages, contextTransfers } = yield* projections.getThreadRecords(
+                threadId,
+                ["runs", "messages", "contextTransfers"],
+                { messageRoles: ["user"], delegatedTaskMessagesOnly: true },
+              );
+              const initialRunId =
+                child.forkedFrom?.type === "node" && child.forkedFrom.nodeId === task.id
+                  ? contextTransfers.find(
+                      (transfer) =>
+                        transfer.type === "subagent_spawn" && transfer.targetRunId !== null,
+                    )?.targetRunId
+                  : undefined;
+              const owned = delegatedTaskRuns(
+                {
+                  messages,
+                  runs: runs.map((candidate) =>
+                    candidate.id === initialRunId
+                      ? { ...candidate, delegatedTaskId: task.id }
+                      : candidate,
+                  ),
+                },
+                task.id,
+              );
               if (
                 run === undefined
                   ? owned.some((candidate) => candidate.status === "waiting")
