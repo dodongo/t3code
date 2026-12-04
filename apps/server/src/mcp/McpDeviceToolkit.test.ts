@@ -32,6 +32,7 @@ const invocation = (capabilities: ReadonlyArray<McpInvocationContext.McpCapabili
   client: undefined,
   capabilities: new Set(capabilities),
   issuedAt: 1,
+  deviceMount: true,
 });
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
