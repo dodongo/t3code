@@ -52,7 +52,6 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -583,8 +582,6 @@ const forgeToolNames = new Set(
   ),
 );
 /** T3's text for an arm: `raw` drops the PR linking block that names T3's PR tools. */
-const forArm = (value: string, arm: Arm | undefined) =>
-  arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
@@ -754,10 +751,7 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : forArm(
-        t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
-        options.arm,
-      );
+    : t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback);
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -766,7 +760,7 @@ export const buildBase = (
   const anonymize = (value: string) =>
     home === undefined ? value : value.replaceAll(home, home.replace(/[^/]+$/, "user"));
   const system = systemTexts.map((value) => {
-    // T3's append is the tail of its block: runtime info, PR linking, then orchestration.
+    // T3's append is the tail of its block: runtime info, then orchestration.
     const at = value.indexOf(RUNTIME_MARKER);
     return anonymize(at === -1 ? value : value.slice(0, at) + append)
       .replace(DEFERRED_LIST, (_, header: string) => `${header}${names}\n`)
@@ -865,9 +859,7 @@ const buildCodexBase = (
   });
   const context = buildCodexAdditionalContext({ model: options.model, reasoningEffort: effort });
   input.push(
-    ...Object.entries(context).map(([key, entry]) =>
-      message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),
-    ),
+    ...Object.entries(context).map(([key, entry]) => message(`<${key}>${entry.value}</${key}>`)),
   );
   const nativeTools = input
     .flatMap((item) =>

@@ -310,7 +310,7 @@ After the change, the first reference to a file is an absolute link. The remaini
 
 ## PR tools vs raw CLIs
 
-`cases/pr-tools-vs-cli.ndjson` asks whether T3's PR, CI and issue tools pay for the context they add. Each case is a forge task from a real failure in 2026-09/11 Claude and Codex sessions. `--arm raw` removes those tools and the `<pull_request_linking>` instructions, so the agent has only `gh`, `cafe` and the shell. `--arm tools` (the default) is T3 as shipped. Run both arms on the same model and compare:
+`cases/pr-tools-vs-cli.ndjson` asks whether T3's PR, CI and issue tools pay for the context they add. Each case is a forge task from a real failure in 2026-09/11 Claude and Codex sessions. `--arm raw` removes those tools, so the agent has only `gh`, `cafe` and the shell. `--arm tools` (the default) is T3 as shipped. Run both arms on the same model and compare:
 
 ```sh
 pnpm mcp-tool-use --arm tools --cases mcp-tool-use/cases/pr-tools-vs-cli.ndjson --samples 3 --out runs/tools
