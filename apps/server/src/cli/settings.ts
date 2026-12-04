@@ -1,28 +1,13 @@
-import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as References from "effect/References";
-import * as SchemaIssue from "effect/SchemaIssue";
 import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import { expandHomePath } from "../os-jank.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { decodeSettingsFile } from "../serverSettings.ts";
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
-
-function describeIssues(issue: SchemaIssue.Issue): string {
-  return formatIssue(issue)
-    .issues.map(({ path = [], message }) =>
-      path.length > 0
-        ? `${path.map((part) => String(typeof part === "object" ? part.key : part)).join(".")}: ${message}`
-        : message,
-    )
-    .join("\n");
-}
+import { decodeSettingsFile, describeIssues } from "../serverSettings.ts";
 
 const checkCommand = Command.make("check", {
   file: Argument.String("file").pipe(Argument.withDescription("Settings file to validate.")),
@@ -47,10 +32,7 @@ const checkCommand = Command.make("check", {
       );
       const { failure } = decodeSettingsFile(raw, settings);
       if (failure !== undefined) {
-        const error = Cause.findErrorOption(failure);
-        const details = Option.isSome(error)
-          ? describeIssues(error.value.issue)
-          : "Could not decode settings.";
+        const details = describeIssues(failure);
         return yield* new CliError.UserError({
           cause: path,
           userMessage: `Invalid settings file at ${path}: ${details}`,

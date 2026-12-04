@@ -30,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SchemaAST from "effect/SchemaAST";
@@ -604,6 +605,70 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(afterProviderSave.responseStreamingMode, "paragraph");
       assert.equal(afterProviderSave.providerInstances[instanceId]?.displayName, "Kilo");
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps live settings and suppresses changes until the file is valid again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const settingsLayer = layerServerSettings().pipe(
+        Layer.provide(
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fs,
+            watch: (_path, options) =>
+              Stream.unwrap(
+                Effect.sync(() => {
+                  options?.onReady?.();
+                  return Stream.fromQueue(events);
+                }),
+              ),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(settingsPath, '{"responseStreamingMode":"turn"}');
+        yield* service.start;
+        const getProblem =
+          service.getSettingsFileProblem ?? Effect.die("Expected file-backed settings");
+        const initial = yield* service.getSettings;
+        assert.equal(initial.responseStreamingMode, "turn");
+        const changes = yield* service.subscribeChanges;
+        const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+        const edit = (contents: string) =>
+          Effect.gen(function* () {
+            yield* fs.writeFileString(settingsPath, contents);
+            yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+            yield* TestClock.adjust("1 second");
+            yield* service.withSettingsSnapshot(() => Effect.void);
+          });
+        const broken = JSON.stringify({ delegation: { instructions: "x".repeat(3501) } });
+        yield* edit(broken);
+        assert.deepEqual(
+          yield* getProblem,
+          Option.some({
+            path: settingsPath,
+            issues: "delegation.instructions: Instructions exceed 3,500 UTF-8 bytes.",
+            runningOn: "kept-settings",
+          }),
+        );
+        assert.deepEqual(yield* service.getSettings, initial);
+        const error = yield* Effect.flip(
+          service.updateSettings({ responseStreamingMode: "paragraph" }),
+        );
+        assert.equal(error.operation, "read-file");
+        assert.equal(yield* fs.readFileString(settingsPath), broken);
+        assert.deepEqual(yield* service.getSettings, initial);
+        yield* edit('{"responseStreamingMode":"paragraph"}');
+        assert.deepEqual(yield* getProblem, Option.none());
+        assert.equal((yield* service.getSettings).responseStreamingMode, "paragraph");
+        assert.equal(
+          Option.getOrThrow(yield* Fiber.join(firstChange)).responseStreamingMode,
+          "paragraph",
+        );
+      }).pipe(Effect.provide(settingsLayer));
+    }),
   );
 
   it.effect("refuses to save over a settings file it cannot parse", () =>
@@ -2688,7 +2753,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       `;
       yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
 
+      yield* serverSettings.start;
       const settings = yield* serverSettings.getSettings;
+      const getProblem =
+        serverSettings.getSettingsFileProblem ?? Effect.die("Expected file-backed settings");
+      const problem = Option.getOrThrow(yield* getProblem);
+      assert.equal(problem.path, serverConfig.settingsPath);
+      assert.equal(problem.runningOn, "defaults");
+      assert.isNotEmpty(problem.issues);
       assert.isFalse(settings.projectSettingsFolded);
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");

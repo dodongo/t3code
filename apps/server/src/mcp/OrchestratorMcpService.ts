@@ -1460,6 +1460,43 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const settingsFileProblem = serverSettings.getSettingsFileProblem ?? Effect.succeedNone;
+  const describeSettingsFileProblem = (
+    problem: Option.Option.Value<Effect.Success<typeof settingsFileProblem>>,
+  ) => {
+    const status =
+      problem.runningOn === "defaults"
+        ? "is running on default settings"
+        : "kept the last valid settings";
+    const issues = problem.issues.replace(/\.$/, "");
+    return (
+      `settings.json at ${problem.path} is invalid, so T3 ${status}: ${issues}. Check a fix with ` +
+      `\`t3 settings check ${problem.path}\`.`
+    );
+  };
+  const unknownDelegationProfile = (
+    name: string,
+    problem: Effect.Success<typeof settingsFileProblem>,
+  ) =>
+    failure(
+      "invalid_request",
+      `Unknown delegation profile ${name}.` +
+        (Option.isSome(problem) ? ` ${describeSettingsFileProblem(problem.value)}` : ""),
+    );
+  const requireDelegationSettings = (problem: Effect.Success<typeof settingsFileProblem>) =>
+    Option.isSome(problem) && problem.value.runningOn === "defaults"
+      ? failure("invalid_request", describeSettingsFileProblem(problem.value))
+      : Effect.void;
+  const readDelegationSettings = Effect.gen(function* () {
+    const problem = yield* settingsFileProblem;
+    yield* requireDelegationSettings(problem);
+    const settings = yield* serverSettings.getSettings;
+    return { settings, problem };
+  }).pipe(
+    Effect.catchTags({
+      ServerSettingsError: () => failure("orchestration_error", "Unable to read server settings."),
+    }),
+  );
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
 
@@ -3222,14 +3259,12 @@ const make = Effect.gen(function* () {
           "Delegation profiles are available only in the calling environment.",
         );
       }
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-      );
+      const { settings, problem } = yield* readDelegationSettings;
       if (
         input.profile !== undefined &&
         !Object.hasOwn(settings.delegation.profiles, input.profile)
       ) {
-        return yield* failure("invalid_request", `Unknown delegation profile ${input.profile}.`);
+        return yield* unknownDelegationProfile(input.profile, problem);
       }
       const callerProfileName = parent?.thread.delegationProfile;
       const callerProfile =
@@ -3417,15 +3452,20 @@ const make = Effect.gen(function* () {
       const environmentId = PeerForwarding.remoteTarget(callerScope, input.target?.environmentId);
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-      );
+      const { settings, problem } = yield* readDelegationSettings;
       const callerThread = (yield* loadCallerRecords(scope.thread.threadId, [])).thread;
       const callerProfileName = callerThread.delegationProfile;
       const callerProfile =
         callerProfileName === undefined
           ? undefined
           : settings.delegation.profiles[callerProfileName];
+      if (
+        Option.isSome(problem) &&
+        input.profile !== undefined &&
+        !Object.hasOwn(settings.delegation.profiles, input.profile)
+      ) {
+        return yield* unknownDelegationProfile(input.profile, problem);
+      }
       const profileName = yield* selectDelegationProfileName(
         settings.delegation,
         callerProfileName,
@@ -3457,7 +3497,7 @@ const make = Effect.gen(function* () {
           ? settings.delegation.profiles[profileName]
           : undefined;
         if (profile === undefined) {
-          return yield* failure("invalid_request", `Unknown delegation profile ${profileName}.`);
+          return yield* unknownDelegationProfile(profileName, problem);
         }
         profiled = { profile };
       }
@@ -3567,12 +3607,7 @@ const make = Effect.gen(function* () {
                   const refresh = Effect.gen(function* () {
                     const receipt = yield* replay;
                     if (Option.isSome(receipt)) return receipt;
-                    const readSettings = serverSettings.getSettings.pipe(
-                      Effect.mapError(() =>
-                        failure("orchestration_error", "Unable to read server settings."),
-                      ),
-                    );
-                    const latest = yield* readSettings;
+                    const { settings: latest, problem } = yield* readDelegationSettings;
                     const latestProfileName =
                       (yield* selectDelegationProfileName(
                         latest.delegation,
@@ -3583,6 +3618,13 @@ const make = Effect.gen(function* () {
                       latestProfileName === undefined
                         ? undefined
                         : latest.delegation.profiles[latestProfileName];
+                    if (
+                      latestProfileName !== undefined &&
+                      profile === undefined &&
+                      Option.isSome(problem)
+                    ) {
+                      return yield* unknownDelegationProfile(latestProfileName, problem);
+                    }
                     if (latestProfileName !== childProfileName || profile?.persistent !== true) {
                       return yield* failure(
                         "invalid_request",
@@ -3607,8 +3649,8 @@ const make = Effect.gen(function* () {
                         parentThreadId: scope.thread.threadId,
                         parentRun,
                         profileName: childProfileName,
-                        validateSettings: readSettings.pipe(
-                          Effect.flatMap((current) =>
+                        validateSettings: readDelegationSettings.pipe(
+                          Effect.flatMap(({ settings: current }) =>
                             delegationSettingsEqual(latest.delegation, current.delegation) &&
                             resolveProjectProviderInstanceEnabled(
                               current,
@@ -4725,6 +4767,10 @@ const make = Effect.gen(function* () {
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
       const { delegationProfile: profile } = target.thread;
+      if (profile != null) {
+        const problem = yield* settingsFileProblem.pipe(Effect.orElseSucceed(() => Option.none()));
+        yield* requireDelegationSettings(problem);
+      }
       yield* beforeAgentRun(
         forkHooks,
         {
