@@ -41,7 +41,7 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
           : undefined;
     if (reason === undefined) return;
     return yield* new ForkRefusal({
-      message: `REVIEW STOP: ${reason}. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the approach and review the new design with new reviewers.`,
+      message: `REVIEW STOP: ${reason}. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the change toward a simpler, more robust approach, reimplement it, and review it with new reviewers.`,
     });
   });
   const guard = (effect: Effect.Effect<void, Error>) =>

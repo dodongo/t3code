@@ -71,7 +71,7 @@ describe("makeReviewLoopHooks", () => {
     "counts replies without a verdict or score and tells the parent to decide",
     Effect.fnUntraced(function* () {
       expect((yield* run({ texts: ["first", "second"] })).message).toBe(
-        "REVIEW STOP: 2 rounds without approval. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the approach and review the new design with new reviewers.",
+        "REVIEW STOP: 2 rounds without approval. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the change toward a simpler, more robust approach, reimplement it, and review it with new reviewers.",
       );
     }),
   );
