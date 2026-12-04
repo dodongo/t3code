@@ -63,6 +63,7 @@ async function loadHooks(
 }
 
 describe("Pi runtime note", () => {
+  const framing = "<runtime_info>running in T3 Code through the Pi harness. t3-code</runtime_info>";
   it.each([false, true])(
     "appends delegation instructions with MCP credentials omitted: %s",
     async (omitCredentials) => {
@@ -72,8 +73,7 @@ describe("Pi runtime note", () => {
       const sections: Record<string, string> = {};
       const ctx = { ui: { notify: assert.fail } };
       await hook({ systemPrompt: "base", systemPromptOptions: { sections } }, ctx);
-      assert.equal(sections.t3_code_delegation, instructions);
-      assert.notInclude(sections.t3_code_runtime ?? "", instructions);
+      assert.equal(sections.t3_code_runtime, instructions);
       assert.lengthOf(
         (await hook({ systemPrompt: "base" }, ctx))!.systemPrompt.split(instructions),
         2,
@@ -82,7 +82,7 @@ describe("Pi runtime note", () => {
   );
 
   it("adds the note as a prompt section when Pi renders sections", async () => {
-    const bridge = await loadMcpBridge();
+    const bridge = await loadMcpBridge({ instructions: framing });
     const hook = bridge.handlers.get("before_agent_start")!;
     const sections: Record<string, string> = {};
     const result = await hook(
@@ -112,7 +112,7 @@ describe("Pi runtime note", () => {
       ],
     },
   ])("appends the note $name", async ({ events }) => {
-    const bridge = await loadMcpBridge();
+    const bridge = await loadMcpBridge({ instructions: framing });
     const hook = bridge.handlers.get("before_agent_start")!;
     for (const event of events) {
       const result = await hook(event, { ui: { notify: assert.fail } });

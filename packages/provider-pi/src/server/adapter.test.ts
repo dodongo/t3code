@@ -58,7 +58,11 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND, T3_PI_SKILL_POLICY_ENV } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_RUNTIME_INSTRUCTIONS_ENV,
+  T3_PI_SKILL_POLICY_ENV,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -731,7 +735,18 @@ describe("PiAdapterV2", () => {
         probe,
       );
       assert.isTrue(adapter.supportsSkillDenyList);
-      const policy = { ...runtimePolicy, cwd, deniedSkills: ["private:denied"] };
+      const policy = {
+        ...runtimePolicy,
+        cwd,
+        deniedSkills: ["private:denied"],
+        workspace: {
+          folders: [
+            { name: "App", path: cwd, isGitRepository: true },
+            { name: "Docs", path: `${cwd}/docs`, isGitRepository: false },
+          ],
+          extraRoots: [],
+        },
+      };
       const runtime = yield* adapter.openSession({
         threadId: THREAD_ID,
         providerSessionId: SESSION_ID,
@@ -748,6 +763,10 @@ describe("PiAdapterV2", () => {
       assert.include(fake.lastSpawn().args, allowed);
       assert.notInclude(fake.lastSpawn().args, denied);
       assert.include(fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV] ?? "", "private:denied");
+      const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
+      if (typeof framing !== "string") return assert.fail("expected Pi framing in the environment");
+      assert.include(framing, "<workspace_folders>");
+      assert.include(framing, "Docs");
       const source = yield* runtime.ensureThread({
         threadId: THREAD_ID,
         modelSelection: modelSelection("default"),

@@ -87,6 +87,7 @@ import {
   resolvePiLaunchArgs,
   type PiSkillLaunchPolicy,
 } from "./mcpInjection.ts";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -676,7 +677,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
-            instructions: input.runtimePolicy.instructions,
+            instructions: buildRuntimeInstructions({
+              harness: "Pi",
+              runtimePolicy: input.runtimePolicy,
+              instructions: input.runtimePolicy.instructions,
+            }),
             skillPolicy,
           });
           const scopedLaunch = yield* agentScope.wrap({

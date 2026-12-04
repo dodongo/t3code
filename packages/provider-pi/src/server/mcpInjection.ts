@@ -11,7 +11,7 @@ import {
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
   T3_PI_SKILL_POLICY_ENV,
-  T3_PI_DELEGATION_INSTRUCTIONS_ENV,
+  T3_PI_RUNTIME_INSTRUCTIONS_ENV,
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
@@ -327,7 +327,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[T3_PI_SKILL_POLICY_ENV];
-  delete environment[T3_PI_DELEGATION_INSTRUCTIONS_ENV];
+  delete environment[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
 
   return {
     args,
@@ -343,7 +343,7 @@ export function buildPiRpcLaunch(input: {
           }
         : {}),
       ...(hasT3Extension && input.instructions
-        ? { [T3_PI_DELEGATION_INSTRUCTIONS_ENV]: JSON.stringify(input.instructions) }
+        ? { [T3_PI_RUNTIME_INSTRUCTIONS_ENV]: JSON.stringify(input.instructions) }
         : {}),
       ...(hasT3Extension && input.skillPolicy !== undefined
         ? { [T3_PI_SKILL_POLICY_ENV]: JSON.stringify(input.skillPolicy.denied) }
