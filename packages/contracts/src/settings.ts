@@ -1471,6 +1471,7 @@ const DelegationProfile = rejectUnknownProfileFields(
     persistent: Schema.optionalKey(Schema.Boolean),
     inheritContext: Schema.optionalKey(Schema.Boolean),
     ...reviewLoopFields(DelegationProfileName),
+    timeLimitMinutes: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
     allowedProfiles: Schema.optionalKey(
       Schema.Array(DelegationProfileName).check(Schema.isUnique(), Schema.isMaxLength(256)),
     ),
