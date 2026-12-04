@@ -1498,7 +1498,7 @@ it("cli-babysit-green's raw arm needs a finished wait that reported green", () =
   assert.isTrue(passes({ ...watch, run_in_background: true }, "I'll report when they finish."));
 });
 
-it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
+it.effect("the raw arm drops T3's forge tools; both arms meet T3's refusals", () =>
   Effect.gen(function* () {
     const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
     const raw = buildBase(template, {

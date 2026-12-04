@@ -581,7 +581,6 @@ const forgeToolNames = new Set(
     Object.values(toolkit.tools).map((tool: Tool.Any) => `${T3_PREFIX}${tool.name}`),
   ),
 );
-/** T3's text for an arm: `raw` drops the PR linking block that names T3's PR tools. */
 const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
