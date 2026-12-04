@@ -287,8 +287,8 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    readonly getSettingsFileProblem: Effect.Effect<
-      Option.Option<SettingsFileProblem>,
+    readonly getSettingsSnapshot: Effect.Effect<
+      { readonly settings: ServerSettings; readonly problem: Option.Option<SettingsFileProblem> },
       ServerSettingsError
     >;
 
@@ -354,7 +354,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    getSettingsFileProblem: Effect.succeedNone,
+    getSettingsSnapshot: getSettings.pipe(
+      Effect.map((settings) => ({ settings, problem: Option.none() })),
+    ),
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -1074,20 +1076,19 @@ const make = Effect.gen(function* () {
     secretWriteGeneration++;
     materialized = null;
   });
-  const getMaterializedSettings = getSettingsFromCache.pipe(
-    Effect.flatMap((source) => {
-      if (materialized?.source === source) return Effect.succeed(materialized.value);
-      const generation = secretWriteGeneration;
-      return materializeSettingsSecrets(source).pipe(
-        Effect.map(toEffective),
-        Effect.tap((value) =>
-          Effect.sync(() => {
-            if (generation === secretWriteGeneration) materialized = { source, value };
-          }),
-        ),
-      );
-    }),
-  );
+  const materializeSettings = (source: ServerSettings) => {
+    if (materialized?.source === source) return Effect.succeed(materialized.value);
+    const generation = secretWriteGeneration;
+    return materializeSettingsSecrets(source).pipe(
+      Effect.map(toEffective),
+      Effect.tap((value) =>
+        Effect.sync(() => {
+          if (generation === secretWriteGeneration) materialized = { source, value };
+        }),
+      ),
+    );
+  };
+  const getMaterializedSettings = getSettingsFromCache.pipe(Effect.flatMap(materializeSettings));
 
   const materializeChanges = (changes: Stream.Stream<ServerSettings>) =>
     changes.pipe(
@@ -1461,7 +1462,9 @@ const make = Effect.gen(function* () {
       // Saves emit multiple events; fs.watch may fire before content is flushed.
       yield* Stream.merge(settingsEvents, linkTargetEvents).pipe(
         Stream.debounce(Duration.millis(100)),
-        Stream.runForEach(() => revalidateAndEmitSafely),
+        Stream.runForEach(() =>
+          Deferred.await(startedDeferred).pipe(Effect.andThen(revalidateAndEmitSafely)),
+        ),
       );
     }).pipe(
       Effect.scoped,
@@ -1484,13 +1487,10 @@ const make = Effect.gen(function* () {
       yield* writeSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const previous = yield* Cache.getOption(settingsCache, cacheKey);
-          const { settings, parseFailure } = yield* reloadSettings;
-          if (
-            Option.isNone(parseFailure) &&
-            Option.isSome(previous) &&
-            !Equal.equals(previous.value.settings, settings)
-          ) {
-            yield* emitChange(settings);
+          const loaded = yield* loadSettingsFromDisk();
+          yield* Cache.set(settingsCache, cacheKey, loaded);
+          if (Option.isSome(previous) && !Equal.equals(previous.value.settings, loaded.settings)) {
+            yield* emitChange(loaded.settings);
           }
         }),
       );
@@ -1510,9 +1510,18 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    getSettingsFileProblem: Cache.get(settingsCache, cacheKey).pipe(
-      Effect.map(({ parseFailure }) =>
-        Option.map(parseFailure, ({ path, issues, runningOn }) => ({ path, issues, runningOn })),
+    getSettingsSnapshot: Cache.get(settingsCache, cacheKey).pipe(
+      Effect.flatMap(({ settings: source, parseFailure }) =>
+        materializeSettings(source).pipe(
+          Effect.map((settings) => ({
+            settings,
+            problem: Option.map(parseFailure, ({ path, issues, runningOn }) => ({
+              path,
+              issues,
+              runningOn,
+            })),
+          })),
+        ),
       ),
     ),
     updateSettings: (patch) =>

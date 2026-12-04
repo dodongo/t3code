@@ -6710,14 +6710,21 @@ describe("OrchestratorMcpService live threads", () => {
       },
     });
     const settingsFileProblem = yield* Ref.make<
-      Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettingsFileProblem"]>
+      Effect.Success<
+        ServerSettings.ServerSettingsService["Service"]["getSettingsSnapshot"]
+      >["problem"]
     >(Option.none());
     const settings = Layer.effect(
       ServerSettings.ServerSettingsService,
       ServerSettings.ServerSettingsService.pipe(
         Effect.map((service) => ({
           ...service,
-          getSettingsFileProblem: Ref.get(settingsFileProblem),
+          getSettingsSnapshot: Effect.gen(function* () {
+            const settings = yield* service.getSettings;
+            const problem = yield* Ref.get(settingsFileProblem);
+            yield* Ref.getAndSet(afterSettingsRead, Effect.void).pipe(Effect.flatten);
+            return { settings, problem };
+          }),
           getSettings: service.getSettings.pipe(
             Effect.tap(() => Ref.getAndSet(afterSettingsRead, Effect.void).pipe(Effect.flatten)),
           ),
@@ -7302,19 +7309,20 @@ describe("OrchestratorMcpService live threads", () => {
     (scenario) =>
       Effect.gen(function* () {
         const refuse = yield* Ref.make(false);
-        const { orchestration, scope, service, sink, worker } = yield* delegationFixture.pipe(
-          Effect.provideService(ForkHooks, {
-            agentWorkspace: ForkHooks.keepAgentWorktree,
-            beforeAgentRun: () =>
-              Effect.flatMap(Ref.get(refuse), (value) =>
-                value
-                  ? Effect.fail(new ForkRefusal({ message: "Replay should not call the hook" }))
-                  : Effect.void,
-              ),
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-          }),
-        );
+        const { orchestration, scope, service, settingsFileProblem, sink, worker } =
+          yield* delegationFixture.pipe(
+            Effect.provideService(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
+              beforeAgentRun: () =>
+                Effect.flatMap(Ref.get(refuse), (value) =>
+                  value
+                    ? Effect.fail(new ForkRefusal({ message: "Replay should not call the hook" }))
+                    : Effect.void,
+                ),
+              beforeQueuedDelivery: () => Effect.void,
+              runtimeInstructions: () => Effect.undefined,
+            }),
+          );
         const { childThreadId, childRunId, taskId } = yield* service.delegateTask(scope, {
           task: "Initial review",
           profile: "advisor",
@@ -7387,6 +7395,18 @@ describe("OrchestratorMcpService live threads", () => {
           title: manualTitle,
         });
         yield* Ref.set(refuse, true);
+        yield* Ref.set(
+          settingsFileProblem,
+          Option.some({
+            path: "/config/settings.json",
+            issues: "Invalid JSON.",
+            runningOn: "defaults",
+          }),
+        );
+        const rejected = yield* Effect.flip(
+          service.sendToThread(scope, { ...request, clientRequestId: "new-send" }),
+        );
+        assert.include(rejected.message, "is running on default settings: Invalid JSON.");
         const replay = yield* send;
         assert.deepEqual(replay, {
           ...first,

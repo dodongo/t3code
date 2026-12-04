@@ -679,7 +679,9 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
       Effect.andThen(Ref.get(settings)),
     ),
-    getSettingsFileProblem: Effect.succeedNone,
+    getSettingsSnapshot: Ref.get(settings).pipe(
+      Effect.map((settings) => ({ settings, problem: Option.none() })),
+    ),
     updateSettings,
     updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
     withSettingsSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),

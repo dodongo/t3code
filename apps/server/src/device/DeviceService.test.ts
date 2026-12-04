@@ -428,7 +428,9 @@ const fixture = Effect.fn("fixture")(function* (
         start: Effect.void,
         ready: Effect.void,
         getSettings: Ref.get(settings),
-        getSettingsFileProblem: Effect.succeedNone,
+        getSettingsSnapshot: Ref.get(settings).pipe(
+          Effect.map((settings) => ({ settings, problem: Option.none() })),
+        ),
         updateSettings: (patch) =>
           Ref.updateAndGet(settings, (current) => ({
             ...current,

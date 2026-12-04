@@ -1460,9 +1460,9 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const settingsFileProblem = serverSettings.getSettingsFileProblem;
+  const settingsSnapshot = serverSettings.getSettingsSnapshot;
   const describeSettingsFileProblem = (
-    problem: Option.Option.Value<Effect.Success<typeof settingsFileProblem>>,
+    problem: Option.Option.Value<Effect.Success<typeof settingsSnapshot>["problem"]>,
   ) => {
     const status =
       problem.runningOn === "defaults"
@@ -1476,22 +1476,21 @@ const make = Effect.gen(function* () {
   };
   const unknownDelegationProfile = (
     name: string,
-    problem: Effect.Success<typeof settingsFileProblem>,
+    problem: Effect.Success<typeof settingsSnapshot>["problem"],
   ) =>
     failure(
       "invalid_request",
       `Unknown delegation profile ${name}.` +
         (Option.isSome(problem) ? ` ${describeSettingsFileProblem(problem.value)}` : ""),
     );
-  const requireDelegationSettings = (problem: Effect.Success<typeof settingsFileProblem>) =>
+  const requireDelegationSettings = (problem: Effect.Success<typeof settingsSnapshot>["problem"]) =>
     Option.isSome(problem) && problem.value.runningOn === "defaults"
       ? failure("invalid_request", describeSettingsFileProblem(problem.value))
       : Effect.void;
   const readDelegationSettings = Effect.gen(function* () {
-    const problem = yield* settingsFileProblem;
-    yield* requireDelegationSettings(problem);
-    const settings = yield* serverSettings.getSettings;
-    return { settings, problem };
+    const snapshot = yield* settingsSnapshot;
+    yield* requireDelegationSettings(snapshot.problem);
+    return snapshot;
   }).pipe(
     Effect.catchTags({
       ServerSettingsError: () => failure("orchestration_error", "Unable to read server settings."),
@@ -4767,9 +4766,10 @@ const make = Effect.gen(function* () {
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
       const { delegationProfile: profile } = target.thread;
-      if (profile != null) {
-        const problem = yield* settingsFileProblem.pipe(Effect.orElseSucceed(() => Option.none()));
-        yield* requireDelegationSettings(problem);
+      const hasReceipt =
+        input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
+      if (profile != null && !(yield* hasReceipt ?? Effect.succeed(false))) {
+        yield* readDelegationSettings;
       }
       yield* beforeAgentRun(
         forkHooks,
@@ -4779,7 +4779,7 @@ const make = Effect.gen(function* () {
           parentThreadId: target.thread.lineage.parentThreadId,
           ...(profile === undefined ? {} : { profile }),
         },
-        input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId),
+        hasReceipt,
       );
       const messageId = stableOperationMessageId({
         scope,

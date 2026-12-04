@@ -630,7 +630,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const service = yield* ServerSettingsModule.ServerSettingsService;
         yield* fs.writeFileString(settingsPath, '{"responseStreamingMode":"turn"}');
         yield* service.start;
-        const getProblem = service.getSettingsFileProblem;
+        const getProblem = service.getSettingsSnapshot.pipe(Effect.map(({ problem }) => problem));
         const initial = yield* service.getSettings;
         assert.equal(initial.responseStreamingMode, "turn");
         const changes = yield* service.subscribeChanges;
@@ -2750,12 +2750,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
         )
       `;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        '{"defaultRuntimeMode":"full-access"}',
+      );
+      assert.equal((yield* serverSettings.getSettings).defaultRuntimeMode, "full-access");
+      const changes = yield* serverSettings.subscribeChanges;
       yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
 
       yield* serverSettings.start;
-      const settings = yield* serverSettings.getSettings;
-      const getProblem = serverSettings.getSettingsFileProblem;
-      const problem = Option.getOrThrow(yield* getProblem);
+      const { settings, problem: fileProblem } = yield* serverSettings.getSettingsSnapshot;
+      const problem = Option.getOrThrow(fileProblem);
+      assert.equal(
+        Option.getOrThrow(yield* Stream.runHead(changes)).defaultRuntimeMode,
+        "approval-required",
+      );
       assert.equal(problem.path, serverConfig.settingsPath);
       assert.equal(problem.runningOn, "defaults");
       assert.isNotEmpty(problem.issues);
