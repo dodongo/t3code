@@ -6,6 +6,7 @@ import { ForkReadModel } from "./ReadModel.ts";
 import { makeAgentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
+import { refuseTimeLimitQueue } from "./DelegatedTaskTimeLimitReactor.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
 export const layerWithReadModel = Layer.effect(
@@ -17,7 +18,10 @@ export const layerWithReadModel = Layer.effect(
       agentWorkspace: makeAgentWorkspace(getSettings),
       beforeAgentRun: review.beforeAgentRun,
       beforeQueuedDelivery: (input) =>
-        review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),
+        refuseTimeLimitQueue(input).pipe(
+          Effect.andThen(review.beforeQueuedDelivery(input)),
+          Effect.andThen(beforeQueuedDelivery(input)),
+        ),
       runtimeInstructions: makeRuntimeInstructions(getSettings),
     } satisfies ForkHooks["Service"];
   }),

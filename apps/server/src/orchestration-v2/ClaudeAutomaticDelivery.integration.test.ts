@@ -1383,7 +1383,7 @@ it.effect.each([
         );
         yield* orchestrator.recoverDelegatedTasks;
         assert.deepEqual(fallbackInputs, [
-          { threadId, creationSource: "web", reason: "declinedSteer" },
+          { threadId, messageId: steerId, creationSource: "web", reason: "declinedSteer" },
         ]);
         assert.deepEqual(yield* queuedOrder, [
           [MessageId.make("before"), true],

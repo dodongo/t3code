@@ -412,7 +412,7 @@ it.effect.each(
       if (refuse) {
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(fallbackInputs, [
-          { threadId, creationSource: "web", reason: "declinedSteer" },
+          { threadId, messageId, creationSource: "web", reason: "declinedSteer" },
         ]);
         assert.isFalse(after.runs.some((run) => run.userMessageId === messageId));
         assert.equal(
@@ -1663,8 +1663,8 @@ it.effect.each(["mcp", "web", "server"] as const)(
           "queued",
         );
         assert.deepEqual(inputs, [
-          { threadId, creationSource, reason: "dispatch" },
-          { threadId, creationSource, reason: "dispatch" },
+          { threadId, messageId: command.messageId, creationSource, reason: "dispatch" },
+          { threadId, messageId: command.messageId, creationSource, reason: "dispatch" },
         ]);
       }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));
     }),
@@ -1780,7 +1780,9 @@ it.effect.each(["refuse", "noop"] as const)(
             ),
           );
           yield* worker.drain();
-          assert.deepEqual(inputs, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
+          assert.deepEqual(inputs, [
+            { threadId, messageId, creationSource: "mcp", reason: "declinedSteer" },
+          ]);
           const outbox = yield* EffectOutbox.EffectOutboxV2;
           const effects = yield* outbox.listByCommandId(CommandId.make("guarded-declined-steer"));
           assert.equal(

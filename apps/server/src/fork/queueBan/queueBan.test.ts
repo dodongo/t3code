@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { OrchestrationV2CreationSource, ThreadId } from "@t3tools/contracts";
+import { MessageId, OrchestrationV2CreationSource, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { beforeQueuedDelivery } from "./queueBan.ts";
 
@@ -10,6 +10,7 @@ it.effect.each(
 )("beforeQueuedDelivery: $creationSource on $reason", ({ creationSource, reason }) =>
   Effect.gen(function* () {
     const decision = beforeQueuedDelivery({
+      messageId: MessageId.make("test-message"),
       creationSource,
       reason,
       threadId: ThreadId.make("target"),

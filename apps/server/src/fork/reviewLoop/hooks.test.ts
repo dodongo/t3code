@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -76,6 +76,7 @@ function run(options: {
     const result = yield* Effect.result(
       options.queuedFrom !== undefined
         ? hooks.beforeQueuedDelivery({
+            messageId: MessageId.make("test-message"),
             threadId: reviewer,
             reason: options.queuedReason ?? "declinedSteer",
             creationSource: options.queuedFrom,
