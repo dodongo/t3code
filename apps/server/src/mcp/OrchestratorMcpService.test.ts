@@ -7323,10 +7323,13 @@ describe("OrchestratorMcpService live threads", () => {
               runtimeInstructions: () => Effect.undefined,
             }),
           );
-        const { childThreadId, childRunId, taskId } = yield* service.delegateTask(scope, {
+        const delegation = {
           task: "Initial review",
           profile: "advisor",
-        });
+          clientRequestId: "initial-delegation",
+        };
+        const delegated = yield* service.delegateTask(scope, delegation);
+        const { childThreadId, childRunId, taskId } = delegated;
         if (childThreadId === null) return yield* Effect.die("Expected a delegated child.");
         yield* worker.drain();
         const parentThreadId = scope.thread.threadId;
@@ -7407,6 +7410,11 @@ describe("OrchestratorMcpService live threads", () => {
           service.sendToThread(scope, { ...request, clientRequestId: "new-send" }),
         );
         assert.include(rejected.message, "is running on default settings: Invalid JSON.");
+        const rejectedDelegation = yield* Effect.flip(
+          service.delegateTask(scope, { ...delegation, clientRequestId: "new-delegation" }),
+        );
+        assert.include(rejectedDelegation.message, "is running on default settings: Invalid JSON.");
+        assert.equal((yield* service.delegateTask(scope, delegation)).taskId, delegated.taskId);
         const replay = yield* send;
         assert.deepEqual(replay, {
           ...first,

@@ -1359,7 +1359,9 @@ const make = Effect.gen(function* () {
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
       const { settings, parseFailure } = yield* reloadSettings;
-      if (Option.isNone(parseFailure)) yield* emitChange(settings);
+      if (Option.isNone(parseFailure) || parseFailure.value.runningOn === "defaults") {
+        yield* emitChange(settings);
+      }
     }),
   );
 
@@ -1462,9 +1464,7 @@ const make = Effect.gen(function* () {
       // Saves emit multiple events; fs.watch may fire before content is flushed.
       yield* Stream.merge(settingsEvents, linkTargetEvents).pipe(
         Stream.debounce(Duration.millis(100)),
-        Stream.runForEach(() =>
-          Deferred.await(startedDeferred).pipe(Effect.andThen(revalidateAndEmitSafely)),
-        ),
+        Stream.runForEach(() => revalidateAndEmitSafely),
       );
     }).pipe(
       Effect.scoped,
@@ -1482,19 +1482,19 @@ const make = Effect.gen(function* () {
       return yield* Deferred.await(startedDeferred);
     }
 
-    const startup = Effect.gen(function* () {
-      yield* startWatcher;
-      yield* writeSemaphore.withPermits(1)(
-        Effect.gen(function* () {
-          const previous = yield* Cache.getOption(settingsCache, cacheKey);
-          const loaded = yield* loadSettingsFromDisk();
-          yield* Cache.set(settingsCache, cacheKey, loaded);
-          if (Option.isSome(previous) && !Equal.equals(previous.value.settings, loaded.settings)) {
-            yield* emitChange(loaded.settings);
-          }
-        }),
-      );
-    });
+    const startup = writeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* startWatcher;
+        const previous = yield* Cache.getOption(settingsCache, cacheKey);
+        yield* Cache.invalidate(settingsCache, cacheKey);
+        yield* invalidateMaterialized;
+        const loaded = yield* loadSettingsFromDisk();
+        yield* Cache.set(settingsCache, cacheKey, loaded);
+        if (Option.isSome(previous) && !Equal.equals(previous.value.settings, loaded.settings)) {
+          yield* emitChange(loaded.settings);
+        }
+      }),
+    );
 
     const startupExit = yield* Effect.exit(startup);
     if (startupExit._tag === "Failure") {

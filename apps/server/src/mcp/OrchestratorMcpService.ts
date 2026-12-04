@@ -3451,6 +3451,15 @@ const make = Effect.gen(function* () {
       const environmentId = PeerForwarding.remoteTarget(callerScope, input.target?.environmentId);
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
+      const replay =
+        input.clientRequestId === undefined
+          ? Effect.succeedNone
+          : threadManagement
+              .replayDelegatedTask({ commandId, parentThreadId: scope.thread.threadId })
+              .pipe(Effect.mapError(threadManagementFailure));
+      const receipt = yield* replay;
+      if (Option.isSome(receipt))
+        return yield* finishDelegation(scope, input, key, commandId, receipt.value);
       const { settings, problem } = yield* readDelegationSettings;
       const callerThread = (yield* loadCallerRecords(scope.thread.threadId, [])).thread;
       const callerProfileName = callerThread.delegationProfile;
@@ -3470,17 +3479,6 @@ const make = Effect.gen(function* () {
         callerProfileName,
         input.profile,
       );
-      const replay =
-        input.clientRequestId === undefined
-          ? Effect.succeedNone
-          : threadManagement
-              .replayDelegatedTask({ commandId, parentThreadId: scope.thread.threadId })
-              .pipe(Effect.mapError(threadManagementFailure));
-      if (profileName !== undefined || environmentId === undefined) {
-        const receipt = yield* replay;
-        if (Option.isSome(receipt))
-          return yield* finishDelegation(scope, input, key, commandId, receipt.value);
-      }
       let profiled: { readonly profile: DelegationSettings["profiles"][string] } | undefined;
       if (profileName !== undefined) {
         if (
