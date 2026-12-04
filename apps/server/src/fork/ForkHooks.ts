@@ -35,7 +35,6 @@ interface ForkHooksShape {
   readonly beforeQueuedDelivery: (input: {
     readonly creationSource: OrchestrationV2CreationSource;
     readonly threadId: ThreadId;
-    readonly messageId: MessageId;
     readonly reason: "dispatch" | "declinedSteer";
     readonly scheduledTaskId?: ScheduledTaskId;
     readonly handoffContinuation?: true;

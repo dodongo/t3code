@@ -8163,7 +8163,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? Result.fail({ message: "This message requires an active turn." })
         : yield* forkHooks.value
             .beforeQueuedDelivery({
-              messageId: command.messageId,
               creationSource: command.creationSource,
               threadId: command.threadId,
               reason: isSteerFallback ? "declinedSteer" : "dispatch",

@@ -218,8 +218,8 @@ it.effect("OrchestratorV2.dispatch: a refused queue request can retry its comman
       "queued",
     );
     assert.deepEqual(calls, [
-      { threadId, messageId: queued.messageId, creationSource: "web", reason: "dispatch" },
-      { threadId, messageId: queued.messageId, creationSource: "web", reason: "dispatch" },
+      { threadId, creationSource: "web", reason: "dispatch" },
+      { threadId, creationSource: "web", reason: "dispatch" },
     ]);
   }).pipe(Effect.provide(orchestratorLayer(hooks)));
 });
@@ -488,9 +488,7 @@ it.effect("OrchestratorV2.recoverDelegatedTasks: a refused unread steer is not r
       payload: { ...item, status: "pending" },
     });
     yield* orchestrator.recoverDelegatedTasks;
-    assert.deepEqual(calls, [
-      { threadId, messageId: message.id, creationSource: "mcp", reason: "declinedSteer" },
-    ]);
+    assert.deepEqual(calls, [{ threadId, creationSource: "mcp", reason: "declinedSteer" }]);
     const projection = yield* orchestrator.getThreadProjection(threadId);
     assert.deepEqual(
       projection.runs.map(({ id, status }) => ({ id, status })),
