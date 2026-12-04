@@ -287,7 +287,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    readonly getSettingsFileProblem?: Effect.Effect<
+    readonly getSettingsFileProblem: Effect.Effect<
       Option.Option<SettingsFileProblem>,
       ServerSettingsError
     >;
@@ -354,6 +354,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getSettingsFileProblem: Effect.succeedNone,
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),

@@ -1460,7 +1460,7 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const settingsFileProblem = serverSettings.getSettingsFileProblem ?? Effect.succeedNone;
+  const settingsFileProblem = serverSettings.getSettingsFileProblem;
   const describeSettingsFileProblem = (
     problem: Option.Option.Value<Effect.Success<typeof settingsFileProblem>>,
   ) => {

@@ -6710,9 +6710,7 @@ describe("OrchestratorMcpService live threads", () => {
       },
     });
     const settingsFileProblem = yield* Ref.make<
-      Effect.Success<
-        NonNullable<ServerSettings.ServerSettingsService["Service"]["getSettingsFileProblem"]>
-      >
+      Effect.Success<ServerSettings.ServerSettingsService["Service"]["getSettingsFileProblem"]>
     >(Option.none());
     const settings = Layer.effect(
       ServerSettings.ServerSettingsService,

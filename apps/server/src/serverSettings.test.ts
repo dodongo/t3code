@@ -630,8 +630,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const service = yield* ServerSettingsModule.ServerSettingsService;
         yield* fs.writeFileString(settingsPath, '{"responseStreamingMode":"turn"}');
         yield* service.start;
-        const getProblem =
-          service.getSettingsFileProblem ?? Effect.die("Expected file-backed settings");
+        const getProblem = service.getSettingsFileProblem;
         const initial = yield* service.getSettings;
         assert.equal(initial.responseStreamingMode, "turn");
         const changes = yield* service.subscribeChanges;
@@ -2755,8 +2754,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       yield* serverSettings.start;
       const settings = yield* serverSettings.getSettings;
-      const getProblem =
-        serverSettings.getSettingsFileProblem ?? Effect.die("Expected file-backed settings");
+      const getProblem = serverSettings.getSettingsFileProblem;
       const problem = Option.getOrThrow(yield* getProblem);
       assert.equal(problem.path, serverConfig.settingsPath);
       assert.equal(problem.runningOn, "defaults");
