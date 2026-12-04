@@ -9713,6 +9713,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         for (const copy of copies) yield* harness.offerAndWait(copy);
         assert.lengthOf(harness.continuationRequests, 1);
+        assert.isFalse(yield* harness.hasPendingBackgroundWork);
         yield* start("wake-compaction-after");
         for (const copy of copies) yield* Queue.offer(harness.sdkMessages, copy);
         yield* Queue.offer(
@@ -15706,9 +15707,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     { rescheduled: true, firedAfter: "60 seconds" },
     // Claude fires one-shot wakeups early, so the wake init can precede scheduledFor.
     { rescheduled: false, firedAfter: "30 seconds" },
+    { rescheduled: false, firedAfter: "60 seconds", compacted: true },
   ] as const)(
-    "a fired ScheduleWakeup holds completion only while its wake turn reschedules (rescheduled=$rescheduled, fired after $firedAfter)",
-    ({ rescheduled, firedAfter }) =>
+    "a fired ScheduleWakeup holds completion only while its wake turn reschedules (rescheduled=$rescheduled, fired after $firedAfter, compacted=$compacted)",
+    ({ rescheduled, firedAfter, ...row }) =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         yield* startScheduleWakeupTurn(harness);
@@ -15735,6 +15737,25 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             messageCreationSource: "provider",
           }),
         );
+        if ("compacted" in row) {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "compact_boundary",
+              compact_metadata: { trigger: "auto", pre_tokens: 2_000, post_tokens: 400 },
+              uuid: "00000000-0000-4000-8000-000000002205",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          for (const frame of scheduleWakeupFrames({
+            toolUseId: "toolu_schedule_wakeup_1",
+            uuids: ["00000000-0000-4000-8000-000000002206", "00000000-0000-4000-8000-000000002207"],
+            toolInput: { delaySeconds: 60, prompt: "say WOKE", reason: "wake", noop: false },
+            scheduledFor: DateTime.toEpochMillis(now),
+          })) {
+            yield* harness.offerAndWait(frame);
+          }
+        }
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
             toolUseId: "toolu_schedule_wakeup_2",

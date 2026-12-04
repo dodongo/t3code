@@ -4427,6 +4427,7 @@ function isClaudeLocalCommandEcho(message: SDKMessage): boolean {
 interface ClaudeCompactionLedger {
   compactions: number;
   readonly firstSeenAt: Map<string, number>;
+  readonly copyCursorByMessageId: Map<string, string>;
 }
 
 function claudeRootFrameIds(message: SDKMessage): ReadonlyArray<string> {
@@ -6730,7 +6731,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
         const compactionLedgers = new Map<string, ClaudeCompactionLedger>();
-        const compactionCopies = new WeakSet<SDKMessage>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
@@ -11774,12 +11774,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return;
           }
-          if (compactionCopies.has(message)) {
-            if (message.type === "assistant" && input.replayed !== true) {
-              context.nativeMessageCursor = message.uuid;
-            }
-            return;
-          }
           if (context === (yield* Ref.get(activeTurn))) {
             const lifecycle = claudePromptLifecycle(message);
             if (
@@ -12052,7 +12046,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 );
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
-              context.nativeMessageCursor = message.uuid;
+              context.nativeMessageCursor =
+                compactionLedgers
+                  .get(context.nativeThreadId)
+                  ?.copyCursorByMessageId.get(message.message.id) ?? message.uuid;
               context.latestAssistantRateLimit =
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
@@ -14464,17 +14461,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
                 Effect.suspend(() => {
-                  const ledger = compactionLedgers.get(context.nativeThreadId) ?? {
-                    compactions: 0,
-                    firstSeenAt: new Map(),
-                  };
-                  compactionLedgers.set(context.nativeThreadId, ledger);
-                  if (message.type === "system" && message.subtype === "compact_boundary") {
-                    ledger.compactions += 1;
-                  } else if (isClaudeCompactionKeptCopy(ledger, message)) {
-                    compactionCopies.add(message);
-                  }
-                  let firstInit = false;
                   if (
                     (message.type === "assistant" || message.type === "user") &&
                     message.parent_tool_use_id === null &&
@@ -14482,6 +14468,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ) {
                     context.emittedMessageUuids.add(message.uuid);
                   }
+                  const ledger = compactionLedgers.get(context.nativeThreadId) ?? {
+                    compactions: 0,
+                    firstSeenAt: new Map(),
+                    copyCursorByMessageId: new Map(),
+                  };
+                  compactionLedgers.set(context.nativeThreadId, ledger);
+                  if (message.type === "system" && message.subtype === "compact_boundary") {
+                    ledger.compactions += 1;
+                  } else if (isClaudeCompactionKeptCopy(ledger, message)) {
+                    if (message.type !== "assistant") return Effect.void;
+                    ledger.copyCursorByMessageId.set(message.message.id, message.uuid);
+                    return Ref.get(activeTurn).pipe(
+                      Effect.map((turn) => {
+                        if (turn?.nativeThreadId === context.nativeThreadId) {
+                          turn.nativeMessageCursor = message.uuid;
+                        }
+                      }),
+                    );
+                  }
+                  let firstInit = false;
                   if (
                     message.type === "system" &&
                     message.subtype === "init" &&
