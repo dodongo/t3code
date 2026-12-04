@@ -716,59 +716,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }),
   );
 
-  it.effect("retries settings.json and keeps watching after start cannot read it", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
-      let unreadable = false;
-      const readFailure = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "readFileString",
-        description: "Forced settings read failure.",
-      });
-      const settingsLayer = layerServerSettings().pipe(
-        Layer.provide(
-          Layer.succeed(FileSystem.FileSystem, {
-            ...fs,
-            readFileString: (path, encoding) =>
-              Effect.suspend(() =>
-                unreadable && path.endsWith("settings.json")
-                  ? Effect.fail(readFailure)
-                  : fs.readFileString(path, encoding),
-              ),
-            watch: (_path, options) =>
-              Stream.unwrap(
-                Effect.sync(() => {
-                  options?.onReady?.();
-                  return Stream.fromQueue(events);
-                }),
-              ),
-          }),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const { settingsPath } = yield* ServerConfig.ServerConfig;
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        yield* fs.writeFileString(settingsPath, '{"defaultRuntimeMode":"full-access"}');
-        assert.equal((yield* service.getSettings).defaultRuntimeMode, "full-access");
-        const changes = yield* service.subscribeChanges;
-        const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
-        unreadable = true;
+  it.effect.each([
+    { label: "valid", contents: '{"responseStreamingMode":"paragraph"}', readFirst: false },
+    { label: "malformed", contents: '{"defaultAutoPull": tru', readFirst: true },
+  ])(
+    "retries settings.json and publishes a $label edit after start cannot read it",
+    ({ contents, readFirst }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        let unreadable = false;
+        const readFailure = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "readFileString",
+          description: "Forced settings read failure.",
+        });
+        const settingsLayer = layerServerSettings().pipe(
+          Layer.provide(
+            Layer.succeed(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (path, encoding) =>
+                Effect.suspend(() =>
+                  unreadable && path.endsWith("settings.json")
+                    ? Effect.fail(readFailure)
+                    : fs.readFileString(path, encoding),
+                ),
+              watch: (_path, options) =>
+                Stream.unwrap(
+                  Effect.sync(() => {
+                    options?.onReady?.();
+                    return Stream.fromQueue(events);
+                  }),
+                ),
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          yield* fs.writeFileString(settingsPath, '{"defaultRuntimeMode":"full-access"}');
+          assert.equal((yield* service.getSettings).defaultRuntimeMode, "full-access");
+          const changes = yield* service.subscribeChanges;
+          const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+          unreadable = true;
 
-        const startError = yield* Effect.flip(service.start);
-        assert.equal(startError.operation, "read-file");
-        assert.equal((yield* Effect.flip(service.getSettings)).operation, "read-file");
+          const startError = yield* Effect.flip(service.start);
+          assert.equal(startError.operation, "read-file");
+          assert.equal((yield* Effect.flip(service.getSettings)).operation, "read-file");
 
-        unreadable = false;
-        yield* fs.writeFileString(settingsPath, '{"responseStreamingMode":"paragraph"}');
-        yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
-        yield* TestClock.adjust("1 second");
-        const changed = Option.getOrThrow(yield* Fiber.join(firstChange));
-        assert.equal(changed.responseStreamingMode, "paragraph");
-        assert.equal((yield* service.getSettings).responseStreamingMode, "paragraph");
-      }).pipe(Effect.provide(settingsLayer));
-    }),
+          unreadable = false;
+          yield* fs.writeFileString(settingsPath, contents);
+          const current = readFirst ? yield* service.getSettings : undefined;
+          yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+          yield* TestClock.adjust("1 second");
+          const changed = Option.getOrThrow(yield* Fiber.join(firstChange));
+          assert.deepEqual(changed, current ?? (yield* service.getSettings));
+          assert.equal(changed.defaultRuntimeMode, readFirst ? "approval-required" : "full-access");
+        }).pipe(Effect.provide(settingsLayer));
+      }),
   );
 
   it.effect("refuses to save over a settings file it cannot parse", () =>

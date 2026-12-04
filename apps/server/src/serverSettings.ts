@@ -778,8 +778,12 @@ const make = Effect.gen(function* () {
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
+  const published = yield* Ref.make(Option.none<ServerSettings>());
   const emitChange = (settings: ServerSettings) =>
-    PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
+    Ref.set(published, Option.some(settings)).pipe(
+      Effect.andThen(PubSub.publish(changesPubSub, settings)),
+      Effect.asVoid,
+    );
 
   const readConfigExists = fs.exists(settingsPath).pipe(
     Effect.mapError(
@@ -1358,12 +1362,12 @@ const make = Effect.gen(function* () {
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const previous = yield* Cache.getOption(settingsCache, cacheKey);
       const { settings, parseFailure } = yield* reloadSettings;
+      const last = yield* Ref.get(published);
       if (
         Option.isNone(parseFailure) ||
         (parseFailure.value.runningOn === "defaults" &&
-          (Option.isNone(previous) || !Equal.equals(previous.value.settings, settings)))
+          (Option.isNone(last) || !Equal.equals(last.value, settings)))
       ) {
         yield* emitChange(settings);
       }
@@ -1498,6 +1502,7 @@ const make = Effect.gen(function* () {
         if (Option.isSome(previous) && !Equal.equals(previous.value.settings, loaded.settings)) {
           yield* emitChange(loaded.settings);
         }
+        yield* Ref.set(published, Option.some(loaded.settings));
       }),
     );
 
