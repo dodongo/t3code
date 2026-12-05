@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import { Command, GlobalFlag } from "effect/cli";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -83,8 +84,7 @@ const serveCommand = Command.make("serve", authLocationFlags).pipe(
       );
       const { listenForDeviceMcp } = yield* Effect.promise(() => import("../mcp/McpHttpServer.ts"));
       yield* serveDevice(devices, listenForDeviceMcp).pipe(
-        Effect.provide(t3DeviceConfigurationLayer),
-        Effect.provide(ManagedPolicy.layer),
+        Effect.provide(t3DeviceConfigurationLayer.pipe(Layer.provideMerge(ManagedPolicy.layer))),
         Effect.provideService(ServerConfig, config),
         Effect.scoped,
         Effect.provide(FetchHttpClient.layer),

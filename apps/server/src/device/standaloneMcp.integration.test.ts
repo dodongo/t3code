@@ -51,10 +51,6 @@ import { t3DeviceConfigurationLayer } from "./t3DeviceConfiguration.ts";
 import { runDeviceShim } from "../cli/deviceShim.ts";
 import { serveDevice as serveCore } from "./deviceServe.ts";
 import { listenForDeviceMcp } from "../mcp/McpHttpServer.ts";
-
-const serveDeviceCore = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
-  serveCore(layer, listenForDeviceMcp);
-const encodeDeviceConfiguration = Schema.encodeEffect(DeviceConfiguration);
 import {
   deviceEndpointPath,
   readDeviceEndpoint,
@@ -62,10 +58,13 @@ import {
 } from "../cli/deviceEndpoint.ts";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
 
+const serveDeviceCore = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
+  serveCore(layer, listenForDeviceMcp);
+const encodeDeviceConfiguration = Schema.encodeEffect(DeviceConfiguration);
+
 const serveDevice = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
   serveDeviceCore(layer).pipe(
-    Effect.provide(t3DeviceConfigurationLayer),
-    Effect.provide(FetchHttpClient.layer),
+    Effect.provide(Layer.mergeAll(t3DeviceConfigurationLayer, FetchHttpClient.layer)),
   );
 
 const waitForEndpoint = (path: string) => Effect.promise(() => waitForDeviceEndpoint(path));
