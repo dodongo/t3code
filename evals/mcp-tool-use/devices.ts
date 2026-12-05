@@ -35,6 +35,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as DeviceEnvironment from "../../apps/server/src/device/DeviceEnvironment.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as AgentDeviceShim from "../../packages/device/src/AgentDeviceShim.ts";
+import * as DeviceHostProcess from "../../packages/device/src/internal/HostProcess.ts";
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
@@ -829,6 +830,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Effect.provideService(McpSchema.McpRequestContext, request),
       Effect.provideService(HostProcess.ExecutablePath, NODE),
       Effect.provideService(HostProcess.Platform, environment.platform as NodeJS.Platform),
+      Effect.provideService(DeviceHostProcess.ExecutablePath, NODE),
+      Effect.provideService(DeviceHostProcess.Platform, environment.platform as NodeJS.Platform),
       Effect.provideService(Injected, failure),
       // T3 logs each failed screenshot; the result already says so.
       Effect.provideService(References.MinimumLogLevel, "Error"),

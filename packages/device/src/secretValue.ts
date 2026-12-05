@@ -1,8 +1,7 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 
-// Separate module avoids an import cycle between settings and provider instance contracts.
 // Final once shipped: older builds drop entries whose key fails here, and erase them on their next save.
 // Unlike provider slugs it may start with a digit, so a provider named "1Password" fits.
 export const SecretProviderSlug = TrimmedNonEmptyString.check(
@@ -25,8 +24,6 @@ export const SecretReference = Schema.Struct({
   reference: SecretReferencePath,
 });
 export type SecretReference = typeof SecretReference.Type;
-
-import { TrimmedString } from "./baseSchemas.ts";
 
 export const SettingsSecretValue = Schema.Union([TrimmedString, SecretReference]).pipe(
   Schema.annotateKey({ settingsSecret: true, settingsSecretReference: true }),

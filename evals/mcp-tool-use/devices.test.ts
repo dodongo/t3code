@@ -105,6 +105,18 @@ it.effect("answers device calls with T3's handlers over the case's world", () =>
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("writes the launcher for the case's platform, not the grader's", () =>
+  Effect.gen(function* () {
+    const { devices, deviceHosts } = deviceCase({}).setup.world ?? {};
+    const tools = yield* makeDeviceTools(
+      { devices: devices ?? [], deviceHosts },
+      { ...base.environment, platform: "win32" },
+    );
+    const opened = json((yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE })).text);
+    assert.match(opened.agentDevice.command, /agent-device\.cmd$/);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("lists the boot state T3 left a device in", () =>
   Effect.gen(function* () {
     const { devices, deviceHosts } = deviceCase({}).setup.world ?? {};
