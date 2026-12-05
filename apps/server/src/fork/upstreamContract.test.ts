@@ -135,9 +135,13 @@ const upstreamSources = (commit: string): Sources => {
       .filter((file) => file !== ""),
   );
   const blobs = new Map<string, string>();
-  // One `git cat-file` per directory: a process per file makes the check take seconds.
-  const readDirectory = (directory: string) => {
-    const paths = [...files].filter((file) => NodePath.posix.dirname(file) === directory);
+  // One `git cat-file` per package: a process per directory makes the check take seconds.
+  const packageOf = (file: string) => {
+    const parts = file.split("/");
+    return parts.length > 2 ? parts.slice(0, 2).join("/") : NodePath.posix.dirname(file);
+  };
+  const readPackage = (packagePath: string) => {
+    const paths = [...files].filter((file) => packageOf(file) === packagePath);
     const output = NodeChildProcess.execFileSync("git", ["cat-file", "--batch"], {
       cwd: repoRoot,
       input: paths.map((file) => `${commit}:${file}\n`).join(""),
@@ -155,7 +159,7 @@ const upstreamSources = (commit: string): Sources => {
     exists: (path) => files.has(path),
     read: (path) => {
       if (!files.has(path)) throw new Error(`${path} is not in upstream ${commit}`);
-      if (!blobs.has(path)) readDirectory(NodePath.posix.dirname(path));
+      if (!blobs.has(path)) readPackage(packageOf(path));
       return blobs.get(path)!;
     },
   };
