@@ -160,6 +160,11 @@
     "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7467."
   },
   {
+    "file": "packages/shared/src/Net.test.ts",
+    "test": "findAvailablePort keeps a port that only loopback uses for a specific bind address",
+    "reason": "The LAN listener on this macOS host also holds the preferred port on the host's own IPv4 address, so the probe moves to the next port. The implementation and test are unchanged from upstream. It fails in 3 of 3 runs on fork base 269f35db78."
+  },
+  {
     "file": "apps/web/src/components/CommandPalette.browser.test.tsx",
     "test": "ignores repeated Escape keydowns after stepping back from file search",
     "reason": "Upstream v0.1.13 and the fork intermittently leave focus on the palette dialog instead of its input. The same assertion failed in 9 of 10 upstream runs and 10 of 10 fork runs on this macOS runner. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/web/src/components/CommandPalette.browser.test.tsx#L348"
