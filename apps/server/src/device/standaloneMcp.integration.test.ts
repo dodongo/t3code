@@ -223,7 +223,7 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
     const input = yield* Queue.unbounded<string, Cause.Done>();
     const output = yield* Queue.unbounded<string>();
     const stdin = yield* NodeStream.toReadable(Stream.fromQueue(input));
-    const shim = yield* runDeviceShim(endpoint, config.baseDir, {
+    const shim = yield* runDeviceShim(endpoint, ["--base-dir", config.baseDir], {
       stdin,
       write: (line) => {
         Queue.offerUnsafe(output, line);

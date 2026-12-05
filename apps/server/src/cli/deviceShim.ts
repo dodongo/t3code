@@ -22,7 +22,7 @@ const encodeError = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
   endpointPath: string,
-  baseDir: string,
+  locationArgs: ReadonlyArray<string>,
   io: { readonly stdin: NodeJS.ReadableStream; readonly write: (line: string) => void },
 ) {
   const endpoint = yield* readDeviceEndpoint(endpointPath).pipe(
@@ -38,8 +38,7 @@ export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
               ...(entrypoint === undefined ? [] : [entrypoint]),
               "device",
               "serve",
-              "--base-dir",
-              baseDir,
+              ...locationArgs,
             ],
             { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
           ),

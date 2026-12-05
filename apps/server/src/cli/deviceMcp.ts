@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import { Command, GlobalFlag } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import { FetchHttpClient } from "effect/http";
 
 import { ServerConfig } from "../config.ts";
@@ -17,7 +18,17 @@ const mcpCommand = Command.make("mcp", authLocationFlags).pipe(
         const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
         const { endpoint } = yield* deviceEndpointPaths(config.stateDir);
         const { runDeviceShim } = yield* Effect.promise(() => import("./deviceShim.ts"));
-        yield* runDeviceShim(endpoint, config.baseDir, {
+        const locationArgs = [
+          ...Option.match(flags.baseDir, {
+            onNone: () => [],
+            onSome: (baseDir) => ["--base-dir", baseDir],
+          }),
+          ...Option.match(flags.devUrl, {
+            onNone: () => [],
+            onSome: (url) => ["--dev-url", url.href],
+          }),
+        ];
+        yield* runDeviceShim(endpoint, locationArgs, {
           stdin: process.stdin,
           write: (line) => {
             process.stdout.write(line);
