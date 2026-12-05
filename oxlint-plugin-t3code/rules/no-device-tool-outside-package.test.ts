@@ -14,6 +14,10 @@ describe("t3code/no-device-tool-outside-package", () => {
       import { Tool } from "effect/ai";
       export const Other = Tool.make("preview_open", {});
       export const name = ["device_list"].map((tool) => tool);
+      export const layer = Layer.make("device_list");
+      const other = "preview_close";
+      export const Close = Tool.make(other, {});
+      export const tool = (name: string) => Tool.make(name, {});
     `,
   );
 
@@ -52,6 +56,24 @@ describe("t3code/no-device-tool-outside-package", () => {
     `
       import { Tool } from "effect/ai";
       export const Extra = Tool.dynamic("device_extra", {});
+    `,
+  );
+
+  rule.invalid(
+    "reports a Tool namespace import",
+    `
+      import * as Tool from "effect/ai/Tool";
+      export const Extra = Tool.make("device_extra", {});
+    `,
+  );
+
+  rule.invalid(
+    "reports a tool named by a const",
+    `
+      import { Tool } from "effect/ai";
+      const prefix = "device_extra";
+      const name = prefix;
+      export const Extra = Tool.make(name, {});
     `,
   );
 });

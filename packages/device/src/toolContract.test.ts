@@ -173,6 +173,19 @@ const isNamePosition = (identifier: ts.Identifier) => {
   return (parent as ts.NamedDeclaration).name === identifier;
 };
 
+const tokensOf = (node: ts.Node): string[] => {
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+    return [ts.SyntaxKind[node.operator]];
+  }
+  if (ts.isTypeOperatorNode(node)) return [ts.SyntaxKind[node.operator]];
+  if (ts.isHeritageClause(node)) return [ts.SyntaxKind[node.token]];
+  if (ts.isMetaProperty(node)) return [ts.SyntaxKind[node.keywordToken]];
+  if (ts.isVariableDeclarationList(node)) {
+    return [String(node.flags & ts.NodeFlags.BlockScoped)];
+  }
+  return [];
+};
+
 const makeCanonicalizer = (program: ts.Program) => {
   const checker = program.getTypeChecker();
   const memo = new Map<ts.Symbol, string>();
@@ -181,7 +194,10 @@ const makeCanonicalizer = (program: ts.Program) => {
 
   const resolve = (start: ts.Symbol, where: ts.Node): string => {
     let symbol = start;
+    const aliases = new Set<ts.Symbol>();
     while (symbol.flags & ts.SymbolFlags.Alias) {
+      if (aliases.has(symbol)) return unsupported(where, `circular re-export of ${symbol.name}`);
+      aliases.add(symbol);
       const declaration = symbol.declarations?.[0];
       if (declaration === undefined) throw new Error(`${symbol.name} has no declaration`);
       const module = aliasModule(declaration);
@@ -209,7 +225,7 @@ const makeCanonicalizer = (program: ts.Program) => {
     const activeIndex = stack.indexOf(symbol);
     if (activeIndex >= 0) {
       cycleFloor = Math.min(cycleFloor, activeIndex);
-      return `@${symbol.name}`;
+      return `@${stack.length - activeIndex}`;
     }
     const index = stack.length;
     stack.push(symbol);
@@ -254,6 +270,9 @@ const makeCanonicalizer = (program: ts.Program) => {
 
   const canonical = (node: ts.Node): string => {
     if (ts.isIdentifier(node)) return identifier(node);
+    if (ts.isShorthandPropertyAssignment(node)) {
+      return `PropertyAssignment(${node.name.text},${identifier(node.name)})`;
+    }
     if (ts.isPropertyAccessExpression(node)) {
       const member = namespaceMember(node);
       if (member !== undefined) return member;
@@ -267,7 +286,7 @@ const makeCanonicalizer = (program: ts.Program) => {
     ) {
       return `${ts.SyntaxKind[node.kind]}:${JSON.stringify((node as ts.LiteralLikeNode).text)}`;
     }
-    const children: string[] = [];
+    const children = tokensOf(node);
     node.forEachChild((child) => {
       children.push(canonical(child));
     });
@@ -606,6 +625,57 @@ export const DeviceToolkit = Toolkit.make(OpenTool, CloseTool);
     repo(twoTools, { "device.ts": cyclic.replace("Node.", "Changed node.") }),
   );
   expect(mismatches).toContainEqual(expect.stringMatching(/^device_close\.parameters: /u));
+});
+
+it("finds a changed operator and a rewired cycle", () => {
+  const signed = schemas.replace(
+    `Schema.String.annotate`,
+    `Schema.Number.check(Schema.isGreaterThan(-1)).annotate`,
+  );
+  expect(
+    diff(
+      repo(namedTools, { "device.ts": signed }),
+      repo(namedTools, { "device.ts": signed.replace("(-1)", "(+1)") }),
+    ),
+  ).toEqual([expect.stringMatching(/^device_open\.parameters: /u)]);
+  const tree = `import * as Schema from "effect/Schema";
+import { Node as Leaf } from "./leaf.ts";
+export const Node: Schema.Schema<unknown> = Schema.Struct({ leaf: Schema.suspend(() => Leaf) });
+`;
+  const leaf = `import * as Schema from "effect/Schema";
+import { Node as Tree } from "./device.ts";
+export const Node: Schema.Schema<unknown> = Schema.Struct({ next: Schema.suspend(() => Tree) });
+`;
+  const nodeTools = namedTools.replace(/OpenInput/gu, "Node");
+  expect(
+    diff(
+      repo(nodeTools, { "device.ts": tree, "leaf.ts": leaf }),
+      repo(nodeTools, {
+        "device.ts": tree,
+        "leaf.ts": leaf.replace("suspend(() => Tree)", "suspend(() => Node)"),
+      }),
+    ),
+  ).toEqual([expect.stringMatching(/^device_open\.parameters: /u)]);
+});
+
+it("finds a renamed shorthand field and stops on a circular re-export", () => {
+  const field = (name: string) => `import * as Schema from "effect/Schema";
+import { DeviceId as ${name} } from "./ids.ts";
+export const OpenInput = Schema.Struct({ ${name} });
+`;
+  const ids = `import * as Schema from "effect/Schema";\nexport const DeviceId = Schema.String;\n`;
+  expect(
+    diff(
+      repo(namedTools, { "device.ts": field("deviceId"), "ids.ts": ids }),
+      repo(namedTools, { "device.ts": field("id"), "ids.ts": ids }),
+    ),
+  ).toEqual([expect.stringMatching(/^device_open\.parameters: /u)]);
+  const circular = repo(namedTools, {
+    "index.ts": `export { OpenInput } from "./a.ts";\n`,
+    "a.ts": `export { OpenInput } from "./b.ts";\n`,
+    "b.ts": `export { OpenInput } from "./a.ts";\n`,
+  });
+  expect(() => diff(repo(namedTools), circular)).toThrow(/circular re-export of OpenInput/u);
 });
 
 it("compares every Tool.make option except dependencies", () => {
