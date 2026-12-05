@@ -1276,6 +1276,7 @@ export const deviceHttpLayer = <A, E, R>(
     readonly token: string;
     readonly open: (id: string, workspaceRoot: string) => Effect.Effect<void>;
     readonly attach: (id: string) => boolean;
+    readonly probed: Effect.Effect<void>;
     readonly caller: (id: string | undefined) => DeviceCaller["Service"];
     readonly close: (id: string) => Effect.Effect<void>;
   },
@@ -1308,7 +1309,10 @@ export const deviceHttpLayer = <A, E, R>(
                 return HttpServerResponse.empty({ status: 403 });
               if (request.method === "GET") {
                 const id = request.headers["mcp-session-id"];
-                if (id === undefined) return HttpServerResponse.empty({ status: 200 });
+                if (id === undefined) {
+                  yield* options.probed;
+                  return HttpServerResponse.empty({ status: 200 });
+                }
                 if (!options.attach(id)) return HttpServerResponse.empty({ status: 404 });
                 return HttpServerResponse.stream(
                   Stream.tick("15 seconds").pipe(

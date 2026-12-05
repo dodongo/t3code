@@ -7,6 +7,7 @@ import * as NodeSea from "node:sea";
 import {
   type DeviceEndpoint,
   deviceEndpointPath,
+  isSuccess,
   readDeviceEndpoint,
   readText,
   requestDeviceServer,
@@ -74,8 +75,13 @@ export const resolveDeviceShim = (
   };
 };
 
-const startDeviceServer = (invocation: DeviceShimInvocation) =>
+const startDeviceServer = (invocation: DeviceShimInvocation, signal: AbortSignal | undefined) =>
   new Promise<DeviceEndpoint>((resolve, reject) => {
+    const failed = new AbortController();
+    const fail = (cause: Error) => {
+      failed.abort();
+      reject(cause);
+    };
     const entry = NodeSea.isSea() ? [] : [...process.execArgv, process.argv[1]!];
     const child = NodeChildProcess.spawn(
       process.execPath,
@@ -83,13 +89,16 @@ const startDeviceServer = (invocation: DeviceShimInvocation) =>
       { detached: true, stdio: "ignore" },
     );
     child.unref();
-    child.once("error", reject);
-    child.once("exit", (code, signal) => {
+    child.once("error", fail);
+    child.once("exit", (code, exitSignal) => {
       if (code !== 0) {
-        reject(new Error(`T3 device server exited with ${code ?? signal} before it was ready`));
+        fail(new Error(`T3 device server exited with ${code ?? exitSignal} before it was ready`));
       }
     });
-    waitForDeviceEndpoint(invocation.endpointPath).then(resolve, reject);
+    waitForDeviceEndpoint(
+      invocation.endpointPath,
+      AbortSignal.any([failed.signal, ...(signal === undefined ? [] : [signal])]),
+    ).then(resolve, reject);
   });
 
 const requestId = (
@@ -103,6 +112,15 @@ const requestId = (
       ? message.id
       : undefined;
   return { id, method: "method" in message ? message.method : undefined };
+};
+
+const isJsonRpcError = (body: string) => {
+  try {
+    const message: unknown = JSON.parse(body);
+    return typeof message === "object" && message !== null && "error" in message;
+  } catch {
+    return false;
+  }
 };
 
 const writeBody = (
@@ -127,7 +145,7 @@ const writeBody = (
 /** Forwards newline-delimited MCP messages from stdin to the shared device server. */
 export const runDeviceShim = async (invocation: DeviceShimInvocation, io: DeviceShimIo) => {
   const endpoint = await readDeviceEndpoint(invocation.endpointPath).catch(() =>
-    startDeviceServer(invocation),
+    startDeviceServer(invocation, io.signal),
   );
   const connection = new AbortController();
   const lease = new AbortController();
@@ -154,12 +172,18 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
       },
     });
   const holdLease = async () => {
-    for await (const _ of await call("GET", lease.signal));
+    const response = await call("GET", lease.signal);
+    if (!isSuccess(response)) {
+      throw new Error(`T3 device server answered ${response.statusCode}`);
+    }
+    for await (const _ of response);
     throw new Error("T3 device server closed the MCP connection");
   };
   const send = async (line: string, initialize: boolean) => {
     const response = await call("POST", connection.signal, line);
     const body = await readText(response);
+    if (response.statusCode === 400 && isJsonRpcError(body)) return io.write(`${body.trim()}\n`);
+    if (!isSuccess(response)) throw new Error(`T3 device server answered ${response.statusCode}`);
     if (initialize) {
       const id = response.headers["mcp-session-id"];
       if (typeof id !== "string") throw new Error("T3 device server did not create an MCP session");
@@ -172,6 +196,7 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
   };
   const stop = () => input.close();
   io.signal?.addEventListener("abort", stop, { once: true });
+  if (io.signal?.aborted) stop();
   const cleanup = async () => {
     io.signal?.removeEventListener("abort", stop);
     input.close();
@@ -200,6 +225,12 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
       pending.set(request, message.id);
       request.then(() => pending.delete(request), fail);
       if (initialize || message.method === "notifications/initialized") await request;
+    }
+    if (failed === undefined && io.signal?.aborted !== true) {
+      await new Promise<void>((resolve) => {
+        io.signal?.addEventListener("abort", () => resolve(), { once: true });
+        void Promise.allSettled(pending.keys()).then(() => resolve());
+      });
     }
     if (failed !== undefined) throw failed.cause;
   } catch (cause) {
@@ -234,6 +265,7 @@ export const runDeviceShimCli = async (invocation: DeviceShimInvocation) => {
       signal: shutdown.signal,
     });
   } catch (cause) {
+    if (shutdown.signal.aborted) return;
     process.stderr.write(`${cause instanceof Error ? cause.message : String(cause)}\n`);
     process.exitCode = 1;
   } finally {

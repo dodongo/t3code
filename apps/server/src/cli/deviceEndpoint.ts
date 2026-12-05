@@ -34,7 +34,10 @@ const loopbackAgent = new NodeHttp.Agent({ keepAlive: true });
 export const deviceEndpointPath = (stateDir: string) =>
   NodePath.join(stateDir, "device", "endpoint.json");
 
-/** Sends one authenticated request to the device server's MCP route and fails on a non-2xx status. */
+export const isSuccess = (response: NodeHttp.IncomingMessage) =>
+  response.statusCode !== undefined && response.statusCode >= 200 && response.statusCode < 300;
+
+/** Sends one authenticated request to the device server's MCP route. */
 export const requestDeviceServer = (
   endpoint: DeviceEndpoint,
   options: {
@@ -55,12 +58,7 @@ export const requestDeviceServer = (
         signal: options.signal,
         headers: { ...options.headers, Authorization: `Bearer ${endpoint.token}` },
       },
-      (response) => {
-        const status = response.statusCode ?? 0;
-        if (status >= 200 && status < 300) return resolve(response);
-        response.resume();
-        reject(new Error(`T3 device server on port ${endpoint.port} answered ${status}`));
-      },
+      resolve,
     );
     request.once("error", reject);
     request.end(options.body);
@@ -81,17 +79,24 @@ export const readDeviceEndpoint = async (path: string): Promise<DeviceEndpoint> 
     signal: AbortSignal.timeout(500),
   });
   response.resume();
+  if (!isSuccess(response)) {
+    throw new Error(`T3 device server on port ${endpoint.port} answered ${response.statusCode}`);
+  }
   return endpoint;
 };
 
-export const waitForDeviceEndpoint = async (path: string): Promise<DeviceEndpoint> => {
+export const waitForDeviceEndpoint = async (
+  path: string,
+  signal?: AbortSignal,
+): Promise<DeviceEndpoint> => {
   const deadline = AbortSignal.timeout(15_000);
   for (;;) {
+    signal?.throwIfAborted();
     try {
       return await readDeviceEndpoint(path);
     } catch (cause) {
       if (deadline.aborted) throw new Error("T3 device server did not become ready", { cause });
-      await NodeTimersPromises.setTimeout(100);
+      await NodeTimersPromises.setTimeout(100, undefined, signal === undefined ? {} : { signal });
     }
   }
 };

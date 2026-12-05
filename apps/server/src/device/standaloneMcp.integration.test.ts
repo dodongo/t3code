@@ -14,7 +14,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+  HttpServerResponse,
+} from "effect/http";
+import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
@@ -33,7 +42,12 @@ import * as Scope from "effect/Scope";
 import { devices, standaloneEnvironment } from "./standaloneMcp.ts";
 import { runDeviceShim } from "../cli/deviceShim.ts";
 import { serveDevice } from "./deviceServe.ts";
-import { deviceEndpointPath, waitForDeviceEndpoint } from "../cli/deviceEndpoint.ts";
+import {
+  deviceEndpointPath,
+  readDeviceEndpoint,
+  waitForDeviceEndpoint,
+} from "../cli/deviceEndpoint.ts";
+import { holdServerOwnershipLock } from "../serverOwnership.ts";
 
 const waitForEndpoint = (path: string) => Effect.promise(() => waitForDeviceEndpoint(path));
 
@@ -312,13 +326,118 @@ it.effect("closes a session whose lease never attaches", () =>
       .pipe(TestClock.withLive);
     yield* response.text.pipe(TestClock.withLive);
     expect(response.headers["mcp-session-id"]).toBeDefined();
-    yield* TestClock.adjust("39999 millis");
+    yield* TestClock.adjust("35 seconds");
+    yield* Effect.promise(() => readDeviceEndpoint(endpoint));
+    yield* TestClock.adjust("29999 millis");
     yield* Effect.sleep("25 millis").pipe(TestClock.withLive);
     expect(yield* fs.exists(endpoint)).toBe(true);
     yield* TestClock.adjust("1 millis");
     yield* Fiber.join(owner).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
     expect(yield* fs.exists(endpoint)).toBe(false);
   }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+    ),
+  ),
+);
+
+it.live("takes ownership once a stopping server releases its lock", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    const endpoint = deviceEndpointPath(config.stateDir);
+    yield* fs.makeDirectory(`${config.stateDir}/device`, { recursive: true });
+    const probed = yield* Deferred.make<void>();
+    const stoppingServer = yield* Layer.build(
+      HttpRouter.serve(
+        HttpRouter.add(
+          "GET",
+          "/mcp",
+          Deferred.succeed(probed, undefined).pipe(
+            Effect.as(HttpServerResponse.empty({ status: 503 })),
+          ),
+        ),
+        { disableLogger: true },
+      ).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(createGuardedHttpServer, { host: "127.0.0.1", port: 0 }),
+        ),
+      ),
+    );
+    const { address } = Context.get(stoppingServer, HttpServer.HttpServer);
+    if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
+    yield* fs.writeFileString(
+      endpoint,
+      `{"pid":1,"port":${address.port},"token":"${"x".repeat(32)}","version":"stopping"}`,
+    );
+    const stopping = yield* Scope.make();
+    yield* holdServerOwnershipLock(`${config.stateDir}/device/ownership`).pipe(
+      Scope.provide(stopping),
+    );
+    yield* serveDevice(devices).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.provide(ManagedPolicy.layerTest(undefined)),
+      Effect.scoped,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(probed).pipe(Effect.timeout("2 seconds"));
+    yield* Scope.close(stopping, Exit.void);
+    expect((yield* waitForEndpoint(endpoint)).version).not.toBe("stopping");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+    ),
+  ),
+);
+
+it.live("answers requests in flight when stdin closes and forwards protocol errors", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    const endpoint = deviceEndpointPath(config.stateDir);
+    yield* serveDevice(devices).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.provide(ManagedPolicy.layerTest(undefined)),
+      Effect.scoped,
+      Effect.forkScoped,
+    );
+    yield* waitForEndpoint(endpoint);
+    const stdin = yield* NodeStream.toReadable(
+      Stream.fromIterable(
+        [
+          { id: 0, method: "ping" },
+          {
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "test-shim", version: "1" },
+            },
+          },
+          { method: "notifications/initialized" },
+          { id: 2, method: "tools/list" },
+        ].map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`),
+      ),
+    );
+    const output: string[] = [];
+    yield* Effect.promise(() =>
+      runDeviceShim(
+        { endpointPath: endpoint, serveArgs: [], workspaceRoot: baseDir },
+        { stdin, write: (line) => output.push(line) },
+      ),
+    );
+    const replies = output.map((line) => JSON.parse(line));
+    expect(replies.find((reply) => reply.id === 0)?.error).toBeDefined();
+    expect(replies.find((reply) => reply.id === 1)?.result.protocolVersion).toBe("2025-06-18");
+    expect(JSON.stringify(replies.find((reply) => reply.id === 2)?.result)).toBe(
+      JSON.stringify(fixture),
+    );
+  }).pipe(
+    Effect.scoped,
     Effect.provide(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
     ),

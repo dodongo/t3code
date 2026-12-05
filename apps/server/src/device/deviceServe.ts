@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServer } from "effect/http";
 
@@ -15,7 +16,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import {
   type DeviceEndpoint,
   deviceEndpointPath,
-  waitForDeviceEndpoint,
+  readDeviceEndpoint,
 } from "../cli/deviceEndpoint.ts";
 import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
 import { ServerConfig } from "../config.ts";
@@ -36,7 +37,7 @@ class DeviceServerNotReadyError extends Schema.TaggedError<DeviceServerNotReadyE
   { cause: Schema.Defect() },
 ) {
   override get message() {
-    return "Another T3 device server holds the lock but did not become ready";
+    return "Another T3 device server held the lock for 15 seconds without answering";
   }
 }
 
@@ -51,15 +52,16 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
   const acquired = yield* holdServerOwnershipLock(path.join(directory, "ownership")).pipe(
     Effect.as(true),
-    Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeed(false) }),
+    Effect.catchTags({
+      ServerAlreadyRunningError: (cause) =>
+        Effect.tryPromise({
+          try: () => readDeviceEndpoint(endpoint),
+          catch: () => new DeviceServerNotReadyError({ cause }),
+        }).pipe(Effect.as(false)),
+    }),
+    Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 150 }),
   );
-  if (!acquired) {
-    yield* Effect.tryPromise({
-      try: () => waitForDeviceEndpoint(endpoint),
-      catch: (cause) => new DeviceServerNotReadyError({ cause }),
-    });
-    return;
-  }
+  if (!acquired) return;
   const random = yield* SecureRandom.SecureRandom;
   const token = `${yield* random.uuidV4()}${yield* random.uuidV4()}`;
   const services = yield* Effect.context<
@@ -99,6 +101,11 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
     ),
     {
       token,
+      probed: Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          if (sessions.size === 0) idleSince = now;
+        }),
+      ),
       attach: (id) => {
         const session = sessions.get(id);
         if (session === undefined || session.state === "closing") return false;
