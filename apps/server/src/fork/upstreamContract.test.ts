@@ -32,6 +32,9 @@ const exportSource = (exports: unknown, subpath: string) => {
   if (
     typeof types !== "string" ||
     !types.startsWith("./") ||
+    Object.keys(target ?? {})
+      .sort()
+      .join() !== "default,types" ||
     runtime !== `./dist/${types.slice(2).replace(/\.ts$/, ".js")}`
   ) {
     throw new Error(
@@ -40,6 +43,21 @@ const exportSource = (exports: unknown, subpath: string) => {
   }
   return `${devicePackage}/${types.slice(2)}`;
 };
+/** Why the installed device package is not the dotfiles commit `spec` pins, if it is not. */
+const installedPinError = (spec: unknown, installedPath: string) => {
+  const commit = typeof spec === "string" ? /#([0-9a-f]{40})(?:&|$)/.exec(spec)?.[1] : undefined;
+  if (commit === undefined) {
+    return `${devicePackage} must be pinned to a dotfiles commit, got ${JSON.stringify(spec)}`;
+  }
+  return installedPath.includes(`+${commit.slice(0, 12)}`)
+    ? undefined
+    : `${devicePackage} at ${installedPath} is not the pinned commit ${commit}; run pnpm install --frozen-lockfile`;
+};
+const pinnedDevicePackage = (
+  JSON.parse(NodeFS.readFileSync(NodePath.join(repoRoot, "apps/server/package.json"), "utf8")) as {
+    readonly dependencies: Readonly<Record<string, string>>;
+  }
+).dependencies[devicePackage];
 const forkToolsPath = exportSource(devicePackageExports, "./tools");
 const forkSchemasPath = exportSource(devicePackageExports, "./schemas");
 const contractsModule = "@t3tools/contracts";
@@ -637,6 +655,9 @@ it("matches T3 Code's device tool contract at the reviewed upstream commit", () 
   ) as Record<string, { readonly reviewed: string }>;
   const reviewed = watch.device?.reviewed;
   if (reviewed === undefined) throw new Error("scripts/upstream-watch.json has no device area");
+  expect(
+    installedPinError(pinnedDevicePackage, NodeFS.realpathSync(devicePackageRoot)),
+  ).toBeUndefined();
   const upstream = readContract(upstreamSources(reviewed), upstreamToolsPath);
   const fork = readContract(forkSources, forkToolsPath);
   expect(compareContracts(upstream, fork, forkOverrides)).toEqual([]);
@@ -694,12 +715,24 @@ it("reads the device package's tools from the source its runtime is built from",
     { types: "./lib/tools.ts", default: "./dist/lib/other.js" },
     { types: "./lib/tools.ts", default: "./lib/tools.ts" },
     { default: "./dist/lib/tools.js" },
+    { types: "./lib/tools.ts", node: "./lib/other.js", default: "./dist/lib/tools.js" },
   ]) {
     expect(() => exportSource({ "./tools": target }, "./tools")).toThrow(
       "must run the built copy of the source it types",
     );
   }
   expect(() => exportSource(undefined, "./tools")).toThrow();
+  const commit = "62e457d3f9faf0e66ae19d524e9655d154d02860";
+  const spec = `github:dodongo/dotfiles#${commit}&path:/capabilities/mcp-servers/device`;
+  const store =
+    "/repo/node_modules/.pnpm/@dotfiles+device@git+https+++github.com+dodongo+dotfiles.git+";
+  expect(installedPinError(spec, `${store}${commit.slice(0, 26)}_1/node_modules`)).toBeUndefined();
+  expect(installedPinError(spec, `${store}6fa0215f5eeabbf11929649415_1/node_modules`)).toMatch(
+    "run pnpm install --frozen-lockfile",
+  );
+  expect(installedPinError("file:../dotfiles/device", store)).toMatch(
+    "must be pinned to a dotfiles commit",
+  );
 });
 
 it("records every upstream prompt the fork replaces, with the text it replaces", () => {
