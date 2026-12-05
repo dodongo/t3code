@@ -48,8 +48,48 @@ const forkPromptDeviations: ReadonlyArray<{
 }> = [
   {
     path: "packages/provider-core/src/server/orchestrationInstructions.ts",
+    declaration: "T3_CODE_ORCHESTRATION_SECTIONS",
+    upstreamText: "upstreamPrompts/T3_CODE_ORCHESTRATION_SECTIONS.txt",
+  },
+  {
+    path: "packages/provider-core/src/server/orchestrationInstructions.ts",
+    declaration: "T3_CODE_BROWSER_TOOL_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/T3_CODE_BROWSER_TOOL_INSTRUCTIONS.txt",
+  },
+  {
+    path: "packages/provider-core/src/server/orchestrationInstructions.ts",
+    declaration: "T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS.txt",
+  },
+  {
+    path: "packages/provider-core/src/server/orchestrationInstructions.ts",
+    declaration: "T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS.txt",
+  },
+  {
+    path: "packages/provider-core/src/server/orchestrationInstructions.ts",
     declaration: "deviceToolInstructions",
     upstreamText: "upstreamPrompts/deviceToolInstructions.txt",
+  },
+  {
+    path: "packages/provider-core/src/server/runtimeInstructions.ts",
+    declaration: "PULL_REQUEST_LINKING_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/PULL_REQUEST_LINKING_INSTRUCTIONS.txt",
+  },
+  {
+    path: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+    declaration: "CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS.txt",
+  },
+  {
+    path: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+    declaration: "CLAUDE_SEND_TO_USER_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/CLAUDE_SEND_TO_USER_INSTRUCTIONS.txt",
+  },
+  {
+    path: "packages/provider-cursor/src/server/adapter.ts",
+    declaration: "CURSOR_BACKGROUND_WAIT_INSTRUCTIONS",
+    upstreamText: "upstreamPrompts/CURSOR_BACKGROUND_WAIT_INSTRUCTIONS.txt",
   },
 ];
 
@@ -607,7 +647,7 @@ it("records every upstream prompt the fork replaces, with the text it replaces",
   ) as Record<string, { readonly reviewed: string }>;
   expect(
     comparePromptDeviations(
-      upstreamSources(watch.device!.reviewed),
+      upstreamSources(watch.prompts!.reviewed),
       forkSources,
       forkPromptDeviations,
       (file) => NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
