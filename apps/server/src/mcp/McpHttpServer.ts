@@ -1278,6 +1278,10 @@ export const deviceHttpLayer = <A, E, R>(
     readonly attach: (id: string) => boolean;
     readonly probed: Effect.Effect<void>;
     readonly caller: (id: string | undefined) => DeviceCaller["Service"];
+    readonly call: <A, E, R>(
+      id: string | undefined,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly close: (id: string) => Effect.Effect<void>;
   },
 ) =>
@@ -1290,7 +1294,10 @@ export const deviceHttpLayer = <A, E, R>(
     registrations: registrations.pipe(
       Layer.provide(
         McpServer.middleware<{ provides: DeviceCaller }>()((effect, { sessionId }) =>
-          Effect.provideService(effect, DeviceCaller, options.caller(sessionId)),
+          options.call(
+            sessionId,
+            Effect.provideService(effect, DeviceCaller, options.caller(sessionId)),
+          ),
         ).layerGlobal,
       ),
     ),

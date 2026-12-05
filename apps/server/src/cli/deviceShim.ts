@@ -68,8 +68,8 @@ export const resolveDeviceShim = (
   );
   return {
     endpointPath: deviceEndpointPath(stateDir),
-    serveArgs: [...flags].flatMap(([name, value]) =>
-      name === "--dev-url" ? [name, new URL(value).href] : [name, value],
+    serveArgs: [...flags].map(
+      ([name, value]) => `${name}=${name === "--dev-url" ? new URL(value).href : value}`,
     ),
     workspaceRoot: host.cwd,
   };
@@ -194,7 +194,10 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
     }
     writeBody(body, response.headers["content-type"], io.write);
   };
-  const stop = () => input.close();
+  const stop = () => {
+    input.close();
+    connection.abort();
+  };
   io.signal?.addEventListener("abort", stop, { once: true });
   if (io.signal?.aborted) stop();
   const cleanup = async () => {

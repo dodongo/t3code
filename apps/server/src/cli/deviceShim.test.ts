@@ -73,9 +73,13 @@ describe("resolveDeviceShim", () => {
         cwd: "/work/app",
       }),
     ).toMatchObject({
-      serveArgs: ["--base-dir", "/data", "--dev-url", "http://localhost:5733/"],
+      serveArgs: ["--base-dir=/data", "--dev-url=http://localhost:5733/"],
       workspaceRoot: "/work/app",
     });
+    expect(
+      resolveDeviceShim(["--base-dir=-devices"], { env: {}, home: "/home", cwd: "/home" })
+        ?.serveArgs,
+    ).toEqual(["--base-dir=-devices"]);
   });
 
   it.each([

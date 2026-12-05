@@ -444,6 +444,92 @@ it.live("answers requests in flight when stdin closes and forwards protocol erro
   ),
 );
 
+it.live("fails at once when the ownership lock cannot be opened", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    const directory = `${config.stateDir}/device`;
+    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o500 });
+    yield* Effect.addFinalizer(() => fs.chmod(directory, 0o700).pipe(Effect.ignore));
+    const exit = yield* serveDevice(devices).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.provide(ManagedPolicy.layerTest(undefined)),
+      Effect.scoped,
+      Effect.timeout("2 seconds"),
+      Effect.exit,
+    );
+    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("ServerOwnershipError");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  ),
+);
+
+it.live("stops waiting for initialize on a shutdown signal", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const posted = yield* Deferred.make<void>();
+    const server = yield* Layer.build(
+      HttpRouter.serve(
+        Layer.mergeAll(
+          HttpRouter.add("GET", "/mcp", HttpServerResponse.empty({ status: 200 })),
+          HttpRouter.add(
+            "POST",
+            "/mcp",
+            Deferred.succeed(posted, undefined).pipe(Effect.andThen(Effect.never)),
+          ),
+        ),
+        { disableLogger: true },
+      ).pipe(
+        Layer.provideMerge(
+          NodeHttpServer.layer(createGuardedHttpServer, { host: "127.0.0.1", port: 0 }),
+        ),
+      ),
+    );
+    const { address } = Context.get(server, HttpServer.HttpServer);
+    if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
+    const endpoint = `${baseDir}/endpoint.json`;
+    yield* fs.writeFileString(
+      endpoint,
+      JSON.stringify({
+        pid: process.pid,
+        port: address.port,
+        token: "x".repeat(32),
+        version: "test",
+      }),
+    );
+    const stdin = yield* NodeStream.toReadable(
+      Stream.concat(
+        Stream.make(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "test-shim", version: "1" },
+            },
+          })}\n`,
+        ),
+        Stream.never,
+      ),
+    );
+    const settled = yield* Deferred.make<void>();
+    const shim = yield* Effect.promise((signal) =>
+      runDeviceShim(
+        { endpointPath: endpoint, serveArgs: [], workspaceRoot: baseDir },
+        { stdin, write: () => {}, signal },
+      ).finally(() => Deferred.doneUnsafe(settled, Exit.void)),
+    ).pipe(Effect.forkScoped);
+    yield* Deferred.await(posted).pipe(Effect.timeout("2 seconds"));
+    yield* Fiber.interrupt(shim);
+    yield* Deferred.await(settled).pipe(Effect.timeout("2 seconds"));
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer))),
+);
+
 it.live("binds each caller's workspace and releases only the disconnected caller's devices", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -456,6 +542,8 @@ it.live("binds each caller's workspace and releases only the disconnected caller
     const released: string[] = [];
     const bootedFrom = new Map<string, string | undefined>();
     const hasReleased = yield* Deferred.make<void>();
+    const booting = yield* Deferred.make<void>();
+    const bootInterrupted = yield* Deferred.make<void>();
     const run = () => Effect.succeed({ stdout: " V....D libx264", stderr: "", code: 0 });
     const ready: DeviceHostAgentReady = {
       nodePath: process.execPath,
@@ -463,7 +551,7 @@ it.live("binds each caller's workspace and releases only the disconnected caller
       devices: {
         list: Effect.succeed({
           detail: undefined,
-          devices: ["emulator-5554", "emulator-5556"].map((id) => ({
+          devices: ["emulator-5554", "emulator-5556", "emulator-5558"].map((id) => ({
             id,
             name: "Pixel",
             version: "36",
@@ -473,10 +561,15 @@ it.live("binds each caller's workspace and releases only the disconnected caller
           })),
         }),
         boot: (device, context) =>
-          Effect.sync(() => {
-            bootedFrom.set(device.id, context?.workspaceRoot);
-            return device.id;
-          }),
+          device.id === "emulator-5558"
+            ? Deferred.succeed(booting, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() => Deferred.succeed(bootInterrupted, undefined)),
+              )
+            : Effect.sync(() => {
+                bootedFrom.set(device.id, context?.workspaceRoot);
+                return device.id;
+              }),
         attach: () => Effect.void,
         shutdown: () => Effect.void,
         screenshot: () => Effect.succeed(new Uint8Array()),
@@ -555,14 +648,17 @@ it.live("binds each caller's workspace and releases only the disconnected caller
     };
     expect((yield* post(initialize)).status).toBe(400);
     expect((yield* post(initialize, undefined, "relative/root")).status).toBe(400);
-    const connect = Effect.fn(function* (deviceId: string, workspaceRoot: string) {
+    const start = Effect.fn(function* (workspaceRoot: string) {
       const response = yield* post(initialize, undefined, workspaceRoot);
       yield* response.text;
       const id = response.headers["mcp-session-id"]!;
       yield* post({ method: "notifications/initialized" }, id).pipe(
         Effect.flatMap((reply) => reply.text),
       );
-      const opened = yield* post(
+      return id;
+    });
+    const open = (id: string, deviceId: string) =>
+      post(
         {
           id: 2,
           method: "tools/call",
@@ -573,6 +669,23 @@ it.live("binds each caller's workspace and releases only the disconnected caller
         },
         id,
       ).pipe(Effect.flatMap((reply) => reply.text));
+    const holdLease = Effect.fn(function* (id: string) {
+      const leaseReady = yield* Deferred.make<void>();
+      const lease = yield* client.get(url, { headers: headers(id) }).pipe(
+        Effect.flatMap((response) =>
+          response.stream.pipe(
+            Stream.tap(() => Deferred.succeed(leaseReady, undefined)),
+            Stream.runDrain,
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(leaseReady).pipe(Effect.timeout("2 seconds"));
+      return lease;
+    });
+    const connect = Effect.fn(function* (deviceId: string, workspaceRoot: string) {
+      const id = yield* start(workspaceRoot);
+      const opened = yield* open(id, deviceId);
       const result = JSON.parse(opened).result;
       expect(result.isError, opened).not.toBe(true);
       return { id, session: result.structuredContent.agentDevice.session };
@@ -584,18 +697,13 @@ it.live("binds each caller's workspace and releases only the disconnected caller
       "emulator-5554": "/work/a",
       "emulator-5556": "/work/b",
     });
-    const leaseReady = yield* Deferred.make<void>();
-    const lease = yield* client.get(url, { headers: headers(a.id) }).pipe(
-      Effect.flatMap((response) =>
-        response.stream.pipe(
-          Stream.tap(() => Deferred.succeed(leaseReady, undefined)),
-          Stream.runDrain,
-        ),
-      ),
-      Effect.forkScoped,
-    );
-    yield* Deferred.await(leaseReady).pipe(Effect.timeout("2 seconds"));
-    yield* Fiber.interrupt(lease);
+    const c = yield* start("/work/c");
+    const cLease = yield* holdLease(c);
+    yield* open(c, "emulator-5558").pipe(Effect.ignore, Effect.forkScoped);
+    yield* Deferred.await(booting).pipe(Effect.timeout("2 seconds"));
+    yield* Fiber.interrupt(cLease);
+    yield* Deferred.await(bootInterrupted).pipe(Effect.timeout("2 seconds"));
+    yield* Fiber.interrupt(yield* holdLease(a.id));
     yield* Deferred.await(hasReleased).pipe(Effect.timeout("2 seconds"));
     expect(released).toEqual([a.session]);
     expect((yield* client.del(url, { headers: headers(b.id) })).status).toBe(204);

@@ -5,6 +5,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -59,7 +60,10 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
           catch: () => new DeviceServerNotReadyError({ cause }),
         }).pipe(Effect.as(false)),
     }),
-    Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 150 }),
+    Effect.retry({
+      while: (error) => error._tag === "DeviceServerNotReadyError",
+      schedule: Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration: "15 seconds" })),
+    }),
   );
   if (!acquired) return;
   const random = yield* SecureRandom.SecureRandom;
@@ -71,7 +75,11 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   const scope = yield* Effect.scope;
   const sessions = new Map<
     string,
-    { readonly workspaceRoot: string; state: "pending" | "leased" | "closing" }
+    {
+      readonly workspaceRoot: string;
+      readonly calls: Set<Fiber.Fiber<unknown, unknown>>;
+      state: "pending" | "leased" | "closing";
+    }
   >();
   const isLive = (id: string) => {
     const state = sessions.get(id)?.state;
@@ -82,7 +90,8 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
       const session = sessions.get(id);
       if (session === undefined || session.state === "closing") return Effect.void;
       session.state = "closing";
-      return device.close({ threadId: ThreadId.make(id) }).pipe(
+      return Fiber.interruptAll(session.calls).pipe(
+        Effect.andThen(device.close({ threadId: ThreadId.make(id) })),
         Effect.ignore({ log: true }),
         Effect.andThen(Clock.currentTimeMillis),
         Effect.map((now) => {
@@ -112,6 +121,20 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
         session.state = "leased";
         return true;
       },
+      call: (id, effect) =>
+        Effect.suspend(() => {
+          const session = id === undefined ? undefined : sessions.get(id);
+          if (session === undefined || session.state === "closing") return effect;
+          return Effect.forkChild(effect, { startImmediately: false }).pipe(
+            Effect.flatMap((fiber) => {
+              session.calls.add(fiber);
+              return (session.state === "closing" ? Fiber.interrupt(fiber) : Effect.void).pipe(
+                Effect.andThen(Fiber.join(fiber)),
+                Effect.ensuring(Effect.sync(() => session.calls.delete(fiber))),
+              );
+            }),
+          );
+        }),
       caller: (id) => ({
         workspaceRoot: Effect.fn("DeviceCaller.workspaceRoot")((threadId) =>
           Effect.sync(() => sessions.get(threadId)?.workspaceRoot),
@@ -130,7 +153,7 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
       }),
       open: (id, workspaceRoot) =>
         Effect.sync(() => {
-          sessions.set(id, { workspaceRoot, state: "pending" });
+          sessions.set(id, { workspaceRoot, calls: new Set(), state: "pending" });
         }).pipe(
           Effect.andThen(
             Effect.sleep(leaseAttachTimeout).pipe(
