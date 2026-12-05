@@ -18,6 +18,7 @@ type RequestId = string | number | null;
 export interface DeviceShimInvocation {
   readonly endpointPath: string;
   readonly serveArgs: ReadonlyArray<string>;
+  readonly workspaceRoot: string;
 }
 
 export interface DeviceShimIo {
@@ -40,9 +41,9 @@ const expandHome = (input: string, home: string) => {
  */
 export const resolveDeviceShim = (
   args: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv,
-  home: string,
+  host: { readonly env: NodeJS.ProcessEnv; readonly home: string; readonly cwd: string },
 ): DeviceShimInvocation | undefined => {
+  const { env, home } = host;
   const flags = new Map<string, string>();
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
@@ -50,6 +51,7 @@ export const resolveDeviceShim = (
     const name = separator === -1 ? arg : arg.slice(0, separator);
     const value = separator === -1 ? args[(index += 1)] : arg.slice(separator + 1);
     if (!locationFlags.has(name) || flags.has(name) || value === undefined) return undefined;
+    if (separator === -1 && value.startsWith("-")) return undefined;
     flags.set(name, value);
   }
   const rawDevUrl = flags.get("--dev-url") ?? env.VITE_DEV_SERVER_URL;
@@ -68,6 +70,7 @@ export const resolveDeviceShim = (
     serveArgs: [...flags].flatMap(([name, value]) =>
       name === "--dev-url" ? [name, new URL(value).href] : [name, value],
     ),
+    workspaceRoot: host.cwd,
   };
 };
 
@@ -128,8 +131,12 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
   );
   const connection = new AbortController();
   const lease = new AbortController();
-  const failure = Promise.withResolvers<never>();
-  failure.promise.catch(() => {});
+  const input = NodeReadline.createInterface({ input: io.stdin, crlfDelay: Infinity });
+  let failed: { readonly cause: unknown } | undefined;
+  const fail = (cause: unknown) => {
+    failed ??= { cause };
+    input.close();
+  };
   const pending = new Map<Promise<void>, RequestId | undefined>();
   let session: string | undefined;
   const call = (method: string, signal: AbortSignal, body?: string) =>
@@ -139,6 +146,7 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
       ...(body === undefined ? {} : { body }),
       headers: {
         Accept: "application/json, text/event-stream",
+        "T3-Device-Workspace-Root": encodeURIComponent(invocation.workspaceRoot),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         ...(session === undefined
           ? {}
@@ -157,12 +165,11 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
       if (typeof id !== "string") throw new Error("T3 device server did not create an MCP session");
       session = id;
       holdLease().catch((cause: unknown) => {
-        if (!lease.signal.aborted) failure.reject(cause);
+        if (!lease.signal.aborted) fail(cause);
       });
     }
     writeBody(body, response.headers["content-type"], io.write);
   };
-  const input = NodeReadline.createInterface({ input: io.stdin, crlfDelay: Infinity });
   const stop = () => input.close();
   io.signal?.addEventListener("abort", stop, { once: true });
   const cleanup = async () => {
@@ -176,14 +183,12 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
     }
   };
   try {
-    const lines = input[Symbol.asyncIterator]();
-    for (;;) {
-      const next = await Promise.race([lines.next(), failure.promise]);
-      if (next.done) break;
-      if (next.value.trim().length === 0) continue;
+    for await (const line of input) {
+      if (failed !== undefined) break;
+      if (line.trim().length === 0) continue;
       let message: ReturnType<typeof requestId>;
       try {
-        message = requestId(next.value);
+        message = requestId(line);
       } catch {
         io.write(
           `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`,
@@ -191,14 +196,12 @@ export const runDeviceShim = async (invocation: DeviceShimInvocation, io: Device
         continue;
       }
       const initialize = message.method === "initialize";
-      const request = send(next.value, initialize);
+      const request = send(line, initialize);
       pending.set(request, message.id);
-      request.then(
-        () => pending.delete(request),
-        (cause: unknown) => failure.reject(cause),
-      );
+      request.then(() => pending.delete(request), fail);
       if (initialize || message.method === "notifications/initialized") await request;
     }
+    if (failed !== undefined) throw failed.cause;
   } catch (cause) {
     for (const id of pending.values()) {
       if (id === undefined) continue;

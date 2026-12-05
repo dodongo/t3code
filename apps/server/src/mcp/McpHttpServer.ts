@@ -1260,14 +1260,22 @@ export const registerAdvertisedToolkit = <Tools extends Record<string, Tool.Any>
 ) => withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit)));
 
 const deviceLeaseHeartbeat = new Uint8Array([0]);
+const decodeWorkspaceRoot = (header: string | undefined) => {
+  if (header === undefined) return undefined;
+  try {
+    return decodeURIComponent(header);
+  } catch {
+    return undefined;
+  }
+};
 
 export const deviceHttpLayer = <A, E, R>(
   version: string,
   registrations: Layer.Layer<A, E, R>,
   options: {
     readonly token: string;
-    readonly open: (id: string) => Effect.Effect<void>;
-    readonly has: (id: string) => boolean;
+    readonly open: (id: string, workspaceRoot: string) => Effect.Effect<void>;
+    readonly attach: (id: string) => boolean;
     readonly caller: (id: string | undefined) => DeviceCaller["Service"];
     readonly close: (id: string) => Effect.Effect<void>;
   },
@@ -1288,43 +1296,53 @@ export const deviceHttpLayer = <A, E, R>(
   }).pipe(
     Layer.provide(
       HttpRouter.middleware()(
-        Effect.succeed((next) =>
-          Effect.gen(function* () {
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            if (request.headers.authorization !== `Bearer ${options.token}`) {
-              return HttpServerResponse.empty({ status: 401 });
-            }
-            if (request.headers.origin !== undefined)
-              return HttpServerResponse.empty({ status: 403 });
-            if (request.method === "GET") {
-              const id = request.headers["mcp-session-id"];
-              if (id === undefined) return HttpServerResponse.empty({ status: 200 });
-              if (!options.has(id)) return HttpServerResponse.empty({ status: 404 });
-              return HttpServerResponse.stream(
-                Stream.tick("15 seconds").pipe(
-                  Stream.map(() => deviceLeaseHeartbeat),
-                  Stream.prepend([deviceLeaseHeartbeat]),
-                  Stream.ensuring(options.close(id)),
-                ),
-                { contentType: "application/octet-stream" },
-              );
-            }
+        Effect.map(
+          Effect.service(Path.Path),
+          (path) => (next) =>
+            Effect.gen(function* () {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              if (request.headers.authorization !== `Bearer ${options.token}`) {
+                return HttpServerResponse.empty({ status: 401 });
+              }
+              if (request.headers.origin !== undefined)
+                return HttpServerResponse.empty({ status: 403 });
+              if (request.method === "GET") {
+                const id = request.headers["mcp-session-id"];
+                if (id === undefined) return HttpServerResponse.empty({ status: 200 });
+                if (!options.attach(id)) return HttpServerResponse.empty({ status: 404 });
+                return HttpServerResponse.stream(
+                  Stream.tick("15 seconds").pipe(
+                    Stream.map(() => deviceLeaseHeartbeat),
+                    Stream.prepend([deviceLeaseHeartbeat]),
+                    Stream.ensuring(options.close(id)),
+                  ),
+                  { contentType: "application/octet-stream" },
+                );
+              }
 
-            const response = yield* next;
-            if (request.method === "POST" && request.headers["mcp-session-id"] === undefined) {
-              yield* HttpEffect.appendPreResponseHandler((_request, result) => {
-                const id = result.headers["mcp-session-id"];
-                return id === undefined
-                  ? Effect.succeed(result)
-                  : options.open(id).pipe(Effect.as(result));
-              });
-            }
-            const closed = request.headers["mcp-session-id"];
-            if (request.method === "DELETE" && response.status === 204 && closed !== undefined) {
-              yield* options.close(closed);
-            }
-            return response;
-          }),
+              const opening =
+                request.method === "POST" && request.headers["mcp-session-id"] === undefined;
+              const workspaceRoot = decodeWorkspaceRoot(
+                request.headers["t3-device-workspace-root"],
+              );
+              if (opening && (workspaceRoot === undefined || !path.isAbsolute(workspaceRoot))) {
+                return HttpServerResponse.empty({ status: 400 });
+              }
+              const response = yield* next;
+              if (opening && workspaceRoot !== undefined) {
+                yield* HttpEffect.appendPreResponseHandler((_request, result) => {
+                  const id = result.headers["mcp-session-id"];
+                  return id === undefined
+                    ? Effect.succeed(result)
+                    : options.open(id, workspaceRoot).pipe(Effect.as(result));
+                });
+              }
+              const closed = request.headers["mcp-session-id"];
+              if (request.method === "DELETE" && response.status === 204 && closed !== undefined) {
+                yield* options.close(closed);
+              }
+              return response;
+            }),
         ),
       ).layer,
     ),

@@ -57,11 +57,11 @@ if (
     process.argv[2] === "device" && process.argv[3] === "mcp"
       ? await import("./cli/deviceShim.ts")
       : undefined;
-  const deviceShimInvocation = deviceShim?.resolveDeviceShim(
-    process.argv.slice(4),
-    process.env,
-    NodeOS.homedir(),
-  );
+  const deviceShimInvocation = deviceShim?.resolveDeviceShim(process.argv.slice(4), {
+    env: process.env,
+    home: NodeOS.homedir(),
+    cwd: process.cwd(),
+  });
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (deviceShim !== undefined && deviceShimInvocation !== undefined) {

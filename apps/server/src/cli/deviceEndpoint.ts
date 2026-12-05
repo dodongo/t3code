@@ -29,6 +29,8 @@ const isDeviceEndpoint = (value: unknown): value is DeviceEndpoint =>
   value.token.length >= 32 &&
   typeof value.version === "string";
 
+const loopbackAgent = new NodeHttp.Agent({ keepAlive: true });
+
 export const deviceEndpointPath = (stateDir: string) =>
   NodePath.join(stateDir, "device", "endpoint.json");
 
@@ -48,6 +50,7 @@ export const requestDeviceServer = (
         host: "127.0.0.1",
         port: endpoint.port,
         path: "/mcp",
+        agent: loopbackAgent,
         method: options.method,
         signal: options.signal,
         headers: { ...options.headers, Authorization: `Bearer ${endpoint.token}` },

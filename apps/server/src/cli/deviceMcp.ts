@@ -39,7 +39,11 @@ const mcpCommand = Command.make("mcp", authLocationFlags).pipe(
         yield* Effect.tryPromise({
           try: (signal) =>
             runDeviceShim(
-              { endpointPath: deviceEndpointPath(config.stateDir), serveArgs },
+              {
+                endpointPath: deviceEndpointPath(config.stateDir),
+                serveArgs,
+                workspaceRoot: config.cwd,
+              },
               {
                 stdin: process.stdin,
                 write: (line) => {

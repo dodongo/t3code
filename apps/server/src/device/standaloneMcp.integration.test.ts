@@ -136,6 +136,7 @@ it.layer(
               headers: {
                 authorization: `Bearer ${bearer}`,
                 accept: "application/json, text/event-stream",
+                "t3-device-workspace-root": encodeURIComponent(baseDir),
                 ...(sessionId === undefined
                   ? {}
                   : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
@@ -226,7 +227,11 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
     const stdin = yield* NodeStream.toReadable(Stream.fromQueue(input));
     const shim = yield* Effect.promise(() =>
       runDeviceShim(
-        { endpointPath: endpoint, serveArgs: ["--base-dir", config.baseDir] },
+        {
+          endpointPath: endpoint,
+          serveArgs: ["--base-dir", config.baseDir],
+          workspaceRoot: baseDir,
+        },
         {
           stdin,
           write: (line) => {
@@ -269,7 +274,58 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
   ),
 );
 
-it.live("releases only the disconnected caller's devices", () =>
+it.effect("closes a session whose lease never attaches", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    const endpoint = deviceEndpointPath(config.stateDir);
+    const owner = yield* serveDevice(devices).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.provide(ManagedPolicy.layerTest(undefined)),
+      Effect.scoped,
+      Effect.forkScoped,
+    );
+    const { port, token } = yield* waitForEndpoint(endpoint);
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client
+      .execute(
+        HttpClientRequest.post(`http://127.0.0.1:${port}/mcp`, {
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/json, text/event-stream",
+            "t3-device-workspace-root": encodeURIComponent(baseDir),
+          },
+        }).pipe(
+          HttpClientRequest.bodyJsonUnsafe({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          }),
+        ),
+      )
+      .pipe(TestClock.withLive);
+    yield* response.text.pipe(TestClock.withLive);
+    expect(response.headers["mcp-session-id"]).toBeDefined();
+    yield* TestClock.adjust("39999 millis");
+    yield* Effect.sleep("25 millis").pipe(TestClock.withLive);
+    expect(yield* fs.exists(endpoint)).toBe(true);
+    yield* TestClock.adjust("1 millis");
+    yield* Fiber.join(owner).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
+    expect(yield* fs.exists(endpoint)).toBe(false);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+    ),
+  ),
+);
+
+it.live("binds each caller's workspace and releases only the disconnected caller's devices", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -279,6 +335,7 @@ it.live("releases only the disconnected caller's devices", () =>
       '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true}',
     );
     const released: string[] = [];
+    const bootedFrom = new Map<string, string | undefined>();
     const hasReleased = yield* Deferred.make<void>();
     const run = () => Effect.succeed({ stdout: " V....D libx264", stderr: "", code: 0 });
     const ready: DeviceHostAgentReady = {
@@ -287,18 +344,20 @@ it.live("releases only the disconnected caller's devices", () =>
       devices: {
         list: Effect.succeed({
           detail: undefined,
-          devices: [
-            {
-              id: "emulator-5554",
-              name: "Pixel",
-              version: "36",
-              platform: "android",
-              booted: true,
-              physical: false,
-            },
-          ],
+          devices: ["emulator-5554", "emulator-5556"].map((id) => ({
+            id,
+            name: "Pixel",
+            version: "36",
+            platform: "android" as const,
+            booted: false,
+            physical: false,
+          })),
         }),
-        boot: (device) => Effect.succeed(device.id),
+        boot: (device, context) =>
+          Effect.sync(() => {
+            bootedFrom.set(device.id, context?.workspaceRoot);
+            return device.id;
+          }),
         attach: () => Effect.void,
         shutdown: () => Effect.void,
         screenshot: () => Effect.succeed(new Uint8Array()),
@@ -352,27 +411,33 @@ it.live("releases only the disconnected caller's devices", () =>
     const { port, token } = yield* waitForEndpoint(deviceEndpointPath(config.stateDir));
     const url = `http://127.0.0.1:${port}/mcp`;
     const client = yield* HttpClient.HttpClient;
-    const headers = (id?: string) => ({
+    const headers = (id?: string, workspaceRoot?: string) => ({
       authorization: `Bearer ${token}`,
       accept: "application/json, text/event-stream",
+      ...(workspaceRoot === undefined
+        ? {}
+        : { "t3-device-workspace-root": encodeURIComponent(workspaceRoot) }),
       ...(id === undefined ? {} : { "mcp-session-id": id, "mcp-protocol-version": "2025-06-18" }),
     });
-    const post = (message: object, id?: string) =>
+    const post = (message: object, id?: string, workspaceRoot?: string) =>
       client.execute(
-        HttpClientRequest.post(url, { headers: headers(id) }).pipe(
+        HttpClientRequest.post(url, { headers: headers(id, workspaceRoot) }).pipe(
           HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
         ),
       );
-    const connect = Effect.gen(function* () {
-      const response = yield* post({
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "test", version: "1" },
-        },
-      });
+    const initialize = {
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    };
+    expect((yield* post(initialize)).status).toBe(400);
+    expect((yield* post(initialize, undefined, "relative/root")).status).toBe(400);
+    const connect = Effect.fn(function* (deviceId: string, workspaceRoot: string) {
+      const response = yield* post(initialize, undefined, workspaceRoot);
       yield* response.text;
       const id = response.headers["mcp-session-id"]!;
       yield* post({ method: "notifications/initialized" }, id).pipe(
@@ -384,7 +449,7 @@ it.live("releases only the disconnected caller's devices", () =>
           method: "tools/call",
           params: {
             name: "device_open",
-            arguments: { deviceId: "emulator-5554", platform: "android" },
+            arguments: { deviceId, platform: "android" },
           },
         },
         id,
@@ -393,9 +458,13 @@ it.live("releases only the disconnected caller's devices", () =>
       expect(result.isError, opened).not.toBe(true);
       return { id, session: result.structuredContent.agentDevice.session };
     });
-    const a = yield* connect;
-    const b = yield* connect;
+    const a = yield* connect("emulator-5554", "/work/a");
+    const b = yield* connect("emulator-5556", "/work/b");
     expect(a.session).not.toBe(b.session);
+    expect(Object.fromEntries(bootedFrom)).toEqual({
+      "emulator-5554": "/work/a",
+      "emulator-5556": "/work/b",
+    });
     const leaseReady = yield* Deferred.make<void>();
     const lease = yield* client.get(url, { headers: headers(a.id) }).pipe(
       Effect.flatMap((response) =>

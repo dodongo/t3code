@@ -57,7 +57,7 @@ describe("resolveDeviceShim", () => {
           },
         ];
         for (const { args, flags, env } of cases) {
-          expect(resolveDeviceShim(args, env, home)?.endpointPath).toBe(
+          expect(resolveDeviceShim(args, { env, home, cwd: home })?.endpointPath).toBe(
             yield* cliEndpoint(home, flags, env),
           );
         }
@@ -65,24 +65,37 @@ describe("resolveDeviceShim", () => {
     );
   });
 
-  it("passes the location flags on to the server it starts", () => {
+  it("passes the location flags to the server and binds the session to the working directory", () => {
     expect(
-      resolveDeviceShim(["--base-dir", "/data", "--dev-url=http://localhost:5733"], {}, "/home")
-        ?.serveArgs,
-    ).toEqual(["--base-dir", "/data", "--dev-url", "http://localhost:5733/"]);
+      resolveDeviceShim(["--base-dir", "/data", "--dev-url=http://localhost:5733"], {
+        env: {},
+        home: "/home",
+        cwd: "/work/app",
+      }),
+    ).toMatchObject({
+      serveArgs: ["--base-dir", "/data", "--dev-url", "http://localhost:5733/"],
+      workspaceRoot: "/work/app",
+    });
   });
 
   it.each([
     [["--help"]],
     [["--log-level", "debug"]],
     [["--base-dir"]],
+    [["--base-dir", "--help"]],
     [["--base-dir", "/a", "--base-dir", "/b"]],
     [["--dev-url", "not a url"]],
   ])("leaves %j to the full CLI", (args) => {
-    expect(resolveDeviceShim(args, {}, "/home")).toBeUndefined();
+    expect(resolveDeviceShim(args, { env: {}, home: "/home", cwd: "/home" })).toBeUndefined();
   });
 
   it("leaves an invalid dev URL in the environment to the full CLI", () => {
-    expect(resolveDeviceShim([], { VITE_DEV_SERVER_URL: "not a url" }, "/home")).toBeUndefined();
+    expect(
+      resolveDeviceShim([], {
+        env: { VITE_DEV_SERVER_URL: "not a url" },
+        home: "/home",
+        cwd: "/home",
+      }),
+    ).toBeUndefined();
   });
 });

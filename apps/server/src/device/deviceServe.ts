@@ -28,6 +28,7 @@ export { devices } from "./standaloneMcp.ts";
 import { registrations } from "./standaloneMcp.ts";
 
 const idleGraceMillis = 30_000;
+const leaseAttachTimeout = "10 seconds";
 const encodeEndpoint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 class DeviceServerNotReadyError extends Schema.TaggedError<DeviceServerNotReadyError>()(
@@ -65,8 +66,30 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
     ServerConfig | ManagedPolicy.ManagedPolicy | FileSystem.FileSystem
   >();
   const device = Context.get(yield* Layer.build(deviceLayer), DeviceService);
-  const sessions = new Map<string, "open" | "closing">();
-  const isOpen = (id: string) => sessions.get(id) === "open";
+  const scope = yield* Effect.scope;
+  const sessions = new Map<
+    string,
+    { readonly workspaceRoot: string; state: "pending" | "leased" | "closing" }
+  >();
+  const isLive = (id: string) => {
+    const state = sessions.get(id)?.state;
+    return state === "pending" || state === "leased";
+  };
+  const close = (id: string) =>
+    Effect.suspend(() => {
+      const session = sessions.get(id);
+      if (session === undefined || session.state === "closing") return Effect.void;
+      session.state = "closing";
+      return device.close({ threadId: ThreadId.make(id) }).pipe(
+        Effect.ignore({ log: true }),
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.map((now) => {
+          sessions.delete(id);
+          if (sessions.size === 0) idleSince = now;
+        }),
+        Effect.uninterruptible,
+      );
+    });
   let idleSince = yield* Clock.currentTimeMillis;
   const routes = deviceHttpLayer(
     packageJson.version,
@@ -76,14 +99,21 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
     ),
     {
       token,
-      has: isOpen,
+      attach: (id) => {
+        const session = sessions.get(id);
+        if (session === undefined || session.state === "closing") return false;
+        session.state = "leased";
+        return true;
+      },
       caller: (id) => ({
-        workspaceRoot: Effect.fn("DeviceCaller.workspaceRoot")(() => Effect.succeed(config.cwd)),
+        workspaceRoot: Effect.fn("DeviceCaller.workspaceRoot")((threadId) =>
+          Effect.sync(() => sessions.get(threadId)?.workspaceRoot),
+        ),
         requireDeviceAccess: readSettingsFileFromDisk.pipe(
           Effect.provideContext(services),
           Effect.flatMap((file) =>
             id !== undefined &&
-            isOpen(id) &&
+            isLive(id) &&
             file.valid &&
             deviceAccessWithoutProject(file.settings)
               ? Effect.succeed(ThreadId.make(id))
@@ -91,24 +121,23 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
           ),
         ),
       }),
-      open: (id) =>
+      open: (id, workspaceRoot) =>
         Effect.sync(() => {
-          sessions.set(id, "open");
-        }),
-      close: (id) =>
-        Effect.suspend(() => {
-          if (!isOpen(id)) return Effect.void;
-          sessions.set(id, "closing");
-          return device.close({ threadId: ThreadId.make(id) }).pipe(
-            Effect.ignore({ log: true }),
-            Effect.andThen(Clock.currentTimeMillis),
-            Effect.map((now) => {
-              sessions.delete(id);
-              if (sessions.size === 0) idleSince = now;
-            }),
-            Effect.uninterruptible,
-          );
-        }),
+          sessions.set(id, { workspaceRoot, state: "pending" });
+        }).pipe(
+          Effect.andThen(
+            Effect.sleep(leaseAttachTimeout).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  sessions.get(id)?.state === "pending" ? close(id) : Effect.void,
+                ),
+              ),
+              Effect.forkIn(scope),
+            ),
+          ),
+          Effect.asVoid,
+        ),
+      close,
     },
   );
   const listener = yield* Layer.build(
