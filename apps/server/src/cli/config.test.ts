@@ -33,7 +33,7 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import { deriveServerPaths } from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { resolveServerConfig } from "./config.ts";
 

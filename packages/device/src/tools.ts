@@ -9,26 +9,15 @@ import {
   DeviceToolTargetInput,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as ServerConfig from "../../../config.ts";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import { Tool, Toolkit } from "effect/ai";
+import { DeviceService } from "./DeviceService.ts";
+import { DeviceCaller } from "./DeviceCaller.ts";
 
-import { hiddenOutsideDeviceMount } from "../../../fork/deviceMount/visibility.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import * as DeviceService from "../../../device/DeviceService.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
-
-const dependencies = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-  DeviceService.DeviceService,
-];
+const dependencies = [DeviceService];
 
 const DeviceToolFailure = Schema.Union([DeviceToolError, OrchestratorMcpFailure]);
 
-const DeviceListTool = Tool.make("device_list", {
+export const DeviceListTool = Tool.make("device_list", {
   description:
     "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before `device_open` when you do not know a device id.",
   // An empty struct serializes as `anyOf [object, array]`, which some
@@ -46,30 +35,21 @@ const DeviceListTool = Tool.make("device_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, hiddenOutsideDeviceMount);
+  .annotate(Tool.OpenWorld, false);
 
-const DeviceOpenTool = Tool.make("device_open", {
+export const DeviceOpenTool = Tool.make("device_open", {
   description:
     "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns the `agent-device` CLI call pinned to that device. Drive the device with that CLI for launches, deep links, taps, text, and screenshots, never `xcrun simctl`, `idb`, `adb`, or ssh; those stay fine for builds, installs, and logs. Its commands need `open <app>` first. Drive a device another way (ssh, simctl, a project script), skip these tools or close another session only when the user explicitly asks, and then do it. A recipe in a task you were delegated is not that ask. If the device tool or command fails, quote its error and follow its advice once, but never reuse or close another session unless the user explicitly asked. If it still fails, tell the user and stop unless they explicitly asked for another route. When you delegate device work, pass `hostId` and the device id.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
-  dependencies: [
-    ...dependencies,
-    FileSystem.FileSystem,
-    Path.Path,
-    ServerConfig.ServerConfig,
-    // The thread's project can name the Expo project a cloud device runs under.
-    ProjectService.ProjectService,
-  ],
+  dependencies,
 })
   .annotate(Tool.Title, "Open device")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, hiddenOutsideDeviceMount);
+  .annotate(Tool.OpenWorld, true);
 
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   description:
@@ -83,10 +63,9 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, hiddenOutsideDeviceMount);
+  .annotate(Tool.OpenWorld, true);
 
-const DeviceCloseTool = Tool.make("device_close", {
+export const DeviceCloseTool = Tool.make("device_close", {
   description:
     "Remove a device from this thread's Device panel. `shutdown=true` also turns it off.",
   parameters: DeviceToolCloseInput,
@@ -98,16 +77,11 @@ const DeviceCloseTool = Tool.make("device_close", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, hiddenOutsideDeviceMount);
-
-export const DeviceStandardToolkit = Toolkit.make(DeviceListTool, DeviceOpenTool, DeviceCloseTool);
-
-export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
+  .annotate(Tool.OpenWorld, true);
 
 export const DeviceToolkit = Toolkit.make(
-  DeviceListTool,
-  DeviceOpenTool,
-  DeviceScreenshotTool,
-  DeviceCloseTool,
+  DeviceListTool.addDependency(DeviceCaller),
+  DeviceOpenTool.addDependency(DeviceCaller),
+  DeviceScreenshotTool.addDependency(DeviceCaller),
+  DeviceCloseTool.addDependency(DeviceCaller),
 );

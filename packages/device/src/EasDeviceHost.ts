@@ -32,9 +32,9 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as ServerConfig from "../config.ts";
+import { DeviceEnvironment } from "./DeviceEnvironment.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { findEasProjectId } from "./easProjectId.ts";
@@ -156,7 +156,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const http = yield* HttpClient.HttpClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const server = yield* ServerConfig.ServerConfig;
+  const server = yield* DeviceEnvironment;
   const secrets = yield* SecretResolver.SecretResolver;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | Effect.Services<ReturnType<typeof findEasProjectId>>

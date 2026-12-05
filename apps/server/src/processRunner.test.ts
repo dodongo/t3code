@@ -22,7 +22,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
-import * as ProcessRunner from "./processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 
 type ChildProcessCommand = {
   readonly command: string;

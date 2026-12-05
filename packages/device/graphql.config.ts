@@ -5,5 +5,5 @@ import { defineConfig } from "@effect/graphql-generator/Config";
 // eas-cli's `simulator:*` commands send; Expo does not document them.
 export default defineConfig({
   schema: "./schema/expo.graphql",
-  documents: ["src/device/**/*.graphql"],
+  documents: ["src/**/*.graphql"],
 });

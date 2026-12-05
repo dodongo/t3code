@@ -31,9 +31,9 @@ import { truncate } from "@t3tools/shared/String";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import { DeviceEnvironment } from "./DeviceEnvironment.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 
@@ -210,7 +210,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
-  const server = yield* ServerConfig.ServerConfig;
+  const server = yield* DeviceEnvironment;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const environment = yield* HostProcess.Environment;
   const secrets = yield* SecretResolver.SecretResolver;

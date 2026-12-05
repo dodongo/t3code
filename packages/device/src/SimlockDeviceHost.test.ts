@@ -16,8 +16,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
+import { layerTest } from "./DeviceEnvironment.test-support.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
 const GATEWAY = "https://simlock.test:4700";
@@ -170,10 +170,9 @@ const makeSecretResolver = (values: Record<string, string> = {}) =>
   });
 
 const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
-  Layer.mergeAll(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-simlock-host-" }),
-    secrets,
-  ).pipe(Layer.provideMerge(NodeServices.layer));
+  Layer.mergeAll(layerTest({ prefix: "t3-simlock-host-" }), secrets).pipe(
+    Layer.provideMerge(NodeServices.layer),
+  );
 
 const layer = layerWith(makeSecretResolver());
 

@@ -16,7 +16,7 @@ const REPOSITORY_ROOT = NodePath.resolve(
 );
 const DEVICE_TOOL_VERSIONS = JSON.parse(
   await NodeFSP.readFile(
-    NodePath.join(REPOSITORY_ROOT, "apps/server/src/device/deviceToolVersions.json"),
+    NodePath.join(REPOSITORY_ROOT, "packages/device/src/deviceToolVersions.json"),
     "utf8",
   ),
 ) as { readonly "agent-device": string; readonly "expo-device-hub": string };

@@ -8,7 +8,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 
 const git = Effect.fn("worktreeContainerTest.git")(function* (

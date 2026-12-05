@@ -39,7 +39,7 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DeviceService from "../device/DeviceService.ts";
+import * as DeviceService from "@t3tools/device/DeviceService";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -56,7 +56,7 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema } from "@t3tools/shared/advertisedJsonSchema";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -113,12 +113,12 @@ import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as CuHandlers from "./toolkits/cu/handlers.ts";
 import { CuToolkit } from "./toolkits/cu/tools.ts";
 import * as CuaDriver from "./toolkits/cu/cuaDriver.ts";
-import * as DeviceHandlers from "./toolkits/device/handlers.ts";
+import * as DeviceHandlers from "../device/DeviceCaller.ts";
 import {
   DeviceScreenshotTool,
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
-} from "./toolkits/device/tools.ts";
+} from "../device/DeviceCaller.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";

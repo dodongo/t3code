@@ -238,7 +238,7 @@ it("prints agent-device's own help for a lone help command on a returned launche
 it("pins agent-device's help to the version T3 installs", () => {
   const versions = JSON.parse(
     NodeFS.readFileSync(
-      new URL("../../apps/server/src/device/deviceToolVersions.json", import.meta.url),
+      new URL("../../packages/device/src/deviceToolVersions.json", import.meta.url),
       "utf8",
     ),
   );

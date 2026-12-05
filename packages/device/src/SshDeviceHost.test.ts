@@ -14,7 +14,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-import * as ServerConfig from "../config.ts";
+import { layerTest } from "./DeviceEnvironment.test-support.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 
@@ -119,7 +119,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
             )
           : Effect.void,
     ).pipe(
-      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provide(Layer.mergeAll(layerTest(home), Net.layer)),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -140,7 +140,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       label: "Test",
       target: "test.example",
     }).pipe(
-      Effect.provide(ServerConfig.layerTest(home, home)),
+      Effect.provide(layerTest(home)),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     expect(new Set(owners).size).toBe(1);
@@ -256,7 +256,7 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
           ? Deferred.succeed(publishing, undefined).pipe(Effect.andThen(Effect.never))
           : Effect.void,
     ).pipe(
-      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provide(Layer.mergeAll(layerTest(home), Net.layer)),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -351,7 +351,7 @@ it.effect("lists Android devices without probing the host again once it reports 
       label: "Test",
       target: "test.example",
     }).pipe(
-      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provide(Layer.mergeAll(layerTest(home), Net.layer)),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -449,7 +449,7 @@ it.effect(
         label: "Test",
         target: "test.example",
       }).pipe(
-        Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+        Effect.provide(Layer.mergeAll(layerTest(home), Net.layer)),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(
           HttpClient.HttpClient,
@@ -649,7 +649,7 @@ it.effect.each([
         label: "Test",
         target: "test.example",
       }).pipe(
-        Effect.provide(ServerConfig.layerTest(home, home)),
+        Effect.provide(layerTest(home)),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.flip,
       );

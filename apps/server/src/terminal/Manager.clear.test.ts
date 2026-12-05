@@ -10,7 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { expect, vi } from "vite-plus/test";
 
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { makeWithOptions } from "./Manager.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);

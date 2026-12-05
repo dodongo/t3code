@@ -21,7 +21,7 @@ import * as Headers from "effect/http/Headers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { ExpoApiGraphQLGroup, type T3EasSimulatorSession } from "./ExpoApi.graphql.ts";
-import type { DeviceRunSessionStatus } from "../../schema/expo.graphql.ts";
+import type { DeviceRunSessionStatus } from "../schema/expo.graphql.ts";
 
 const EXPO_GRAPHQL_URL = "https://api.expo.dev/graphql";
 const REQUEST_TIMEOUT = "30 seconds";

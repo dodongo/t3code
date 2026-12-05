@@ -100,8 +100,8 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as DeviceHost from "../device/DeviceHost.ts";
-import * as DeviceService from "../device/DeviceService.ts";
+import * as DeviceHost from "@t3tools/device/DeviceHost";
+import * as DeviceService from "@t3tools/device/DeviceService";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";

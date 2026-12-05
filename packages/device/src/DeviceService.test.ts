@@ -8,7 +8,6 @@ import {
   LOCAL_DEVICE_HOST_ID,
   ThreadId,
   type DeviceSummary,
-  type ServerSettings as Settings,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -24,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -34,9 +34,10 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import { layerTest } from "./DeviceEnvironment.test-support.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { DeviceEnvironment, type DeviceSettings } from "./DeviceEnvironment.ts";
+import { layerSettings } from "./DeviceEnvironment.test-support.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
@@ -421,16 +422,12 @@ const fixture = Effect.fn("fixture")(function* (
     Effect.provide(NodeCrypto.layer),
     Effect.provideService(DeviceHost.DeviceHost, host),
     Effect.provideService(
-      ServerSettings.ServerSettingsService,
-      ServerSettings.ServerSettingsService.of({
-        updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
-        withSettingsSnapshot: (use) => Effect.flatMap(Ref.get(settings), use),
-        start: Effect.void,
-        ready: Effect.void,
+      DeviceEnvironment,
+      DeviceEnvironment.of({
+        baseDir: "",
+        stateDir: "",
+        environmentIdPath: "",
         getSettings: Ref.get(settings),
-        getSettingsSnapshot: Ref.get(settings).pipe(
-          Effect.map((settings) => ({ settings, problem: Option.none() })),
-        ),
         updateSettings: (patch) =>
           Ref.updateAndGet(settings, (current) => ({
             ...current,
@@ -440,7 +437,6 @@ const fixture = Effect.fn("fixture")(function* (
             deviceOnboardingCompleted:
               patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
           })),
-        streamChanges: Stream.empty,
         subscribeChanges: Effect.succeed(Stream.empty),
       }),
     ),
@@ -868,9 +864,8 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        ServerSettings.layerTest(),
         layerSecretResolver,
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-device-probe-" }),
+        layerTest({ prefix: "t3-device-probe-" }),
         NodeCrypto.layer,
         NetService.layer,
       ).pipe(Layer.provideMerge(NodeServices.layer)),
@@ -1412,7 +1407,7 @@ it.effect.each(["shutdown", "close"] as const)(
       yield* Fiber.join(binding);
       yield* Fiber.await(retiring);
       expect(launchers).toEqual(new Set());
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(Effect.provide(layerSettings({ enableDeviceSupport: true }))),
 );
 
 it.effect("leaves a session its host leases to every thread open when one thread closes", () =>
@@ -1505,9 +1500,7 @@ it.effect("leaves a session its host leases to every thread open when one thread
     yield* service.close({ threadId: threads[0]! });
     expect(released).toEqual([]);
   }).pipe(
-    Effect.provide(
-      ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
-    ),
+    Effect.provide(layerSettings({ enableDeviceSupport: true, enableAgentDeviceAccess: true })),
   ),
 );
 
@@ -1613,7 +1606,7 @@ it.effect.each([
           (yield* service.state).devices.find((device) => device.id === deviceId)?.booted,
         ).toBe(true);
       }
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(Effect.provide(layerSettings({ enableDeviceSupport: true }))),
 );
 
 describe("Android close with shutdown", () => {
@@ -1759,7 +1752,7 @@ it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
       ]);
       expect(recovered.hostStatuses[hostId]).toEqual({ status: "ready" });
       if (hostId === LOCAL_DEVICE_HOST_ID) expect(recovered.hostStatusDetail).toBeUndefined();
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(Effect.provide(layerSettings({ enableDeviceSupport: true }))),
 );
 
 it.effect("retry keeps device and agent consent unchanged", () =>
@@ -1858,9 +1851,16 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-reconcile-" });
-    const settings = yield* ServerSettings.ServerSettingsService;
+    const settings = yield* DeviceEnvironment;
+    const path = yield* Path.Path;
+    const stateDir = path.join(baseDir, "userdata");
+    yield* fs.makeDirectory(stateDir, { recursive: true });
+    const savedSettings = yield* Ref.make(yield* settings.getSettings);
     // Each change is acknowledged after reconciliation consumed it, so no-ops are observable.
-    const changes = yield* Queue.unbounded<{ value: Settings; done: Deferred.Deferred<void> }>();
+    const changes = yield* Queue.unbounded<{
+      value: DeviceSettings;
+      done: Deferred.Deferred<void>;
+    }>();
     const removedFiles: string[] = [];
     const localHost: DeviceHost.DeviceHost["Service"] = {
       id: LOCAL_DEVICE_HOST_ID,
@@ -1882,8 +1882,12 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
     };
     const service = yield* DeviceService.make.pipe(
       Effect.provideService(DeviceHost.DeviceHost, localHost),
-      Effect.provideService(ServerSettings.ServerSettingsService, {
+      Effect.provideService(DeviceEnvironment, {
         ...settings,
+        baseDir,
+        stateDir,
+        environmentIdPath: path.join(stateDir, "environment-id"),
+        getSettings: Ref.get(savedSettings),
         subscribeChanges: Effect.succeed(
           Stream.fromQueue(changes).pipe(
             Stream.flatMap(({ value, done }) =>
@@ -1929,10 +1933,13 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
           ),
         ),
       ),
-      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
+      Effect.provide(NetService.layer),
     );
     const update = Effect.fnUntraced(function* (deviceHosts: ReadonlyArray<SshDeviceHostConfig>) {
-      const value = yield* settings.updateSettings({ deviceHosts: [...deviceHosts] });
+      const value = yield* Ref.updateAndGet(savedSettings, (current) => ({
+        ...current,
+        deviceHosts: [...deviceHosts],
+      }));
       const done = yield* Deferred.make<void>();
       yield* Queue.offer(changes, { value, done });
       yield* Deferred.await(done);
@@ -1960,12 +1967,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      Layer.mergeAll(
-        ServerSettings.layerTest(),
-        layerSecretResolver,
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ),
+      Layer.mergeAll(layerSettings(), layerSecretResolver, NodeServices.layer, NodeCrypto.layer),
     ),
   ),
 );
@@ -2040,9 +2042,8 @@ it.effect.each(["exit", "missing"] as const)(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ServerSettings.layerTest({ enableDeviceSupport: true }),
           layerSecretResolver,
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-device-update-" }),
+          layerTest({ prefix: "t3-device-update-" }, { enableDeviceSupport: true }),
           NodeCrypto.layer,
           NetService.layer,
         ).pipe(Layer.provideMerge(NodeServices.layer)),
@@ -2336,7 +2337,7 @@ describe("locating a device id across hosts", () => {
       ).pipe(Effect.provide(NodeCrypto.layer));
       yield* service.list;
       return yield* test(service);
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped);
+    }).pipe(Effect.provide(layerSettings({ enableDeviceSupport: true })), Effect.scoped);
   const open = (
     service: DeviceService.DeviceService["Service"],
     hostId: string,

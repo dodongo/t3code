@@ -18,7 +18,7 @@ import * as Ref from "effect/Ref";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import {

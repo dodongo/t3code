@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as DeviceService from "./DeviceService.ts";
+import * as DeviceService from "@t3tools/device/DeviceService";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
 
 it.effect("preserves binary input and admission frames through the real socket proxy", () =>

@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./collectStreamText": "./src/collectStreamText.ts",
+    "./advertisedJsonSchema": "./src/advertisedJsonSchema.ts",
+    "./processRunner": "./src/processRunner.ts",
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

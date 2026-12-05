@@ -15,9 +15,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import { layerTest } from "./DeviceEnvironment.test-support.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { DeviceEnvironment } from "./DeviceEnvironment.ts";
 import * as DeviceService from "./DeviceService.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 
@@ -253,15 +253,13 @@ const makeSecretResolver = (values: Record<string, string> = {}) =>
   });
 
 const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
-  Layer.mergeAll(
-    ProcessRunner.layer,
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
-    secrets,
-  ).pipe(Layer.provideMerge(NodeServices.layer));
+  Layer.mergeAll(ProcessRunner.layer, layerTest({ prefix: "t3-eas-host-" }), secrets).pipe(
+    Layer.provideMerge(NodeServices.layer),
+  );
 
 const layer = Layer.mergeAll(
   ProcessRunner.layer,
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
+  layerTest({ prefix: "t3-eas-host-" }),
   makeSecretResolver(),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -494,7 +492,7 @@ describe("Expo Simulators host", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const server = yield* ServerConfig.ServerConfig;
+        const server = yield* DeviceEnvironment;
         const ledger = path.join(server.stateDir, "device", "eas", "eas.json");
         // Expo refuses the create and lists nothing.
         const expo = fakeExpo({ rejectCreate: true, omitCreatedFromActive: true });
@@ -580,7 +578,7 @@ describe("Expo Simulators host", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const server = yield* ServerConfig.ServerConfig;
+      const server = yield* DeviceEnvironment;
       // A directory where the ledger file should be: it can be neither read nor written.
       yield* fs.makeDirectory(path.join(server.stateDir, "device", "eas", "eas.json"), {
         recursive: true,
@@ -742,7 +740,10 @@ describe("Expo Simulators host", () => {
         Layer.mergeAll(
           layer,
           NodeCrypto.layer,
-          ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+          layerTest(
+            { prefix: "t3-eas-host-" },
+            { enableDeviceSupport: true, enableAgentDeviceAccess: true },
+          ).pipe(Layer.provide(NodeServices.layer)),
         ),
       ),
     ),

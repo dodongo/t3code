@@ -22,7 +22,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as ServerConfig from "../config.ts";
+import { DeviceEnvironment } from "./DeviceEnvironment.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
@@ -198,7 +198,7 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
 
 const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) {
   const fs = yield* FileSystem.FileSystem;
-  const server = yield* ServerConfig.ServerConfig;
+  const server = yield* DeviceEnvironment;
   const environmentId = yield* fs
     .readFileString(server.environmentIdPath)
     .pipe(Effect.orElseSucceed(() => server.stateDir));
@@ -253,7 +253,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const server = yield* ServerConfig.ServerConfig;
+  const server = yield* DeviceEnvironment;
   const net = yield* NetService.NetService;
   const http = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -269,13 +269,13 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       | Path.Path
       | ChildProcessSpawner.ChildProcessSpawner
       | Digest.Digest
-      | ServerConfig.ServerConfig
+      | DeviceEnvironment
     >,
   ) =>
     effect.pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
-      Effect.provideService(ServerConfig.ServerConfig, server),
+      Effect.provideService(DeviceEnvironment, server),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Digest.Digest, digest),
     );

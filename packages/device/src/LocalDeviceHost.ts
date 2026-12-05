@@ -35,8 +35,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as ServerConfig from "../config.ts";
-import * as ProcessRunner from "../processRunner.ts";
+import { DeviceEnvironment } from "./DeviceEnvironment.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
@@ -251,7 +251,7 @@ const hubPlatformArguments = (hostPlatform: NodeJS.Platform) =>
 
 export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const config = yield* ServerConfig.ServerConfig;
+  const config = yield* DeviceEnvironment;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const net = yield* NetService.NetService;

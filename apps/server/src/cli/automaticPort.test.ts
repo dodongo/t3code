@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as AutomaticPort from "./automaticPort.ts";
 
 const WSL_KERNEL = "6.6.87.2-microsoft-standard-WSL2\n";
