@@ -5,6 +5,7 @@ import * as Stream from "effect/Stream";
 import { DeviceService } from "@dotfiles/device/DeviceService";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -60,6 +61,7 @@ export interface DeviceTransportOptions {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>;
   readonly close: (id: string) => Effect.Effect<void>;
+  readonly stopping: Effect.Effect<void>;
 }
 
 export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, ListenR>(
@@ -162,6 +164,7 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, Li
     Effect.forkScoped,
   );
   let idleSince = yield* Clock.currentTimeMillis;
+  const stopping = yield* Deferred.make<void>();
   const port = yield* listen({
     version: packageJson.version,
     device,
@@ -254,7 +257,9 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, Li
         Effect.asVoid,
       ),
     close,
+    stopping: Deferred.await(stopping),
   });
+  yield* Effect.addFinalizer(() => Deferred.succeed(stopping, undefined));
   idleSince = yield* Clock.currentTimeMillis;
   const temporary = `${endpoint}.${process.pid}.tmp`;
   yield* Effect.addFinalizer(() =>

@@ -482,6 +482,36 @@ it.live("takes ownership once a stopping server releases its lock", () =>
   ),
 );
 
+it.live("ends open session leases at once when the server stops", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    const endpoint = yield* deviceEndpointPath(config.stateDir);
+    const owner = yield* serveDevice(devices).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.provide(ManagedPolicy.layerTest(undefined)),
+      Effect.scoped,
+      Effect.forkScoped,
+    );
+    const ready = yield* waitForEndpoint(endpoint);
+    const { url, sessionId } = yield* deviceSession(ready.port, ready.token, baseDir);
+    const lease = yield* holdLease(url, {
+      authorization: `Bearer ${ready.token}`,
+      "mcp-session-id": sessionId,
+      "mcp-protocol-version": "2025-06-18",
+    });
+    yield* Fiber.interrupt(owner).pipe(Effect.timeout("2 seconds"));
+    expect(Exit.isSuccess(yield* Fiber.await(lease).pipe(Effect.timeout("1 second")))).toBe(true);
+    expect(yield* fs.exists(endpoint)).toBe(false);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+    ),
+  ),
+);
+
 it.live("fails at once when the ownership lock cannot be opened", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
