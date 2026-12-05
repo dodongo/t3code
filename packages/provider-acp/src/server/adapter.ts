@@ -1491,7 +1491,7 @@ const ACP_V1_DIFF_MAX_EDITS = 1_000;
  * A `snippet` patch has no known location. Keep its recorded text, so no view numbers it
  * from line 1.
  */
-export function acpToolCallSnippetEdit(content: unknown) {
+function acpToolCallSnippetEdit(content: unknown) {
   if (!Array.isArray(content)) return undefined;
   const diffs = content.flatMap((entry) => {
     const diff = unknownRecord(entry);

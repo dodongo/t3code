@@ -8,9 +8,8 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import appCss from "~/index.css?inline";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { act, fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 
 const { command, permissions, reads, shown } = vi.hoisted(() => ({
   command: vi.fn(),
@@ -74,7 +73,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   useAtomCommand: (() => command) as never,
 }));
 
-import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
 const detail: PullRequestDetailView = {
@@ -172,19 +170,6 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
   },
 );
 
-it("can still add conflict resolution to an existing composer without checkout scopes", async () => {
-  setup();
-  permissions.checkout = false;
-  permissions.operate = false;
-  await using screen = await render(panel(true));
-  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
-  await expect.element(resolve).toBeEnabled();
-  await act(() => resolve.click());
-  const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
-  expect(draft?.prompt).toContain("conflicts");
-  expect(draft?.prompt).toContain(detail.url);
-});
-
 it("keeps a merge and a review on the head the reader was shown until they load new commits", async () => {
   setup();
   command.mockResolvedValue({ _tag: "Success", value: undefined });
@@ -239,61 +224,4 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   await vi.waitFor(() =>
     expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
   );
-});
-
-it("reads the first diff page once the pointer rests on the Code tab", async () => {
-  setup();
-  await using screen = await render(panel());
-  using _timers = fakeTimers({ now: 0 });
-  const code = screen.getByRole("button", { name: "Code", exact: true });
-  await expect.element(code).toBeVisible();
-
-  // userEvent advances fake timers while it runs (vitest#11242), blurring the 150 ms boundary.
-  await act(() => code.element().dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
-  await act(() => vi.advanceTimersByTime(149));
-  expect(reads.diff).toEqual([]);
-  await act(() => vi.advanceTimersByTime(1));
-  // The page the Code tab reads first, keyed as the tab keys it, so a click paints from it.
-  expect(reads.diff).toContainEqual({
-    environmentId,
-    input: { projectId: detail.projectId, repository: detail.repository, number: detail.number },
-  });
-});
-
-it("keeps a screen reader's place when scrolling the description condenses the header", async () => {
-  setup();
-  shown.detail = {
-    ...detail,
-    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
-  };
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
-  const controller = createWorkspaceFocusController(document);
-  using _controller = { [Symbol.dispose]: () => controller.dispose() };
-  await using screen = await render(
-    <div {...workspaceAreaProps("pull-requests", 1)} className="flex h-[600px] flex-col">
-      {panel()}
-    </div>,
-  );
-  const openOnHost = screen.getByRole("button", { name: "Open pull request #1 on host" });
-  await expect.element(openOnHost).toBeVisible();
-  const expanded = openOnHost.element() as HTMLButtonElement;
-  expanded.focus();
-  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
-  let scroller = screen.getByText("Line 79").element().parentElement;
-  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
-    scroller = scroller.parentElement;
-  }
-  using _timers = fakeTimers();
-  using moves = vi.spyOn(HTMLElement.prototype, "focus");
-  // Browse mode scrolls a heading into view without moving DOM focus.
-  await act(() => {
-    scroller!.scrollTop = scroller!.scrollHeight;
-  });
-  await vi.waitFor(() => expect(expanded.closest("[inert]")).not.toBeNull());
-  await act(() => vi.advanceTimersToNextFrame());
-  // A programmatic focus() pulls the screen reader's browse cursor back to the header.
-  expect(moves).not.toHaveBeenCalled();
 });

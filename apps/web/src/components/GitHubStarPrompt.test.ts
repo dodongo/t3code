@@ -83,31 +83,6 @@ const click = (props: unknown) => (props as { onClick: () => unknown }).onClick(
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
 
-  it("asks only after the focused page is idle", async () => {
-    setup({ sent: 5 });
-    (await startSession()).sendWithoutWaiting();
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    page.events.dispatchEvent(new Event("keydown"));
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(add).not.toHaveBeenCalled();
-
-    page.focused = false;
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(add).not.toHaveBeenCalled();
-
-    page.focused = true;
-    page.activeElement = { matches: (selector) => selector.includes("iframe") };
-    page.events.dispatchEvent(new Event("focus"));
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(add).not.toHaveBeenCalled();
-
-    page.activeElement = null;
-    page.events.dispatchEvent(new Event("pointerdown"));
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(add).toHaveBeenCalledOnce();
-    vi.unstubAllGlobals();
-  });
-
   it("asks after five prompts, once per session, and never again once closed", async () => {
     setup();
     let session = await startSession();

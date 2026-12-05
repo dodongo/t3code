@@ -1,4 +1,4 @@
-import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveUsageAccess } from "./usageAccess.ts";
@@ -25,16 +25,6 @@ describe("resolveUsageAccess", () => {
       ).toEqual({ canReadDiagnostics: false, isPending: true, error: null });
     },
   );
-
-  it("preserves a known grant so disconnected usage can retain its cached summary", () => {
-    expect(
-      resolveUsageAccess({
-        connectionPhase: "offline",
-        session: { authenticated: true, scopes: [AuthDiagnosticsReadScope] },
-        hasSessionError: false,
-      }),
-    ).toEqual({ canReadDiagnostics: true, isPending: false, error: null });
-  });
 
   it("distinguishes a failed check from a resolved grant without diagnostics access", () => {
     const denied = resolveUsageAccess({

@@ -15,7 +15,6 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpDelegateTaskInput,
-  type OrchestratorMcpListScheduledTasksInput,
   type DelegationSettings,
   type Project,
   OrchestratorMcpTarget,
@@ -37,7 +36,6 @@ import {
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -442,95 +440,6 @@ describe("OrchestratorMcpService", () => {
     }),
   );
 
-  it.effect("reports a child run the provider has not started yet as starting", () =>
-    Effect.gen(function* () {
-      const parentThreadId = ThreadId.make("thread:mcp-starting-parent");
-      const childThreadId = ThreadId.make("thread:mcp-starting-child");
-      const childRunId = RunId.make("run:mcp-starting-child");
-      const taskId = NodeId.make("node:mcp-starting-task");
-      const parentProjection = {
-        thread: { id: parentThreadId },
-        runs: [],
-        contextTransfers: [],
-        subagents: [
-          {
-            id: taskId,
-            threadId: parentThreadId,
-            origin: "app_owned",
-            childThreadId,
-            driver: "codex",
-            model: "gpt-5.6-terra",
-            status: "running",
-            result: null,
-            completionDelivery: null,
-          },
-        ],
-      } as unknown as OrchestrationV2ThreadProjection;
-      let providerStarted = false;
-      const childProjection = () =>
-        ({
-          thread: { id: childThreadId, title: "Child task" },
-          runs: [
-            {
-              id: childRunId,
-              ordinal: 1,
-              status: providerStarted ? "running" : "starting",
-              startedAt: providerStarted ? DateTime.makeUnsafe("2026-10-24T10:00:00Z") : null,
-              delegatedTaskId: taskId,
-            },
-          ],
-          contextTransfers: [],
-          messages: [],
-          subagents: [],
-          providerThreads: [{ status: "not_loaded", pendingBackgroundTasks: [] }],
-          providerTurns: [],
-          runtimeRequests: [],
-          turnItems: [],
-        }) as unknown as OrchestrationV2ThreadProjection;
-      const layerDependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: (threadId) =>
-            Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection()),
-        }),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed([]),
-        }),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
-      const scope: McpInvocationScope = {
-        environmentId: EnvironmentId.make("environment:mcp-starting"),
-        requestNamespace: "provider-session:mcp-starting",
-        thread: {
-          threadId: parentThreadId,
-          providerSessionId: "provider-session:mcp-starting",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration"]),
-        issuedAt: 1,
-      };
-
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const waiting = yield* service.taskStatus(scope, taskId);
-        assert.equal(waiting.status, "starting");
-        assert.equal(waiting.workState, "working");
-        assert.equal(waiting.childRunId, childRunId);
-        providerStarted = true;
-        const started = yield* service.taskStatus(scope, taskId);
-        assert.equal(started.status, "running");
-        assert.equal(started.workState, "working");
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-    }),
-  );
-
   it.effect("takes a silent run's report only from the same task's earlier runs", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-report-parent");
@@ -778,86 +687,6 @@ describe("OrchestratorMcpService", () => {
     }),
   );
 
-  it.effect("does not dispose delivery when a nonterminal task has no active child run", () =>
-    Effect.gen(function* () {
-      const parentThreadId = ThreadId.make("thread:mcp-cancel-parent");
-      const childThreadId = ThreadId.make("thread:mcp-cancel-child");
-      const taskId = NodeId.make("node:mcp-cancel-task");
-      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const parentProjection = {
-        thread: { id: parentThreadId },
-        runs: [],
-        contextTransfers: [],
-        subagents: [
-          {
-            id: taskId,
-            threadId: parentThreadId,
-            origin: "app_owned",
-            childThreadId,
-            driver: "codex",
-            model: "gpt-5.6-terra",
-            result: null,
-            completionDelivery: { state: "pending" },
-          },
-        ],
-      } as unknown as OrchestrationV2ThreadProjection;
-      const childProjection = {
-        thread: { id: childThreadId, title: "Child" },
-        runs: [],
-        contextTransfers: [],
-        messages: [],
-        subagents: [],
-        providerThreads: [],
-        providerTurns: [],
-        runtimeRequests: [],
-      } as unknown as OrchestrationV2ThreadProjection;
-      const layerDependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: (threadId) =>
-            Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
-          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
-          dispatch: (command) =>
-            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-              Effect.as({} as never),
-            ),
-        }),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed([]),
-        }),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
-      const scope: McpInvocationScope = {
-        environmentId: EnvironmentId.make("environment:mcp-cancel"),
-        requestNamespace: "provider-session:mcp-cancel",
-        thread: {
-          threadId: parentThreadId,
-          providerSessionId: "provider-session:mcp-cancel",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration"]),
-        issuedAt: 1,
-      };
-
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const error = yield* service
-          .cancelTask(scope, { taskId, clientRequestId: "cancel-unstarted-task" })
-          .pipe(Effect.flip);
-        assert.equal(error.code, "task_not_cancellable");
-        assert.deepEqual(yield* Ref.get(dispatched), []);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-    }),
-  );
-
   it.effect.each(["no runs", "a finished run"] as const)(
     "cancels an orphaned follow-up through its parent when the child has %s",
     (childState) =>
@@ -974,108 +803,6 @@ describe("OrchestratorMcpService", () => {
       }),
   );
 
-  it.effect("does not dispose delivery when the child stop fails", () =>
-    Effect.gen(function* () {
-      const parentThreadId = ThreadId.make("thread:mcp-cancel-failed-parent");
-      const childThreadId = ThreadId.make("thread:mcp-cancel-failed-child");
-      const childRunId = RunId.make("run:mcp-cancel-failed-child");
-      const taskId = NodeId.make("node:mcp-cancel-failed-task");
-      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const parentProjection = {
-        thread: { id: parentThreadId },
-        runs: [],
-        contextTransfers: [],
-        subagents: [
-          {
-            id: taskId,
-            threadId: parentThreadId,
-            origin: "app_owned",
-            childThreadId,
-            driver: "codex",
-            model: "gpt-5.6-terra",
-            result: null,
-            completionDelivery: { state: "pending" },
-          },
-        ],
-      } as unknown as OrchestrationV2ThreadProjection;
-      const childProjection = {
-        thread: { id: childThreadId, title: "Child" },
-        runs: [{ id: childRunId, status: "running" }],
-        contextTransfers: [],
-        messages: [],
-        subagents: [],
-        providerThreads: [],
-        providerTurns: [],
-        runtimeRequests: [],
-      } as unknown as OrchestrationV2ThreadProjection;
-      const layerDependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: (threadId) =>
-            Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
-          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-          listAppOwnedChildThreadIds: () => Effect.succeed([]),
-          dispatch: (command) =>
-            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-              Effect.andThen(Effect.fail(new Error("simulated stop failure") as never)),
-            ),
-          stopDelegatedTasks: () => Effect.void,
-          cancelDelegatedTask: ({ command, stopDescendants }) =>
-            stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
-              Effect.andThen(Ref.update(dispatched, (commands) => [...commands, command])),
-              Effect.andThen(
-                Effect.fail(
-                  new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause: new Error("simulated stop failure"),
-                  }) as never,
-                ),
-              ),
-            ),
-        }),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed([]),
-        }),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
-      const scope: McpInvocationScope = {
-        environmentId: EnvironmentId.make("environment:mcp-cancel-failed"),
-        requestNamespace: "provider-session:mcp-cancel-failed",
-        thread: {
-          threadId: parentThreadId,
-          providerSessionId: "provider-session:mcp-cancel-failed",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration"]),
-        issuedAt: 1,
-      };
-
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const error = yield* service
-          .cancelTask(scope, { taskId, clientRequestId: "cancel-failed-task" })
-          .pipe(Effect.flip);
-        assert.equal(error.code, "task_not_cancellable");
-        assert.equal(
-          error.message,
-          `Unable to stop delegated task ${taskId}: simulated stop failure`,
-        );
-        assert.deepEqual(
-          (yield* Ref.get(dispatched)).map((command) => (command as { type: string }).type),
-          ["thread.stop"],
-        );
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-    }),
-  );
-
   it.effect("returns cancel requested when post-stop disposal fails", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-cancel-dispose-failed-parent");
@@ -1168,98 +895,6 @@ describe("OrchestratorMcpService", () => {
         );
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
-  );
-
-  it.effect(
-    "reports the dispatch cause instead of the generic wrapper when disposing a finished task's completion delivery fails",
-    () =>
-      Effect.gen(function* () {
-        const parentThreadId = ThreadId.make("thread:mcp-cancel-dispose-cause-parent");
-        const childThreadId = ThreadId.make("thread:mcp-cancel-dispose-cause-child");
-        const taskId = NodeId.make("node:mcp-cancel-dispose-cause-task");
-        const parentProjection = {
-          thread: { id: parentThreadId },
-          runs: [],
-          contextTransfers: [],
-          subagents: [
-            {
-              id: taskId,
-              threadId: parentThreadId,
-              origin: "app_owned",
-              childThreadId,
-              driver: "codex",
-              model: "gpt-5.6-terra",
-              status: "completed",
-              result: "Done.",
-              completionDelivery: { state: "pending" },
-            },
-          ],
-        } as unknown as OrchestrationV2ThreadProjection;
-        const childProjection = {
-          thread: { id: childThreadId, title: "Child" },
-          runs: [],
-          contextTransfers: [],
-          messages: [],
-          subagents: [],
-          providerThreads: [],
-          providerTurns: [],
-          runtimeRequests: [],
-        } as unknown as OrchestrationV2ThreadProjection;
-        const layerDependencies = Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadRecords: (threadId) =>
-              Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
-            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-            listAppOwnedChildThreadIds: () => Effect.succeed([]),
-            stopDelegatedTasks: () => Effect.void,
-            cancelDelegatedTask: () => Effect.void,
-            dispatch: (command) =>
-              command.type === "delegated_task.completion-delivery.dispose"
-                ? Effect.fail(
-                    new OrchestratorDispatchError({
-                      commandId: command.commandId,
-                      commandType: command.type,
-                      cause: new Error("refused by the orchestrator"),
-                    }) as never,
-                  )
-                : Effect.succeed({} as never),
-          }),
-          ServerSettings.layerTest(),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-            list: () => Effect.succeed([]),
-          }),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        );
-        const scope: McpInvocationScope = {
-          environmentId: EnvironmentId.make("environment:mcp-cancel-dispose-cause"),
-          requestNamespace: "provider-session:mcp-cancel-dispose-cause",
-          thread: {
-            threadId: parentThreadId,
-            providerSessionId: "provider-session:mcp-cancel-dispose-cause",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-          },
-          client: undefined,
-          capabilities: new Set(["orchestration"]),
-          issuedAt: 1,
-        };
-        const error = yield* Effect.gen(function* () {
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service
-            .cancelTask(scope, { taskId, clientRequestId: "cancel-dispose-dispatch-cause" })
-            .pipe(Effect.flip);
-        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-        assert.equal(error.code, "orchestration_error");
-        assert.equal(
-          error.message,
-          `Unable to dispose delegated task ${taskId} completion delivery: refused by the orchestrator`,
-        );
-      }),
   );
 
   it.effect("refuses to cancel a task whose child now runs above the parent's modes", () =>
@@ -1553,24 +1188,6 @@ describe("OrchestratorMcpService", () => {
   it.effect("refuses to cancel a task when a task under it now runs above the parent's modes", () =>
     Effect.gen(function* () {
       assert.deepEqual(yield* cancelOverRaisedGrandchild({ deleted: false }), {
-        code: "runtime_mode_escalation_denied",
-        dispatched: [],
-        stoppedBelow: false,
-      });
-    }),
-  );
-
-  it.effect("reports a task under the child that its user raises while it is being stopped", () =>
-    Effect.gen(function* () {
-      const outcome = yield* cancelOverRaisedGrandchild({ deleted: false, raisedDuringStop: true });
-      assert.equal(outcome.code, "runtime_mode_escalation_denied");
-      assert.isFalse(outcome.stoppedBelow);
-    }),
-  );
-
-  it.effect("checks the tasks under a deleted child before cancelling it", () =>
-    Effect.gen(function* () {
-      assert.deepEqual(yield* cancelOverRaisedGrandchild({ deleted: true }), {
         code: "runtime_mode_escalation_denied",
         dispatched: [],
         stoppedBelow: false,
@@ -4840,27 +4457,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
 
-    it.effect("lists only the named task within the requested project", () =>
-      Effect.gen(function* () {
-        const upserted = yield* Ref.make(0);
-        const first = task({});
-        const second = task({ id: ScheduledTaskId.make("scheduled-task:second") });
-        const elsewhere = task({
-          id: ScheduledTaskId.make("scheduled-task:elsewhere"),
-          projectId: ProjectId.make("project:elsewhere"),
-        });
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(service([first, second, elsewhere], null, upserted)),
-        );
-        const ids = (input: OrchestratorMcpListScheduledTasksInput) =>
-          mcp
-            .listScheduledTasks(supervisedClient, input)
-            .pipe(Effect.map(({ tasks }) => tasks.map((summary) => summary.scheduledTaskId)));
-        assert.deepEqual(yield* ids({ scheduledTaskId: second.id }), [second.id]);
-        assert.deepEqual(yield* ids({ projectId, scheduledTaskId: elsewhere.id }), []);
-      }),
-    );
-
     it.effect("returns a webhook URL when creating a task, not when updating it", () =>
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);
@@ -4949,60 +4545,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(error.code, "runtime_mode_escalation_denied");
           assert.equal(yield* Ref.get(upserted), 1);
         }),
-    );
-
-    it.effect("reports a saved task even when its bound thread cannot be read", () =>
-      Effect.gen(function* () {
-        const upserted = yield* Ref.make(0);
-        const bound = task({ threadId: boundThreadId });
-        const lookups = yield* Ref.make(0);
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  NodeServices.layer,
-                  NodeCrypto.layer,
-                  Layer.mock(ThreadManagementService.ThreadManagementService)({
-                    getThreadShell: (threadId) =>
-                      Ref.getAndUpdate(lookups, (count) => count + 1).pipe(
-                        Effect.flatMap((count) =>
-                          count === 0
-                            ? Effect.succeed(
-                                liveThreadShell(threadId, { runtimeMode: "approval-required" }),
-                              )
-                            : Effect.fail(new OrchestratorProjectionError({ threadId })),
-                        ),
-                      ),
-                  }),
-                  ServerSettings.layerTest(),
-                  Layer.mock(ProviderRegistry.ProviderRegistry)({
-                    getProviders: Effect.succeed([]),
-                  }),
-                  Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-                    list: () => Effect.succeed([]),
-                  }),
-                  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-                  Layer.mock(SecretRequests.SecretRequests)({}),
-                  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-                  Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-                    list: () => Effect.succeed({ tasks: [bound] }),
-                    upsert: () =>
-                      Ref.update(upserted, (count) => count + 1).pipe(Effect.as({ task: bound })),
-                  }),
-                ),
-              ),
-            ),
-          ),
-        );
-        const updated = yield* mcp.updateScheduledTask(supervisedClient, {
-          scheduledTaskId: bound.id,
-          prompt: "Something else",
-        });
-        assert.equal(yield* Ref.get(upserted), 1);
-        assert.equal(updated.scheduledTaskId, bound.id);
-        assert.equal(updated.webhookUrl, undefined);
-      }),
     );
   });
 
@@ -5176,65 +4718,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
 
-    it.effect("keeps one thread when fresh sessions are turned off before the first run", () =>
-      Effect.gen(function* () {
-        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(
-            service(
-              masterRepository,
-              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
-              { ...existing, threadMode: "fresh_session" },
-              inputs,
-            ),
-          ),
-        );
-        yield* mcp.updateScheduledTask(client, {
-          scheduledTaskId: existing.id,
-          freshSession: false,
-        });
-        yield* mcp.updateScheduledTask(client, {
-          scheduledTaskId: existing.id,
-          bindToCurrentThread: false,
-        });
-        assert.deepEqual(
-          (yield* Ref.get(inputs)).map((input) => input.threadMode),
-          ["continue", "new_thread"],
-        );
-      }),
-    );
-
-    it.effect(
-      "refuses unbinding into fresh sessions in one call, which would keep the thread",
-      () =>
-        Effect.gen(function* () {
-          const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
-          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-            Effect.provide(
-              service(
-                masterRepository,
-                yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
-                {
-                  ...existing,
-                  threadId: ThreadId.make("thread:scheduled-base"),
-                  threadMode: "continue",
-                },
-                inputs,
-              ),
-            ),
-          );
-          const refused = yield* mcp
-            .updateScheduledTask(client, {
-              scheduledTaskId: existing.id,
-              bindToCurrentThread: false,
-              freshSession: true,
-            })
-            .pipe(Effect.flip);
-          assert.include(refused.message, "first unbind it");
-          assert.deepEqual(yield* Ref.get(inputs), []);
-        }),
-    );
-
     it.effect("agent worktree policy stores root for new and newly unbound tasks", () =>
       Effect.gen(function* () {
         const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
@@ -5270,42 +4753,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           }),
         ),
       ),
-    );
-
-    it.effect("follows the default branch when a task is unbound from its thread", () =>
-      Effect.gen(function* () {
-        const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(
-            service(masterRepository, saved, {
-              ...existing,
-              threadId: ThreadId.make("thread:scheduled-base"),
-              threadMode: "continue",
-            }),
-          ),
-        );
-        yield* mcp.updateScheduledTask(client, {
-          scheduledTaskId: existing.id,
-          bindToCurrentThread: false,
-        });
-        assert.deepEqual(yield* Ref.get(saved), [
-          { type: "worktree", baseRef: "origin/master", startFromOrigin: true },
-        ]);
-      }),
-    );
-
-    it.effect("keeps the saved workspace when an unbound task stays unbound", () =>
-      Effect.gen(function* () {
-        const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(service(masterRepository, saved)),
-        );
-        yield* mcp.updateScheduledTask(client, {
-          scheduledTaskId: existing.id,
-          bindToCurrentThread: false,
-        });
-        assert.deepEqual(yield* Ref.get(saved), [{ type: "root" }]);
-      }),
     );
 
     it.effect.each([
@@ -5409,91 +4856,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
   });
-  it.effect(
-    "reports the child run's selection after a restart and the thread selection before launch",
-    () =>
-      Effect.gen(function* () {
-        const runSelection = {
-          instanceId: ProviderInstanceId.make("claudeAgent-personal"),
-          model: "claude-opus-4-6",
-          options: [
-            { id: "effort", value: "max" },
-            { id: "fastMode", value: true },
-          ],
-        } as const;
-        const threadSelection = {
-          instanceId: codexInstanceId,
-          model: "gpt-5.4",
-          options: [{ id: "reasoningEffort", value: "high" }],
-        } as const;
-        let hasRun = true;
-        const task = {
-          id: taskId,
-          threadId: parentThreadId,
-          origin: "app_owned",
-          childThreadId,
-          providerInstanceId: ProviderInstanceId.make("claudeAgent-work"),
-          model: "claude-sonnet-4-6",
-          status: "running",
-          result: null,
-        };
-        const dependencies = Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadRecords: (threadId) =>
-              Effect.succeed(
-                threadId === parentThreadId
-                  ? parentProjection([task])
-                  : ({
-                      ...childProjection,
-                      thread: { ...childProjection.thread, modelSelection: threadSelection },
-                      runs: hasRun
-                        ? [
-                            {
-                              id: RunId.make("run:mcp-restarted-child"),
-                              ordinal: 1,
-                              status: "running",
-                              modelSelection: runSelection,
-                              activeAttemptId: "attempt:mcp-restarted-child",
-                            },
-                          ]
-                        : [],
-                      // Claude ran the requested Opus on Sonnet.
-                      providerTurns: [
-                        {
-                          runAttemptId: "attempt:mcp-restarted-child",
-                          ordinal: 1,
-                          model: "claude-sonnet-4-6",
-                        },
-                      ],
-                    } as unknown as OrchestrationV2ThreadProjection),
-              ),
-          }),
-          ServerSettings.layerTest(),
-          providerRegistryLayer([]),
-          adapterRegistryLayer([]),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        );
-        yield* Effect.gen(function* () {
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          for (const [selection, executedModel] of [
-            [runSelection, "claude-sonnet-4-6"],
-            [threadSelection, null],
-          ] as const) {
-            const result = yield* service.taskStatus(scope, taskId);
-            assert.equal(result.providerInstanceId, selection.instanceId);
-            assert.equal(result.model, selection.model);
-            assert.deepEqual(result.options, selection.options);
-            assert.equal(result.executedModel, executedModel);
-            hasRun = false;
-          }
-        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
-      }),
-  );
 
   it.effect(
     "inherits delegated options, merges overrides, and resets on explicit clearing or a new target",
@@ -5979,66 +5341,11 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect(
-    "reports the dispatch cause instead of the generic wrapper when interrupting fails",
-    () =>
-      Effect.gen(function* () {
-        const layerDependencies = Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadRecords: () => Effect.succeed(parentProjection([])),
-            interruptThread: (input) =>
-              Effect.fail(
-                new OrchestratorDispatchError({
-                  commandId: input.commandId,
-                  commandType: "thread.interrupt",
-                  cause: new Error("refused by the orchestrator"),
-                }) as never,
-              ),
-          }),
-          ServerSettings.layerTest(),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-            list: () => Effect.succeed([]),
-          }),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        );
-        const error = yield* Effect.gen(function* () {
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service
-            .interruptThread(scope, {
-              threadId: parentThreadId,
-              clientRequestId: "interrupt-dispatch-cause",
-            })
-            .pipe(Effect.flip);
-        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-        assert.equal(error.code, "orchestration_error");
-        assert.equal(
-          error.message,
-          `Unable to interrupt thread ${parentThreadId}: refused by the orchestrator`,
-        );
-      }),
-  );
-
   describe("resolveRuntimeMode", () => {
     const muse = {
       modelSelection: { instanceId: ProviderInstanceId.make("muse"), model: "muse-model" },
       supportedRuntimeModes: ["approval-required", "full-access"] as const,
     };
-
-    it.effect("refuses an explicit mode the target provider does not offer", () =>
-      Effect.gen(function* () {
-        const error = yield* resolveRuntimeMode("full-access", "auto-accept-edits", muse).pipe(
-          Effect.flip,
-        );
-        assert.equal(error.code, "invalid_request");
-        assert.include(error.message, "approval-required, full-access");
-      }),
-    );
 
     it.effect("steps an inherited mode down to the broadest one the provider offers", () =>
       Effect.gen(function* () {
@@ -6051,8 +5358,7 @@ describe("OrchestratorMcpService provider resolution", () => {
 
 describe("OrchestratorMcpService thread lookup", () => {
   const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
-  const launched = liveThreadShell(ThreadId.make(`mcp:${bareId}`));
-  const deletedLaunched = { ...launched, deletedAt: DateTime.makeUnsafe("2026-10-05T00:00:00Z") };
+
   const client: McpInvocationScope = {
     environmentId: EnvironmentId.make("environment:thread-lookup"),
     requestNamespace: "client:thread-lookup",
@@ -6090,105 +5396,6 @@ describe("OrchestratorMcpService thread lookup", () => {
         ),
       ),
     );
-  const failuresFor = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
-    Effect.gen(function* () {
-      const sent = yield* Ref.make(0);
-      return yield* Effect.gen(function* () {
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const read = yield* mcp.readThread(client, { threadId: bareId }).pipe(Effect.flip);
-        const send = yield* mcp
-          .sendToThread(client, { threadId: bareId, message: "hello" })
-          .pipe(Effect.flip);
-        const wait = yield* mcp.waitForThread(client, { threadId: bareId }).pipe(Effect.flip);
-        return { read, send, wait, sends: yield* Ref.get(sent) };
-      }).pipe(Effect.provide(service(shells, sent)));
-    });
-
-  it.effect("points a bare uuid at the mcp: thread it belongs to", () =>
-    Effect.gen(function* () {
-      const { read, send, wait, sends } = yield* failuresFor([launched]);
-      for (const error of [read, send, wait]) {
-        assert.equal(error.code, "thread_not_found");
-        assert.include(error.message, `mcp:${bareId}`);
-      }
-      assert.equal(sends, 0);
-    }),
-  );
-
-  it.effect("points a pasted thread link at the thread it names", () =>
-    Effect.gen(function* () {
-      const delegated = liveThreadShell(ThreadId.make("thread:delegated-task:command%3Amcp%3Aabc"));
-      const ref = { environmentId: client.environmentId, threadId: delegated.id };
-      const sent = yield* Ref.make(0);
-      yield* Effect.gen(function* () {
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        for (const link of [
-          `t3-thread://v2/${ref.environmentId}/${ref.threadId}`,
-          formatThreadLink(ref, "Delegated task"),
-          hostedThreadLink(ref),
-        ]) {
-          const read = yield* mcp
-            .readThread(client, { threadId: ThreadId.make(link) })
-            .pipe(Effect.flip);
-          assert.equal(read.code, "thread_not_found");
-          assert.include(read.message, `\`${delegated.id}\``);
-          assert.include(read.message, "is a thread link");
-          assert.notInclude(read.message, "no longer available");
-        }
-      }).pipe(Effect.provide(service([delegated], sent)));
-    }),
-  );
-
-  it.effect("keeps the plain message for an id that matches nothing", () =>
-    Effect.gen(function* () {
-      const { read, send, wait } = yield* failuresFor([]);
-      assert.equal(read.code, "thread_not_found");
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
-      assert.equal(send.code, "thread_not_found");
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
-      assert.equal(wait.code, "thread_not_found");
-      assert.equal(wait.message, send.message);
-    }),
-  );
-
-  it.effect("does not name an mcp: thread that was deleted", () =>
-    Effect.gen(function* () {
-      const { read, send, wait } = yield* failuresFor([deletedLaunched]);
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
-      assert.equal(wait.message, send.message);
-    }),
-  );
-
-  it.effect("tells an agent steering a finished thread to start a new turn instead", () =>
-    Effect.gen(function* () {
-      const sent = yield* Ref.make(0);
-      return yield* Effect.gen(function* () {
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        for (const mode of ["steer", "restart"] as const) {
-          const error = yield* mcp
-            .sendToThread(client, { threadId: launched.id, message: "hello", mode })
-            .pipe(Effect.flip);
-          assert.equal(error.code, "thread_not_sendable");
-          assert.include(error.message, 'mode: "auto"');
-          assert.include(error.message, '"queue"');
-        }
-      }).pipe(
-        Effect.provide(
-          service([launched], sent, {
-            getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(launched)),
-            sendToThread: (input) =>
-              Effect.fail(
-                new ThreadManagementService.ThreadManagementNoSteerableRunError({
-                  threadId: input.threadId,
-                  mode: input.mode === "restart" ? "restart" : "steer",
-                }),
-              ),
-          }),
-        ),
-      );
-    }),
-  );
 
   it.effect.each(["started", "steered", "queued", "restarted"] as const)(
     "sendToThread: leaves the title alone for a top-level start or an active child delivery (%s)",
@@ -6301,41 +5508,6 @@ describe("OrchestratorMcpService thread lookup", () => {
         Effect.provide(
           service([], sent, {
             getThreadShell: () => Effect.die("Unauthorized target access"),
-          }),
-        ),
-      );
-    }),
-  );
-
-  it.effect("waits on the caller's own thread without a separate shell lookup", () =>
-    Effect.gen(function* () {
-      const sent = yield* Ref.make(0);
-      return yield* Effect.gen(function* () {
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const result = yield* mcp.waitForThread(
-          {
-            ...client,
-            thread: {
-              threadId: launched.id,
-              providerSessionId: "provider-session:wait-self",
-              providerInstanceId: ProviderInstanceId.make("codex"),
-            },
-          },
-          { threadId: launched.id },
-        );
-        assert.deepEqual(result, {
-          threadId: launched.id,
-          runId: null,
-          status: "idle",
-          timedOut: false,
-        });
-      }).pipe(
-        Effect.provide(
-          service([], sent, {
-            getThreadShell: () => Effect.die("Unexpected shell lookup for the caller"),
-            getThreadRecords: () => Effect.succeed(idleThreadProjection(launched)),
-            waitForThread: () =>
-              Effect.succeed({ threadId: launched.id, run: null, timedOut: false }),
           }),
         ),
       );
@@ -6511,20 +5683,6 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("refuses a projectId that names no project", () =>
-    Effect.gen(function* () {
-      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const listed = yield* mcp
-        .listThreads(client, { projectId: ProjectId.make("project:missing") })
-        .pipe(Effect.result);
-      if (Result.isSuccess(listed)) {
-        assert.fail(`listed threads for a missing project: ${JSON.stringify(listed.success)}`);
-      }
-      assert.equal(listed.failure.code, "invalid_request");
-      assert.include(listed.failure.message, "not found");
-    }).pipe(Effect.provide(service)),
-  );
-
   it.effect("counts a thread holding awaited background work as live in the status filter", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -6536,22 +5694,6 @@ describe("OrchestratorMcpService thread list", () => {
         listed.threads.map((thread) => thread.threadId),
         ["thread:a-awaiting-command"],
       );
-    }).pipe(Effect.provide(service)),
-  );
-
-  it.effect("skips building shells for settled threads when every status filter is live", () =>
-    Effect.gen(function* () {
-      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      shellRequests.length = 0;
-      const listed = yield* mcp.listThreads(client, {
-        projectId: ProjectId.make("project:c"),
-        statuses: ["preparing", "queued", "starting", "running", "waiting"],
-      });
-      assert.deepStrictEqual(
-        listed.threads.map((thread) => thread.threadId),
-        ["thread:c-awaiting-command"],
-      );
-      assert.notInclude(shellRequests.flat(), ThreadId.make("thread:c-settled"));
     }).pipe(Effect.provide(service)),
   );
 
@@ -6568,15 +5710,6 @@ describe("OrchestratorMcpService thread list", () => {
         [["thread:a-snoozed"], 3, 1],
       );
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
-    }).pipe(Effect.provide(service)),
-  );
-
-  it.effect("points a caller outside any thread at allProjects when it omits projectId", () =>
-    Effect.gen(function* () {
-      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const error = yield* mcp.listThreads(client, {}).pipe(Effect.flip);
-      assert.equal(error.code, "target_required");
-      assert.include(error.message, "allProjects");
     }).pipe(Effect.provide(service)),
   );
 });

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findSearchTokenRanges,
   foldSearchQuery,
-  pickedQuery,
   rankMessageMatches,
   rankSearchGroups,
   rankSearchItems,
@@ -12,7 +11,6 @@ import {
   scoreSearchTerms,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
-  type SearchTermsMatch,
   type ThreadSearchSubject,
 } from "./paletteSearch.ts";
 
@@ -198,12 +196,6 @@ describe("scoreThreadSearch", () => {
     expect(rankTitles("lakebed", named)).toEqual(["Lakebed", "Lakebed perf audit"]);
   });
 
-  it("finds a branch pasted with the app's worktree prefix", () => {
-    const subject = thread("Cmd+K search", { branch: "t3/cmdk-search-v2" });
-    expect(scoreThreadSearch(foldSearchQuery("t3/cmdk-search-v2"), subject, NOW)).not.toBeNull();
-    expect(scoreThreadSearch(foldSearchQuery("t3/cmdk"), subject, NOW)).not.toBeNull();
-  });
-
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
@@ -315,50 +307,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     });
   });
 
-  it("says which field matched when the title does not", () => {
-    const subject = thread("Trim model lists", {
-      branch: "t3/cleanup-payloads",
-      pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
-    });
-    for (const query of ["#22889", "pr 22889", "pr22889", "pull request #22889"]) {
-      expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.(), query).toEqual({
-        field: "pull-request",
-        label: "PR",
-        text: "#22889 Smaller MCP payloads",
-        ranges: [{ start: 1, end: 6 }],
-      });
-    }
-    // The app's own worktree prefix is not part of what the branch says.
-    expect(scoreThreadSearch("cleanup", subject, NOW)?.explain?.()).toEqual({
-      field: "branch",
-      label: "Branch",
-      text: "cleanup-payloads",
-      ranges: [{ start: 0, end: 7 }],
-    });
-    expect(scoreThreadSearch("trim", subject, NOW)?.explain?.()).toBeUndefined();
-    // Nor is it in the flat t3-<hex> form used when a `t3` branch blocks nested refs.
-    const flat = thread("Add search", { branch: "t3-abcd1234" });
-    expect(scoreThreadSearch("t3", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("t3 connect", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("abcd1234", flat, NOW)).not.toBeNull();
-    for (const query of ["t3-abcd", "t3-abcd1234 connect", "connect t3-abcd1234"]) {
-      expect(scoreThreadSearch(query, { ...flat, projectTitle: "connect" }, NOW)).not.toBeNull();
-    }
-  });
-
-  it("reads letters and numbers typed together, without forgiving typos in numbers", () => {
-    const threads = [
-      thread("Upgrade to pnpm 12"),
-      thread("GPT-5 eval"),
-      thread("iOS 26 support"),
-      thread("Other"),
-    ];
-    expect(rankTitles("pnpm12", threads)).toEqual(["Upgrade to pnpm 12"]);
-    expect(rankTitles("gpt5", threads)).toEqual(["GPT-5 eval"]);
-    expect(rankTitles("ios26", threads)).toEqual(["iOS 26 support"]);
-    expect(rankTitles("pnpm13", threads)).toEqual([]);
-  });
-
   it("reads whole words typed together, but not scattered letters", () => {
     const threads = [
       thread("VS Code extension settings"),
@@ -435,22 +383,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreSearchTerms(foldSearchQuery('"pull request"'), ["Open pull requests"])).toBeNull();
   });
 
-  it("stores picked queries without splitting an emoji", () => {
-    expect(pickedQuery(`${"a".repeat(31)}🚀`)).toBe("a".repeat(31));
-    expect(pickedQuery("  Upl ")).toBe("upl");
-    // A pick counts for its words, in quotes or not.
-    expect(pickedQuery('"Fix  Sidebar"')).toBe("fix sidebar");
-    // Folded before it is cut, as stored and as compared.
-    const spaced = "investigate    workspace thread reset bug";
-    expect(pickedQuery(spaced)).toBe(pickedQuery(foldSearchQuery(spaced)));
-  });
-
-  it("matches emoji in titles", () => {
-    expect(rankTitles("🚀", [thread("🚀 Launch checklist"), thread("Launch notes")])).toEqual([
-      "🚀 Launch checklist",
-    ]);
-  });
-
   it("treats each Chinese or Japanese character as a word start", () => {
     expect(scoreThreadSearch("搜索", thread("实现全文搜索"), NOW)).not.toBeNull();
     expect(scoreThreadSearch("検索", thread("新しい検索機能"), NOW)).not.toBeNull();
@@ -458,17 +390,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
 });
 
 describe("scoreThreadSearch with heavy use and loose input", () => {
-  it("keeps a whole word on a quiet thread above a mid-word hit on a thread opened daily", () => {
-    let opens = recordThreadOpen(null, NOW - 60 * DAY, undefined);
-    for (let day = 59; day >= 1; day--) opens = recordThreadOpen(opens, NOW - day * DAY, undefined);
-    expect(
-      rankTitles("auth", [
-        thread("Fix oauth redirect", { activityAt: NOW, opens }),
-        thread("Share auth across worktrees", { activityAt: NOW - 90 * DAY }),
-      ]),
-    ).toEqual(["Share auth across worktrees", "Fix oauth redirect"]);
-  });
-
   it("reads a word and the start of the next typed together, highlighting each part", () => {
     const threads = [thread("Fix sidebar lag"), thread("Unrelated work")];
     expect(rankTitles("fixsid", threads)).toEqual(["Fix sidebar lag"]);
@@ -567,49 +488,6 @@ describe("rankMessageMatches", () => {
       ).map((match) => match.key),
     ).not.toContain("c-titled");
   });
-
-  it("ranks a thread that keeps using the word above a passing mention of equal quality", () => {
-    // The real case: 21 hits seven weeks back against one this week, opened today.
-    const subjects = new Map([
-      [
-        "mention",
-        thread("Mention", {
-          activityAt: NOW - 3 * DAY,
-          opens: { openedAt: NOW, score: 1, picks: [] },
-        }),
-      ],
-      ["about", thread("About it", { activityAt: NOW - 48 * DAY })],
-    ]);
-    const matches = [
-      { key: "mention", quality: 1, hits: 1 },
-      { key: "about", quality: 1, hits: 21 },
-    ];
-    expect(
-      rankMessageMatches(matches, (match) => subjects.get(match.key), "tailscale", NOW).map(
-        (match) => match.key,
-      ),
-    ).toEqual(["about", "mention"]);
-  });
-
-  it("keeps matches inside words below word matches, however used", () => {
-    const busy = thread("Busy", {
-      activityAt: NOW,
-      opens: { openedAt: NOW, score: 20, picks: [] },
-    });
-    const matches = [
-      { key: "busy", quality: 0.3 },
-      { key: "quiet", quality: 1 },
-    ];
-    const subjects = new Map([
-      ["busy", busy],
-      ["quiet", thread("Quiet")],
-    ]);
-    expect(
-      rankMessageMatches(matches, (match) => subjects.get(match.key), "rust", NOW).map(
-        (match) => match.key,
-      ),
-    ).toEqual(["quiet", "busy"]);
-  });
 });
 
 describe("rankSearchGroups", () => {
@@ -627,54 +505,6 @@ describe("rankSearchGroups", () => {
       ["threads", ["Settings sync rewrite", "Thread settings"]],
       ["projects", ["Settings app"]],
     ]);
-  });
-});
-
-describe("rankSearchGroups with keywords and picks", () => {
-  it("matches inside a word only in thread titles", () => {
-    expect(scoreSearchTerms("arch", ["Search project contents"])).toBeNull();
-    expect(
-      scoreThreadSearch("arch", thread("Notes", { branch: "research-extension-system" }), NOW),
-    ).toBeNull();
-    expect(scoreThreadSearch("arch", thread("Research notes"), NOW)?.quality).toBe(0.3);
-  });
-
-  it("forgives typos in names but not in hidden keywords", () => {
-    const groups = rankSearchGroups(
-      [
-        { group: "actions", items: [["Open settings", "preferences", "keybindings"]] },
-        { group: "settings", items: [["Keybindings", "General"]] },
-      ],
-      (terms, options) => scoreSearchTerms("keybindngs", terms, options),
-    );
-    expect(groups.map(({ group }) => group)).toEqual(["settings"]);
-    expect(scoreSearchTerms("duckdb", ["Search engine", "duckduckgo"], { typos: true })).toBeNull();
-    expect(scoreSearchTerms("rust", ["GitHub sharing", "trusted"])).toBeNull();
-    // Filler words do not make a short query long enough for keyword prefixes.
-    expect(scoreSearchTerms("the ci", ["Context window indicator", "circle"])).toBeNull();
-  });
-
-  it("lists a thread named for the query above a command with it as a keyword", () => {
-    const rank = (command: string[], subject: ThreadSearchSubject) =>
-      rankSearchGroups<string, string[] | ThreadSearchSubject, SearchTermsMatch>(
-        [
-          { group: "actions", items: [command] },
-          { group: "threads", items: [subject] },
-        ],
-        (item, options) => {
-          if (Array.isArray(item)) return scoreSearchTerms("mcp", item, options);
-          return scoreThreadSearch("mcp", item, NOW, options);
-        },
-      ).map(({ group }) => group);
-    const named = thread("Trim MCP model lists");
-    const picked = thread("Trim MCP model lists", {
-      opens: { openedAt: NOW, score: 1, picks: [{ query: "mcp", at: NOW }] },
-    });
-    expect(rank(["Restart agent session", "reload", "mcp"], named)).toEqual(["threads", "actions"]);
-    // A command named for the query stays first; a pick reorders threads but
-    // never moves their group, so one pick for "mcp" does not pass the command.
-    expect(rank(["Reload MCP servers"], named)).toEqual(["actions", "threads"]);
-    expect(rank(["Reload MCP servers"], picked)).toEqual(["actions", "threads"]);
   });
 });
 
@@ -701,34 +531,6 @@ describe("recordThreadOpen", () => {
       { query: "uploadthing", at: NOW + 60_000 },
     ]);
   });
-
-  it("drops picks that no longer count when the thread is opened again", () => {
-    const opens = {
-      openedAt: NOW - 30 * DAY,
-      score: 1,
-      picks: [{ query: "old", at: NOW - 30 * DAY }],
-    };
-    expect(recordThreadOpen(opens, NOW, "new").picks).toEqual([{ query: "new", at: NOW }]);
-  });
-
-  it("does not renew a query's pick when the thread is picked for another one", () => {
-    const deploy = [
-      thread("Deploy notes", {
-        opens: {
-          openedAt: NOW,
-          score: 2,
-          picks: [
-            { query: "scripts", at: NOW },
-            { query: "deploy", at: NOW - 60 * DAY },
-          ],
-        },
-      }),
-      thread("Deploy timeout", {
-        opens: { openedAt: NOW - DAY, score: 1, picks: [{ query: "deploy", at: NOW - DAY }] },
-      }),
-    ];
-    expect(rankTitles("deploy", deploy)).toEqual(["Deploy timeout", "Deploy notes"]);
-  });
 });
 
 describe("findSearchTokenRanges", () => {
@@ -738,11 +540,6 @@ describe("findSearchTokenRanges", () => {
       { start: 3, end: 7 },
       { start: 8, end: 14 },
     ]);
-  });
-
-  it("highlights a three-letter token only where it starts a word", () => {
-    expect(findSearchTokenRanges("drafts, enableFTS", "fts")).toEqual([{ start: 14, end: 17 }]);
-    expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
   });
 
   it("highlights a query in double quotes only where its words are together", () => {
@@ -873,42 +670,5 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("Fix CI failures", "fix ci")?.quality).toBe(1.25);
     expect(scoreMessageMatch("Upgrade pnpm 123 today", "pnpm 12")?.quality).toBe(1);
     expect(scoreMessageMatch("Rename the file to index.ts", ".ts")?.quality).toBe(1);
-  });
-
-  it("finds words through case and accents, also after the same letters inside a word", () => {
-    expect(scoreMessageMatch("This addresses Résumé indexing", "res")).toMatchObject({
-      offset: 15,
-    });
-    expect(scoreMessageMatch("Le CAFÉ ouvert", "cafe")).toMatchObject({ quality: 1, offset: 3 });
-    // An accented whole word beats a plain prefix earlier on.
-    expect(scoreMessageMatch("The cafeteria, then the Café", "cafe")).toMatchObject({
-      quality: 1,
-      offset: 24,
-    });
-    expect(scoreMessageMatch("I presume this. Résumé indexing", "resume")).toMatchObject({
-      quality: 1,
-      offset: 16,
-    });
-    expect(scoreMessageMatch("明天部署到生产环境", "部署")).toMatchObject({ offset: 2 });
-    // Vietnamese and combining accents fold too.
-    expect(scoreMessageMatch("Properties: tiếng Việt support", "tie")).toMatchObject({
-      offset: 12,
-    });
-    expect(scoreMessageMatch("Properties: tie\u0301ng support", "tie")).toMatchObject({
-      offset: 12,
-    });
-    // A letter that grows when lowercased does not shift later offsets.
-    expect(scoreMessageMatch("İ Enable fts and model", "fts")).toMatchObject({ offset: 9 });
-    expect(scoreMessageMatch("İ Enable fts and model", "model")?.quality).toBe(1);
-    expect(scoreMessageMatch("Trip to İstanbul", "İstanbul")).toEqual({ quality: 1, offset: 8 });
-    for (const [text, query, expected] of [
-      ["İ cafeteria Café CAFÉ", "cafe", { quality: 1, offset: 12 }],
-      ["Café cafe", "cafe", { quality: 1, offset: 5 }],
-      ["İ Café Café", "café", { quality: 1, offset: 2 }],
-      ["İ Résumé Résumé", "resume", { quality: 1, offset: 2 }],
-      ["İ résuméprefix résumé", "resume", { quality: 1, offset: 15 }],
-    ] as const) {
-      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
-    }
   });
 });

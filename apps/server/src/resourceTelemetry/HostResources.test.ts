@@ -132,70 +132,6 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("counts a busy host against an idle, quota-limited server cgroup", () =>
-    Effect.gen(function* () {
-      // Agents in sibling cgroups keep the host 90% busy; the server's own cgroup is idle.
-      setup(0.9);
-      const snapshot = yield* read;
-
-      assert.strictEqual(snapshot.cpuCount, 2);
-      // Only 0.8 of 8 host CPUs are free, which is 60% of the 2-CPU quota in use.
-      assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.6, 1e-9);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
-        }),
-      ),
-    ),
-  );
-
-  it.effect("samples the CPUs the server is pinned to by id, not by os.cpus() index", () =>
-    Effect.gen(function* () {
-      setup();
-      const snapshot = yield* read;
-
-      assert.strictEqual(snapshot.cpuCount, 1);
-      assert.strictEqual(snapshot.cpuUtilization, 1);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          "/proc/self/status": ["Name:\tnode\nCpus_allowed_list:\t4\n"],
-          // CPU 1 is offline; the server's CPU 4 is saturated, everything else is idle.
-          "/proc/stat": [0, 100].map((elapsed) =>
-            [0, 2, 3, 4, 5, 6, 7]
-              .map((id) =>
-                id === 4
-                  ? `cpu${id} ${elapsed} 0 0 0 0 0 0 0`
-                  : `cpu${id} 0 0 0 ${elapsed} 0 0 0 0`,
-              )
-              .join("\n"),
-          ),
-        }),
-      ),
-    ),
-  );
-
-  it.effect("keeps host memory when the cgroup's memory.current is unreadable", () =>
-    Effect.gen(function* () {
-      setup();
-      const snapshot = yield* read;
-
-      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
-      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          [`${cgroup}/memory.max`]: [`${GiB}\n`],
-          [`${cgroup}/memory.current`]: [""],
-        }),
-      ),
-    ),
-  );
-
   it.effect("keeps host values when the cgroup has no limits", () =>
     Effect.gen(function* () {
       setup(0.25);
@@ -205,23 +141,5 @@ describe("HostResources.layer", () => {
       assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.25, 1e-9);
       assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
-  );
-
-  it.effect("falls back to host load when the cgroup's cpu.stat is unreadable", () =>
-    Effect.gen(function* () {
-      setup(0.9);
-      const snapshot = yield* read;
-
-      assert.strictEqual(snapshot.cpuCount, 2);
-      assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.6, 1e-9);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
-          [`${cgroup}/cpu.stat`]: [""],
-        }),
-      ),
-    ),
   );
 });

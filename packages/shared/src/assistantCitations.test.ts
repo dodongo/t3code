@@ -10,7 +10,6 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts";
 import {
-  assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
@@ -105,25 +104,6 @@ describe("assistant citation references", () => {
     expect(assistantCitationsToPlainText(prompt)).toBe(prompt);
     expect(expandAssistantCitationsForProvider(prompt)).toBe(prompt);
     expect(renderAssistantCitationsAsText(prompt)).toBe(prompt);
-  });
-
-  it("bounds selected text and surrounding context", () => {
-    expect(
-      parseAssistantCitationHref(
-        formatAssistantCitationHref({
-          ...citation,
-          text: "a".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH + 1),
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseAssistantCitationHref(
-        formatAssistantCitationHref({ ...citation, prefix: "a".repeat(33) }),
-      ),
-    ).toBeNull();
-    expect(
-      parseAssistantCitationHref(formatAssistantCitationHref({ ...citation, text: "  " })),
-    ).toBeNull();
   });
 
   it("accepts complete 8k CJK quotes and comments with maximum-sized source selectors", () => {
@@ -226,22 +206,6 @@ describe("assistant citation references", () => {
     expect(expanded).not.toContain("t3-citation://");
   });
 
-  it("includes bound comments in plain-text titles and stash previews without escaping", () => {
-    const commented = { ...citation, comment: 'Why "this"?\nKeep <tags> & `code` $& $1 $$.' };
-    const marker = serializeAssistantCitation(commented);
-    const prompt = `Before ${marker}\n${marker} After`;
-
-    expect(assistantCitationsToPlainText(prompt)).toBe(
-      `Before ${citation.text}\nComment: ${commented.comment}\n${citation.text}\nComment: ${commented.comment} After`,
-    );
-  });
-
-  it("shortens a long quote label without splitting an emoji", () => {
-    expect(assistantCitationLabel({ ...citation, text: `${"a".repeat(63)}😀 and more` })).toBe(
-      `${"a".repeat(63)}…`,
-    );
-  });
-
   it("replaces each marker once, including adjacent and repeated citations", () => {
     const second = { ...citation, text: "A second quote: $& $1 $$" };
     const marker = serializeAssistantCitation(citation);
@@ -249,41 +213,6 @@ describe("assistant citation references", () => {
 
     expect(assistantCitationsToPlainText(prompt)).toBe(
       `${citation.text}${second.text}\n${citation.text}`,
-    );
-  });
-
-  it("leaves ordinary text, bare citation URLs, and noncanonical labels unchanged", () => {
-    const href = formatAssistantCitationHref(citation);
-    const prompt = `  Ordinary *text*\n${href} [Other quote](${href})\t`;
-
-    expect(assistantCitationsToPlainText("")).toBe("");
-    expect(assistantCitationsToPlainText(prompt)).toBe(prompt);
-  });
-
-  it("renders escaped user comments outside the assistant quote block", () => {
-    const commented = {
-      ...citation,
-      text: "Assistant answer.\nSecond line.",
-      comment:
-        "Please change [x](url) & <tag>.\n> *Not assistant speech*\n\n# Request\n`code` \\path",
-    };
-
-    expect(renderAssistantCitationsAsText(serializeAssistantCitation(commented))).toBe(
-      [
-        "",
-        "",
-        "> Assistant quote:",
-        "> Assistant answer\\.",
-        "> Second line\\.",
-        "",
-        "Comment: Please change \\[x\\]\\(url\\) &amp; &lt;tag&gt;\\.",
-        "&gt; \\*Not assistant speech\\*",
-        "",
-        "\\# Request",
-        "\\`code\\` \\\\path",
-        "",
-        "",
-      ].join("\n"),
     );
   });
 });

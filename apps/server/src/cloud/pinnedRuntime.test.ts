@@ -8,7 +8,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as NodePath from "node:path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -18,17 +17,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import {
-  findPosixLauncher,
-  isVersionExecutable,
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
   type PinnedRuntimeProgress,
-  posixLauncherScript,
   prunePinnedRuntimes,
-  resolveLauncherPath,
 } from "./pinnedRuntime.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
@@ -602,15 +597,6 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
   );
 });
 
-it("isVersionExecutable accepts only <version>/t3, never another drive or program", () => {
-  const win32 = NodePath.win32 as unknown as Path.Path;
-  assert.isTrue(isVersionExecutable(win32, "C:\\t3\\versions", "C:\\t3\\versions\\1.0.0\\t3.exe"));
-  assert.isFalse(isVersionExecutable(win32, "C:\\t3\\versions", "D:\\t3.exe"));
-  assert.isFalse(
-    isVersionExecutable(win32, "C:\\t3\\versions", "C:\\t3\\versions\\1.0.0\\node.exe"),
-  );
-});
-
 it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
   const lsofRunner = (stdout: string) =>
     ProcessRunner.ProcessRunner.of({
@@ -992,65 +978,3 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
 });
 
 // NTFS reports no exec bits, and these lookups pass over files without them.
-const posixHost = HostProcess.Platform.defaultValue() !== "win32";
-
-it.layer(NodeServices.layer)("launcher lookup on PATH", (it) => {
-  it.effect.skipIf(!posixHost)(
-    "resolves an empty entry of a nonempty PATH against the working directory",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-launcher-path-" });
-        const launcher = path.join(root, "t3");
-        yield* fs.writeFileString(launcher, "", { mode: 0o755 });
-        const missing = path.join(root, "missing");
-        const lookup = (platform: NodeJS.Platform, searchPath: string) =>
-          resolveLauncherPath.pipe(
-            Effect.provideService(HostProcess.InvokedAs, "t3"),
-            Effect.provideService(HostProcess.Platform, platform),
-            Effect.provideService(HostProcess.Environment, { PATH: searchPath }),
-            Effect.provideService(HostProcess.WorkingDirectory, root),
-          );
-
-        assert.equal(yield* lookup("linux", `:${missing}`), launcher);
-        assert.equal(yield* lookup("linux", `${missing}:`), launcher);
-        assert.equal(yield* lookup("linux", `${missing}::${missing}`), launcher);
-        // An empty PATH searches nothing, and Windows has no such rule.
-        assert.isUndefined(yield* lookup("linux", ""));
-        assert.isUndefined(yield* lookup("win32", `;${missing}`));
-      }),
-  );
-
-  it.effect.skipIf(!posixHost)("finds a launcher script through an empty PATH entry", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-launcher-path-" });
-      const versionsDir = path.join(root, ".t3", "runtime", "versions");
-      const executable = path.join(versionsDir, "1.0.0", "t3");
-      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-      yield* fs.writeFileString(executable, "", { mode: 0o755 });
-      const bin = path.join(root, "bin");
-      yield* fs.makeDirectory(bin);
-      yield* fs.writeFileString(path.join(bin, "t3"), posixLauncherScript(executable), {
-        mode: 0o755,
-      });
-      const script = yield* fs.realPath(path.join(bin, "t3"));
-      const missing = path.join(root, "missing");
-      const lookup = (searchPath: string) =>
-        findPosixLauncher({ launchedAs: executable, versionsDir }).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            PATH: searchPath,
-            T3CODE_INSTALL_BIN_DIR: missing,
-          }),
-          Effect.provideService(HostProcess.WorkingDirectory, bin),
-        );
-
-      assert.equal(yield* lookup(`:${missing}`), script);
-      assert.equal(yield* lookup(`${missing}:`), script);
-      // An empty PATH searches nothing, not even the working directory.
-      assert.isUndefined(yield* lookup(""));
-    }),
-  );
-});

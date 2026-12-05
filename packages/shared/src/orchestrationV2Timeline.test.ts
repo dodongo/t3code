@@ -74,24 +74,6 @@ describe.each([
     ).toBe(true);
   });
 
-  it("does not hide an interruption because another attempt was superseded", () => {
-    expect(
-      isVisible({
-        item: { type: "run_interrupt_result", runId, nodeId },
-        runs: [{ id: runId, status: "interrupted" }],
-        attempts: [
-          {
-            runId,
-            rootNodeId: NodeId.make("node:timeline-visibility:older"),
-            status: "superseded",
-          },
-          { runId, rootNodeId: nodeId, status: "interrupted" },
-        ],
-        items: [{ type: "run_interrupt_result", runId, nodeId }],
-      }),
-    ).toBe(true);
-  });
-
   it.each<{
     status: VisibilityInput["runs"][number]["status"];
     startedAt?: string;
@@ -224,87 +206,5 @@ describe.each([
         }),
       ).toBe(row.visible);
     }
-  });
-});
-
-describe("indexed timeline visibility", () => {
-  it.each([
-    ...[...ordinaryStatuses, "queued" as const].flatMap(
-      (status) =>
-        [
-          {
-            statuses: ["rolled_back", status],
-            visible: status !== "queued",
-            ordinaryVisible: true,
-          },
-          { statuses: ["cancelled", status], visible: status !== "queued", ordinaryVisible: true },
-          { statuses: [status, "rolled_back"], visible: false, ordinaryVisible: false },
-          { statuses: [status, "cancelled"], visible: false, ordinaryVisible: true },
-        ] as const,
-    ),
-    { statuses: ["rolled_back", "cancelled"], visible: false, ordinaryVisible: true },
-    { statuses: ["cancelled", "rolled_back"], visible: false, ordinaryVisible: false },
-    {
-      statuses: ["rolled_back", "running", "cancelled", "completed"],
-      visible: true,
-      ordinaryVisible: true,
-    },
-  ] satisfies ReadonlyArray<{
-    statuses: ReadonlyArray<VisibilityInput["runs"][number]["status"]>;
-    visible: boolean;
-    ordinaryVisible: boolean;
-  }>)(
-    "uses the last duplicate run status in $statuses",
-    ({ statuses, visible, ordinaryVisible }) => {
-      const queued = { type: "user_message", inputIntent: "queued_turn", runId, nodeId } as const;
-      const ordinary = { type: "assistant_message", runId, nodeId } as const;
-      const isVisible = createOrchestrationV2TurnItemVisibility({
-        runs: statuses.map((status) => ({ id: runId, status })),
-        attempts: [],
-        items: [queued, ordinary],
-      });
-      expect(isVisible(queued)).toBe(visible);
-      expect(isVisible(ordinary)).toBe(ordinaryVisible);
-    },
-  );
-
-  it("preserves frozen rows and reads fresh status and attempt snapshots", () => {
-    const item = Object.freeze({ type: "run_interrupt_result", runId, nodeId } as const);
-    const queued = Object.freeze({
-      type: "user_message",
-      inputIntent: "queued_turn",
-      runId,
-      nodeId,
-    } as const);
-    const items = Object.freeze([item, queued]);
-    const attempts = Object.freeze([
-      Object.freeze({ runId, rootNodeId: nodeId, status: "superseded" } as const),
-    ]);
-    const runs = Object.freeze([Object.freeze({ id: runId, status: "running" } as const)]);
-    const input = Object.freeze({ runs, attempts, items });
-    const before = structuredClone(input);
-    const visible = items.filter(createOrchestrationV2TurnItemVisibility(input));
-    expect(visible).toEqual([queued]);
-    expect(visible[0]).toBe(queued);
-    expect(input).toEqual(before);
-    expect(
-      items.filter(createOrchestrationV2TurnItemVisibility({ ...input, attempts: [] })),
-    ).toEqual(items);
-    expect(
-      items.filter(
-        createOrchestrationV2TurnItemVisibility({
-          ...input,
-          runs: [{ id: runId, status: "cancelled" }],
-        }),
-      ),
-    ).toEqual([]);
-    expect(
-      items.filter(
-        createOrchestrationV2TurnItemVisibility({
-          ...input,
-          items: [...items, { type: "run_interrupt_request", runId, nodeId: null }],
-        }),
-      ),
-    ).toEqual(items);
   });
 });

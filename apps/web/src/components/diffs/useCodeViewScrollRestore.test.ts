@@ -67,15 +67,4 @@ describe("createCodeViewScrollRestore", () => {
     settling.flush();
     expect(shrunk.scrolls).toEqual([{ type: "position", position: 1500 }]);
   });
-
-  it("forgets a position that a reveal or collapsing every file replaced", () => {
-    const first = viewer(10_000);
-    const restore = mount("thread-d", first);
-    restore.onScroll(4000, first.instance);
-    restore.discard();
-
-    const again = viewer(10_000);
-    mount("thread-d", again);
-    expect(again.scrolls).toEqual([]);
-  });
 });

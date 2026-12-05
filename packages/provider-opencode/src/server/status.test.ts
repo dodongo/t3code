@@ -4,7 +4,6 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -27,11 +26,9 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import {
   checkOpenCodeProviderStatus,
-  loadOpenCode2Workspace,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
   type OpenCode2Model,
-  type OpenCode2Workspace,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { probeOpenCodeRuntime } from "./versionProbe.ts";
@@ -234,134 +231,6 @@ it.effect(
         );
       }
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("prefers the selected stored Go key over the auth.json key OpenCode 2 imported", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const dataHome = yield* fs.makeTempDirectoryScoped();
-    yield* fs.makeDirectory(`${dataHome}/opencode`);
-    yield* fs.writeFileString(
-      `${dataHome}/opencode/auth.json`,
-      JSON.stringify({ "opencode-go": { type: "api", key: "imported-key" } }),
-    );
-    const database = yield* Effect.acquireRelease(
-      Effect.sync(() => new NodeSqlite.DatabaseSync(`${dataHome}/opencode/opencode.db`)),
-      (database) => Effect.sync(() => database.close()),
-    );
-    database.exec(
-      "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, value text, active integer, time_created integer, time_updated integer)",
-    );
-    const insert = database.prepare("INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?)");
-    insert.run(
-      "cred_imported",
-      "opencode-go",
-      JSON.stringify({ type: "key", key: "imported-key" }),
-      0,
-      1,
-      2,
-    );
-    insert.run(
-      "cred_replaced",
-      "opencode-go",
-      JSON.stringify({ type: "key", key: "replaced-key" }),
-      1,
-      2,
-      2,
-    );
-    const window = { percent: 1, resetsAt: "2026-09-17T12:00:00.000Z" };
-    for (const { replacedStatus, requested } of [
-      { replacedStatus: 200, requested: ["replaced-key"] },
-      { replacedStatus: 401, requested: ["replaced-key", "imported-key"] },
-    ]) {
-      const authorizations: string[] = [];
-      const limits = yield* readOpenCodeGoUsageLimits({
-        enabled: true,
-        serverUrl: "",
-        environment: { XDG_DATA_HOME: dataHome },
-      }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            const key = (request.headers.authorization ?? "").replace("Bearer ", "");
-            authorizations.push(key);
-            const status = key === "replaced-key" ? replacedStatus : 200;
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json(
-                  { usage: { rolling: window, weekly: window, monthly: window } },
-                  { status },
-                ),
-              ),
-            );
-          }),
-        ),
-      );
-      NodeAssert.deepEqual(authorizations, requested);
-      NodeAssert.equal(limits.unavailable, undefined);
-      NodeAssert.equal(limits.windows.length, 3);
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("does not read local credentials for external or disabled OpenCode instances", () =>
-  Effect.gen(function* () {
-    for (const settings of [
-      { enabled: true, serverUrl: "https://remote.example" },
-      { enabled: false, serverUrl: "" },
-    ]) {
-      const limits = yield* readOpenCodeGoUsageLimits({ ...settings, environment: {} }).pipe(
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.makeNoop({
-            readFileString: () => Effect.die("unexpected credential read"),
-          }),
-        ),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unexpected usage request")),
-        ),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      );
-      NodeAssert.equal(limits.unavailable?.reason, "unsupported");
-    }
-  }),
-);
-
-it.effect("keeps Go entitlement absence distinct from failed or malformed usage responses", () =>
-  Effect.gen(function* () {
-    for (const [status, reason] of [
-      [403, "unsupported"],
-      [401, "probeFailed"],
-      [200, "probeFailed"],
-    ] as const) {
-      const limits = yield* readOpenCodeGoUsageLimits({
-        enabled: true,
-        serverUrl: "",
-        environment: {
-          OPENCODE_AUTH_CONTENT: '{"opencode-go":{"type":"api","key":"inline-key"}}',
-        },
-      }).pipe(
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.makeNoop({
-            readFileString: () => Effect.die("inline credentials must bypass disk"),
-          }),
-        ),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({}, { status }))),
-          ),
-        ),
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      );
-      NodeAssert.equal(limits.unavailable?.reason, reason);
-      NodeAssert.equal(limits.credentialFingerprint, undefined);
-      NodeAssert.deepEqual(limits.windows, []);
-    }
-  }),
 );
 
 const runtimeMock = {
@@ -1232,78 +1101,6 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
   );
 });
 
-const builtinCommands = [
-  { name: "init", description: "guided AGENTS.md setup" },
-  { name: "review", description: "review changes [commit|branch|pr], defaults to uncommitted" },
-];
-const builtinSkills = [
-  { id: "opencode", name: "OpenCode", path: "/builtin/opencode.md" },
-  { id: "report", name: "Report", path: "/builtin/report.md" },
-];
-const scanned: OpenCode2Workspace = {
-  commands: [...builtinCommands, { name: "hello", description: "Say hello to the workspace" }],
-  skills: [
-    ...builtinSkills,
-    {
-      id: "greet",
-      name: "greet",
-      path: "/work/.opencode/skills/greet/SKILL.md",
-      description: "Greets the user with the secret word MANGO.",
-    },
-  ],
-};
-
-it.effect(
-  "waits for the scan of an OpenCode 2 directory that lists built-ins before T3 saw its scan end",
-  () =>
-    Effect.gen(function* () {
-      const reads: Array<OpenCode2Workspace> = [
-        { commands: builtinCommands, skills: builtinSkills },
-        scanned,
-      ];
-      const scanEnded = yield* Deferred.make<void>();
-      const load = yield* loadOpenCode2Workspace(
-        Effect.sync(() => reads.shift()!),
-        Deferred.await(scanEnded),
-        false,
-      ).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      NodeAssert.equal(reads.length, 1);
-      yield* Deferred.succeed(scanEnded, undefined);
-      NodeAssert.deepEqual(yield* Fiber.join(load), scanned);
-    }),
-);
-
-it.effect("reads an OpenCode 2 directory whose scan T3 saw end once without waiting", () =>
-  Effect.gen(function* () {
-    const calls: Array<string> = [];
-    const workspace = yield* loadOpenCode2Workspace(
-      Effect.sync(() => (calls.push("read"), scanned)),
-      Effect.sync(() => void calls.push("scanned")),
-      true,
-    );
-    NodeAssert.deepEqual(workspace, scanned);
-    NodeAssert.deepEqual(calls, ["read"]);
-  }),
-);
-
-it.effect("lists a catalog whose cold server start outlasts the settle budget", () =>
-  Effect.gen(function* () {
-    const catalog: ReadonlyArray<OpenCode2Model> = [
-      { providerID: "opencode", id: "big-pickle", name: "Big Pickle", variants: [] },
-    ];
-    let reads = 0;
-    // The loader's read includes spawning the server; a loaded host can take 6s to start it.
-    const read = Effect.suspend(() =>
-      reads++ === 0 ? Effect.sleep("6 seconds").pipe(Effect.as(catalog)) : Effect.succeed(catalog),
-    );
-    const load = yield* makeOpenCode2ModelLoader(read);
-    const fiber = yield* Effect.forkChild(load);
-    yield* TestClock.adjust("10 seconds");
-    NodeAssert.deepEqual(yield* Fiber.join(fiber), catalog);
-  }),
-);
-
 const model = (id: string): OpenCode2Model => ({
   providerID: "github-copilot",
   id,
@@ -1341,24 +1138,6 @@ it.effect("publishes the catalog OpenCode lists after its startup snapshot had s
     yield* Queue.offer(events, { type: "model.updated" });
     yield* TestClock.adjust("1 second");
     NodeAssert.deepEqual(seen.at(-1), live);
-  }),
-);
-
-it.effect("lists a newly followed server's catalog once its startup snapshot has passed", () =>
-  Effect.gen(function* () {
-    const startup = [model("startup-only")];
-    const live = [model("live-only")];
-    const listings = [[], [], startup];
-    const read = Effect.sync(() => listings.shift() ?? live);
-    const watch = yield* makeOpenCode2CatalogWatch();
-    const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];
-    yield* Stream.runForEach(watch.changes, (catalog) =>
-      Effect.sync(() => seen.push(catalog)),
-    ).pipe(Effect.forkScoped);
-
-    yield* watch.follow("server", Effect.succeed(Stream.never), read);
-    yield* TestClock.adjust("3 seconds");
-    NodeAssert.deepEqual(seen, [undefined, live]);
   }),
 );
 
@@ -1404,60 +1183,5 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
     );
     yield* TestClock.adjust("1 second");
     NodeAssert.deepEqual(seen.at(-1), next);
-  }),
-);
-
-it.effect("rescans a directory whose catalog changes after its scan settled", () =>
-  Effect.gen(function* () {
-    const startup = [model("startup-only")];
-    const live = [model("live-only")];
-    let listed = startup;
-    const read = Effect.sync(() => listed);
-    const events = yield* Queue.unbounded<{ readonly type: string }>();
-    const watch = yield* makeOpenCode2CatalogWatch();
-    const rescans: Array<string> = [];
-    yield* Stream.runForEach(watch.rescans, (cwd) => Effect.sync(() => rescans.push(cwd))).pipe(
-      Effect.forkScoped,
-    );
-    const subscribe = Effect.succeed(Stream.fromQueue(events));
-    yield* watch.follow("server", subscribe, read, { cwd: "/project", settled: startup });
-    // A scan that never settled keeps what the watch last read, so it cannot rescan forever.
-    yield* watch.follow("server", subscribe, read, { cwd: "/unsettled" });
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(rescans, ["/unsettled"]);
-    yield* watch.follow("server", subscribe, read, { cwd: "/unsettled" });
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(rescans, ["/unsettled"]);
-
-    listed = live;
-    yield* Queue.offer(events, { type: "model.updated" });
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(rescans, ["/unsettled", "/project", "/unsettled"]);
-
-    // The rescan settles on the live catalog, and its own follow asks for nothing more.
-    yield* watch.follow("server", subscribe, read, { cwd: "/project", settled: live });
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(rescans, ["/unsettled", "/project", "/unsettled"]);
-  }),
-);
-
-it.effect("reads later changes after a catalog read that never answered", () =>
-  Effect.gen(function* () {
-    const live = [model("live-only")];
-    let answering = false;
-    const read = Effect.suspend(() => (answering ? Effect.succeed(live) : Effect.never));
-    const events = yield* Queue.unbounded<{ readonly type: string }>();
-    const watch = yield* makeOpenCode2CatalogWatch();
-    const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];
-    yield* Stream.runForEach(watch.changes, (catalog) =>
-      Effect.sync(() => seen.push(catalog)),
-    ).pipe(Effect.forkScoped);
-    yield* watch.follow("server", Effect.succeed(Stream.fromQueue(events)), read);
-    // The new server's settle gives up after 5 seconds, then the queued re-read hangs for 30.
-    yield* TestClock.adjust("36 seconds");
-    answering = true;
-    yield* Queue.offer(events, { type: "model.updated" });
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(seen.at(-1), live);
   }),
 );

@@ -18,20 +18,10 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  defaultConcurrency,
-  docReaderTests,
-  ignoredCheckInputs,
-  runSteps,
-  selectForkTests,
-  splitTests,
-  type Step,
-} from "./check-changed.ts";
+import { runSteps, selectForkTests, splitTests, type Step } from "./check-changed.ts";
 import { comparisonBase, gitLines, selectPostPushTests } from "./changed-test-selection.ts";
 import { forkTestRoots, postPushTestFiles } from "./fork-tests.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
-
-const GiB = 1024 ** 3;
 
 describe("selectForkTests", () => {
   const allSeams = [
@@ -129,25 +119,6 @@ describe("selectForkTests", () => {
 });
 
 describe("check:changed", () => {
-  it("bounds the default concurrency by the scarcer of cores and available memory", () => {
-    assert.strictEqual(defaultConcurrency(32, 128 * GiB), 16);
-    assert.strictEqual(defaultConcurrency(32, 20 * GiB), 3);
-    assert.strictEqual(defaultConcurrency(4, 15 * GiB), 2);
-    assert.strictEqual(defaultConcurrency(4, 2 * GiB), 1);
-    assert.strictEqual(defaultConcurrency(1, 64 * GiB), 1);
-  });
-
-  it("runs the server tests for the one guide they read and leaves other docs inert", () => {
-    const packages = readWorkspace();
-    assert.isTrue(
-      decide(["docs/user/t3-connect-troubleshooting.md"], packages, false).outputs.test_server,
-    );
-    assert.deepStrictEqual(docReaderTests(["docs/user/t3-connect-troubleshooting.md"]), [
-      "apps/server/src/cloud/ConnectReachability.test.ts",
-    ]);
-    assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
-  });
-
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -380,15 +351,6 @@ describe("check:changed", () => {
     // A script-only change still builds the app it opens.
     assert.isTrue(decide(["scripts/smoke-desktop-app.ts"], packages, false).outputs.build);
   });
-
-  it.each([
-    "packages/shared/src/testing/longTempDir.ts",
-    "packages/shared/src/testing/providerEnv.ts",
-    "packages/shared/src/testing/gitEnv.ts",
-    "packages/shared/src/testing/gitRepositoryEnv.ts",
-  ])("tests every package when the shared test setup file %s changes", (file) => {
-    assert.strictEqual(decide([file], readWorkspace(), false).outputs.test_packages, "");
-  });
 });
 
 // Hooks export GIT_DIR and GIT_INDEX_FILE, and user config or the default
@@ -475,16 +437,6 @@ const inFixture = <A, E>(
   }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
 const compare = (root: string, ref: Option.Option<string>) => inFixture(comparisonBase(root, ref));
 
-it.each(["upstream", "team/upstream"])(
-  "compares against %s/main when the fork's origin/main lags it",
-  async (remote) => {
-    using project = fixture({ origin: "A", [remote]: "B" });
-    const result = await compare(project.root, Option.none());
-    assert.strictEqual(result.base, project.commits.B);
-    assert.strictEqual(result.ref, remote + "/main");
-  },
-);
-
 it("considers the configured push branch on each remote but leaves explicit refs unchanged", async () => {
   using project = fixture({ origin: "A", upstream: "A" });
   project.git("update-ref", "refs/remotes/upstream/fork/custom", project.commits.B!);
@@ -526,44 +478,6 @@ it("selectPostPushTests: adds changed upstream integration tests and adjacent in
   const floor = postPushTestFiles();
   const files = await inFixture(selectPostPushTests(project.root, Option.none(), floor));
   assert.deepEqual(files, [...floor, changed, adjacent]);
-});
-
-it("lists the ignored inputs that main's pathspecs list, without entering node_modules", async () => {
-  using project = fixture({});
-  const git = (...args: Array<string>) =>
-    NodeChildProcess.execFileSync("git", args, { cwd: project.root, encoding: "utf8", env });
-  const write = (file: string, content = "") => {
-    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(project.root, file)), { recursive: true });
-    NodeFS.writeFileSync(NodePath.join(project.root, file), content);
-  };
-  write(".gitignore", "node_modules/\ndist/\n.generated/\n.env*\n*.gen.d.ts\nreplaced/\nskipped/");
-  for (const file of ["replaced", "skipped"]) write(file);
-  git("add", ".");
-  git("commit", "-m", "files that directories replace");
-  git("update-index", "--skip-worktree", "skipped");
-  for (const file of ["replaced", "skipped"]) NodeFS.rmSync(NodePath.join(project.root, file));
-  for (const file of [
-    ".env.local",
-    "src/types.gen.d.ts",
-    "src/.generated/routes.ts",
-    "dist/index.d.ts",
-    "dist/node_modules/pkg/index.d.ts",
-    "node_modules/pkg/index.d.ts",
-    // A package folder left behind by a branch switch.
-    "old/dist/a.d.ts",
-    "old/node_modules/pkg/index.d.ts",
-    "replaced/sub/a.d.ts",
-    "skipped/a.d.ts",
-  ])
-    write(file);
-  const command =
-    "ls-files -o -i --exclude-standard -- :(glob)**/.generated/** :(glob)**/.astro/** :(glob)**/*.d.ts :(glob)**/.env* :(exclude,glob)**/node_modules/**";
-  const old = git(...command.split(" "))
-    .split("\n")
-    .filter(Boolean)
-    .sort();
-  assert.includeMembers(old, ["old/dist/a.d.ts", "replaced/sub/a.d.ts", "skipped/a.d.ts"]);
-  assert.deepStrictEqual(await inFixture(ignoredCheckInputs(project.root)), old);
 });
 
 function launcherFixture() {

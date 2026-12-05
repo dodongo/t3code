@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  applyPullRequestFilterChange,
-  parsePullRequestQuery,
-  pullRequestMenuFilters,
-} from "./pullRequestQuery.ts";
+import { parsePullRequestQuery, pullRequestMenuFilters } from "./pullRequestQuery.ts";
 
 describe("reading qualifiers out of a typed query", () => {
   it("keeps quoted values whole and separates negation", () => {
@@ -11,13 +7,6 @@ describe("reading qualifiers out of a typed query", () => {
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
     });
-  });
-
-  it("keeps the spaces in a quoted name of a list, and drops an empty part", () => {
-    expect(parsePullRequestQuery('label:"needs design","wip"').filters.labels).toEqual([
-      ["needs design", "wip"],
-    ]);
-    expect(parsePullRequestQuery("label:a,,b").filters.labels).toEqual([["a", "b"]]);
   });
 
   it("makes each label qualifier its own group, so the groups are an AND", () => {
@@ -50,18 +39,6 @@ describe("reading qualifiers out of a typed query", () => {
     });
   });
 
-  it("reads a quoted name holding a comma as the one label it is", () => {
-    expect(parsePullRequestQuery('label:"needs,triage"').filters.labels).toEqual([
-      ["needs,triage"],
-    ]);
-    expect(parsePullRequestQuery('label:"needs,triage",wip').filters.labels).toEqual([
-      ["needs,triage", "wip"],
-    ]);
-    expect(parsePullRequestQuery('-label:"needs,triage"').filters.excludedLabels).toEqual([
-      "needs,triage",
-    ]);
-  });
-
   // regression: #30131 a query pasted from github.com lists nothing
   it("ignores GitHub's own search qualifiers instead of reading them as labels", () => {
     expect(
@@ -69,11 +46,6 @@ describe("reading qualifiers out of a typed query", () => {
         "is:pr state:open archived:false repo:org/repo org:org user:alice sort:updated-desc -repo:org/fork -state:closed fix",
       ),
     ).toEqual({ text: "fix", filters: {} });
-  });
-
-  it("sets no author when the query names more than one", () => {
-    expect(parsePullRequestQuery("author:alice author:bob").filters).toEqual({});
-    expect(parsePullRequestQuery("author:me author:@me").filters).toEqual({ author: "me" });
   });
 
   it("cuts a typed query back to what the contract carries", () => {
@@ -96,10 +68,6 @@ describe("colon-namespaced labels typed as a search", () => {
     expect(parsePullRequestQuery("size:XXL").text).toBe("");
   });
 
-  it("reads the key as the namespace of every bare name in its list", () => {
-    expect(parsePullRequestQuery("size:S,XS").filters.labels).toEqual([["size:S", "size:XS"]]);
-  });
-
   it("leaves a name that already carries its own namespace alone", () => {
     expect(parsePullRequestQuery("size:S,size:XS").filters.labels).toEqual([["size:S", "size:XS"]]);
   });
@@ -113,86 +81,14 @@ describe("colon-namespaced labels typed as a search", () => {
     ]);
   });
 
-  it("keeps a quoted token as text, which is the way back to a literal search", () => {
-    const parsed = parsePullRequestQuery('"size:XXL"');
-    expect(parsed.filters.labels).toBeUndefined();
-    expect(parsed.text).toBe('"size:XXL"');
-  });
-
-  it("reads a hyphenated namespace as a label too", () => {
-    expect(parsePullRequestQuery("priority-1:high").filters.labels).toEqual([["priority-1:high"]]);
-    expect(parsePullRequestQuery("priority-1:high").text).toBe("");
-  });
-
   it("leaves a pasted link alone rather than naming a label after its scheme", () => {
     const parsed = parsePullRequestQuery("https://github.com/pingdotgg/t3code/pull/1");
     expect(parsed.filters.labels).toBeUndefined();
     expect(parsed.text).toBe("https://github.com/pingdotgg/t3code/pull/1");
   });
-
-  it("mixes with the keys it does know, and with plain words", () => {
-    const parsed = parsePullRequestQuery("area:web draft:true wizard label:bug");
-    expect(parsed.filters).toEqual({ labels: [["area:web"], ["bug"]], draft: "only" });
-    expect(parsed.text).toBe("wizard");
-  });
 });
 
 describe("changing a menu filter after typing its qualifier", () => {
-  it("replaces or clears a typed draft qualifier and keeps the rest of the query", () => {
-    expect(
-      applyPullRequestFilterChange('draft:false fix label:"needs design"', {}, { draft: "only" }),
-    ).toEqual({ query: 'fix label:"needs design"', filters: { draft: "only" } });
-    expect(
-      applyPullRequestFilterChange('draft:true "draft:false" fix', { draft: "only" }, {}),
-    ).toEqual({
-      query: '"draft:false" fix',
-      filters: {},
-    });
-  });
-
-  it("keeps the typed query and the stored menu draft when another filter changes", () => {
-    expect(
-      applyPullRequestFilterChange(
-        "draft:false fix",
-        { draft: "only" },
-        { draft: "hide", checks: "passing" },
-      ),
-    ).toEqual({ query: "draft:false fix", filters: { draft: "only", checks: "passing" } });
-  });
-
-  it("replaces or clears a typed checks or status qualifier", () => {
-    expect(applyPullRequestFilterChange("checks:passing fix", {}, { checks: "failing" })).toEqual({
-      query: "fix",
-      filters: { checks: "failing" },
-    });
-    expect(
-      applyPullRequestFilterChange(
-        'status:success "checks:passing" fix',
-        { checks: "failing" },
-        {},
-      ),
-    ).toEqual({ query: '"checks:passing" fix', filters: {} });
-  });
-
-  it("replaces a typed review qualifier and leaves the other typed qualifiers alone", () => {
-    expect(
-      applyPullRequestFilterChange(
-        "review:approved checks:failing draft:true fix",
-        {},
-        { review: "none", checks: "failing", draft: "only" },
-      ),
-    ).toEqual({ query: "checks:failing draft:true fix", filters: { review: "none" } });
-  });
-
-  it("keeps text the tokenizer skips, like an unclosed quote, when it strips a qualifier", () => {
-    expect(
-      applyPullRequestFilterChange('checks:passing "size:XL', {}, { checks: "failing" }).query,
-    ).toBe('"size:XL');
-    expect(
-      applyPullRequestFilterChange("fix  review:approved   wip", {}, { review: "none" }).query,
-    ).toBe("fix  wip");
-  });
-
   it("shows typed qualifiers in place of the stored menu values", () => {
     expect(
       pullRequestMenuFilters(

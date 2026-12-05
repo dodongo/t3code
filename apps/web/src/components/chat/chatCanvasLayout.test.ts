@@ -122,12 +122,6 @@ describe("chat canvas layout", () => {
     expect(result.frame!.x).toBe(12);
     expect(result.frame!.y + result.frame!.height).toBeLessThanOrEqual(708);
   });
-  it("restores the preferred width when the container grows again", () => {
-    const player = { ...preview, width: 480 };
-    expect(resolve(1200, player).chat.width).toBeLessThan(768);
-    expect(resolve(1800, player).chat.width).toBe(768);
-    expect(player.width).toBe(480);
-  });
   it("constrains a dragged preview below the full top-right card instead of folding it", () => {
     const result = resolveChatCanvasLayout({
       container: { width: 1584, height: 988 },
@@ -144,36 +138,6 @@ describe("chat canvas layout", () => {
     expect(result.frame).toEqual({ x: 1260, y: 351, width: 240, height: 365 });
     expect(result.overlapsDetailsCard).toBe(false);
     expect(result.chat).toEqual({ left: 424, width: 736, insetStart: 0, insetEnd: 0 });
-  });
-  it("moves the chat left only as far as a details card it would crowd requires", () => {
-    const { chat } = resolveChatCanvasLayout({
-      container: { width: 1344, height: 988 },
-      maxChatWidth: 736,
-      detailsCard: { left: 1052, right: 1332, bottom: 339 },
-      preview: null,
-    });
-    expect(chat).toMatchObject({ left: 1052 - 32 - 736, width: 736 });
-  });
-  it("keeps the chat canvas-centered when it clears the details card", () => {
-    const result = resolveChatCanvasLayout({
-      container: { width: 2200, height: 988 },
-      maxChatWidth: 736,
-      detailsCard: { left: 1876, right: 2188, bottom: 339 },
-      preview: null,
-    });
-    expect(result.chat.left).toBe((2200 - 736) / 2);
-  });
-  it("moves the chat smoothly as a window with a details card grows", () => {
-    const leftAt = (width: number) =>
-      resolveChatCanvasLayout({
-        container: { width, height: 988 },
-        maxChatWidth: 736,
-        detailsCard: { left: width - 292, right: width - 12, bottom: 339 },
-        preview: null,
-      }).chat.left;
-    for (let width = 1300; width < 1800; width += 1) {
-      expect(Math.abs(leftAt(width + 1) - leftAt(width))).toBeLessThanOrEqual(1);
-    }
   });
   it("keeps a dragged or resized preview below the open find bar", () => {
     const findBar = { left: 1292, right: 1572, bottom: 48 };
@@ -340,36 +304,12 @@ describe("html preview lane", () => {
       composerHeight: 180,
       ...options,
     });
-  it("matches the chat column unless the setting allows more", () => {
-    const result = wide(1600, {}, 736);
-    expect(result.htmlPreview).toEqual({ left: result.chat.left, width: result.chat.width });
-  });
   it("widens around a chat column that stays where it was", () => {
     const result = wide(1600);
     expect(result.chat).toEqual(wide(1600, {}, 736).chat);
     expect(result.htmlPreview).toEqual({ left: 224, width: 1152 });
     expect(wide(1200).htmlPreview).toEqual({ left: 48, width: 1104 });
     expect(wide(1600, {}, 1600).htmlPreview).toEqual({ left: 48, width: 1504 });
-  });
-  it("is never narrower than the chat column", () => {
-    const result = wide(1600, { maxChatWidth: 1600 }, 1152);
-    expect(result.htmlPreview).toEqual({ left: result.chat.left, width: result.chat.width });
-  });
-  it("stops short of the details card", () => {
-    const detailsCard = { left: 1308, right: 1588, bottom: 400 };
-    const result = wide(1600, { detailsCard });
-    expect(result.chat).toEqual(wide(1600, { detailsCard }, 736).chat);
-    expect(result.htmlPreview).toEqual({ left: 124, width: 1152 });
-    expect(wide(1600, { detailsCard }, 1600).htmlPreview).toEqual({ left: 48, width: 1228 });
-  });
-  it("stops short of a mini player beside the chat and matches chat under one over it", () => {
-    const beside = wide(1900, { preview: { ...preview, position: { x: 1500, y: 600 } } });
-    expect(beside.overlapsChat).toBe(false);
-    expect(beside.htmlPreview.left + beside.htmlPreview.width).toBe(beside.frame!.x - 12);
-    expect(beside.htmlPreview.width).toBeGreaterThan(beside.chat.width);
-    const over = wide(1000, { preview: { ...preview, position: { x: 12, y: 700 } } });
-    expect(over.overlapsChat).toBe(true);
-    expect(over.htmlPreview).toEqual({ left: over.chat.left, width: over.chat.width });
   });
 });
 

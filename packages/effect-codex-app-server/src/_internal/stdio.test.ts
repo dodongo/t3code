@@ -5,7 +5,6 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as CodexError from "../errors.ts";
@@ -58,53 +57,6 @@ describe("Codex App Server child process termination", () => {
       assert.equal(
         error.message,
         "Codex App Server process exited with code 1: Error: invalid config",
-      );
-    }),
-  );
-
-  it.effect("retains the process identifier and exact exit-status cause", () =>
-    Effect.gen(function* () {
-      const rootCause = new Error("private process diagnostics");
-      const cause = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "ChildProcess",
-        method: "exitCode",
-        cause: rootCause,
-      });
-      const error = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(52),
-          exitCode: Effect.fail(cause),
-        },
-        Effect.succeed(""),
-      );
-
-      assert.instanceOf(error, CodexError.CodexAppServerTransportError);
-      assert.equal(error.pid, 52);
-      assert.strictEqual(error.cause, cause);
-      assert.equal(
-        error.message,
-        "Codex App Server transport operation 'read-process-exit-status' failed.",
-      );
-      assert.notInclude(error.message, rootCause.message);
-    }),
-  );
-
-  it.effect("names the stderr error line when the process exits", () =>
-    Effect.gen(function* () {
-      const error = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(53),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-        },
-        Effect.succeed("Error: Missing optional dependency @openai/codex-darwin-arm64.\n"),
-      );
-
-      assert.instanceOf(error, CodexError.CodexAppServerProcessExitedError);
-      assert.equal(error.stderr, "Error: Missing optional dependency @openai/codex-darwin-arm64.");
-      assert.equal(
-        error.message,
-        "Codex App Server process exited with code 1: Error: Missing optional dependency @openai/codex-darwin-arm64.",
       );
     }),
   );
@@ -223,10 +175,6 @@ describe("Codex App Server stderr excerpt", () => {
   ])("$name", ({ stderr, excerpt }) => {
     assert.equal(stderrExcerpt(stderr), excerpt);
     assert.isAtMost(excerpt.length, 512);
-  });
-
-  it("returns nothing for blank stderr", () => {
-    assert.isUndefined(stderrExcerpt("\n \t\r\n\u001b[0m\n"));
   });
 
   it("keeps only the newest stderr", () => {

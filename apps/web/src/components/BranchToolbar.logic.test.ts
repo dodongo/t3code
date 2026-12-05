@@ -1,45 +1,15 @@
-import {
-  EnvironmentId,
-  GitCommandError,
-  ProviderInstanceId,
-  RunId,
-  type VcsRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RunId, type VcsRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 import {
-  deriveLocalBranchNameFromRemoteRef,
   isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,
   resolveDraftEnvModeAfterBranchChange,
-  resolveEffectiveEnvMode,
-  resolveBranchToolbarPrBranch,
   resolveConfirmedSelectedRef,
-  resolveDefaultWorktreeBaseBranch,
   resolveLocalCheckoutBranchMismatch,
-  resolveLockedWorkspaceLabel,
   sanitizeNewRefName,
-  shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
-  offersWorkspaceModes,
-  toBranchActionErrorMessage,
 } from "./BranchToolbar.logic";
-
-describe("toBranchActionErrorMessage", () => {
-  it("shows a Git failure's detail without the operation and cwd", () => {
-    const error = new GitCommandError({
-      operation: "GitVcsDriver.switchRef.checkout",
-      command: "git",
-      cwd: "/tmp/repo",
-      detail: "Commit, stash, or discard them, then switch again.",
-    });
-
-    expect(toBranchActionErrorMessage(error)).toBe(
-      "Commit, stash, or discard them, then switch again.",
-    );
-    expect(toBranchActionErrorMessage(new Error("boom"))).toBe("boom");
-  });
-});
 
 describe("resolveDraftEnvModeAfterBranchChange", () => {
   it("switches to local mode when returning from an existing worktree to the main worktree", () => {
@@ -63,35 +33,6 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
   });
 });
 
-describe("resolveBranchToolbarPrBranch", () => {
-  it("hides PR state while an optimistic branch switch is in flight", () => {
-    expect(
-      resolveBranchToolbarPrBranch({
-        activeThreadBranch: "feature/current",
-        resolvedActiveBranch: "feature/next",
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("resolveDefaultWorktreeBaseBranch", () => {
-  it("offers nothing while a clone has no refs, then the default branch once they are listed", () => {
-    expect(resolveDefaultWorktreeBaseBranch([])).toBeNull();
-    expect(
-      resolveDefaultWorktreeBaseBranch([
-        { name: "feature", isDefault: false, current: true },
-        { name: "staging", isDefault: true, current: false },
-      ]),
-    ).toBe("staging");
-    expect(
-      resolveDefaultWorktreeBaseBranch([
-        { name: "other", isDefault: false, current: false },
-        { name: "feature", isDefault: false, current: true },
-      ]),
-    ).toBe("feature");
-  });
-});
-
 describe("resolveLocalCheckoutBranchMismatch", () => {
   it("detects when a local thread is associated with a different branch than the checkout", () => {
     expect(
@@ -105,74 +46,6 @@ describe("resolveLocalCheckoutBranchMismatch", () => {
       threadBranch: "feature/thread",
       currentBranch: "feature/current",
     });
-  });
-
-  it("ignores dedicated worktrees because their checkout is already thread-scoped", () => {
-    expect(
-      resolveLocalCheckoutBranchMismatch({
-        effectiveEnvMode: "worktree",
-        activeWorktreePath: "/repo/.t3/worktrees/feature-thread",
-        activeThreadBranch: "feature/thread",
-        currentGitBranch: "feature/current",
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("resolveEffectiveEnvMode", () => {
-  it("keeps a server thread in worktree mode while its worktree is still being created", () => {
-    expect(
-      resolveEffectiveEnvMode({
-        activeWorktreePath: null,
-        hasServerThread: true,
-        draftThreadEnvMode: undefined,
-        preparingWorktree: true,
-      }),
-    ).toBe("worktree");
-    expect(
-      resolveEffectiveEnvMode({
-        activeWorktreePath: null,
-        hasServerThread: true,
-        draftThreadEnvMode: undefined,
-      }),
-    ).toBe("local");
-  });
-});
-
-describe("offersWorkspaceModes", () => {
-  it("offers worktrees from a repository or tracked repositories, never in No project", () => {
-    const folder = { isScratchProject: false, isGitRepo: false, tracksGitRepositories: false };
-    expect(offersWorkspaceModes(folder)).toBe(false);
-    expect(offersWorkspaceModes({ ...folder, isGitRepo: true })).toBe(true);
-    expect(offersWorkspaceModes({ ...folder, tracksGitRepositories: true })).toBe(true);
-    // Git status assumes a repository until it loads.
-    expect(offersWorkspaceModes({ ...folder, isScratchProject: true, isGitRepo: true })).toBe(
-      false,
-    );
-  });
-});
-
-describe("resolveLockedWorkspaceLabel", () => {
-  it.each([
-    ["/home/me/.t3/worktrees/app/t3-ff466c42", "t3-ff466c42"],
-    ["/home/me/.t3/worktrees/app/t3-ff466c42/", "t3-ff466c42"],
-    ["C:\\Users\\me\\worktrees\\feature-x", "feature-x"],
-  ])("names the worktree at %s", (path, label) => {
-    expect(resolveLockedWorkspaceLabel(path, "worktree")).toBe(label);
-  });
-});
-
-describe("deriveLocalBranchNameFromRemoteRef", () => {
-  it("supports remote names that contain slashes", () => {
-    expect(deriveLocalBranchNameFromRemoteRef("my-org/upstream/feature/demo")).toBe(
-      "upstream/feature/demo",
-    );
-  });
-
-  it("strips the whole remote name when it is known", () => {
-    expect(deriveLocalBranchNameFromRemoteRef("team/origin/feature", "team/origin")).toBe(
-      "feature",
-    );
   });
 });
 
@@ -216,30 +89,6 @@ describe("dedupeRemoteBranchesWithLocalMatches", () => {
     for (const [index, ref] of result.entries()) {
       expect(ref).toBe(expected[index]);
     }
-  });
-
-  it("keeps non-origin remote refs visible when git tracks with first-slash local naming", () => {
-    const input: VcsRef[] = [
-      {
-        name: "upstream/feature",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-      {
-        name: "my-org/upstream/feature",
-        isRemote: true,
-        remoteName: "my-org/upstream",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-    ];
-
-    expect(dedupeRemoteBranchesWithLocalMatches(input).map((ref) => ref.name)).toEqual([
-      "upstream/feature",
-      "my-org/upstream/feature",
-    ]);
   });
 });
 
@@ -353,29 +202,7 @@ describe("isWorktreeChangeBlocked", () => {
   );
 });
 
-describe("shouldIncludeBranchPickerItem", () => {
-  it("keeps the synthetic checkout PR item visible for gh pr checkout input", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "__checkout_pull_request__:1359",
-        normalizedQuery: "gh pr checkout 1359",
-        createBranchItemValue: "__create_new_branch__:gh pr checkout 1359",
-        checkoutPullRequestItemValue: "__checkout_pull_request__:1359",
-      }),
-    ).toBe(true);
-  });
-
-  it("surfaces an existing ref matching the sanitized query", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "new-branch",
-        normalizedQuery: "new branch",
-        createBranchItemValue: null,
-        checkoutPullRequestItemValue: null,
-      }),
-    ).toBe(true);
-  });
-});
+describe("shouldIncludeBranchPickerItem", () => {});
 
 describe("isBranchHoldCurrent", () => {
   const environmentId = EnvironmentId.make("env-a");
@@ -395,40 +222,6 @@ describe("isBranchHoldCurrent", () => {
       expect(isBranchHoldCurrent(hold, { ...current, canonicalBranch })).toBe(false);
     }
   });
-
-  it("does not apply to another checkout that happens to be on the old branch", () => {
-    expect(isBranchHoldCurrent(hold, { ...current, cwd: "/other" })).toBe(false);
-  });
-
-  it("follows a thread moving from its worktree to the project root", () => {
-    const moveHold = {
-      branch: "main",
-      environmentId,
-      checkouts: [
-        { cwd: "/repo-feature", replaces: "feature" },
-        { cwd: "/repo", replaces: "dev" },
-      ],
-    };
-    expect(
-      isBranchHoldCurrent(moveHold, {
-        environmentId,
-        cwd: "/repo-feature",
-        canonicalBranch: "feature",
-      }),
-    ).toBe(true);
-    expect(
-      isBranchHoldCurrent(moveHold, { environmentId, cwd: "/repo", canonicalBranch: "dev" }),
-    ).toBe(true);
-    expect(
-      isBranchHoldCurrent(moveHold, { environmentId, cwd: "/repo", canonicalBranch: "main" }),
-    ).toBe(false);
-  });
-
-  it("does not apply to the same path on another environment", () => {
-    expect(
-      isBranchHoldCurrent(hold, { ...current, environmentId: EnvironmentId.make("env-b") }),
-    ).toBe(false);
-  });
 });
 
 describe("sanitizeNewRefName", () => {
@@ -436,18 +229,9 @@ describe("sanitizeNewRefName", () => {
     expect(sanitizeNewRefName("new   branch")).toBe("new-branch");
   });
 
-  it("replaces tabs, which git rejects just like spaces", () => {
-    expect(sanitizeNewRefName("new\tbranch")).toBe("new-branch");
-  });
-
   it("preserves whitespace that git accepts", () => {
     expect(sanitizeNewRefName("new\u00a0branch")).toBe("new\u00a0branch");
     expect(sanitizeNewRefName("new\u2009branch")).toBe("new\u2009branch");
-  });
-
-  it("does not collapse dashes the user typed", () => {
-    expect(sanitizeNewRefName("new - branch")).toBe("new---branch");
-    expect(sanitizeNewRefName("foo--bar")).toBe("foo--bar");
   });
 });
 

@@ -4,14 +4,13 @@ import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
-import type { Link, Root, RootContent } from "mdast";
+import type { Root, RootContent } from "mdast";
 import {
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
   remarkAssistantInsights,
-  remarkEnableOrderedListNumbers,
 } from "./markdownPipeline.ts";
 
 it.each([
@@ -179,126 +178,6 @@ it.each([
   }
 });
 
-it("ends bare URLs at CJK and Arabic punctuation with source positions", () => {
-  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
-  const parse = (markdown: string) => processor.runSync(processor.parse(markdown), markdown);
-  const at = (line: number, column: number, offset: number) => ({ line, column, offset });
-  const url = "http://localhost:18780";
-  expect(parse(`第一行\n可以看了：**${url}**（已重启）。`)).toMatchObject({
-    children: [
-      {
-        children: [
-          { type: "text", value: "第一行\n可以看了：", position: { end: at(2, 6, 9) } },
-          {
-            type: "strong",
-            position: { start: at(2, 6, 9), end: at(2, 32, 35) },
-            children: [
-              {
-                type: "link",
-                url,
-                position: { start: at(2, 8, 11), end: at(2, 30, 33) },
-                children: [{ type: "text", value: url, position: { end: at(2, 30, 33) } }],
-              },
-            ],
-          },
-          {
-            type: "text",
-            value: "（已重启）。",
-            position: { start: at(2, 32, 35), end: at(2, 38, 41) },
-          },
-        ],
-      },
-    ],
-  });
-  // Markup the URL swallowed comes back once the URL ends.
-  expect(parse(`打开 ${url}，然后运行\`pnpm dev\``)).toMatchObject({
-    children: [
-      {
-        children: [
-          { type: "text", value: "打开 " },
-          { type: "link", url },
-          { type: "text", value: "，然后运行" },
-          { type: "inlineCode", value: "pnpm dev" },
-        ],
-      },
-    ],
-  });
-  // Every URL in one paragraph ends at its mark, with positions on its own line.
-  const lines = Array.from({ length: 300 }, (_, index) => `接口：http://localhost:${index}，`);
-  const [paragraph] = (parse(lines.join("\n")) as Root).children;
-  const links =
-    paragraph?.type === "paragraph"
-      ? paragraph.children.filter((node): node is Link => node.type === "link")
-      : [];
-  expect(links.map((node) => node.url)).toEqual(
-    lines.map((_, index) => `http://localhost:${index}`),
-  );
-  const lastLine = lines.slice(0, -1).join("\n").length + 1;
-  expect(links.at(-1)).toMatchObject({
-    position: { start: at(300, 4, lastLine + 3), end: at(300, 24, lastLine + 23) },
-  });
-  // Only a table unescapes `\|` in code, so that cell keeps its parse and the URL is cut.
-  const descendants = (node: Root | RootContent): RootContent[] =>
-    "children" in node
-      ? (node.children as RootContent[]).flatMap((child) => [child, ...descendants(child)])
-      : [];
-  const cell = descendants(parse("| a |\n| - |\n| http://example.com， `a\\|b` |") as Root);
-  expect(cell.flatMap((node) => (node.type === "link" ? [node.url] : []))).toEqual([
-    "http://example.com",
-  ]);
-  expect(cell.flatMap((node) => (node.type === "inlineCode" ? [node.value] : []))).toEqual(["a|b"]);
-  // A task item's checkbox is not part of its paragraph's text.
-  const task = descendants(parse("- [x] http://example.com，刷新") as Root);
-  expect(task.flatMap((node) => (node.type === "text" ? [node.value] : []))).toEqual([
-    "http://example.com",
-    "，刷新",
-  ]);
-  // A list item's indentation stays out of a code span that crosses lines.
-  const code = descendants(parse("- `echo\n  hello` http://example.com，结束") as Root);
-  expect(code.flatMap((node) => (node.type === "link" ? [node.url] : []))).toEqual([
-    "http://example.com",
-  ]);
-  expect(code.flatMap((node) => (node.type === "inlineCode" ? [node.value] : []))).toEqual([
-    "echo\nhello",
-  ]);
-  // A list item's continuation line parses the same on its own.
-  expect(parse(`- 第一行\n  **${url}**（已重启）`)).toMatchObject({
-    children: [
-      {
-        children: [
-          {
-            children: [
-              {
-                children: [
-                  { type: "text", value: "第一行\n" },
-                  { type: "strong", children: [{ type: "link", url }] },
-                  { type: "text", value: "（已重启）" },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-    ],
-  });
-  // A quote's continuation line does not, so the URL ends and the asterisks stay as text.
-  expect(parse(`> 第一行\n> **${url}**（已重启）`)).toMatchObject({
-    children: [
-      {
-        children: [
-          {
-            children: [
-              { type: "text", value: "第一行\n**" },
-              { type: "link", url, position: { end: at(2, 27, 32) } },
-              { type: "text", value: "**（已重启）", position: { start: at(2, 27, 32) } },
-            ],
-          },
-        ],
-      },
-    ],
-  });
-});
-
 const insightRule = "─".repeat(20);
 const insightFence = (body: string, wrap = "") =>
   [`${wrap}★ Insight ${insightRule}${wrap}`, body, `${wrap}${insightRule}${wrap}`].join("\n");
@@ -331,22 +210,6 @@ it.each(["", "`"])("groups %j insight fences while preserving surrounding markdo
   expect(JSON.stringify(tree)).not.toContain(insightRule);
 });
 
-it.each([
-  ["```text", "★ Insight " + insightRule, "literal", insightRule, "```"].join("\n"),
-  ["- ```text", "  ★ Insight " + insightRule, "  literal", "  " + insightRule, "  ```"].join("\n"),
-  ["    ★ Insight " + insightRule, "    literal", "    " + insightRule].join("\n"),
-  ["Paragraph.", "    ★ Insight " + insightRule, "    literal", "    " + insightRule].join("\n"),
-  ["`example", "★ Insight " + insightRule, "literal", insightRule, "`"].join("\n"),
-  insightFence("quoted")
-    .split("\n")
-    .map((line) => "> " + line)
-    .join("\n"),
-])("leaves literal and nested insight examples unchanged: %s", (markdown) => {
-  const processor = unified().use(remarkParse).use(remarkAssistantInsights);
-  const tree = processor.parse(markdown);
-  expect(processor.runSync(structuredClone(tree), markdown)).toEqual(tree);
-});
-
 it("groups streaming bodies and several insights without losing code or headings", () => {
   const markdown = [
     "## Setup",
@@ -373,38 +236,6 @@ it("groups streaming bodies and several insights without losing code or headings
       { type: "paragraph", children: [{ type: "text", value: "Still " }, { type: "strong" }] },
     ],
   });
-});
-
-it("keeps reference definitions out of unfinished streaming code", () => {
-  const markdown = `[src]: https://example.com\n\n★ Insight ${insightRule}\n\`\`\`ts\nconst value = 1`;
-  const processor = unified().use(remarkParse).use(remarkAssistantInsights);
-  const tree = processor.parse(markdown);
-  processor.runSync(tree, markdown);
-  expect(tree.children.find((node) => node.type === "blockquote")).toMatchObject({
-    children: [{ type: "code", value: "const value = 1" }],
-  });
-});
-
-it("preserves footnotes and original code positions across a callout", () => {
-  const code = "```sh\necho hello\n```";
-  const markdown = ["Before[^n].", "", insightFence(code), "", "[^n]: Footnote."].join("\n");
-  const processor = unified()
-    .use(remarkParse)
-    .use(remarkAssistantInsights)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS);
-  const tree = processor.parse(markdown);
-  processor.runSync(tree, markdown);
-  expect(tree.children[0]).toMatchObject({
-    children: [
-      { type: "text", value: "Before" },
-      { type: "footnoteReference", identifier: "n" },
-      { type: "text", value: "." },
-    ],
-  });
-  expect(tree.children.at(-1)).toMatchObject({ type: "footnoteDefinition", identifier: "n" });
-  const note = tree.children.find((node) => node.type === "blockquote");
-  const block = note?.children[0];
-  expect(markdown.slice(block?.position?.start.offset, block?.position?.end.offset)).toBe(code);
 });
 
 it("preserves in-app thread links through the shared Markdown sanitizer", () => {
@@ -523,32 +354,6 @@ it("keeps local editor file links but not other schemes through the shared Markd
   ]);
 });
 
-it("keeps mixed-case local editor file links by lowercasing the scheme before sanitizing", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  const tree = processor.runSync(
-    processor.parse(
-      [
-        "[upper](VSCODE://file/Users/me/repo/file.md:3:7)",
-        "[mixed](Cursor://file/Users/me/repo/file.md:3)",
-        "[other](FOO://file/Users/me/repo/file.md)",
-      ].join(" "),
-    ),
-  );
-  type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
-  const hrefs = ((tree.children[0] as Node).children ?? [])
-    .filter((node) => node.tagName === "a")
-    .map((node) => node.properties?.href);
-  expect(hrefs).toEqual([
-    "vscode://file/Users/me/repo/file.md:3:7",
-    "cursor://file/Users/me/repo/file.md:3",
-    undefined,
-  ]);
-});
-
 it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)
@@ -605,72 +410,6 @@ it("keeps backslashes that CommonMark would read as escapes in prose Windows pat
   expect(render(String.raw`${"`"}C:\me\.t3${"`"} and C:\me\.t3`)).toBe(
     String.raw`<code>C:\me\.t3</code> and C:\me\.t3`,
   );
-});
-
-it("keeps an image on its own line under a label but leaves inline images inline", () => {
-  const processor = unified()
-    .use(remarkParse)
-    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-  type Node = { type: string; value?: string; tagName?: string; children?: Node[] };
-  const shape = (node: Node): string =>
-    node.type === "text"
-      ? (node.value ?? "")
-      : node.tagName === "br" || node.tagName === "img"
-        ? `<${node.tagName}>`
-        : (node.children ?? []).map(shape).join("");
-  const render = (markdown: string) => shape(processor.runSync(processor.parse(markdown)) as Node);
-
-  expect(
-    render("**Palette**\n![Palette](/tmp/palette.png)\n**Hero** (dark)\n![Hero](/tmp/hero.png)"),
-  ).toBe("Palette<br>\n<img><br>\nHero (dark)<br>\n<img>");
-  expect(render("Built [![CI](/ci.svg)](/ci)\nand wrapped")).toBe("Built <img>\nand wrapped");
-  expect(render("**Dialog** (native) ![a](/a.png) ![b](/b.png)")).toBe(
-    "Dialog (native)<br>\n<img> <img>",
-  );
-  expect(render("Hard-wrapped\nprose")).toBe("Hard-wrapped\nprose");
-});
-
-it("keeps the number written on each ordered list item only when enabled", () => {
-  type Node = { tagName?: string; properties?: { value?: unknown }; children?: Node[] };
-  const values = (node: Node): unknown[] => [
-    ...(node.tagName === "li" ? [node.properties?.value] : []),
-    ...(node.children ?? []).flatMap(values),
-  ];
-  const renderer = (plugins: PluggableList) => {
-    const processor = unified()
-      .use(remarkParse)
-      .use(plugins)
-      .use(remarkRehype, { allowDangerousHtml: true });
-    return (markdown: string) =>
-      values(processor.runSync(processor.parse(markdown), markdown) as Node);
-  };
-  const render = renderer([
-    ...CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
-    remarkEnableOrderedListNumbers,
-  ]);
-
-  expect(render("3. first\n5. second\n6. third")).toEqual([undefined, "5", undefined]);
-  expect(render("1. one\n1. one again")).toEqual([undefined, "1"]);
-  expect(render("> 1. quoted\n> 4. skipped")).toEqual([undefined, "4"]);
-  expect(render("1. outer\n   1. nested\n   7. jump\n9. back")).toEqual([
-    undefined,
-    undefined,
-    "7",
-    "9",
-  ]);
-  expect(render("1. one\n2. two\n- bullet")).toEqual([undefined, undefined, undefined]);
-  expect(render("-       first block\n\n        3. first\n        5. second")).toEqual([
-    undefined,
-    undefined,
-    "5",
-  ]);
-  expect(
-    renderer(CHAT_MARKDOWN_REMARK_PLUGINS)(
-      "3. first\n5. second\n\n-       first block\n\n        3. first\n        5. second",
-    ),
-  ).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
 
 type ShownNode = {

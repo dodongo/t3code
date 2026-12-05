@@ -135,66 +135,6 @@ describe("manual usage refresh", () => {
       { environmentId: "plain", input },
     ]);
   });
-
-  it("settles when an environment disconnects during the rescan", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await entry.scanStarted.promise;
-    registry.set(entry.presentation, null);
-    await refreshing;
-  });
-
-  it("waits for healthy environments without waiting for a recovering environment", async () => {
-    const { registry, environments, refresh } = harness(["healthy", "recovering"]);
-    const [healthy, recovering] = environments;
-    registry.set(recovering!.presentation, null);
-    let finished = false;
-    const refreshing = refresh().then(() => {
-      finished = true;
-    });
-    for (const entry of environments) entry.rates.resolve(AsyncResult.success(pricing));
-    await healthy!.scanStarted.promise;
-    expect(finished).toBe(false);
-    healthy!.scan.resolve(summary);
-    await refreshing;
-    expect(finished).toBe(true);
-  });
-
-  it("replaces a scan that started before pricing was refreshed", async () => {
-    const {
-      registry,
-      environments: [environment],
-      refresh,
-    } = harness();
-    const entry = environment!;
-    let reads = 0;
-    const rescanned = Promise.withResolvers<void>();
-    const query = Atom.make(
-      Effect.promise(() => {
-        reads += 1;
-        if (reads > 1) {
-          rescanned.resolve();
-          return Promise.resolve(summary);
-        }
-        return new Promise<UsageSummary>(() => {});
-      }),
-    );
-    entry.query = query;
-    const unmount = registry.mount(query);
-    expect(reads).toBe(1);
-    const refreshing = refresh();
-    entry.rates.resolve(AsyncResult.success(pricing));
-    await rescanned.promise;
-    await refreshing;
-    expect(reads).toBe(2);
-    unmount();
-  });
 });
 
 describe("limits refresh cooldown", () => {

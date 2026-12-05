@@ -20,16 +20,6 @@
     "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-DesktopLinuxUrlHandler.test-1.log:44."
   },
   {
-    "file": "packages/provider-fx/src/server/skills.test.ts",
-    "test": "lists nothing from a linked ~/.fx/skills",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-skills.test-1.log:86."
-  },
-  {
-    "file": "packages/provider-fx/src/server/skills.test.ts",
-    "test": "offers the skill fx loads for each name",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-skills.test-1.log:84."
-  },
-  {
     "file": "packages/shared/src/shell.test.ts",
     "test": "captures values when the profile replaces PATH and a DEBUG trap echoes commands",
     "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-shell.test-1.log:6."
@@ -85,11 +75,6 @@
     "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-SpawnWorker.test-1.log:18."
   },
   {
-    "file": "apps/server/src/project/ManagedProjectFolders.test.ts",
-    "test": "still knows No project when its folder is the target of a symlinked Scratch",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-ManagedProjectFolders.test-1.log:22."
-  },
-  {
     "file": "apps/server/src/project/ProjectSetupScriptRunner.test.ts",
     "test": "reports a nonzero completion for a syntax error",
     "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-ProjectSetupScriptRunner.test-1.log:32."
@@ -128,16 +113,6 @@
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "test": "runs background Git in its own lane so user commands never queue behind it",
     "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
-  },
-  {
-    "file": "apps/web/src/components/chat/ExpandedImageDialog.browser.test.tsx",
-    "test": "scrolling pans the image while Ctrl+wheel zooms around the pointer",
-    "reason": "Upstream v0.1.12 Chromium also reports vertical movement on a horizontal wheel step. Clean v0.1.13 evidence: review-evidence/upstream-ExpandedImageDialog.browser.test-1.log:15."
-  },
-  {
-    "file": "apps/server/src/environmentTheme.test.ts",
-    "test": "publishes themes when a linked theme directory's original grandparent is restored between probes",
-    "reason": "Stalls on fork base 554cc98f5317 with this test active on the macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-environmentTheme.test-1.log:41."
   },
   {
     "file": "apps/server/src/watchDirectoryReplacements.test.ts",

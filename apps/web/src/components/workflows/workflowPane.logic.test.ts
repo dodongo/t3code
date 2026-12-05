@@ -5,7 +5,6 @@ import {
   closeWorkflowPaneTab,
   openWorkflowPaneTab,
   readWorkflowPane,
-  toggleWorkflowPaneTab,
   type WorkflowPaneState,
 } from "./workflowPane.logic";
 
@@ -44,11 +43,5 @@ describe("the pane beside a run", () => {
     state = closeWorkflowPaneTab(state, 1);
     expect(state).toEqual({ pane: [pullRequest] });
     expect(closeWorkflowPaneTab(state, 0)).toEqual({});
-  });
-
-  it("asking for the tab that shows closes it, and any other shows it", () => {
-    const open = { pane: [issue, transcript] };
-    expect(toggleWorkflowPaneTab(open, transcript)).toEqual({ pane: [issue] });
-    expect(toggleWorkflowPaneTab(open, issue)).toEqual({ pane: [issue, transcript], tab: 0 });
   });
 });

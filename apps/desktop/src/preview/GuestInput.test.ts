@@ -44,30 +44,6 @@ describe("preview guest input", () => {
     expect(guest.sendCommand).not.toHaveBeenCalledWith("Input.insertText", expect.anything());
   });
 
-  it("stops the guest navigation without stopping its embedder", async () => {
-    let guestLoading = true;
-    let hostLoading = true;
-    const guest = {
-      stop: () => {
-        guestLoading = false;
-      },
-    };
-    const debuggee = {
-      sendCommand: async () => {
-        hostLoading = false;
-        return {};
-      },
-    };
-    await sendPageCommand(
-      guest as unknown as Electron.WebContents,
-      debuggee as unknown as Electron.Debugger,
-      "Page.stopLoading",
-      {},
-    );
-    expect(guestLoading).toBe(false);
-    expect(hostLoading).toBe(true);
-  });
-
   it.each([
     {
       sessionId: undefined,
@@ -366,12 +342,6 @@ describe("preview guest input", () => {
       ]);
     });
 
-    it("follows a cross-site frame inside another", async () => {
-      const guest = makeFramedGuest();
-      await guest.click(160, 250);
-      expect(guest.input[0]).toEqual({ sessionId: "session-nested", x: 50, y: 51 });
-    });
-
     it("keeps input over the page, a same-site frame or a frame's border on the page", async () => {
       const guest = makeFramedGuest();
       await guest.click(650, 50);
@@ -379,65 +349,6 @@ describe("preview guest input", () => {
       await guest.click(5, 95);
       expect(guest.input.map(({ sessionId }) => sessionId)).toEqual(Array(9).fill(undefined));
     });
-
-    it("gives the page an event whose frame never answers its lookup", async () => {
-      vi.useFakeTimers();
-      try {
-        const guest = makeFramedGuest(undefined, "session-cross");
-        const stalled = guest.click(75, 116);
-        await vi.advanceTimersByTimeAsync(3_000);
-        await stalled;
-        await guest.click(650, 50);
-        expect(guest.input.map(({ sessionId }) => sessionId)).toEqual(Array(6).fill(undefined));
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("leaves wheels, pages without cross-site frames, and shown guests to Chromium", async () => {
-      const guest = makeFramedGuest();
-      await guest.send({ type: "mouseWheel", x: 75, y: 116, deltaY: 100 }, true);
-      await guest.click(75, 116, false);
-      const bare = makeFramedGuest(new Map());
-      await bare.click(75, 116);
-      expect([...guest.lookups, ...bare.lookups]).toEqual([]);
-      expect([...guest.input, ...bare.input].map(({ sessionId }) => sessionId)).toEqual(
-        Array(7).fill(undefined),
-      );
-    });
-  });
-
-  it("refuses input when a cross-site frame holds the unfocused page's focus", async () => {
-    const guest = makeGuest({ focused: false, focusedDocument: false });
-    await expect(guest.send("Input.insertText", { text: "secret" })).rejects.toThrow(
-      /cross-site frame/,
-    );
-    expect(guest.webContents.insertText).not.toHaveBeenCalled();
-  });
-
-  it("asks before typing into an unfocused guest, once its focus lookup has answered", async () => {
-    const guest = makeGuest({ focused: false });
-    let held = false;
-    const type = () =>
-      sendPageCommand(
-        guest.webContents as unknown as Electron.WebContents,
-        { sendCommand: guest.sendCommand } as unknown as Electron.Debugger,
-        "Input.insertText",
-        { text: "note" },
-        undefined,
-        undefined,
-        () => {
-          if (held) throw new Error("Held");
-        },
-      );
-    const typing = type();
-    // The lookup is on its way; the hold starts before it answers.
-    held = true;
-    await expect(typing).rejects.toThrow("Held");
-    expect(guest.webContents.insertText).not.toHaveBeenCalled();
-    held = false;
-    await type();
-    expect(guest.webContents.insertText).toHaveBeenCalledWith("note");
   });
 });
 

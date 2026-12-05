@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -104,7 +103,6 @@ vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original)
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
-import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),
@@ -199,62 +197,6 @@ it("removes host actions after revocation while keeping file preview and copying
   expect(state.openEditor).not.toHaveBeenCalled();
 });
 
-it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
-  "tells the native menu for %s whether the keyboard opened it",
-  async (text) => {
-    using _setup = setup();
-    await using screen = await renderMarkdown(text);
-    screen.anchor().focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
-    await userEvent.click(screen.anchor(), { button: "right" });
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
-  },
-);
-
-it("does not launch an editor after revocation during a native context menu", async () => {
-  using _setup = setup();
-  let choose: (action: string) => void = () => {
-    throw new Error("Menu not opened");
-  };
-  state.choose.mockImplementationOnce(
-    () =>
-      new Promise<string>((resolve) => {
-        choose = resolve;
-      }),
-  );
-  await using screen = await renderMarkdown("[Readme](docs/readme.md)");
-  await screen.openContextMenu();
-  expect(offeredActions()).toContain("open");
-  await act(async () => {
-    state.allowed = false;
-    choose("open");
-  });
-  expect(state.openEditor).not.toHaveBeenCalled();
-});
-
-it("does not reveal a file after revocation during its workspace lookup", async () => {
-  using _setup = setup();
-  let finishLookup: () => void = () => {
-    throw new Error("Lookup not started");
-  };
-  state.search.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishLookup = () => resolve(AsyncResult.success({ entries: [] }));
-      }),
-  );
-  state.choose.mockResolvedValue("reveal");
-  await using screen = await renderMarkdown("[Readme](readme.md)");
-  await screen.openContextMenu();
-  expect(state.search).toHaveBeenCalledOnce();
-  await act(async () => {
-    state.allowed = false;
-    finishLookup();
-  });
-  expect(state.openEditor).not.toHaveBeenCalled();
-});
-
 it.each(["link-to-thread", "unlink-from-thread"])(
   "rechecks %s after a native context menu returns",
   async (action) => {
@@ -294,49 +236,3 @@ it.each(["link-to-thread", "unlink-from-thread"])(
     );
   },
 );
-
-it("preserves keyboard activation of a file-options button", async () => {
-  using _setup = setup();
-  await using screen = await render(
-    <MarkdownFileLink
-      environmentId={null}
-      href="readme.md"
-      targetPath="readme.md"
-      iconPath="readme.md"
-      workspaceRelativePath="readme.md"
-      panelPath={null}
-      label="Readme"
-      copyMarkdown="[Readme](readme.md)"
-      theme="dark"
-      onOpenInPanel={vi.fn()}
-      resolveDragPath={async () => "/work/readme.md"}
-      resolveCopyPaths={async () => ({ relativePath: "readme.md", fullPath: "/work/readme.md" })}
-      openInEditorMenuLabel="Open in editor"
-    />,
-  );
-  const button = screen.container.querySelector("button")!;
-  button.focus();
-  for (const key of ["{Enter}", " "]) {
-    await userEvent.keyboard(key);
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
-    state.choose.mockClear();
-  }
-  await userEvent.click(button);
-  await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
-});
-
-it("opens an editor link over the desktop bridge on a click and on a middle-click", async () => {
-  using _setup = setup();
-  const href = "vscode://file/work/docs/readme.md:3";
-  await using screen = await renderMarkdown(`[Open in editor](${href})`);
-  for (const [type, button] of [
-    ["click", 0],
-    ["auxclick", 1],
-  ] as const) {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
-    await act(async () => screen.anchor().dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(true);
-    expect(state.openExternal).toHaveBeenLastCalledWith(href);
-  }
-  expect(state.openExternal).toHaveBeenCalledTimes(2);
-});

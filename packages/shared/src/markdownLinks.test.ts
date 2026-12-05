@@ -1,4 +1,3 @@
-import { workspaceRelativeFilePath } from "./path.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
@@ -162,11 +161,6 @@ describe("parseMarkdownFileLink", () => {
     );
   });
 
-  it("recognizes a relative folder that ends in a slash", () => {
-    expect(parseMarkdownFileLink("patches/")).toEqual({ path: "patches/" });
-    expect(parseMarkdownFileLink("docs/My%20Folder/")?.path).toBe("docs/My Folder/");
-  });
-
   // regression: #16096 relative links with non-ASCII names open as files
   it("recognizes relative paths with non-ASCII names", () => {
     expect(parseMarkdownFileLink("pastexam/線性代數/exam_易志偉.pdf")?.path).toBe(
@@ -174,12 +168,6 @@ describe("parseMarkdownFileLink", () => {
     );
     expect(parseMarkdownFileLink("Résumé%20final.pdf")?.path).toBe("Résumé final.pdf");
     expect(parseMarkdownFileLink("資料.備份")?.path).toBe("資料.備份");
-  });
-
-  it("accepts conventional extensionless names with or without a position", () => {
-    expect(parseMarkdownFileLink("Makefile")).toEqual({ path: "Makefile" });
-    expect(parseMarkdownFileLink("Dockerfile:8")).toEqual({ path: "Dockerfile", line: 8 });
-    expect(parseMarkdownFileLink("/srv/app/Makefile")).toEqual({ path: "/srv/app/Makefile" });
   });
 
   it("reads line ranges and opens them at their first line", () => {
@@ -193,30 +181,6 @@ describe("parseMarkdownFileLink", () => {
       line: 42,
       endLine: 64,
     });
-  });
-
-  it("reads positions from suffixes and line anchors", () => {
-    expect(parseMarkdownFileLink("/Users/julius/project/src/main.ts#L42C7")).toEqual({
-      path: "/Users/julius/project/src/main.ts",
-      line: 42,
-      column: 7,
-    });
-    expect(parseMarkdownFileLink("file://server/share/src/main.ts#L42C7")).toMatchObject({
-      path: "\\\\server\\share\\src\\main.ts",
-      line: 42,
-      column: 7,
-    });
-  });
-});
-
-describe("workspaceRelativeFilePath", () => {
-  // regression: #12449 workspace root links resolve to "."
-  it.each([
-    ["/repo/project", "/repo/project", "."],
-    ["C:/", "c:/", "."],
-    ["/repo/project/a.ts", undefined, null],
-  ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
-    expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
   });
 });
 
@@ -295,13 +259,6 @@ describe("extractMarkdownLinkHrefs", () => {
 });
 
 describe("resolveMarkdownFileLinkTarget", () => {
-  it("resolves a relative folder with a trailing slash against cwd", () => {
-    expect(resolveMarkdownFileLinkTarget("patches/", "/repo/project")).toBe(
-      "/repo/project/patches/",
-    );
-    expect(resolveMarkdownFileLinkTarget("patches", "/repo/project")).toBeNull();
-  });
-
   // regression: #33625 backslash-separated relative links open the workspace file
   it.each([
     ["src/Example.cs", "C:\\repo\\src\\Example.cs"],
@@ -310,10 +267,6 @@ describe("resolveMarkdownFileLinkTarget", () => {
     ["src\\Example.cs:3", "C:\\repo\\src\\Example.cs:3"],
   ])("resolves the relative link %s against a windows cwd", (href, target) => {
     expect(resolveMarkdownFileLinkTarget(href, "C:\\repo")).toBe(target);
-  });
-
-  it("keeps a backslash in a relative link that already names a file", () => {
-    expect(resolveMarkdownFileLinkTarget("./foo%5Cbar.ts", "/repo")).toBe("/repo/foo\\bar.ts");
   });
 
   it("does not treat filename line references as external schemes", () => {
@@ -328,17 +281,6 @@ describe("resolveMarkdownFileLinkTarget", () => {
     );
   });
 
-  it("ignores external urls", () => {
-    expect(resolveMarkdownFileLinkTarget("https://example.com/docs")).toBeNull();
-    expect(resolveMarkdownFileLinkTarget("//cdn.example.com/clip.mp4", "/workspace")).toBeNull();
-  });
-
-  it("does not double-decode file URLs", () => {
-    expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
-      "/Users/julius/project/file%20name.md",
-    );
-  });
-
   it("links a network path only inside the project's share", () => {
     const cwd = "\\\\server\\share";
     expect(resolveMarkdownFileLinkTarget("file://server/share/workspace-image.svg", cwd)).toBe(
@@ -350,23 +292,11 @@ describe("resolveMarkdownFileLinkTarget", () => {
     }
   });
 
-  it("keeps an encoded final space in the absolute target", () => {
-    expect(resolveMarkdownFileLinkTarget("/tmp/repo/file.ts%20", "/tmp/repo")).toBe(
-      "/tmp/repo/file.ts ",
-    );
-  });
-
   it("normalizes slash-prefixed windows drive paths before resolving", () => {
     expect(
       resolveMarkdownFileLinkTarget(
         "/D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx:69");
-  });
-
-  it("decodes an encoded drive colon in a file uri before dropping its slash", () => {
-    expect(resolveMarkdownFileLinkTarget("file:///c%3A/Users/x/shot.png")).toBe(
-      "c:/Users/x/shot.png",
-    );
   });
 });

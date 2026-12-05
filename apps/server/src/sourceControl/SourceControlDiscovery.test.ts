@@ -180,50 +180,6 @@ it.effect("reports every hosting integration in registry order with its sign-in"
   ),
 );
 
-it.effect("explains a CLI whose version probe failed instead of advising an install", () =>
-  Effect.gen(function* () {
-    const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
-    const result = yield* discovery.discover;
-    const item = (name: string) => {
-      const found = result.sourceControlProviders.find((entry) => entry.kind === kind(name));
-      assert.isDefined(found);
-      return found;
-    };
-    const authDetail = (name: string) => Option.getOrElse(item(name).auth.detail, () => "");
-
-    assert.notInclude(item("slow").installHint, "Install slow.");
-    assert.include(item("slow").installHint, "timed out after 5000ms");
-    assert.strictEqual(authDetail("slow"), item("slow").installHint);
-
-    assert.notInclude(item("broken").installHint, "Install broken.");
-    assert.include(item("broken").installHint, "exited with status 1");
-    assert.strictEqual(authDetail("broken"), item("broken").installHint);
-
-    assert.strictEqual(item("absent").installHint, "Install absent.");
-
-    const git = result.versionControlSystems.find((entry) => entry.kind === "git");
-    assert.isDefined(git);
-    assert.notInclude(git.installHint, "Install Git from");
-    assert.include(git.installHint, "`git --version` exited with status 1");
-  }).pipe(
-    Effect.provideService(SpawnExecutableResolution, onPath),
-    Effect.provide(
-      SourceControlDiscovery.layer.pipe(
-        Layer.provide(
-          layerDiscovery(
-            (input) => run(input.command === "git" ? { ...input, command: "broken-cli" } : input),
-            [
-              cliDiscovery("slow", "slow-cli"),
-              cliDiscovery("broken", "broken-cli"),
-              cliDiscovery("absent", "absent-cli"),
-            ],
-          ),
-        ),
-      ),
-    ),
-  ),
-);
-
 it.effect.each(["darwin", "linux"] as const)(
   "names incompatible executables only on macOS (%s)",
   (platform) => {

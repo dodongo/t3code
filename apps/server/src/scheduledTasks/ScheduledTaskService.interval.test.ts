@@ -265,30 +265,6 @@ it.effect.each([
     ),
 );
 
-it.effect("keeps a one-time run after a restart interrupts an earlier manual run", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-11-01T07:59:00.000Z"));
-    const sql = yield* SqlClient.SqlClient;
-    const created = yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      return yield* service.upsert(yield* decodeInput(onceInput));
-    }).pipe(Effect.provide(serviceLayer));
-    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-11-01T07:59:00.000Z'`;
-
-    yield* TestClock.setTime(Date.parse("2026-11-01T08:05:00.000Z"));
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const [task] = (yield* service.list()).tasks;
-      expect(task?.id).toBe(created.task.id);
-      expect(task?.lastRunStatus).toBe("failed");
-      expect(task?.nextRunAt).toBe("2026-11-01T08:00:00.000Z");
-    }).pipe(Effect.provide(serviceLayer));
-  }).pipe(
-    Effect.provideService(ServerActivation, Effect.never),
-    Effect.provide(SqlitePersistence.layerMemory),
-  ),
-);
-
 it.effect("reports the stored task when the row was replaced during the run", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));

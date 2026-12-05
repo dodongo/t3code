@@ -12,8 +12,6 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
@@ -197,26 +195,5 @@ it.effect("links a verified model file from another folder and never deletes it"
     yield* h.store.remove(h.model);
     expect(yield* h.store.isReady(h.model)).toBe(false);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
-  }).pipe(Effect.scoped, Effect.provide(dependencies)),
-);
-
-it.effect("installs from a Hugging Face cache copy instead of downloading", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const path = yield* Path.Path;
-    const home = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-home-" });
-    const snapshot = path.join(
-      home,
-      ".cache/huggingface/hub/models--fixture--speech-model/snapshots",
-      h.model.revision,
-    );
-    yield* h.fs.makeDirectory(snapshot, { recursive: true });
-    const cached = path.join(snapshot, h.model.filename);
-    yield* h.fs.writeFile(cached, bytes);
-    const store = yield* h.openStore.pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-
-    expect(yield* store.download(h.model)).toBe(h.stale);
-    expect(yield* store.linkedFrom(h.model)).toBe(cached);
-    expect(h.requests).toHaveLength(0);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );

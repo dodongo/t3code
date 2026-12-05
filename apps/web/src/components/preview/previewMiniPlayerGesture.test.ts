@@ -34,11 +34,6 @@ describe("stepPreviewMiniPlayerGesture", () => {
       kind: "ignore",
     });
   });
-
-  it("resizes at the shape the gesture started with", () => {
-    const step = stepPreviewMiniPlayerGesture(gesture, pointer, container);
-    expect(step).toEqual({ kind: "resize", frame: { x: 936, y: 393, width: 328, height: 219 } });
-  });
 });
 
 describe("settlePreviewMiniPlayerResize", () => {

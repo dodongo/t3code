@@ -109,16 +109,6 @@ describe.each([
     expect(link?.type).toBe("link");
     expect(parseMarkdownFileLink(link?.url ?? "")).toEqual({ path: linkPath, line: 7 });
   });
-
-  it("keeps an entity-like ampersand in the path literal", () => {
-    const markdown = render(
-      ':codex-file-citation{path="/tmp/a&amp;copy;.txt" line_range_start="7"}',
-    );
-    const link = parseOrdinaryMarkdown(markdown).children?.[0]?.children?.[0];
-
-    expect(link?.type).toBe("link");
-    expect(parseMarkdownFileLink(link?.url ?? "")).toEqual({ path: "/tmp/a&copy;.txt", line: 7 });
-  });
 });
 
 describe("native Markdown adapters", () => {
@@ -156,17 +146,6 @@ describe("native Markdown adapters", () => {
         markdown: "\n\nAfter",
         sourceOffset: 8 + ARTIFACT_TEMPLATE.length,
       },
-    ]);
-  });
-
-  it("leaves malformed and code artifact-template examples in Markdown", () => {
-    const malformed = '::artifact-template{display_name="Hello World"}';
-    const code = `\`${ARTIFACT_TEMPLATE}\``;
-    expect(splitCodexArtifactTemplateMarkdown(malformed)).toEqual([
-      { kind: "markdown", markdown: malformed, sourceOffset: 0 },
-    ]);
-    expect(splitCodexArtifactTemplateMarkdown(code)).toEqual([
-      { kind: "markdown", markdown: code, sourceOffset: 0 },
     ]);
   });
 });

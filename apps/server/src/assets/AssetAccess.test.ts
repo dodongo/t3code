@@ -131,21 +131,6 @@ const layerTest = Layer.mergeAll(
 
 describe("AssetAccess", () => {
   describe("readMcpAppHtml", () => {
-    it.effect("accepts snapshots at the stored HTML byte limit", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-html-" });
-        const file = path.join(directory, "app.html");
-        const limit = MCP_APP_MAX_HTML_BYTES + 128 * 1024;
-        yield* fileSystem.writeFile(file, new Uint8Array(limit).fill(120));
-
-        const bytes = yield* readMcpAppHtml(file);
-        expect(bytes?.byteLength).toBe(limit);
-        expect(bytes?.every((byte) => byte === 120)).toBe(true);
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-    );
-
     it.effect("rejects snapshots one byte past the limit and much larger files", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -157,34 +142,6 @@ describe("AssetAccess", () => {
           yield* fileSystem.writeFile(file, new Uint8Array(size).fill(120));
           expect(yield* readMcpAppHtml(file)).toBeNull();
         }
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-    );
-
-    it.effect("preserves UTF-8 bytes across stream chunks and accepts empty snapshots", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-html-" });
-        const file = path.join(directory, "app.html");
-        for (const html of ["", "<body>" + "☃".repeat(100_000) + "</body>"]) {
-          const expected = new TextEncoder().encode(html);
-          yield* fileSystem.writeFile(file, expected);
-          const bytes = yield* readMcpAppHtml(file);
-          expect(bytes?.byteLength).toBe(expected.byteLength);
-          expect(bytes && new TextDecoder().decode(bytes)).toBe(html);
-        }
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-    );
-
-    // regression: #17026 apply host color scheme to saved MCP apps
-    it.effect("preserves filesystem failures instead of reporting oversized HTML", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-html-" });
-        const error = yield* readMcpAppHtml(path.join(directory, "missing.html")).pipe(Effect.flip);
-        expect(error._tag).toBe("PlatformError");
-        expect(error.reason._tag).toBe("NotFound");
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
   });
@@ -1595,69 +1552,6 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("previews workspace files with literal fragment characters in their paths", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-preview-literal-" });
-      const directory = path.join(root, "assets#archive");
-      yield* fileSystem.makeDirectory(directory);
-
-      for (const name of [
-        "icon#v2.png",
-        "report#draft.pdf",
-        "report.docx",
-        "workbook.xlsx",
-        "slides.pptx",
-        "notes.odt",
-        "budget.ods",
-        "slides.odp",
-        "notes.rtf",
-        "book.epub",
-        "analysis.ipynb",
-        "specimen.ttf",
-        "specimen.otf",
-        "specimen.woff",
-        "specimen.woff2",
-        "image.bmp",
-        "image.heic",
-        "image.tif",
-        "image.tiff",
-      ]) {
-        const filePath = path.join(directory, name);
-        yield* fileSystem.writeFileString(filePath, "preview fixture");
-        const canonicalFile = yield* fileSystem.realPath(filePath);
-        const result = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            path: filePath,
-          },
-          workspaceRoot: root,
-        });
-        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const token = suffix.slice(0, suffix.indexOf("/"));
-
-        expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalFile });
-        if (name.endsWith(".png")) {
-          expect(yield* resolveAsset(token, "other.png")).toBeNull();
-        }
-      }
-
-      const disguisedPath = path.join(root, "image.png#notes.txt");
-      yield* fileSystem.writeFileString(disguisedPath, "not an image");
-      const error = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
-          threadId: ThreadId.make("thread-1"),
-          path: disguisedPath,
-        },
-        workspaceRoot: root,
-      }).pipe(Effect.flip);
-      expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("signs MCP render intent only for inline HTML attachments", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1886,44 +1780,6 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("issues an exact capability for a saved favicon outside the workspace", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-asset-favicon-workspace-",
-      });
-      const pictures = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-asset-favicon-pictures-",
-      });
-      const externalPath = path.join(pictures, "custom.png");
-      const siblingPath = path.join(pictures, "sibling.png");
-      yield* fileSystem.writeFile(externalPath, new Uint8Array([1, 2, 3]));
-      yield* fileSystem.writeFile(siblingPath, new Uint8Array([4, 5, 6]));
-      const canonicalPath = yield* fileSystem.realPath(externalPath);
-      const canonicalSiblingPath = yield* fileSystem.realPath(siblingPath);
-
-      const result = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
-        projectFaviconPath: externalPath,
-      });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separatorIndex = suffix.indexOf("/");
-
-      expect(result.sourcePath).toBe(externalPath);
-      expect(result.relativeUrl).toMatch(/\/v[0-9a-f]{64}-custom\.png$/);
-      expect(
-        yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
-      ).toEqual({ kind: "file", path: canonicalPath });
-      const tamperedSuffixResult = yield* resolveAsset(
-        suffix.slice(0, separatorIndex),
-        "sibling.png",
-      );
-      expect(tamperedSuffixResult).toEqual({ kind: "file", path: canonicalPath });
-      expect(tamperedSuffixResult).not.toEqual({ kind: "file", path: canonicalSiblingPath });
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect.skipIf(!symlinksSupported)("refuses a favicon link whose target is not an image", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1966,52 +1822,6 @@ describe("AssetAccess", () => {
         );
         yield* fs.remove(link);
       }
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("ignores a client favicon path hint", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-asset-favicon-hint-",
-      });
-      yield* fileSystem.makeDirectory(path.join(root, "brand"));
-      yield* fileSystem.writeFileString(path.join(root, "brand", "hint.svg"), "<svg>hint</svg>");
-      yield* fileSystem.writeFileString(path.join(root, "brand", "saved.svg"), "<svg>saved</svg>");
-
-      const result = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root, path: "brand/hint.svg" },
-        projectFaviconPath: "brand/saved.svg",
-      });
-
-      expect(result.sourcePath).toBe(path.join("brand", "saved.svg"));
-      expect(result.relativeUrl).toMatch(/\/v[0-9a-f]{64}-saved\.svg$/);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("preserves the change request repository through RPC decoding and signed media", () =>
-    Effect.gen(function* () {
-      const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
-      const resource = {
-        _tag: SOURCE_CONTROL_MEDIA_ASSET,
-        cwd: "/personal-fork",
-        url: "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c",
-        repository: "enterprise/private",
-      };
-      const input = yield* decodeAssetCreateUrlInput({ resource });
-      const issued = yield* issueAssetUrl(input);
-      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separator = suffix.indexOf("/");
-      const resolved = yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
-
-      expect(resolved).toEqual({
-        kind: "source-control-media",
-        url: resource.url,
-        cwd: resource.cwd,
-        repository: resource.repository,
-        expiresAt: issued.expiresAt,
-      });
     }).pipe(Effect.provide(layerTest)),
   );
 

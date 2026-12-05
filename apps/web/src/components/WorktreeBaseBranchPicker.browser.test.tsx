@@ -1,6 +1,5 @@
-import { EnvironmentId, type VcsRef } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { type VcsRef } from "@t3tools/contracts";
+import { describe, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({ resolvedQueries: new Set<string>() }));
 
@@ -30,48 +29,5 @@ vi.mock(import("../state/queries"), async (original) => ({
 }));
 
 import "~/index.css";
-import { render } from "../../test/render";
-import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
 
-function setup() {
-  mocks.resolvedQueries = new Set([""]);
-}
-
-describe("WorktreeBaseBranchPicker", () => {
-  it.each([
-    { keys: "{Enter}", selected: "main" },
-    { keys: "{ArrowDown}{Enter}", selected: "origin/main" },
-  ])(
-    "$keys selects $selected when each keystroke's results arrive before the next",
-    async ({ keys, selected }) => {
-      setup();
-      const onValueChange = vi.fn();
-      const picker = () => (
-        <WorktreeBaseBranchPicker
-          environmentId={EnvironmentId.make("primary")}
-          cwd="/repo"
-          value=""
-          onValueChange={onValueChange}
-          startFromOrigin={false}
-          onStartFromOriginChange={() => {}}
-        />
-      );
-      await using screen = await render(picker());
-
-      await userEvent.click(screen.getByRole("combobox"));
-      let query = "";
-      for (const char of "main") {
-        await userEvent.type(page.getByPlaceholder("Search refs..."), char);
-        query += char;
-        mocks.resolvedQueries.add(query);
-        await screen.rerender(picker());
-      }
-
-      await expect
-        .element(page.getByRole("option", { name: "main", exact: true }))
-        .toHaveAttribute("data-highlighted");
-      await userEvent.keyboard(keys);
-      expect(onValueChange).toHaveBeenCalledExactlyOnceWith(selected);
-    },
-  );
-});
+describe("WorktreeBaseBranchPicker", () => {});

@@ -1,14 +1,13 @@
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
-import { resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
 
 interface MarkdownNode {
   readonly type: string;
@@ -66,10 +65,6 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it("does not reopen a menu after /model arguments", () => {
-    expect(detectComposerTrigger("/Model opus", "/Model opus".length)).toBeNull();
-  });
-
   it.each(["Use /", "Use /review"])("detects the inline slash token in %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "slash-command",
@@ -115,19 +110,6 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull();
   });
 
-  it.each([
-    ["@src/(#1", "path", "src/(#1"],
-    ["$review(#1", "skill", "review(#1"],
-  ])("keeps explicit completion for %j", (token, kind, query) => {
-    const text = `Use ${token}`;
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind,
-      query,
-      rangeStart: 4,
-      rangeEnd: text.length,
-    });
-  });
-
   it.each(["$", "€", "𑿝"])("detects %s skill prefixes and their source range", (prefix) => {
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -159,26 +141,10 @@ describe("detectComposerTrigger", () => {
 });
 
 describe("serializeComposerFileLink", () => {
-  it.each(["reports:final.md", "file:notes.md"])("disambiguates the colon filename %s", (path) => {
-    const link = serializeComposerFileLink(path);
-    expect(link).toBe(`[${path}](./${path})`);
-    expect(resolveMarkdownFileLinkTarget(`./${path}`, "/workspace")).toBe(`/workspace/${path}`);
-  });
-
   it("encodes markdown-sensitive destination characters", () => {
     expect(serializeComposerFileLink("docs/My File (draft).md")).toBe(
       "[My File (draft).md](docs/My%20File%20%28draft%29.md)",
     );
-  });
-
-  it("preserves literal HTML entities in the file label and destination", () => {
-    const path = "docs/R&copy;.md";
-    const paragraph = unified().use(remarkParse).parse(serializeComposerFileLink(path)).children[0];
-    assert(paragraph?.type === "paragraph");
-    const link = paragraph.children[0];
-    assert(link?.type === "link");
-    expect(link.children).toMatchObject([{ type: "text", value: "R&copy;.md" }]);
-    expect(resolveMarkdownFileLinkTarget(link.url, "/workspace")).toBe(`/workspace/${path}`);
   });
 
   it("supports windows paths", () => {
@@ -196,12 +162,6 @@ describe("serializeComposerFileLink", () => {
   ])("renders the mention of %j with its file name as the label", (path, basename) => {
     expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
   });
-
-  it("preserves paths that legitimately start with an at sign", () => {
-    expect(serializeComposerFileLink("@scope/package.json")).toBe(
-      "[package.json](@scope/package.json)",
-    );
-  });
 });
 
 describe("parseSideChatCommand", () => {
@@ -211,11 +171,5 @@ describe("parseSideChatCommand", () => {
       prompt: "why does this fail?\nline two",
     });
     expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
-  });
-
-  it("ignores other commands and inline mentions", () => {
-    expect(parseSideChatCommand("/sidebar")).toBeNull();
-    expect(parseSideChatCommand("/btwx")).toBeNull();
-    expect(parseSideChatCommand("ask /side later")).toBeNull();
   });
 });

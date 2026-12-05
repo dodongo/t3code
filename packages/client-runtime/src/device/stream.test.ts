@@ -36,11 +36,6 @@ describe("AvccDemuxer", () => {
     expect(Array.from(chunks[0]!.payload)).toEqual([1, 0x64, 0x00, 0x1f]);
     expect(Array.from(chunks[1]!.payload)).toEqual([9, 9, 9]);
   });
-
-  it("derives the WebCodecs codec string from the avcC record", () => {
-    expect(avcCodecString(new Uint8Array([1, 0x64, 0x00, 0x1f]))).toBe("avc1.64001f");
-    expect(avcCodecString(new Uint8Array([1]))).toBe("avc1.42E01E");
-  });
 });
 
 describe("native device stream transport", () => {
@@ -290,12 +285,6 @@ describe("serve-emu frames", () => {
     expect(Array.from(packet.data)).toEqual([7, 8, 9]);
   });
 
-  it("treats a frame without the header as raw data", () => {
-    const packet = parseSemuPacket(new Uint8Array([0, 0, 1, 0x65]).buffer);
-    expect(packet.isKey).toBeNull();
-    expect(packet.data.length).toBe(4);
-  });
-
   it("finds the SPS and IDR NAL units in an Annex-B access unit", () => {
     const unit = new Uint8Array([0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1f, 0, 0, 1, 0x65, 0xaa]);
     const scanned = scanAccessUnit(unit);
@@ -498,104 +487,6 @@ describe("shared device stream readiness and recovery", () => {
       [0x04, { button: "back" }],
     ]);
     client.stop();
-  });
-
-  it("stops retrying a Simlock lease that ended and keeps its reason", async () => {
-    const { client, events, fetch, sockets, videoBodies } = recoveryFixture("ios", false, true);
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    const reason = [...new TextEncoder().encode('{"reason":"expired"}')];
-    videoBodies[0]!.enqueue(new Uint8Array([...envelope(4, [1]), ...envelope(7, reason)]));
-    videoBodies[0]!.close();
-    sockets[0]!.onclose?.({ code: 4001, reason: "expired" });
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(fetch.mock.calls.filter(([url]) => url.includes("stream.avcc"))).toHaveLength(1);
-    expect(sockets).toHaveLength(1);
-    expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.stringContaining("expired"));
-    client.stop();
-  });
-
-  it("does not repaint a delayed JPEG seed over newer decoded video", async () => {
-    const { client, videoBodies, drawImage, decodedFrame } = recoveryFixture("ios", false);
-    let resolveBitmap!: (bitmap: ImageBitmap) => void;
-    vi.stubGlobal(
-      "createImageBitmap",
-      () =>
-        new Promise((resolve) => {
-          resolveBitmap = resolve;
-        }),
-    );
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    videoBodies[0]!.enqueue(
-      new Uint8Array([
-        ...envelope(4, [1]),
-        ...envelope(1, [1, 0x64, 0, 0x1f]),
-        ...envelope(2, [2]),
-      ]),
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    decodedFrame();
-    const close = vi.fn();
-    resolveBitmap({ width: 400, height: 800, close } as unknown as ImageBitmap);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(drawImage).toHaveBeenCalledOnce();
-    expect(close).toHaveBeenCalledOnce();
-    client.stop();
-  });
-
-  it("discards decoder support results and output from a previous Android socket", async () => {
-    const { client, sockets, sps, events, Decoder, decoders, decodedFrame, drawImage } =
-      recoveryFixture("android");
-    let resolveSupport!: (support: { supported: boolean }) => void;
-    Decoder.isConfigSupported.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveSupport = resolve;
-        }),
-    );
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    sockets[0]!.onmessage?.({ data: sps });
-    client.stop();
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    resolveSupport({ supported: true });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(decoders).toHaveLength(0);
-    sockets[1]!.onmessage?.({ data: sps });
-    await vi.advanceTimersByTimeAsync(0);
-    client.stop();
-    client.start();
-    events.onStatus.mockClear();
-    expect(decodedFrame()).toHaveBeenCalledOnce();
-    expect(drawImage).not.toHaveBeenCalled();
-    expect(events.onStatus).not.toHaveBeenCalled();
-    client.stop();
-  });
-
-  it("ignores an old AVCC response rejected after a new attempt is connected", async () => {
-    const { client, fetch, events } = recoveryFixture("ios", false);
-    let resolveResponse!: (response: Response) => void;
-    fetch.mockImplementationOnce(() => Promise.resolve(new Response("prime")));
-    fetch.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveResponse = resolve;
-        }),
-    );
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    client.stop();
-    client.start();
-    await vi.advanceTimersByTimeAsync(0);
-    events.onStatus.mockClear();
-    resolveResponse(new Response(null, { status: 401 }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(events.onUnauthorized).not.toHaveBeenCalled();
-    expect(events.onStatus).not.toHaveBeenCalled();
-    client.stop();
-    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

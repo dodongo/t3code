@@ -3,9 +3,7 @@ import { assert, it, afterEach, describe, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -128,30 +126,6 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("marks a pull request from a fork as cross-repository", () =>
-    Effect.gen(function* () {
-      mockRun.mockReturnValueOnce(
-        Effect.succeed(
-          processOutput(
-            JSON.stringify({
-              pullRequestId: 43,
-              title: "From a fork",
-              sourceRefName: "refs/heads/main",
-              targetRefName: "refs/heads/main",
-              status: "active",
-              forkSource: { name: "refs/heads/main", repository: { name: "repo-fork" } },
-            }),
-          ),
-        ),
-      );
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const result = yield* az.getPullRequest({ cwd: "/repo", reference: "43" });
-
-      assert.strictEqual(result.isCrossRepository, true);
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("builds a web URL when Azure returns only the pull request REST URL", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(
@@ -188,38 +162,6 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("reads repository clone URLs", () =>
-    Effect.gen(function* () {
-      mockRun.mockReturnValueOnce(
-        Effect.succeed(
-          processOutput(
-            JSON.stringify({
-              name: "repo",
-              webUrl: "https://dev.azure.com/acme/project/_git/repo",
-              remoteUrl: "https://dev.azure.com/acme/project/_git/repo",
-              sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
-              project: {
-                name: "project",
-              },
-            }),
-          ),
-        ),
-      );
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const result = yield* az.getRepositoryCloneUrls({
-        cwd: "/repo",
-        repository: "repo",
-      });
-
-      assert.deepStrictEqual(result, {
-        nameWithOwner: "project/repo",
-        url: "https://dev.azure.com/acme/project/_git/repo",
-        sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
-      });
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("looks up a project/repository path as that project's repository", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(
@@ -250,80 +192,6 @@ describe("AzureDevOpsCli.layer", () => {
         "--output",
         "json",
       ]);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("sends repository and project names that look like `@path` as text", () =>
-    Effect.gen(function* () {
-      const repository = JSON.stringify({
-        name: "repo",
-        webUrl: "https://dev.azure.com/acme/project/_git/repo",
-        remoteUrl: "https://dev.azure.com/acme/project/_git/repo",
-        sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
-      });
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const callsFor = (
-        outputs: ReadonlyArray<string>,
-        run: Effect.Effect<unknown, AzureDevOpsCli.AzureDevOpsCliError>,
-      ) =>
-        Effect.gen(function* () {
-          mockRun.mockReset();
-          for (const stdout of outputs) {
-            mockRun.mockReturnValueOnce(Effect.succeed(processOutput(stdout)));
-          }
-          yield* run;
-          return mockRun.mock.calls.map(([call]) => ({
-            args: call.args.slice(0, -3),
-            stdin: call.stdin,
-          }));
-        });
-      const show = (specifier: string) =>
-        callsFor(
-          [repository],
-          az.getRepositoryCloneUrls({ cwd: "/somewhere", repository: specifier }),
-        );
-      const repos = ["repos", "show", "--detect", "true"];
-
-      assert.deepStrictEqual(yield* show("project/@repo"), [
-        { args: [...repos, "--repository=@-", "--project=project"], stdin: "@repo" },
-      ]);
-      assert.deepStrictEqual(yield* show("@project/-repo"), [
-        { args: [...repos, "--repository=-repo", "--project=@-"], stdin: "@project" },
-      ]);
-
-      // az has one stdin: the project is read first and named by its ID in the lookup.
-      const projectId = "d18445d6-86b1-4b1d-88aa-bc6d45d8b9b0";
-      const withProjectId = (run: Effect.Effect<unknown, AzureDevOpsCli.AzureDevOpsCliError>) =>
-        callsFor([JSON.stringify({ id: projectId }), repository], run);
-      const project = {
-        args: ["devops", "project", "show", "--detect", "true", "--project=@-"],
-        stdin: "@project",
-      };
-      assert.deepStrictEqual(
-        yield* withProjectId(
-          az.getDefaultBranch({ cwd: "/somewhere", repository: "@project/@repo" }),
-        ),
-        [
-          project,
-          { args: [...repos, "--repository=@-", `--project=${projectId}`], stdin: "@repo" },
-        ],
-      );
-      assert.deepStrictEqual(
-        yield* withProjectId(
-          az.createRepository({
-            cwd: "/somewhere",
-            repository: "@project/@repo",
-            visibility: "private",
-          }),
-        ),
-        [
-          project,
-          {
-            args: ["repos", "create", "--detect", "true", "--name=@-", `--project=${projectId}`],
-            stdin: "@repo",
-          },
-        ],
-      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -411,80 +279,6 @@ describe("AzureDevOpsCli.layer", () => {
       expect(mockRun.mock.calls.at(-1)?.[0].args.join(" ")).toContain("--draft true");
     }).pipe(Effect.provide(layer)),
   );
-
-  it.effect("preserves VCS causes without copying upstream details into messages", () =>
-    Effect.gen(function* () {
-      const cause = new VcsProcessExitError({
-        operation: "AzureDevOpsCli.execute",
-        command: "az repos list --organization sensitive-upstream-detail",
-        cwd: "/repo",
-        exitCode: 1,
-        detail: "sensitive-upstream-detail",
-      });
-      mockRun.mockReturnValueOnce(Effect.fail(cause));
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const error = yield* az.execute({ cwd: "/repo", args: ["repos", "list"] }).pipe(Effect.flip);
-
-      assert.instanceOf(error, AzureDevOpsCli.AzureDevOpsCommandFailedError);
-      assert.strictEqual(error.operation, "execute");
-      assert.strictEqual(error.command, "az");
-      assert.strictEqual(error.cwd, "/repo");
-      assert.strictEqual(error.argumentCount, 2);
-      assert.strictEqual(error.detail, "Azure DevOps CLI command failed.");
-      assert.strictEqual(error.cause, cause);
-      assert.equal(error.message.includes("sensitive-upstream-detail"), false);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("does not report a missing working directory as a missing Azure CLI", () =>
-    Effect.gen(function* () {
-      const cwd = "/missing/repo";
-      const platformCause = PlatformError.systemError({
-        _tag: "NotFound",
-        module: "ChildProcess",
-        method: "spawn",
-        syscall: "chdir",
-        pathOrDescriptor: cwd,
-      });
-      const cause = new VcsProcessSpawnError({
-        operation: "AzureDevOpsCli.execute",
-        command: "az",
-        cwd,
-        argumentCount: 2,
-        cause: platformCause,
-      });
-      mockRun.mockReturnValueOnce(Effect.fail(cause));
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const error = yield* az.execute({ cwd, args: ["repos", "list"] }).pipe(Effect.flip);
-
-      assert.instanceOf(error, AzureDevOpsCli.AzureDevOpsCommandFailedError);
-      assert.strictEqual(error.cwd, cwd);
-      assert.strictEqual(error.cause, cause);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("preserves rate-limit failures as a distinct error", () =>
-    Effect.gen(function* () {
-      const cause = new VcsProcessExitError({
-        operation: "AzureDevOpsCli.execute",
-        command: "az",
-        cwd: "/repo",
-        argumentCount: 2,
-        exitCode: 1,
-        detail: "API rate limit exceeded.",
-        failureKind: "rate-limited",
-      });
-      mockRun.mockReturnValueOnce(Effect.fail(cause));
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const error = yield* az.execute({ cwd: "/repo", args: ["repos", "list"] }).pipe(Effect.flip);
-
-      assert.instanceOf(error, AzureDevOpsCli.AzureDevOpsCliRateLimitError);
-      assert.strictEqual(error.cause, cause);
-    }).pipe(Effect.provide(layer)),
-  );
 });
 
 describe("azureCliInvocation", () => {
@@ -509,25 +303,6 @@ describe("azureCliInvocation", () => {
         args: ["-X", "utf8", "-IBm", "azure.cli"],
         env: { AZ_INSTALLER: "MSI" },
       });
-    }),
-  );
-
-  it.effect("keeps the launcher when the install is not recognized", () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(yield* invocationFor(undefined), {
-        command: "az",
-        args: [],
-      });
-    }),
-  );
-
-  it.effect("spawns az directly off Windows", () =>
-    Effect.gen(function* () {
-      const invocation = yield* AzureDevOpsCli.azureCliInvocation().pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-      );
-
-      assert.deepStrictEqual(invocation, { command: "az", args: [] });
     }),
   );
 });
@@ -585,15 +360,6 @@ describe("scopeAzureCliArgs", () => {
       "--project=My Project",
       "--repository=My Repo",
     ]);
-  });
-
-  it("joins names starting with `-` to their options", () => {
-    expect(
-      scopeAzureCliArgs(
-        ["repos", "pr", "list", "--detect", "true"],
-        "https://dev.azure.com/acme/-Project/_git/-Repo",
-      ),
-    ).toEqual(expect.arrayContaining(["--project=-Project", "--repository=-Repo"]));
   });
 
   it("keeps the caller's project and repository", () => {

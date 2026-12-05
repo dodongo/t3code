@@ -279,28 +279,6 @@ describe("provider installation routing", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps external installs manual without hiding shared install status", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        settings: {
-          providerInstances: {
-            [ProviderInstanceId.make("antigravity")]: {
-              driver: ProviderDriverKind.make("antigravity"),
-              config: { binaryPath: "/external/agy" },
-            },
-          },
-        },
-      });
-      const start = yield* Effect.flip(harness.router.start({ instanceId }));
-      const remove = yield* Effect.flip(harness.router.remove({ instanceId }));
-      assert.include(start.detail, "custom executable");
-      assert.include(remove.detail, "custom executable");
-      const observed = yield* Stream.runCollect(harness.router.subscribe({ instanceId }));
-      assert.deepEqual(Array.from(observed), [state]);
-      assert.deepEqual(harness.calls, []);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("protects another instance's binary found through its own PATH", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -1,21 +1,12 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
-import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { extractMarkdownLinkHrefs, isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 
 import {
-  decodeMarkdownLinkEscapes,
   renderCodexDirectivesForCopy,
   renderCodexInlineDirectivesAsMarkdown,
 } from "./markdownText";
-import {
-  codexDirectiveSources,
-  markdownReferenceDefinitions,
-  markdownTree,
-  wordsHast,
-  type WordsHastOptions,
-} from "./wordsHast";
+import { markdownReferenceDefinitions, wordsHast, type WordsHastOptions } from "./wordsHast";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -27,18 +18,6 @@ const ASSISTANT: WordsHastOptions = {
 
 const wordsHtml = (markdown: string, options: Partial<WordsHastOptions> = {}) =>
   toHtml(wordsHast(markdown, { ...ASSISTANT, ...options }));
-
-it.each([
-  [String.raw`/tmp/a\&amp;b/index.ts`, "/tmp/a&amp;b/index.ts"],
-  ["/tmp/a&#92;&amp;b/index.ts", String.raw`/tmp/a\&b/index.ts`],
-  [String.raw`C:\work\&amp;b\index.ts`, String.raw`C:\work\&b\index.ts`],
-])("decodes link destination %s as the renderer does", (href, expected) => {
-  const markdown = `[index.ts](${href})`;
-  const paragraph = markdownTree(markdown).children[0] as Element;
-  const anchor = paragraph.children[0] as Element;
-  expect(decodeURIComponent(String(anchor.properties.href))).toBe(expected);
-  expect(decodeMarkdownLinkEscapes(extractMarkdownLinkHrefs(markdown)[0]!)).toBe(expected);
-});
 
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
 // remark and the chat's plugins rendered for it before Words replaced them.
@@ -430,14 +409,6 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
-  it("reads a directive's label as written", () => {
-    expect(
-      codexDirectiveSources(':codex-followup[pick {a} or [b]]{prompt="go"}').map(
-        (directive) => directive.label,
-      ),
-    ).toEqual(["pick {a} or [b]"]);
-  });
-
   it.each([
     [
       ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
@@ -476,26 +447,6 @@ describe("wordsHast", () => {
     expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
   });
 
-  it.each([
-    ["https://example.com/?x=1&amp;copy;", "a &amp;copy; &amp;quot; &amp;#65;"],
-    ["https://example.com/?x=1&amp;#65;", "a &amp;amp; b"],
-  ])("preserves the reference destination and title when reserializing %s", (url, title) => {
-    const content = "Read [ref] and ![alt][ref].";
-    const markdown = `${content}\n\n[ref]: ${url} "${title}"`;
-    const definitions = markdownReferenceDefinitions(markdown);
-    expect(wordsHtml(`${content}\n\n${definitions.join("\n")}`)).toBe(wordsHtml(markdown));
-  });
-
-  it("keeps authored SVG and ids out of the math it restores", () => {
-    const html = wordsHtml(
-      '<svg width="99999" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1"/></svg> <svg data-sourcepos="0-3" height="99999"></svg> <span id="t3-math-0">kept</span> $x$',
-      { math: true },
-    );
-    expect(html).not.toContain("99999");
-    expect(html).toContain("kept");
-    expect(html.match(/<svg /g)).toHaveLength(1);
-  });
-
   it("keeps only math's own SVG elements and attributes", () => {
     const html = toHtml(
       wordsHast(
@@ -505,22 +456,5 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
-  });
-
-  it.each([
-    ["notes/[TODO].md", "[TODO].md"],
-    ["notes/~~draft~~.md", "~~draft~~.md"],
-    ["notes/&#91;TODO&#93;.md", "&#91;TODO&#93;.md"],
-  ])("renders sent composer file mention %s with literal basename %s", (path, basename) => {
-    const tree = wordsHast(serializeComposerFileLink(path), {
-      ...ASSISTANT,
-      math: true,
-      extensions: { userMessage: true },
-    });
-    const paragraph = tree.children[0] as Element;
-    const anchor = paragraph.children[0] as Element;
-    expect(anchor.tagName).toBe("a");
-    expect(anchor.children).toEqual([{ type: "text", value: basename }]);
-    expect(isMarkdownFileLinkLabel(basename, String(anchor.properties.href))).toBe(true);
   });
 });

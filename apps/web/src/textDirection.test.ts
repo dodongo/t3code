@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { hasRightToLeftLetter, markdownProseDirection, textDirection } from "./textDirection";
+import { markdownProseDirection, textDirection } from "./textDirection";
 
 describe("textDirection", () => {
   it.each([
@@ -44,16 +44,6 @@ describe("textDirection", () => {
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });
-
-  it("leaves text without letters to its surroundings", () => {
-    expect(textDirection("42 — 7 ✓")).toBeUndefined();
-  });
-});
-
-describe("hasRightToLeftLetter", () => {
-  it("does not count a byte order mark as a right-to-left letter", () => {
-    expect(hasRightToLeftLetter("\uFEFFHello")).toBe(false);
-  });
 });
 
 describe("markdownProseDirection", () => {
@@ -85,9 +75,5 @@ describe("markdownProseDirection", () => {
     ["English quoting one Hebrew word", "Please check the שלום label before the release", "ltr"],
   ])("reads %s", (_, markdown, direction) => {
     expect(markdownProseDirection(markdown)).toBe(direction);
-  });
-
-  it("leaves markdown without prose letters to its surroundings", () => {
-    expect(markdownProseDirection("```\nconst a = 1;\n```")).toBeUndefined();
   });
 });

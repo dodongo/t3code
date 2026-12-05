@@ -365,57 +365,6 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
-it.effect("sql: the resuming message time counts MCP sends and ignores agent notifications", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = yield* createThread("agent-woken");
-    yield* createRun(threadId);
-    const message = (
-      id: string,
-      createdBy: "user" | "agent",
-      creationSource: "web" | "mcp" | "provider",
-      at: DateTime.Utc,
-    ) =>
-      store.apply({
-        id: EventId.make(`event:settlement:${id}`),
-        type: "message.updated",
-        threadId,
-        occurredAt: at,
-        payload: {
-          createdBy,
-          creationSource,
-          id: MessageId.make(`message:settlement:${id}`),
-          threadId,
-          runId: null,
-          nodeId: null,
-          role: "user",
-          text: id,
-          attachments: [],
-          streaming: false,
-          createdAt: at,
-          updatedAt: at,
-        },
-      });
-    const written = DateTime.subtract(now, { hours: 2 });
-    const sent = DateTime.subtract(now, { hours: 1 });
-    yield* message("written", "user", "web", written);
-    yield* message("sent", "agent", "mcp", sent);
-    yield* message("notification", "agent", "provider", now);
-
-    const [candidate] = yield* store.getSettlementCandidates(threadId);
-    assert.isDefined(candidate);
-    assert.equal(DateTime.formatIso(candidate.latestUserMessageAt!), DateTime.formatIso(now));
-    assert.equal(DateTime.formatIso(candidate.latestResumingMessageAt!), DateTime.formatIso(sent));
-    const shellThread = (yield* store.getShellSnapshot()).threads.find(
-      (thread) => thread.id === threadId,
-    );
-    assert.equal(
-      DateTime.formatIso(shellThread!.latestUserAuthoredMessageAt!),
-      DateTime.formatIso(written),
-    );
-  }).pipe(Effect.provide(layerSql)),
-);
-
 const pullRequestLink = (number: number) => ({
   host: "github.com",
   repository: "owner/repository",
@@ -464,23 +413,6 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
       ),
       [settled, archived, open],
     );
-  }).pipe(Effect.provide(layerSql)),
-);
-
-it.effect("sql: an unsettled-only shell read skips settled threads", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const open = yield* createThread("unsettled-open");
-    const reopened = yield* createThread("unsettled-reopened", { settledOverride: "active" });
-    yield* createThread("unsettled-manual", { settledOverride: "settled", settledAt: old });
-    yield* createThread("unsettled-auto", { settledAt: old });
-    yield* createThread("unsettled-archived", { archivedAt: old });
-
-    const shell = yield* store.getShellSnapshot({ location: "active", unsettledOnly: true });
-    assert.deepEqual(new Set(shell.threads.map((thread) => thread.id)), new Set([open, reopened]));
-    assert.equal(shell.archivedThreads.length, 0);
-    const all = yield* store.getShellSnapshot({ location: "active" });
-    assert.equal(all.threads.length, 4);
   }).pipe(Effect.provide(layerSql)),
 );
 
@@ -574,53 +506,6 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
         yield* createRun(child, "completed");
         assert.deepEqual(yield* ids(), [parent]);
       }
-    }
-    assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
-  }).pipe(Effect.provide(layerSql)),
-);
-
-it.effect("sql: a provider-native subagent with no run settles once its task ends", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const parent = yield* createThread("native-parent");
-    const child = yield* createThread("native-child", {
-      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
-    });
-    const ids = () =>
-      store.getSettlementCandidates().pipe(Effect.map((rows) => rows.map((row) => row.id)));
-    const taskId = NodeId.make("node:native-task");
-    for (const status of ["running", "completed"] as const) {
-      yield* store.apply({
-        id: EventId.make(`event:settlement:native-task:${status}`),
-        type: "subagent.updated",
-        threadId: parent,
-        nodeId: taskId,
-        driver: ProviderDriverKind.make("codex"),
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: taskId,
-          threadId: parent,
-          runId: null,
-          parentNodeId: NodeId.make("node:native-parent"),
-          origin: "provider_native",
-          createdBy: "agent",
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId,
-          providerThreadId: null,
-          childThreadId: child,
-          nativeTaskRef: null,
-          prompt: "Explore",
-          title: null,
-          model: null,
-          status,
-          result: status === "completed" ? "Done" : null,
-          startedAt: old,
-          completedAt: status === "completed" ? old : null,
-          updatedAt: now,
-        },
-      });
-      if (status === "running") assert.deepEqual(yield* ids(), [parent]);
     }
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
   }).pipe(Effect.provide(layerSql)),

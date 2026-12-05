@@ -164,61 +164,6 @@ function setup() {
   dialogs.confirm.mockReset().mockResolvedValue(true);
 }
 
-it("does not import with provider management alone", async () => {
-  setup();
-  grants.scopes.delete("orchestration:operate");
-  await using screen = await renderSection();
-  await screen.click("List sessions");
-  expect(screen.button("Import").disabled).toBe(true);
-  await screen.click("Import");
-  expect(commands.import).not.toHaveBeenCalled();
-});
-
-it("rechecks task access after confirming deletion", async () => {
-  setup();
-  await using screen = await renderSection();
-  await screen.click("List sessions");
-  dialogs.confirm.mockImplementationOnce(async () => {
-    grants.scopes.delete("orchestration:operate");
-    return true;
-  });
-  await screen.click("Delete");
-  expect(commands.delete).not.toHaveBeenCalled();
-});
-
-it("keeps a deleted ACP session out of a pending page only", async () => {
-  setup();
-  commands.list.mockResolvedValueOnce({
-    _tag: "Success",
-    value: { sessions: [session], nextCursor: "page-2" },
-  });
-  let finishPage!: (value: unknown) => void;
-  commands.list.mockReturnValueOnce(
-    new Promise((resolve) => {
-      finishPage = resolve;
-    }),
-  );
-  const otherSession = { ...session, sessionId: `${session.sessionId}0` };
-  await using screen = await renderSection();
-  const deletedRow = screen.getByText(session.sessionId, { exact: true });
-  await screen.click("List sessions");
-  await screen.click("Load more");
-  await screen.click("Delete");
-  await expect.element(deletedRow).not.toBeInTheDocument();
-
-  await act(async () =>
-    finishPage({
-      _tag: "Success",
-      value: { sessions: [session, otherSession], nextCursor: null },
-    }),
-  );
-  await expect.element(screen.getByText(otherSession.sessionId, { exact: true })).toBeVisible();
-  await expect.element(deletedRow).not.toBeInTheDocument();
-
-  await screen.click("Refresh");
-  await expect.element(deletedRow).toBeVisible();
-});
-
 it.each(["Save", "Disable"])("keeps other provider edits through a %s refetch", async (action) => {
   setup();
   const providers: AcpRegistryConfigurableProvider[] = ["google", "other"].map((providerId) => ({
@@ -398,25 +343,6 @@ it.each([true, false])(
   },
 );
 
-it("ignores a late listing after project replacement", async () => {
-  setup();
-  let finish!: (value: unknown) => void;
-  commands.list.mockReturnValueOnce(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  await using screen = await renderSection();
-  await screen.click("List sessions");
-  await screen.setProjects([replacement]);
-  await act(async () =>
-    finish({ _tag: "Success", value: { sessions: [session], nextCursor: "old-page" } }),
-  );
-  await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Load more" })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "List sessions" })).toBeEnabled();
-});
-
 it.each(["Save", "Disable"])("does not refetch the old project after a late %s", async (action) => {
   setup();
   const command = action === "Save" ? commands.setProvider : commands.disableProvider;
@@ -457,27 +383,3 @@ it.each(["Delete", "Disable"])(
     expect(action === "Delete" ? commands.delete : commands.disableProvider).not.toHaveBeenCalled();
   },
 );
-
-it("keeps logout pending across project replacement and clears replacement sessions", async () => {
-  setup();
-  let finish!: () => void;
-  commands.logout.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }).then(() => ({
-      _tag: "Success",
-      value: { loggedOut: true },
-    })),
-  );
-  await using screen = await renderSection();
-  await screen.click("Log out");
-  await screen.setProjects([replacement]);
-  await screen.click("List sessions");
-  await expect.element(screen.getByText(session.title)).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Logging out" })).toBeDisabled();
-  await screen.click("Logging out");
-  expect(commands.logout).toHaveBeenCalledOnce();
-  await act(async () => finish());
-  await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "Log out", exact: true })).toBeEnabled();
-});

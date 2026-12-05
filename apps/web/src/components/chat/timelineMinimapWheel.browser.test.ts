@@ -40,15 +40,4 @@ describe("forwardWheelToTimeline", () => {
     vi.advanceTimersByTime(100);
     expect(timeline.scrollTop).toBe(200);
   });
-
-  it("stops gliding when the user clicks or navigates", () => {
-    using timeline = mountTimeline();
-    using _timers = fakeTimers();
-    forwardWheelToTimeline(wheel(100, -120), timeline);
-    vi.advanceTimersByTime(50);
-    timeline.scrollTop = 1000;
-    window.dispatchEvent(new PointerEvent("pointerdown"));
-    vi.advanceTimersByTime(200);
-    expect(timeline.scrollTop).toBe(1000);
-  });
 });

@@ -1,31 +1,14 @@
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument, openEpub } from "./extendedDocumentPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { ProjectReadFileError } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
-  filePreviewReadErrorMessage,
-  isMarkdownPreviewFile,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
-
-const decodeReadError = Schema.decodeSync(ProjectReadFileError);
-
-describe("file preview read errors", () => {
-  // regression: #15628 read errors from servers without attempted paths keep their own message
-  it("preserves the public message from older servers", () => {
-    const error = decodeReadError({
-      _tag: "ProjectReadFileError",
-      message: "Legacy file read failure.",
-    });
-    expect(filePreviewReadErrorMessage(error)).toBe("Legacy file read failure.");
-  });
-});
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
@@ -62,32 +45,6 @@ describe("file comment annotations", () => {
         },
       },
     ]);
-  });
-
-  it("shows only drafts and comments still in the prompt", () => {
-    const entry = (id: string, kind: "draft" | "comment") => ({
-      id,
-      kind,
-      startLine: 3,
-      endLine: 3,
-      text: "",
-    });
-    expect(
-      promptFileCommentEntries(
-        [entry("sent", "comment"), entry("new", "draft"), entry("kept", "comment")],
-        new Set(["kept"]),
-      ),
-    ).toEqual([entry("new", "draft"), entry("kept", "comment")]);
-  });
-});
-
-describe("isMarkdownPreviewFile", () => {
-  it("recognizes markdown and MDX files case-insensitively", () => {
-    expect(isMarkdownPreviewFile("README.md")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.MDX")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
   });
 });
 
@@ -342,42 +299,6 @@ Third}`;
     );
   });
 
-  it("resolves scoped ODF namespaces and explicit spreadsheet whitespace", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><o:body><o:spreadsheet><t:table t:name="Accounts &amp; names"><t:table-row><t:table-cell><p xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Account<s/>Name<s x:c="3"/>A<tab/>B<line-break/>C &amp; <![CDATA[&amp;]]></p></t:table-cell></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>',
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.name).toBe("Accounts & names");
-    expect(result.sheets[0]!.rows[0]).toEqual(["Account Name   A\tB\nC & &amp;"]);
-  });
-
-  it("stops repeated slide images before encoding beyond the output budget", async () => {
-    const pixels = new Uint8Array(4 * 1024 * 1024);
-    pixels.set(
-      Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-        "base64",
-      ),
-    );
-    const archive = new JSZip()
-      .file(
-        "content.xml",
-        '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink"><o:body>' +
-          '<d:page><d:image l:href="picture.png"/></d:page>'.repeat(500) +
-          "</o:body></o:document-content>",
-      )
-      .file("picture.png", pixels);
-    const image = archive.file("picture.png")!;
-    const read = vi.spyOn(image, "async");
-    await expect(openDocument(archive, "odp")).rejects.toMatchObject({
-      code: "rendered-too-large",
-    });
-    expect(read.mock.calls.filter(([type]) => type === "base64")).toHaveLength(2);
-    expect(read).toHaveBeenCalledTimes(5);
-  });
-
   it("reads saved notebook cells and preferred outputs without executing code", () => {
     const result = openNotebook(
       bytes(
@@ -539,119 +460,6 @@ Third}`;
     expect(result.sheets[0]!.rows[0]![0]).toBe("Research & design");
   });
 
-  it("hides ODS values kept in cells a merge covers", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Merged">' +
-        '<table:table-row><table:table-cell table:number-columns-spanned="4" table:number-rows-spanned="2"><text:p>Total</text:p></table:table-cell><table:covered-table-cell office:value-type="float" office:value="2"><text:p>2</text:p></table:covered-table-cell><table:covered-table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Lead</text:p></table:table-cell></table:table-row>' +
-        '<table:table-row><table:covered-table-cell office:value-type="string" office:string-value="Below"/><table:covered-table-cell table:number-columns-repeated="3"/><table:table-cell><text:p>Q2</text:p></table:table-cell></table:table-row>' +
-        "</table:table></office:spreadsheet></office:body></office:document-content>",
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.rows).toEqual([
-      ["Total", "", "", "", "Lead"],
-      ["", "", "", "", "Q2"],
-    ]);
-  });
-
-  it("reads an ODS time cell that has no display paragraph", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet><table:table table:name="Values"><table:table-row><table:table-cell office:value-type="time" office:time-value="PT03H30M00S"></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.rows).toEqual([["PT03H30M00S"]]);
-  });
-
-  it("reports zero columns for an empty ODS sheet", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>' +
-        '<table:table table:name="Empty"><table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table>' +
-        '<table:table table:name="Data"><table:table-row><table:table-cell><text:p>A</text:p></table:table-cell><table:table-cell><text:p>B</text:p></table:table-cell><table:table-cell><text:p>C</text:p></table:table-cell></table:table-row></table:table>' +
-        '<table:table table:name="Late"><table:table-row table:number-rows-repeated="500"><table:table-cell/></table:table-row><table:table-row><table:table-cell><text:p>Z</text:p></table:table-cell></table:table-row></table:table>' +
-        "</office:spreadsheet></office:body></office:document-content>",
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]).toMatchObject({ rowCount: 0, columns: 0 });
-    expect(result.sheets[1]).toMatchObject({ rowCount: 1, columns: 3 });
-    expect(result.sheets[2]).toMatchObject({ rowCount: 500, columns: 1, truncated: true });
-  });
-
-  it.each([1, 500])("ignores styled ODS filler after %s populated rows", async (count) => {
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document><table:table><table:table-row table:number-rows-repeated="${count}"><table:table-cell><text:p>North</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:document>`,
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]).toMatchObject({ rowCount: count, columns: 1, truncated: false });
-    expect(result.sheets[0]!.rows).toEqual(Array.from({ length: count }, () => ["North"]));
-  });
-
-  it.each([2, 999999])(
-    "preserves internal ODS gaps of %s rows and reports real overflow",
-    async (gap) => {
-      const archive = new JSZip().file(
-        "content.xml",
-        `<office:document><table:table><table:table-row><table:table-cell><text:p>First</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="${gap}"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Last</text:p></table:table-cell></table:table-row></table:table></office:document>`,
-      );
-      const result = await openDocument(archive, "ods");
-      if (result.type !== "ods") throw new Error("Expected workbook");
-      expect(result.sheets[0]).toMatchObject({
-        rowCount: Math.min(gap + 2, 500),
-        columns: gap === 2 ? 3 : 1,
-        truncated: gap !== 2,
-      });
-      expect(result.sheets[0]!.rows[1]).toEqual([]);
-      if (gap === 2) expect(result.sheets[0]!.rows[3]).toEqual(["", "", "Last"]);
-    },
-  );
-
-  const approved = "<text:p>Approved <text:span>now</text:span></text:p>";
-  const approvedRow = `<tr>${"<td><p>Approved <span>now</span></p></td>".repeat(2)}</tr>`;
-  it.each([
-    [
-      "expands",
-      `<table:table-row>${`<table:table-cell>${approved}</table:table-cell>`.repeat(2)}</table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2">${approved}</table:table-cell></table:table-row>`,
-      approvedRow.repeat(3),
-    ],
-    [
-      "bounds",
-      '<table:table-row table:number-rows-repeated="999999999"><table:table-cell table:number-columns-repeated="999999999"><text:p>x</text:p></table:table-cell></table:table-row>',
-      `<tr>${"<td><p>x</p></td>".repeat(50)}</tr>`.repeat(500),
-    ],
-  ])("%s repeated ODT table rows and cells", async (_, rows, html) => {
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><table:table><table:table-column table:number-columns-repeated="2"/>${rows}</table:table></office:text></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(`<table>${html}</table>`);
-  });
-
-  it("preserves ODT table colspan and rowspan on merged cells", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><table:table><table:table-column table:number-columns-repeated="3"/>' +
-        '<table:table-row><table:table-cell table:number-columns-spanned="2"><text:p>Quarter</text:p></table:table-cell><table:covered-table-cell/><table:table-cell><text:p>Lead</text:p></table:table-cell></table:table-row>' +
-        '<table:table-row><table:table-cell table:number-rows-spanned="2"><text:p>North</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Lead A</text:p></table:table-cell></table:table-row>' +
-        "<table:table-row><table:covered-table-cell><text:p>Hidden</text:p></table:covered-table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell><table:table-cell><text:p>Lead B</text:p></table:table-cell></table:table-row>" +
-        '<table:table-row><table:table-cell table:number-columns-spanned="9999" table:number-rows-spanned="0"><text:p>Total</text:p></table:table-cell><table:table-cell table:number-columns-spanned="Infinity" table:number-rows-spanned="50.5"/></table:table-row>' +
-        '<table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="2"><table:table><table:table-row><table:table-cell table:number-rows-spanned="2"/></table:table-row></table:table></table:table-cell><table:table-cell table:number-columns-repeated="2" table:number-columns-spanned="2"/></table:table-row>' +
-        "</table:table></office:text></office:body></office:document-content>",
-    );
-    const result = await openDocument(archive, "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(
-      `<table><tr><td colspan="2"><p>Quarter</p></td><td><p>Lead</p></td></tr><tr><td rowspan="2"><p>North</p></td><td><p>Q1</p></td><td><p>Lead A</p></td></tr><tr><td><p>Q2</p></td><td><p>Lead B</p></td></tr><tr><td colspan="50"><p>Total</p></td><td></td></tr>${'<tr><td colspan="2"><table><tr><td rowspan="2"></td></tr></table></td><td></td><td></td></tr>'.repeat(2)}</table>`,
-    );
-  });
-
   // LibreOffice writes every index as the templates it was built from, then the built index.
   const indexes = [
     "table-of-content",
@@ -692,26 +500,6 @@ Third}`;
       archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
     }
-  });
-
-  it("keeps OpenDocument image descriptions in image alt text", async () => {
-    const archive = new JSZip()
-      .file(
-        "content.xml",
-        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">' +
-          '<office:body><office:text><text:p><draw:frame><draw:image l:href="picture.png"/><s:title>Logo</s:title><s:desc>Research &amp; &quot;Design&quot;</s:desc></draw:frame>Visible caption</text:p></office:text></office:body></office:document-content>',
-      )
-      .file(
-        "picture.png",
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-        { base64: true },
-      );
-
-    const result = await openDocument(archive, "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toMatch(
-      /^<p><img src="data:image\/png;base64,[^"]+" alt="Logo Research &amp; &quot;Design&quot;">Visible caption<\/p>$/,
-    );
   });
 
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {

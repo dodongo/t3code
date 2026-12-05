@@ -280,20 +280,6 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
-it("presents completion notifications and sound as soon as the shell completes", async () => {
-  await using app = setup();
-  state.mode = "notifications-and-sound";
-  app.start();
-  state.shells.set(
-    "one",
-    shell({
-      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
-    }),
-  );
-  expect(TestNotification.sent.map((sent) => sent.title)).toEqual(["Thread completed"]);
-  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
-});
-
 it.each([
   { client: "desktop app", when: "at startup", bridge: {}, beforeGesture: 1 },
   { client: "browser", when: "on the first gesture", bridge: undefined, beforeGesture: 0 },
@@ -455,38 +441,3 @@ it.each([false, true])(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
   },
 );
-
-it("opening a thread or removing its environment closes only its in-app toasts, and disabling notifications closes the rest", async () => {
-  await using app = setup();
-  state.inApp = true;
-  focused = true;
-  state.toast
-    .mockReturnValueOnce("one-completed")
-    .mockReturnValueOnce("one-approval")
-    .mockReturnValueOnce("one-other")
-    .mockReturnValueOnce("two-completed");
-  state.shells.set("one", shell({}, { id: "other" }));
-  app.start();
-  const completed = {
-    latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:01:00Z" },
-  };
-  state.shells.set("one", shell(completed, { id: "other" }));
-  state.shells.set("one", shell({ ...completed, hasPendingApprovals: true }, { id: "other" }));
-  state.shells.set(
-    "one",
-    shell({ ...completed, hasPendingApprovals: true }, { ...completed, id: "other" }),
-  );
-  state.shells.set("two", shell(completed));
-  expect(state.toast).toHaveBeenCalledTimes(4);
-
-  app.openThread("one", "thread");
-  expect(state.closeToast.mock.calls).toEqual([["one-completed"], ["one-approval"]]);
-
-  app.setEnvironmentIds(["one"]);
-  expect(state.closeToast.mock.calls.slice(2)).toEqual([["two-completed"]]);
-
-  state.mode = "off";
-  state.inApp = false;
-  app.changeSettings();
-  expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
-});

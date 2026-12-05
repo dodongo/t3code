@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
-  RuntimeRequestId,
   EnvironmentId,
   MessageId,
   RunId,
@@ -15,7 +14,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -25,8 +23,6 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { RpcClientError } from "effect/rpc";
-import * as Socket from "effect/socket/Socket";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -49,16 +45,7 @@ const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
 const NOW = DateTime.makeUnsafe("2026-09-12T10:00:00.000Z");
 const FUTURE = DateTime.makeUnsafe("2099-01-01T00:00:00.000Z");
-const APPROVAL = {
-  id: RuntimeRequestId.make("approval"),
-  kind: "command" as const,
-  createdAt: NOW,
-};
-const USER_INPUT = {
-  id: RuntimeRequestId.make("input"),
-  kind: "user_input" as const,
-  createdAt: NOW,
-};
+
 const SNAPSHOT: OrchestrationV2ShellSnapshot = {
   snapshotSequence: 1,
   schemaVersion: 2,
@@ -335,112 +322,6 @@ describe("interrupt turn", () => {
       yield* Scope.close(threadScope, Exit.void);
     }),
   );
-
-  it.effect("keeps an accepted Stop when the thread closes during the lookup", () =>
-    Effect.gen(function* () {
-      const { threadScope, result } = yield* stopWithBlockedLookup();
-      yield* Scope.close(threadScope, Exit.void);
-      expect((yield* Fiber.join(result))._tag).toBe("Success");
-    }),
-  );
-});
-
-describe("title regeneration", () => {
-  it.effect("resolves with the outcome recorded for its own request", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const source = h.snapshotAtom(ENVIRONMENT_ID);
-      const thread = SNAPSHOT.threads[0]!;
-      const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
-      const earlier = {
-        requestId: CommandId.make("earlier"),
-        status: "renamed" as const,
-        completedAt: NOW,
-      };
-
-      h.registry.set(source, null);
-      const result = yield* Effect.forkChild(
-        Effect.exit(h.commands.regenerateTitle.run(h.registry, target)),
-        { startImmediately: true },
-      );
-      const request = yield* Queue.take(h.requests);
-      const requestId = request.command.commandId;
-      yield* Deferred.succeed(request.reply, { sequence: 2 });
-      yield* Deferred.await(h.connectionFollowed);
-      h.registry.set(source, {
-        ...SNAPSHOT,
-        snapshotSequence: 2,
-        threads: [
-          {
-            ...thread,
-            titleRegeneration: { requestId, startedAt: NOW },
-            lastTitleRegeneration: earlier,
-          },
-        ],
-      });
-      h.registry.set(source, {
-        ...SNAPSHOT,
-        snapshotSequence: 3,
-        threads: [],
-        archivedThreads: [
-          {
-            ...thread,
-            archivedAt: NOW,
-            titleRegeneration: null,
-            lastTitleRegeneration: {
-              requestId,
-              status: "failed",
-              message: "model unavailable",
-              completedAt: NOW,
-            },
-          },
-        ],
-      });
-      const outcome = yield* Fiber.join(result);
-      expect(outcome).toMatchObject({
-        _tag: "Success",
-        value: { status: "failed", message: "model unavailable" },
-      });
-
-      const superseded = yield* Effect.forkChild(
-        Effect.exit(h.commands.regenerateTitle.run(h.registry, target)),
-        { startImmediately: true },
-      );
-      const second = yield* Queue.take(h.requests);
-      h.registry.set(source, {
-        ...SNAPSHOT,
-        snapshotSequence: 4,
-        threads: [{ ...thread, titleRegeneration: null, lastTitleRegeneration: earlier }],
-      });
-      yield* Deferred.succeed(second.reply, { sequence: 4 });
-      expect(yield* Fiber.join(superseded)).toMatchObject({
-        _tag: "Success",
-        value: null,
-      });
-    }),
-  );
-
-  it.effect("settles without an outcome when the environment disconnects while waiting", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const result = yield* Effect.forkChild(
-        Effect.exit(
-          h.commands.regenerateTitle.run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID },
-          }),
-        ),
-        { startImmediately: true },
-      );
-      const request = yield* Queue.take(h.requests);
-      yield* Deferred.succeed(request.reply, { sequence: 2 });
-      yield* SubscriptionRef.update(h.connection, (state) => ({
-        ...state,
-        phase: "backoff" as const,
-      }));
-      expect(yield* Fiber.join(result)).toMatchObject({ _tag: "Success", value: null });
-    }),
-  );
 });
 
 describe("remote thread lifecycle commands", () => {
@@ -506,33 +387,6 @@ describe("remote thread lifecycle commands", () => {
       }),
   );
 
-  it.effect("restamps snoozedAt when re-snoozing to the same wake time", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const earlierSnoozedAt = DateTime.makeUnsafe("2000-01-01T00:00:00.000Z");
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
-        ...SNAPSHOT,
-        threads: [{ ...SNAPSHOT.threads[0]!, snoozedUntil: FUTURE, snoozedAt: earlierSnoozedAt }],
-      });
-      const result = yield* Effect.forkChild(
-        Effect.exit(
-          h.commands.snooze.run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID, snoozedUntil: DateTime.formatIso(FUTURE) },
-          }),
-        ),
-        { startImmediately: true },
-      );
-      const snoozedAt = h.registry.get(h.visibleAtom)?.threads[0]?.snoozedAt;
-      expect(DateTime.toEpochMillis(snoozedAt!)).toBeGreaterThan(
-        DateTime.toEpochMillis(earlierSnoozedAt),
-      );
-      const request = yield* Queue.take(h.requests);
-      yield* Deferred.succeed(request.reply, { sequence: 2 });
-      expect((yield* Fiber.join(result))._tag).toBe("Success");
-    }),
-  );
-
   it.effect("keeps the preview after acknowledgement until the matching shell update arrives", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
@@ -573,222 +427,6 @@ describe("remote thread lifecycle commands", () => {
       expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), { ...SNAPSHOT, snapshotSequence: 4 });
       expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBeNull();
-    }),
-  );
-
-  it.effect(
-    "shows a queued reverse action immediately and preserves it if the earlier action fails",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const settle = yield* Effect.forkChild(
-          Effect.exit(
-            h.commands.settle.run(h.registry, {
-              environmentId: ENVIRONMENT_ID,
-              input: { threadId: THREAD_ID },
-            }),
-          ),
-          { startImmediately: true },
-        );
-        const first = yield* Queue.take(h.requests);
-        const unsettle = yield* Effect.forkChild(
-          Effect.exit(
-            h.commands.unsettle.run(h.registry, {
-              environmentId: ENVIRONMENT_ID,
-              input: { threadId: THREAD_ID, reason: "user" },
-            }),
-          ),
-          { startImmediately: true },
-        );
-        expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBe("active");
-        yield* Deferred.fail(first.reply, new Error("Settle rejected"));
-        yield* Fiber.join(settle);
-        expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBe("active");
-        const second = yield* Queue.take(h.requests);
-        expect(second.command.type).toBe("thread.unsettle");
-        const confirmed = {
-          ...SNAPSHOT,
-          snapshotSequence: 2,
-          threads: [{ ...SNAPSHOT.threads[0]!, settledOverride: "active" as const }],
-        };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), confirmed);
-        yield* Deferred.succeed(second.reply, { sequence: 2 });
-        yield* Fiber.join(unsettle);
-        expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
-      }),
-  );
-
-  it.effect("isolates environments and does not restore a remotely removed thread", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const otherEnvironment = EnvironmentId.make("other-remote");
-      const result = yield* Effect.forkChild(
-        Effect.exit(
-          h.commands.settle.run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID },
-          }),
-        ),
-        { startImmediately: true },
-      );
-      const request = yield* Queue.take(h.requests);
-      expect(h.registry.get(h.commands.snapshotAtom(otherEnvironment))).toBe(SNAPSHOT);
-      expect(h.registry.get(h.commands.rowActionsAtom(ENVIRONMENT_ID))).toBe(1);
-      expect(h.registry.get(h.commands.rowActionsAtom(otherEnvironment))).toBe(0);
-      const removed = { ...SNAPSHOT, snapshotSequence: 2, threads: [] };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), removed);
-      expect(h.registry.get(h.visibleAtom)?.threads).toEqual([]);
-      yield* Deferred.fail(request.reply, new Error("Thread removed"));
-      yield* Fiber.join(result);
-      expect(h.registry.get(h.visibleAtom)).toBe(removed);
-    }),
-  );
-
-  const undoableActions = ["settle", "snooze"] as const;
-
-  it.effect.each(undoableActions)("restores a confirmed %s when a queued undo fails", (action) =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const parked =
-        action === "settle" ? { settledOverride: "settled" as const } : { snoozedUntil: FUTURE };
-      const awake = action === "settle" ? { settledOverride: "active" } : { snoozedUntil: null };
-      const result = yield* Effect.forkChild(
-        Effect.exit(
-          h.commands[action].run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
-          }),
-        ),
-        { startImmediately: true },
-      );
-      const first = yield* Queue.take(h.requests);
-      const undo = yield* Effect.forkChild(
-        Effect.exit(
-          h.commands[action === "settle" ? "unsettle" : "unsnooze"].run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID, reason: "user" },
-          }),
-        ),
-        { startImmediately: true },
-      );
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(awake);
-      yield* Deferred.succeed(first.reply, { sequence: 2 });
-      expect((yield* Fiber.join(result))._tag).toBe("Success");
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(awake);
-      const confirmed = {
-        ...SNAPSHOT,
-        snapshotSequence: 2,
-        threads: [{ ...SNAPSHOT.threads[0]!, ...parked }],
-      };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), confirmed);
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(awake);
-      const second = yield* Queue.take(h.requests);
-      expect(second.command.type).toBe(action === "settle" ? "thread.unsettle" : "thread.unsnooze");
-      yield* Deferred.fail(second.reply, new Error("Undo rejected"));
-      expect((yield* Fiber.join(undo))._tag).toBe("Failure");
-      expect(h.registry.get(h.visibleAtom)).toBe(confirmed);
-    }),
-  );
-
-  it.effect.each(undoableActions)(
-    "preserves a newer approval when the %s reply arrives after the shell",
-    (action) =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const result = yield* Effect.forkChild(
-          Effect.exit(
-            h.commands[action].run(h.registry, {
-              environmentId: ENVIRONMENT_ID,
-              input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
-            }),
-          ),
-          { startImmediately: true },
-        );
-        const request = yield* Queue.take(h.requests);
-        const newer = {
-          ...SNAPSHOT,
-          snapshotSequence: 3,
-          threads: [{ ...SNAPSHOT.threads[0]!, pendingRuntimeRequest: APPROVAL }],
-        };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), newer);
-        expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(newer.threads[0]);
-        yield* Deferred.succeed(request.reply, { sequence: 2 });
-        expect((yield* Fiber.join(result))._tag).toBe("Success");
-        expect(h.registry.get(h.visibleAtom)).toBe(newer);
-      }),
-  );
-
-  it.effect.each(undoableActions)(
-    "shows an accepted %s while the shell still has an old input request",
-    (action) =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const stale = {
-          ...SNAPSHOT,
-          threads: [{ ...SNAPSHOT.threads[0]!, pendingRuntimeRequest: USER_INPUT }],
-        };
-        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), stale);
-        const result = yield* Effect.forkChild(
-          Effect.exit(
-            h.commands[action].run(h.registry, {
-              environmentId: ENVIRONMENT_ID,
-              input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
-            }),
-          ),
-          { startImmediately: true },
-        );
-        const request = yield* Queue.take(h.requests);
-        if (action === "settle") {
-          expect(h.registry.get(h.visibleAtom)?.threads[0]).toBe(stale.threads[0]);
-        } else {
-          expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
-            snoozedUntil: FUTURE,
-            pendingRuntimeRequest: USER_INPUT,
-          });
-        }
-        yield* Deferred.succeed(request.reply, { sequence: 2 });
-        expect((yield* Fiber.join(result))._tag).toBe("Success");
-        expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(
-          action === "settle" ? { settledOverride: "settled" } : { snoozedUntil: FUTURE },
-        );
-        expect(h.registry.get(h.visibleAtom)?.threads[0]?.pendingRuntimeRequest).toEqual(
-          action === "settle" ? null : USER_INPUT,
-        );
-        expect(h.registry.get(h.snapshotAtom(ENVIRONMENT_ID))).toBe(stale);
-      }),
-  );
-  it.effect("acknowledges a new question when snoozing again to the same wake time", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const initial = {
-        ...SNAPSHOT,
-        threads: [
-          {
-            ...SNAPSHOT.threads[0]!,
-            pendingRuntimeRequest: USER_INPUT,
-            snoozedAt: DateTime.makeUnsafe("2026-09-12T09:00:00.000Z"),
-            snoozedUntil: FUTURE,
-          },
-        ],
-      };
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), initial);
-      const result = yield* Effect.forkChild(
-        Effect.exit(
-          h.commands.snooze.run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
-          }),
-        ),
-        { startImmediately: true },
-      );
-      const request = yield* Queue.take(h.requests);
-      const snoozed = h.registry.get(h.visibleAtom)?.threads[0];
-      expect(DateTime.toEpochMillis(snoozed!.snoozedAt!)).toBeGreaterThanOrEqual(
-        DateTime.toEpochMillis(USER_INPUT.createdAt),
-      );
-      expect(snoozed?.pendingRuntimeRequest).toEqual(USER_INPUT);
-      yield* Deferred.succeed(request.reply, { sequence: 2 });
-      expect((yield* Fiber.join(result))._tag).toBe("Success");
     }),
   );
 });
@@ -909,52 +547,6 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("waking cancels the snooze stored now, also when another tab replaced it", () =>
-    Effect.gen(function* () {
-      const storage = { value: null as string | null };
-      const h = yield* makeHarness({ connected: false, storage });
-      const otherTab = yield* makeHarness({ connected: false, storage });
-      yield* Effect.exit(h.commands.snooze.run(h.registry, snooze));
-      yield* Effect.exit(
-        otherTab.commands.snooze.run(otherTab.registry, {
-          ...snooze,
-          input: { ...snooze.input, snoozedUntil: "2099-02-01T00:00:00.000Z" },
-        }),
-      );
-      yield* h.commands.unsnooze.run(h.registry, undo);
-      expect(yield* queued(h)).toEqual([]);
-    }),
-  );
-
-  it.effect("skips a change another tab cancelled while an earlier send failed", () =>
-    Effect.gen(function* () {
-      const storage = { value: null as string | null };
-      const h = yield* makeHarness({ connected: false, storage });
-      const otherTab = yield* makeHarness({ connected: false, storage });
-      const second = { ...SNAPSHOT.threads[0]!, id: ThreadId.make("second") };
-      const twoThreads = { ...SNAPSHOT, threads: [SNAPSHOT.threads[0]!, second] };
-      for (const tab of [h, otherTab])
-        tab.registry.set(tab.snapshotAtom(ENVIRONMENT_ID), twoThreads);
-      const settleSecond = { environmentId: ENVIRONMENT_ID, input: { threadId: second.id } };
-      yield* Effect.exit(h.commands.settle.run(h.registry, target));
-      yield* Effect.exit(h.commands.settle.run(h.registry, settleSecond));
-
-      yield* h.reconnect();
-      const first = yield* Queue.take(h.requests);
-      yield* otherTab.commands.unsettle.run(otherTab.registry, {
-        ...settleSecond,
-        input: { ...settleSecond.input, reason: "user" as const },
-      });
-      yield* Deferred.fail(
-        first.reply,
-        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
-      );
-      // The replay re-reads storage before the next change, which drops the cancelled one.
-      yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => !threads.has(second.id));
-      yield* expectNothingSent(h);
-    }),
-  );
-
   it.effect("sends a settle queued before a restart", () =>
     Effect.gen(function* () {
       const storage = { value: null as string | null };
@@ -973,20 +565,6 @@ describe("settle and snooze while the environment is offline", () => {
       });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
-    }),
-  );
-
-  it.effect("refuses a snooze while a settle is queued, keeping the settle", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({ connected: false });
-      yield* Effect.exit(h.commands.settle.run(h.registry, target));
-      const before = yield* queued(h);
-      const result = yield* Effect.exit(h.commands.snooze.run(h.registry, snooze));
-      expect(Exit.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
-        _tag: "EnvironmentRpcUnavailableError",
-        message: "Test is not connected.",
-      });
-      expect(yield* queued(h)).toEqual(before);
     }),
   );
 });

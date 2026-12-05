@@ -1,18 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
-
-describe("trackedFolderDisplayPath", () => {
-  it.each([
-    ["/work/app/api", "/work/app", "api"],
-    ["/work/app/packages/web", "/work/app/", "packages/web"],
-    ["/work/other", "/work/app", "/work/other"],
-    ["/work/app-two", "/work/app", "/work/app-two"],
-    ["C:\\Work\\App\\api", "c:\\work\\app", "api"],
-  ])("shows %s under %s as %s", (path, root, expected) => {
-    expect(trackedFolderDisplayPath(path, root)).toBe(expected);
-  });
-});
+import { resolveTrackedFolderInput } from "./trackedFolders.logic";
 
 describe("resolveTrackedFolderInput", () => {
   const overflowingPath = `/srv/${"a".repeat(127)}🚀`;

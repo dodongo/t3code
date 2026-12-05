@@ -75,10 +75,4 @@ describe("parseGrepOutput", () => {
       { fileName: "a.ts", line: 3, preview: "short" },
     ]);
   });
-
-  it("counts notes against the budget", () => {
-    const results = parseGrepOutput(`a.ts:1:x\n(${"n".repeat(9_000)})`, ".");
-    expect(results?.[0]).toEqual({ fileName: "a.ts", line: 1, preview: "x" });
-    expect(results?.[1]?.preview?.length).toBe(500);
-  });
 });

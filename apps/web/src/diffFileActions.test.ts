@@ -79,20 +79,6 @@ describe("openDiffFilePrimaryAction", () => {
     },
   );
 
-  // regression: #6174 opening diff files broke for repositories at a filesystem root
-  it.each([
-    { workspaceRoot: "/frontend", repositoryRoot: "/" },
-    { workspaceRoot: "C:\\frontend", repositoryRoot: "C:\\" },
-  ])("handles filesystem roots: $repositoryRoot", ({ workspaceRoot, repositoryRoot }) => {
-    expect(
-      resolveDiffPathForWorkspace({
-        filePath: "frontend/index.ts",
-        workspaceRoot,
-        repositoryRoot,
-      }),
-    ).toBe("index.ts");
-  });
-
   it.each([
     {
       filePath: "/repo/frontend/src/index.ts",

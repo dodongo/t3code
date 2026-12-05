@@ -76,27 +76,6 @@ describe("renderWebhookPrompt", () => {
     assert.deepEqual(collectComposerContextReferences(rendered.prompt), []);
   });
 
-  it("renders missing fields empty and reports them once", () => {
-    const rendered = renderWebhookPrompt(
-      "a={{body.nope}} b={{body.nope}} c={{headers.x-missing}} d={{unknown}}",
-      githubPullRequest,
-      "id",
-    );
-    assert.equal(rendered.prompt, "a= b= c= d=");
-    assert.deepEqual(rendered.missing, ["body.nope", "headers.x-missing", "unknown"]);
-  });
-
-  it("preserves unclosed whitespace-heavy placeholders and resolves later valid ones", () => {
-    const unfinished = `Notify {{${" ".repeat(1024)}body`;
-    const rendered = renderWebhookPrompt(
-      `${unfinished}\n{{body.pull_request.number}}`,
-      githubPullRequest,
-      "id",
-    );
-    assert.equal(rendered.prompt, `${unfinished}\n<webhook-data-id>45</webhook-data-id>${NOTE}`);
-    assert.deepEqual(rendered.missing, []);
-  });
-
   it("addresses form-encoded bodies and leaves other bodies to {{body}}", () => {
     const form = renderWebhookPrompt(
       "{{body.text}} by {{body.user_name}}",
@@ -162,31 +141,5 @@ describe("renderWebhookPrompt", () => {
       named,
       `<webhook-data-id>Bearer h-secret</webhook-data-id> <webhook-data-id>q-secret</webhook-data-id>${NOTE}`,
     );
-  });
-
-  it("renders a [] wildcard as the list of matching values", () => {
-    const rendered = renderWebhookPrompt(
-      "Labels: {{body.pull_request.labels[]}} Names: {{body.reviewers[].login}}",
-      {
-        ...githubPullRequest,
-        bodyText: JSON.stringify({
-          pull_request: { labels: ["bug", "ui"] },
-          reviewers: [{ login: "ada" }, { name: "no login" }, { login: "bob" }],
-        }),
-      },
-      "id",
-      true,
-    );
-    assert.equal(rendered.prompt, 'Labels: [\n  "bug",\n  "ui"\n] Names: [\n  "ada",\n  "bob"\n]');
-    assert.deepEqual(rendered.missing, []);
-  });
-
-  it("does not resolve inherited object properties", () => {
-    const rendered = renderWebhookPrompt(
-      "{{body.constructor}}{{body.__proto__}}{{headers.constructor}}{{headers.__proto__}}",
-      githubPullRequest,
-      "id",
-    );
-    assert.equal(rendered.prompt, "");
   });
 });

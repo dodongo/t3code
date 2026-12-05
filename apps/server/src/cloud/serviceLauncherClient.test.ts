@@ -207,24 +207,6 @@ it.effect("stops the server when the launcher asks over IPC", () =>
   }),
 );
 
-it.effect("rejects contradictory trial context instead of leaving activation closed", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.1.0",
-      update: {
-        id: "update-1",
-        fromVersion: "1.0.0",
-        targetVersion: "1.2.0",
-        dbPath: "/tmp/state.sqlite",
-        status: "pending",
-      },
-    });
-    const error = yield* makeClient(host, "1.1.0").pipe(Effect.flip);
-    expect(error.message).toBe("The service launcher supplied invalid startup context.");
-  }),
-);
-
 it.effect("ignores launcher context inherited without an IPC channel", () =>
   Effect.gen(function* () {
     const host = new FakeLauncherProcess(

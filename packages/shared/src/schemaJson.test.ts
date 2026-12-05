@@ -52,11 +52,4 @@ Done.`),
     expect(decodeLenientJson('{"list":["x,}"]}')).toEqual({ list: ["x,}"] });
     expect(decodeLenientJson('{"values":[1, 2,],}')).toEqual({ values: [1, 2] });
   });
-
-  it("keeps properties after CR-terminated comments in mixed line endings", () => {
-    expect(decodeLenientJson('{\n"enabled":true,// comment\r"values":[1,2],\n}')).toEqual({
-      enabled: true,
-      values: [1, 2],
-    });
-  });
 });

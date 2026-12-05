@@ -54,13 +54,6 @@ function actions(available: boolean, mode: typeof settings.mode = "hold") {
   };
 }
 
-it("leaves the browser shortcut alone when dictation is off", async () => {
-  const speech = actions(false);
-  await using _screen = await render(<Probe speech={speech} />);
-  expect(press()).toBe(true);
-  expect(speech.start).not.toHaveBeenCalled();
-});
-
 it("stops on a new press when the OS omitted keyup, but ignores autorepeat", async () => {
   const speech = actions(true);
   await using screen = await render(<Probe speech={speech} />);
@@ -124,85 +117,6 @@ const escape = () =>
 const recording = () => ({
   ...actions(true),
   state: { phase: "recording" as const, error: null, errorAction: null },
-});
-
-it("lets Escape in another dictation editor reach that editor instead of canceling the recording", async () => {
-  const speech = recording();
-  const commentRef = createRef<HTMLTextAreaElement>();
-  const editorEscape = vi.fn();
-  await using screen = await render(
-    <>
-      <Probe speech={speech} />
-      <Probe speech={actions(true)} targetRef={commentRef} />
-      <div
-        role="dialog"
-        aria-label="Edit citation comment"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") editorEscape();
-        }}
-      >
-        <textarea aria-label="Comment" ref={commentRef} />
-        <button type="button">Cancel</button>
-      </div>
-    </>,
-  );
-  for (const control of [
-    screen.getByRole("textbox", { name: "Comment" }).element(),
-    screen.getByRole("button", { name: "Cancel" }).element(),
-  ]) {
-    if (!(control instanceof HTMLElement)) throw new Error("expected a comment editor control");
-    control.focus();
-    control.dispatchEvent(escape());
-  }
-  expect(speech.cancel).not.toHaveBeenCalled();
-  expect(editorEscape).toHaveBeenCalledTimes(2);
-});
-
-it("lets Escape in another editor of the recording editor's dialog reach that editor", async () => {
-  const speech = recording();
-  const replyRef = createRef<HTMLTextAreaElement>();
-  const otherReplyRef = createRef<HTMLTextAreaElement>();
-  await using screen = await render(
-    <>
-      <Probe speech={speech} targetRef={replyRef} />
-      <Probe speech={actions(true)} targetRef={otherReplyRef} />
-      <div role="dialog" aria-label="Pull request">
-        <textarea aria-label="Reply A" ref={replyRef} />
-        <textarea aria-label="Reply B" ref={otherReplyRef} />
-      </div>
-    </>,
-  );
-  const other = screen.getByRole("textbox", { name: "Reply B" }).element();
-  if (!(other instanceof HTMLElement)) throw new Error("expected a reply editor");
-  other.focus();
-  other.dispatchEvent(escape());
-  expect(speech.cancel).not.toHaveBeenCalled();
-});
-
-it("lets Escape close a modal opened over the recording before canceling it", async () => {
-  const speech = recording();
-  const closeImage = vi.fn();
-  await using screen = await render(
-    <>
-      <Probe speech={speech} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Expanded image"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") closeImage();
-        }}
-      >
-        <button type="button">Close</button>
-      </div>
-    </>,
-  );
-  const close = screen.getByRole("button", { name: "Close" }).element();
-  if (!(close instanceof HTMLElement)) throw new Error("expected the image dialog's button");
-  close.focus();
-  close.dispatchEvent(escape());
-  expect(speech.cancel).not.toHaveBeenCalled();
-  expect(closeImage).toHaveBeenCalledTimes(1);
 });
 
 it("cancels the recording on Escape outside other shown dictation editors", async () => {

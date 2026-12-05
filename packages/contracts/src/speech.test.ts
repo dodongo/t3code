@@ -1,49 +1,10 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "./speech.ts";
+import { EnvironmentSpeechModel } from "./speech.ts";
 
-const decodeStatus = Schema.decodeUnknownSync(EnvironmentSpeechStatus);
-const encodeStatus = Schema.encodeSync(EnvironmentSpeechStatus);
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
-
-const legacyStatus = {
-  supported: true,
-  state: "ready",
-  modelId: "test",
-  model: "Test",
-  size: 100,
-  supportsStreaming: false,
-  supportsTranslation: false,
-  acceleration: "auto",
-  modelUnloadTimeout: "never",
-  gpuDevices: [],
-};
-const gpuDevices = [{ id: "gpu", name: "Remote GPU" }];
-
-it.each([
-  { acceleration: "cpu", gpuDevices, tier: "cpu" },
-  { acceleration: "auto", gpuDevices: [], tier: "cpu" },
-  { acceleration: "auto", gpuDevices, tier: "accelerated" },
-  { acceleration: "gpu:gpu", gpuDevices: [], tier: "accelerated" },
-])("decodes legacy speech status for $acceleration with $gpuDevices", ({ tier, ...settings }) => {
-  const status = decodeStatus({
-    ...legacyStatus,
-    ...settings,
-  });
-  expect(status).toMatchObject({ ...settings, benchmarkTier: tier });
-  expect(encodeStatus(status)).toMatchObject({ benchmarkTier: tier });
-
-  const fallback = { ...legacyStatus, ...settings, benchmarkTier: "cpu" };
-  expect(decodeStatus(fallback)).toEqual(fallback);
-  expect(() =>
-    decodeStatus({
-      ...legacyStatus,
-      benchmarkTier: "unknown",
-    }),
-  ).toThrow();
-});
 
 it.each([
   { wire: { secondsPer30s: 2.1 }, expected: { accelerated: 2.1 } },

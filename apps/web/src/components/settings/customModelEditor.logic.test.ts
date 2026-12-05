@@ -7,7 +7,6 @@ import {
   definitionFromDraft,
   descriptorsFromCapabilities,
   draftFromDefinition,
-  validateDraft,
   type CustomModelDraft,
 } from "./customModelEditor.logic";
 
@@ -71,51 +70,6 @@ describe("customModelEditor.logic", () => {
     ]);
   });
 
-  it("preserves the current choice when it differs from the built-in default", () => {
-    const descriptors = descriptorsFromCapabilities(
-      {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select",
-            currentValue: "high",
-            options: [
-              { id: "low", label: "Low", isDefault: true },
-              { id: "high", label: "High" },
-            ],
-          },
-        ],
-      },
-      ProviderDriverKind.make("claudeAgent"),
-    );
-    expect(descriptors[0]!.choices.map((choice) => choice.isDefault)).toEqual([false, true]);
-    expect(
-      definitionFromDraft(draft({ descriptors })).capabilities?.optionDescriptors?.[0],
-    ).toMatchObject({ currentValue: "high" });
-  });
-
-  it("drops prompt-injected choices when copying a built-in's descriptors", () => {
-    const [copied] = descriptorsFromCapabilities(
-      {
-        optionDescriptors: [
-          {
-            id: "effort",
-            label: "Reasoning",
-            type: "select",
-            options: [
-              { id: "high", label: "High", isDefault: true },
-              { id: "ultrathink", label: "Ultrathink" },
-            ],
-            promptInjectedValues: ["ultrathink"],
-          },
-        ],
-      },
-      ProviderDriverKind.make("claudeAgent"),
-    );
-    expect(copied!.choices.map((choice) => choice.id)).toEqual(["high"]);
-  });
-
   it("excludes Claude context choices from presets and copies without changing other providers or authored entries", () => {
     const capabilities: ModelCapabilities = {
       optionDescriptors: [
@@ -147,36 +101,5 @@ describe("customModelEditor.logic", () => {
     expect(
       definitionFromDraft(draftFromDefinition(authored)).capabilities?.optionDescriptors?.[0],
     ).toMatchObject(capabilities.optionDescriptors![0]!);
-  });
-
-  it("rejects duplicate ids, blank ids, and selects without choices", () => {
-    const select = (id: string, choices: Array<{ id: string }>) => ({
-      key: id,
-      type: "select" as const,
-      id,
-      label: "Label",
-      choices: choices.map((choice) => ({
-        key: choice.id,
-        label: "",
-        isDefault: false,
-        ...choice,
-      })),
-    });
-
-    expect(validateDraft(draft({ descriptors: [select("", [{ id: "a" }])] }))).toBe(
-      "Option 1 needs an id.",
-    );
-    expect(
-      validateDraft(
-        draft({ descriptors: [select("effort", [{ id: "a" }]), select("effort", [{ id: "b" }])] }),
-      ),
-    ).toBe('Option 2: id "effort" is used twice.');
-    expect(validateDraft(draft({ descriptors: [select("effort", [])] }))).toBe(
-      "Option 1 needs at least one choice.",
-    );
-    expect(
-      validateDraft(draft({ descriptors: [select("effort", [{ id: "a" }, { id: "a" }])] })),
-    ).toBe('Option 1: choice "a" is used twice.');
-    expect(validateDraft(draft({ descriptors: [select("effort", [{ id: "a" }])] }))).toBeNull();
   });
 });

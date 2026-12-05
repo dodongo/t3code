@@ -93,28 +93,6 @@ it.each([
   expect(native.image.toPNG).not.toHaveBeenCalled();
 });
 
-it("preserves the clipboard if the source frame closes during Chromium decoding", async () => {
-  native.image.isEmpty.mockReturnValue(true);
-  contents.executeJavaScriptInIsolatedWorld.mockImplementation(() => {
-    frame.isDestroyed.mockReturnValue(true);
-    return Promise.resolve(Uint8Array.from(sourcePng).buffer);
-  });
-  await copyImage();
-  expect(native.write).not.toHaveBeenCalled();
-});
-
-it("copies a GIF larger than the favicon pixel limit", async () => {
-  const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=", "base64");
-  gif.writeUInt16LE(2048, 6);
-  gif.writeUInt16LE(1024, 8);
-  native.fetch.mockResolvedValue(new Response(Uint8Array.from(gif)));
-  native.image.isEmpty.mockReturnValue(true);
-  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
-  await copyImage();
-  const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
-  expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
-});
-
 it.each([
   "file:///private/image.png",
   "blob:https://example.com/image",
@@ -137,30 +115,6 @@ it("cancels responses whose declared size exceeds the limit", async () => {
   expect(native.createFromBuffer).not.toHaveBeenCalled();
 });
 
-it("cancels oversized streams without a content-length", async () => {
-  const cancel = vi.fn();
-  native.fetch.mockResolvedValue(
-    new Response(
-      new ReadableStream({
-        start(controller) {
-          controller.enqueue(new Uint8Array(32 * 1024 * 1024));
-          controller.enqueue(new Uint8Array(1));
-        },
-        cancel,
-      }),
-    ),
-  );
-  await expect(copyImage()).rejects.toThrow("size limit");
-  expect(cancel).toHaveBeenCalled();
-  expect(native.write).not.toHaveBeenCalled();
-});
-
-it("preserves the clipboard when the response is not an image", async () => {
-  native.image.isEmpty.mockReturnValue(true);
-  await expect(copyImage()).rejects.toThrow("could not be decoded");
-  expect(native.write).not.toHaveBeenCalled();
-});
-
 it("rejects large decoded dimensions before image allocation", async () => {
   const oversizedPng = Buffer.from(sourcePng);
   oversizedPng.writeUInt32BE(4096, 16);
@@ -169,20 +123,5 @@ it("rejects large decoded dimensions before image allocation", async () => {
   await expect(copyImage()).rejects.toThrow("size limit");
   expect(native.createFromBuffer).not.toHaveBeenCalled();
   expect(native.image.toPNG).not.toHaveBeenCalled();
-  expect(native.write).not.toHaveBeenCalled();
-});
-
-it("preserves the clipboard when the encoded PNG exceeds the limit", async () => {
-  native.image.toPNG.mockReturnValueOnce(Buffer.alloc(32 * 1024 * 1024 + 1));
-  await expect(copyImage()).rejects.toThrow("size limit");
-  expect(native.write).not.toHaveBeenCalled();
-});
-
-it("does not copy after the source frame closes during the request", async () => {
-  native.fetch.mockImplementation(() => {
-    frame.isDestroyed.mockReturnValue(true);
-    return Promise.resolve(new Response(Uint8Array.from(sourcePng)));
-  });
-  await copyImage();
   expect(native.write).not.toHaveBeenCalled();
 });

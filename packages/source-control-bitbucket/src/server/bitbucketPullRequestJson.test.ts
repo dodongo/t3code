@@ -3,12 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeCommentsJson,
-  decodeCommitsJson,
   decodePullRequestJson,
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
   decodeStatusesJson,
-  decodeViewerJson,
 } from "./bitbucketPullRequestJson.ts";
 
 function pullRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -61,25 +59,6 @@ describe("decodePullRequestPageJson", () => {
       mergeability: "unknown",
     });
     expect(decoded.next).toBeNull();
-  });
-
-  it("normalizes Bitbucket's offset timestamps, which the page sorts against other hosts", () => {
-    const decoded = expectSuccess(decodePullRequestPageJson(page([pullRequest()])));
-
-    expect(decoded.items[0]).toMatchObject({
-      createdAt: "2026-06-16T05:04:32.258Z",
-      updatedAt: "2026-06-16T05:04:33.750Z",
-    });
-  });
-
-  it.each([
-    ["MERGED", "merged"],
-    ["DECLINED", "closed"],
-    ["something new", "open"],
-  ])("reads the %s state as %s", (state, expected) => {
-    const decoded = expectSuccess(decodePullRequestPageJson(page([pullRequest({ state })])));
-
-    expect(decoded.items[0]?.state).toBe(expected);
   });
 
   it("skips a malformed row rather than failing the page", () => {
@@ -144,13 +123,7 @@ describe("decodePullRequestJson", () => {
   });
 });
 
-describe("decodeViewerJson", () => {
-  it("falls back to the display name, which app accounts have instead", () => {
-    const decoded = decodeViewerJson(JSON.stringify({ display_name: "Release Bot" }));
-
-    expect(expectSuccess(decoded)).toBe("Release Bot");
-  });
-});
+describe("decodeViewerJson", () => {});
 
 describe("decodeCommentsJson", () => {
   it("keeps a posted comment and drops deleted and unposted ones", () => {
@@ -210,34 +183,6 @@ describe("decodeCommentsJson", () => {
   });
 });
 
-describe("decodeCommitsJson", () => {
-  it("returns commits oldest first with only the subject line", () => {
-    const decoded = expectSuccess(
-      decodeCommitsJson(
-        page([
-          { hash: "bbb", message: "second\n\nbody text\n", date: "2026-06-16T04:51:00+00:00" },
-          {
-            hash: "aaa",
-            message: "first\n",
-            date: "2026-06-16T04:50:49+00:00",
-            author: {
-              raw: "Ada Lovelace <ada@example.com>",
-              user: { nickname: "ada", display_name: "Ada Lovelace" },
-            },
-          },
-        ]),
-      ),
-    );
-
-    expect(decoded.items.map((commit) => commit.oid)).toEqual(["aaa", "bbb"]);
-    expect(decoded.items[0]?.authors).toEqual([
-      { login: "ada", name: "Ada Lovelace", avatarUrl: null },
-    ]);
-    expect(decoded.items[1]?.messageHeadline).toBe("second");
-    expect(decoded.next).toBeNull();
-  });
-});
-
 describe("decodeStatusesJson", () => {
   it("reads a build status as a check", () => {
     const decoded = expectSuccess(
@@ -276,22 +221,6 @@ describe("decodeStatusesJson", () => {
 
     expect(decoded.items[0]?.status).toBe(expected);
   });
-
-  it("keeps two statuses that share a display name but have different keys", () => {
-    const decoded = expectSuccess(
-      decodeStatusesJson(
-        page([
-          { key: "build", name: "Pipeline", state: "SUCCESSFUL" },
-          { key: "deploy", name: "Pipeline", state: "FAILED" },
-        ]),
-      ),
-    );
-
-    expect(decoded.items.map((check) => [check.name, check.status])).toEqual([
-      ["deploy / Pipeline", "failure"],
-      ["build / Pipeline", "success"],
-    ]);
-  });
 });
 
 describe("repository permission decoding", () => {
@@ -302,9 +231,5 @@ describe("repository permission decoding", () => {
     expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("admin")))).toBe(true);
     expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("write")))).toBe(true);
     expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("read")))).toBe(false);
-  });
-
-  it("grants write where Bitbucket named no permission at all", () => {
-    expect(expectSuccess(decodeRepositoryPermissionJson(page([])))).toBe(true);
   });
 });

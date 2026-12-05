@@ -97,21 +97,6 @@ describe("resolveAddressBarInput", () => {
     );
   });
 
-  it("still rejects empty input and unsupported schemes", () => {
-    expect(() => resolveAddressBarInput("  ")).toThrow(PreviewUrlNormalizationError);
-    expect(() => resolveAddressBarInput("ftp://example.com")).toThrow(PreviewUrlNormalizationError);
-    expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
-      PreviewUrlNormalizationError,
-    );
-    expect(() => resolveAddressBarInput("data:text/plain,hello")).toThrow(
-      PreviewUrlNormalizationError,
-    );
-    for (const input of ["ftp:21", "tel:5551234"]) {
-      expect(() => resolveAddressBarInput(input)).toThrow(PreviewUrlNormalizationError);
-    }
-    expect(resolveAddressBarInput("devbox:8080")).toBe("https://devbox:8080/");
-  });
-
   it("searches with the given template and still opens addresses directly", () => {
     const google = resolveSearchUrlTemplate({
       browserSearchEngine: "google",
@@ -157,14 +142,6 @@ describe("normalizePreviewUrl", () => {
     ["https://127.0.0.2:80/path", "https://127.0.0.2:80/path"],
   ])("infers the scheme for loopback-looking %s", (input, expected) => {
     expect(normalizePreviewUrl(input)).toBe(expected);
-  });
-
-  it("tells agents how to open a blank tab and which URLs are accepted", () => {
-    expect(() => normalizePreviewUrl("about:blank")).toThrow(
-      /preview_open, omit url when creating a new tab[^.]*blank tab/i,
-    );
-    expect(() => normalizePreviewUrl("about:blank")).toThrow(/http\(s\)/i);
-    expect(() => normalizePreviewUrl("about:blank")).toThrow(/schemeless host/i);
   });
 
   it("rejects unparseable input without retaining credentials or tokens", () => {

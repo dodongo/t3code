@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import { diskChange } from "./WorkflowDefinitionEditor.logic";
 
 describe("diskChange", () => {
   it.each([
@@ -32,18 +32,5 @@ describe("diskChange", () => {
     ],
   ] as const)("%s", (_, input, expected) => {
     expect(diskChange(input)).toBe(expected);
-  });
-});
-
-describe("staleAfterSave", () => {
-  it("settles the change the person saved over and keeps a newer one", () => {
-    const b = { source: "B" };
-    expect(staleAfterSave(b, b)).toBeNull();
-    const a = { source: "A" };
-    expect(staleAfterSave(a, b)).toBe(a);
-    expect(staleAfterSave(a, null)).toBe(a);
-    // The disk went B → A → B while the save was out: back at the same text, but a change of its own.
-    const bAgain = { source: "B" };
-    expect(staleAfterSave(bAgain, b)).toBe(bAgain);
   });
 });

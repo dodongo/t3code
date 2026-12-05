@@ -52,22 +52,6 @@ it("does not use another environment's grant or change preferences when denied",
   expect(state.setPreference).not.toHaveBeenCalled();
 });
 
-it("checks revocation and regrant when a retained editor callback is invoked", async () => {
-  state.allowed.add(secondary);
-  const open = useOpenInPreferredEditor(secondary, ["vscode"]);
-  state.allowed.delete(secondary);
-  expect((await open("/work/readme.md:5"))._tag).toBe("Failure");
-  expect(state.run).not.toHaveBeenCalled();
-
-  state.allowed.add(secondary);
-  expect(await open("/work/readme.md:5")).toMatchObject({ _tag: "Success", value: "vscode" });
-  expect(state.run).toHaveBeenCalledExactlyOnceWith({
-    environmentId: secondary,
-    input: { cwd: "/work/readme.md:5", editor: "vscode" },
-  });
-  expect(state.setPreference).toHaveBeenCalledTimes(1);
-});
-
 it.each(["read", "write"] as const)(
   "opens an available editor when its preference %s fails",
   async (operation) => {

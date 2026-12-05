@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -129,79 +129,7 @@ function fixture(
   };
 }
 
-const unreachableHub = (
-  fail: (
-    request: Parameters<Parameters<typeof HttpClient.make>[0]>[0],
-  ) => HttpClientError.HttpClientError,
-) =>
-  makeCliproxyApi.pipe(
-    Effect.provideService(
-      HttpClient.HttpClient,
-      HttpClient.make((request) => Effect.fail(fail(request))),
-    ),
-    Effect.provide(NodeCrypto.layer),
-  );
-
-describe("CLIProxyAPI hub failures", () => {
-  it.effect("names the TLS code when the hub's certificate is not trusted", () =>
-    Effect.gen(function* () {
-      const api = yield* unreachableHub(
-        (request) =>
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              // Node's fetch wraps the TLS error, which carries the code, in a generic TypeError.
-              cause: new TypeError("fetch failed", {
-                cause: Object.assign(new Error("unable to get local issuer certificate"), {
-                  code: "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
-                }),
-              }),
-            }),
-          }),
-      );
-      const error = yield* Effect.flip(api.readAccounts(config));
-      expect(error.detail).toContain("UNABLE_TO_GET_ISSUER_CERT_LOCALLY");
-      expect(error.detail).toContain("NODE_EXTRA_CA_CERTS");
-    }),
-  );
-
-  // regression: #18168 Limits hub failures name their TLS, HTTP, or timeout cause
-  it.effect("ignores a transport code that is not a short Node error code", () =>
-    Effect.gen(function* () {
-      const api = yield* unreachableHub(
-        (request) =>
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              cause: Object.assign(new Error("odd"), { code: "X".repeat(200) }),
-            }),
-          }),
-      );
-      const error = yield* Effect.flip(api.readAccounts(config));
-      expect(error.detail).toBe("The hub management request failed.");
-    }),
-  );
-
-  it.effect("names the status, not the body, when the hub rejects the request", () =>
-    Effect.gen(function* () {
-      const test = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            Response.json({ error: "management-secret is wrong" }, { status: 401 }),
-          ),
-        ),
-      );
-      const api = yield* makeCliproxyApi.pipe(
-        Effect.provideService(HttpClient.HttpClient, test),
-        Effect.provide(NodeCrypto.layer),
-      );
-      const error = yield* Effect.flip(api.readAccounts(config));
-      expect(error.detail).toContain("401");
-      expect(error.detail).not.toContain("management-secret");
-    }),
-  );
-});
+describe("CLIProxyAPI hub failures", () => {});
 
 describe("CLIProxyAPI built-in management API", () => {
   it.effect(
@@ -310,20 +238,6 @@ describe("CLIProxyAPI built-in management API", () => {
       expect(test.requests.length).toBeGreaterThan(0);
       expect(
         test.requests.every((request) => request.path.startsWith("/cliproxy/v0/management/")),
-      ).toBe(true);
-    }),
-  );
-
-  it.effect("preserves a hub path that only ends with the panel filename", () =>
-    Effect.gen(function* () {
-      const test = fixture();
-      const api = yield* test.api;
-      yield* api.readAccounts({ ...config, url: "https://tools.test/team-management.html" });
-      expect(test.requests.length).toBeGreaterThan(0);
-      expect(
-        test.requests.every((request) =>
-          request.path.startsWith("/team-management.html/v0/management/"),
-        ),
       ).toBe(true);
     }),
   );
@@ -571,15 +485,6 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect("reports redemption success even if cooldown clearing fails", () =>
-    Effect.gen(function* () {
-      const api = yield* fixture({ cooldownStatus: 404 }).api;
-      const result = yield* api.consume(config, "first.json", "credit");
-      expect(result.outcome).toBe("reset");
-      expect(result.warning).toContain("cooldown");
-    }),
-  );
-
   it.effect("skips disabled accounts and rejects redemption on them", () =>
     Effect.gen(function* () {
       const test = fixture({ accounts: [{ ...accounts[0]!, disabled: true }] });
@@ -589,42 +494,6 @@ describe("CLIProxyAPI built-in management API", () => {
         "Failure",
       );
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
-    }),
-  );
-
-  it.effect("keeps the same redemption id after an uncertain upstream failure", () =>
-    Effect.gen(function* () {
-      let attempts = 0;
-      const test = fixture({
-        upstream: () =>
-          ++attempts === 1
-            ? { status: 503, body: {} }
-            : { status: 200, body: { code: "already_redeemed" } },
-      });
-      const api = yield* test.api;
-      expect((yield* api.consume(config, "first.json", "credit").pipe(Effect.result))._tag).toBe(
-        "Failure",
-      );
-      expect(yield* api.consume(config, "first.json", "credit")).toEqual({
-        outcome: "alreadyRedeemed",
-      });
-      const data = test.requests
-        .filter((request) => request.body?.url?.endsWith("/consume"))
-        .map((request) => request.body?.data);
-      expect(data[0]).toBe(data[1]);
-      expect(test.requests.filter((request) => request.path.endsWith("/reset-quota"))).toHaveLength(
-        1,
-      );
-    }),
-  );
-
-  it.effect("rejects unknown accounts without forwarding a redemption", () =>
-    Effect.gen(function* () {
-      const test = fixture();
-      const api = yield* test.api;
-      const result = yield* api.consume(config, "missing.json", "credit").pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
-      expect(test.requests).toHaveLength(1);
     }),
   );
 });

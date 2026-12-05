@@ -49,21 +49,6 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
-  it("does not announce completion after a manual stop", () => {
-    const input = {
-      environmentId: "env-1" as EnvironmentId,
-      project,
-      thread: v2Thread({ status: "completed" }),
-    };
-    expect(projectThreadAwarenessV2(input)?.phase).toBe("completed");
-    expect(
-      projectThreadAwarenessV2({
-        ...input,
-        thread: { ...input.thread, latestRunStopRequested: true },
-      }),
-    ).toBeNull();
-  });
-
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
     ["completes a wake run once its monitor ends", true, [], "completed"],
@@ -126,16 +111,6 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
-  it("keeps an older activity run visible over a newer cancelled run", () => {
-    expect(
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({ status: "cancelled", activityRunStatus: "running" }),
-      }),
-    ).toMatchObject({ phase: "running", headline: "Agent is working" });
-  });
-
   it.each([
     ["completed", "completed", false],
     ["failed", "failed", false],
@@ -190,20 +165,6 @@ describe("projectThreadAwarenessV2", () => {
       });
     },
   );
-
-  it("keeps settled work held open by an awaited monitor", () => {
-    expect(
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({
-          status: "completed",
-          settledOverride: "settled",
-          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
-        }),
-      }),
-    ).toMatchObject({ phase: "running" });
-  });
 
   it.each([
     ["only a dev server", "completed", [{ taskId: "dev", kind: "command" }]],

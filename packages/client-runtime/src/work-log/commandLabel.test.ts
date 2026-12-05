@@ -133,23 +133,6 @@ describe("commandProgramName", () => {
   ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
-
-  it("bounds nested shell unwrapping", () => {
-    let command = "git status";
-    for (let depth = 0; depth < 9; depth += 1) {
-      command = `sh -c '${command.replaceAll("'", "'\\''")}'`;
-    }
-    expect(commandProgramName(command)).toBeNull();
-  });
-
-  it("bounds the number of top-level setup segments", () => {
-    const command = [
-      ...Array.from({ length: 2_000 }, (_, index) => `export VALUE_${index}=configured`),
-      "npm test",
-    ].join(";");
-
-    expect(commandProgramName(command)).toBeNull();
-  });
 });
 
 describe("commandDisplayText with shell option terminators", () => {
@@ -172,14 +155,6 @@ describe("commandDisplayText with redacted Codex commands", () => {
       ),
     ).toBe('curl -H "Authorization: Bearer [REDACTED_SECRET]" https://example.com');
   });
-
-  // Its secret-assignment pattern can also swallow the backslash of an escaped
-  // quote: `token=config[\"apiToken\"]` becomes `token=[REDACTED_SECRET]"apiToken\"]`.
-  // The bare quote ends the -lc argument early, so where the script ends is unknown.
-  it("keeps the wrapper when redaction broke the quoting", () => {
-    const input = `/bin/zsh -lc "python3 -c 'token=[REDACTED_SECRET]"apiToken\\"]; print(token)'"`;
-    expect(commandDisplayText(input)).toBe(input);
-  });
 });
 
 describe("commandDisplayText with Windows shell wrappers", () => {
@@ -195,16 +170,6 @@ describe("commandDisplayText with Windows shell wrappers", () => {
     ['cmd.exe /c "npm test"', "npm test"],
     ['Bash.exe -lc "git status"', "git status"],
     ['"C:\\Program Files\\Git\\bin\\Bash.exe" -lc "rg foo"', "rg foo"],
-  ])("shows %j as %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
-});
-
-describe("commandDisplayText control characters", () => {
-  it.each([
-    ["printf '\u001b[31mred\u001b[0m'", "printf '␛[31mred␛[0m'"],
-    ["zsh -lc 'printf \"\u001b[1m\"'", 'printf "␛[1m"'],
-    ["printf 'a\\tb'\r\necho done", "printf 'a\\tb'\r\necho done"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });

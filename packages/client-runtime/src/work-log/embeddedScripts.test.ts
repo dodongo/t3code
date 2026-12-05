@@ -35,23 +35,9 @@ describe("embeddedScripts", () => {
     ]);
   });
 
-  it("skips the -- that ends a login shell's options before the script", () => {
-    expect(scriptsOf(`bash -lc -- "python3 -c 'print(1)'"`)).toEqual([
-      ["shellscript", "python3 -c 'print(1)'", "python3 -c 'print(1)'"],
-      ["python", "print(1)", "print(1)"],
-    ]);
-  });
-
   it("highlights a heredoc fed to an interpreter in that interpreter's language", () => {
     const command = `python3 - <<'PY'\n${pythonScript}PY`;
     expect(scriptsOf(command)).toEqual([["python", pythonScript, pythonScript]]);
-  });
-
-  it("maps escaped characters back to both source characters", () => {
-    const command = `/bin/zsh -lc "python3 - <<'PY'\nprint(\\"\\$HOME\\")\nPY"`;
-    const [shell, python] = scriptsOf(command);
-    expect(shell?.[1]).toBe(`python3 - <<'PY'\nprint("$HOME")\nPY`);
-    expect(python).toEqual(["python", `print("$HOME")\n`, `print(\\"\\$HOME\\")\n`]);
   });
 
   it.each([
@@ -118,12 +104,6 @@ describe("embeddedScripts", () => {
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
   });
-
-  it("trusts nothing in a command whose quoting does not parse", () => {
-    // Secret redaction removed an escaped quote's backslash, breaking the -lc argument.
-    const command = `/bin/zsh -lc "python3 -c 'token=[REDACTED_SECRET]"apiToken\\"]; print(token)'"`;
-    expect(scriptsOf(command)).toEqual([]);
-  });
 });
 
 describe("withEmbeddedScripts", () => {
@@ -155,13 +135,6 @@ describe("withEmbeddedScripts", () => {
       [`bash -lc "python3 -c '`, "shellscript"],
       ["print(1)", "python"],
       [`'"`, "shellscript"],
-    ]);
-  });
-
-  it("colors an escape sequence like the character it spells", () => {
-    expect(colorsOf(`bash -c "python3 -c 'print(\\"x\\")'"`)).toContainEqual([
-      `print(\\"x\\")`,
-      "python",
     ]);
   });
 

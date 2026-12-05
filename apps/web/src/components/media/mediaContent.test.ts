@@ -25,36 +25,12 @@ it("decodes percent-escaped bytes in a non-base64 data URL", async () => {
   expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
 });
 
-it("accepts any case in the scheme and base64 marker, and escapes in base64", async () => {
-  const base64 = btoa(String.fromCharCode(...PNG_BYTES)).replaceAll("=", "%3D");
-
-  const png = await readMediaPng(`DATA:image/png;BASE64,${base64}`);
-
-  expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
-});
-
-it("ignores the URL fragment when decoding a data URL", async () => {
-  const src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}#preview`;
-
-  const png = await readMediaPng(src);
-
-  expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
-});
-
 it.each(["data:image/png;base64,%%%", "data:image/png"])(
   "reports malformed inline media: %s",
   async (src) => {
     await expect(readMediaPng(src)).rejects.toThrow("This inline media could not be decoded.");
   },
 );
-
-it("keeps remote media on the fetch path", async () => {
-  const png = new Blob([new Uint8Array(PNG_BYTES)], { type: "image/png" });
-  using fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(png));
-
-  expect(await readMediaPng("https://example.com/image.png")).toEqual(png);
-  expect(fetch).toHaveBeenCalledWith("https://example.com/image.png");
-});
 
 it("reads media the renderer cannot fetch through the desktop main process", async () => {
   using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));

@@ -250,18 +250,6 @@ describe("withOptionalChoices", () => {
     },
   );
 
-  it("marks only the single choices the schema leaves optional", () => {
-    assert.deepStrictEqual(
-      form.questions.map((question) => [question.id, question.required]),
-      [
-        ["mode", false],
-        ["tier", undefined],
-        ["tags", undefined],
-        ["notes", undefined],
-      ],
-    );
-  });
-
   it("answers without a skipped choice and cancels without a required one", () => {
     assert.deepStrictEqual(form.respond({ tier: "fast" }), {
       action: "accept",

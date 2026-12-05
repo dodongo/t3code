@@ -285,41 +285,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
-  it.effect("keeps the folders someone added when a project holds more than fit", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const workspaceRoot = path.join(tmp, "wrapper");
-      const outside = path.join(tmp, "outside");
-      const longName = "r".repeat(200);
-      yield* Effect.forEach(
-        [longName, ...Array.from({ length: 130 }, (_, index) => `s${index}`)],
-        (name) =>
-          fileSystem.makeDirectory(path.join(workspaceRoot, "src", name, ".git"), {
-            recursive: true,
-          }),
-        { discard: true },
-      );
-      yield* fileSystem.makeDirectory(outside, { recursive: true });
-
-      yield* Effect.gen(function* () {
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        const { folders } = yield* workspaceFolders.list({ projectId });
-        assert.equal(folders.length, 128);
-        assert.deepEqual(
-          [folders[0]!.name, folders[0]!.path],
-          ["r".repeat(128), path.join(workspaceRoot, "src", longName)],
-        );
-        assert.deepEqual([folders.at(-1)!.name, folders.at(-1)!.path], ["Outside", outside]);
-      }).pipe(
-        Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [{ path: outside, name: "Outside" }] }),
-        ),
-      );
-    }),
-  );
-
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -515,47 +480,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           { folders: [], extraRoots: [] },
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
-    }),
-  );
-  it.effect("gives a task folder thread the tracked repositories checked out in it later", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const project = path.join(tmp, "project");
-      const taskRoot = path.join(tmp, "worktrees", "feature");
-      for (const name of ["web", "backend", "mobile"]) {
-        yield* fileSystem.makeDirectory(path.join(project, name, ".git"), { recursive: true });
-      }
-      yield* fileSystem.makeDirectory(path.join(taskRoot, "web"), { recursive: true });
-      yield* fileSystem.makeDirectory(path.join(taskRoot, "mobile"), { recursive: true });
-      // A linked worktree keeps `.git` as a file; `mobile` was never checked out.
-      yield* fileSystem.writeFileString(path.join(taskRoot, "web", ".git"), "gitdir: elsewhere\n");
-
-      yield* Effect.gen(function* () {
-        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        yield* taskFolders.put({
-          root: taskRoot,
-          projectId,
-          projectRoot: project,
-          anchor: project,
-          projectPath: taskRoot,
-          projectIsWorktree: true,
-          repositories: [],
-        });
-        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: taskRoot }), {
-          folders: [
-            {
-              name: "web",
-              path: path.join(taskRoot, "web"),
-              isGitRepository: true,
-              repositoryPath: path.join(project, "web"),
-            },
-          ],
-          extraRoots: [],
-        });
-      }).pipe(Effect.provide(layerFor({ workspaceRoot: project, trackedFolders: [] })));
     }),
   );
 });

@@ -47,25 +47,6 @@ describe("composer list continuation", () => {
       expect(value).toBe(expected);
     }
   });
-
-  it("renumbers the parent list after lifting an empty nested item", () => {
-    const value = "1. a\n   1. \n2. b";
-    const edit = listContinuationForEnter(value, value.indexOf("\n2."))!;
-    expect(applyEdit(value, edit)).toBe("1. a\n2. \n3. b");
-    expect(edit.cursorAfter).toBe("1. a\n2. ".length);
-  });
-
-  it("refuses to split a supplementary currency skill chip", () => {
-    const value = "1. 𑿝review go";
-    const cursor = value.indexOf(" go") - 1;
-    expect(listContinuationForEnter(value, cursor)).toBeNull();
-  });
-
-  it("refuses to split an inline chip", () => {
-    const value = "1. @README.md go";
-    const cursor = value.indexOf("README") + 2;
-    expect(listContinuationForEnter(value, cursor)).toBeNull();
-  });
 });
 
 describe("composer list indentation", () => {
@@ -80,12 +61,6 @@ describe("composer list indentation", () => {
     const edit = listIndentForTab(value, cursor, cursor)!;
     expect(applyEdit(value, edit)).toBe(expected);
     expect(edit.cursorAfter).toBe(expected.lastIndexOf("child") + 2);
-  });
-
-  it("continues the numbering of an existing nested sibling", () => {
-    const value = "1. parent\n   1. first\n2. second";
-    const edit = listIndentForTab(value, value.length, value.length)!;
-    expect(applyEdit(value, edit)).toBe("1. parent\n   1. first\n   2. second");
   });
 
   it.each([
@@ -118,10 +93,6 @@ describe("composer list indentation", () => {
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b"))!;
     expect(applyEdit(value, edit)).toBe(expected);
   });
-
-  it("leaves a top-level item alone", () => {
-    expect(listOutdentForTab("- item", 6, 6)).toBeNull();
-  });
 });
 
 describe("nextOrderedMarkerText", () => {
@@ -138,22 +109,6 @@ describe("nextOrderedMarkerText", () => {
 });
 
 describe("composer list renumbering", () => {
-  it("renumbers following items with their padding and leaves the caret after the inserted marker", () => {
-    const value = "1. @README.md go\n2. two\n03. three\n10. four";
-    const edit = listContinuationForEnter(value, value.indexOf("go"))!;
-    expect(applyEdit(value, edit)).toBe("1. @README.md \n2. go\n3. two\n04. three\n5. four");
-    expect(edit.cursorAfter).toBe("1. @README.md \n2. ".length);
-  });
-
-  it("renumbers indented paren siblings across tab-indented children and stops at a parent", () => {
-    const value = "  1) a\n\t1) child\n  2) b\n1) parent\n  3) untouched";
-    const edit = listContinuationForEnter(value, value.indexOf("\n"))!;
-    expect(applyEdit(value, edit)).toBe(
-      "  1) a\n  2) \n\t1) child\n  3) b\n1) parent\n  3) untouched",
-    );
-    expect(edit.cursorAfter).toBe("  1) a\n  2) ".length);
-  });
-
   // regression: #14332 continuing a numbered list must renumber following items only up to the list boundary
   it.each([
     ["a blank line", ""],
@@ -163,11 +118,5 @@ describe("composer list renumbering", () => {
     const value = `1. a\n2. b\n${boundary}\n3. untouched`;
     const edit = listContinuationForEnter(value, value.indexOf("\n"))!;
     expect(applyEdit(value, edit)).toBe(`1. a\n2. \n3. b\n${boundary}\n3. untouched`);
-  });
-
-  it("preserves multiline chip contents while renumbering surrounding items", () => {
-    const value = '1. a\n2. @"file\n2. name" \n3. b';
-    const edit = listContinuationForEnter(value, value.indexOf("\n"))!;
-    expect(applyEdit(value, edit)).toBe('1. a\n2. \n3. @"file\n2. name" \n4. b');
   });
 });

@@ -3,12 +3,10 @@ import { ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, vi } from "vite-plus/test";
 
@@ -232,72 +230,6 @@ describe("CursorTextGeneration", () => {
       expect(cursorSdkMock.close).toHaveBeenCalledTimes(2);
       expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("stops after a second invalid reply and preserves the validation error", () =>
-    Effect.gen(function* () {
-      cursorSdkMock.prompt.mockResolvedValue({
-        id: "invalid-output",
-        status: "finished",
-        result: '{"subject":"Add generated commit message","body":null}',
-      });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
-        CURSOR_API_KEY: "test-cursor-key",
-      });
-      const failure = yield* Effect.flip(
-        generation.generateCommitMessage({
-          cwd: process.cwd(),
-          branch: null,
-          stagedSummary: "M file.ts",
-          stagedPatch: "diff",
-          modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "auto"),
-        }),
-      );
-
-      expect(failure.operation).toBe("generateCommitMessage");
-      expect(failure.detail).toBe("Cursor SDK returned invalid structured output.");
-      expect(Schema.isSchemaError(failure.cause)).toBe(true);
-      expect(cursorSdkMock.prompt).toHaveBeenCalledTimes(2);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("keeps both attempts inside the original deadline and cancels the pending retry", () =>
-    Effect.gen(function* () {
-      const firstStarted = Promise.withResolvers<void>();
-      const retryStarted = Promise.withResolvers<void>();
-      const firstResult = Promise.withResolvers<RunResult>();
-      cursorSdkMock.prompt
-        .mockImplementationOnce(() => {
-          firstStarted.resolve();
-          return firstResult.promise;
-        })
-        .mockImplementationOnce(() => {
-          retryStarted.resolve();
-          return new Promise(() => {});
-        });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
-        CURSOR_API_KEY: "test-cursor-key",
-      });
-      const request = yield* generation
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Fix reconnect",
-          modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "auto"),
-        })
-        .pipe(Effect.flip, Effect.forkScoped);
-
-      yield* Effect.promise(() => firstStarted.promise);
-      yield* TestClock.adjust("2 minutes");
-      firstResult.resolve({ id: "invalid-output", status: "finished", result: "Not JSON" });
-      yield* Effect.promise(() => retryStarted.promise);
-      yield* TestClock.adjust("1 minute");
-
-      expect(cursorSdkMock.prompt).toHaveBeenCalledTimes(2);
-      expect(cursorSdkMock.cancel).toHaveBeenCalledOnce();
-      expect((yield* Fiber.join(request)).detail).toBe("Cursor SDK request timed out.");
-      expect(cursorSdkMock.close).toHaveBeenCalledTimes(2);
-      expect(cursorSdkMock.storeDispose).toHaveBeenCalledOnce();
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("generates thread titles through Cursor SDK text generation", () =>

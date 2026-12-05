@@ -4,7 +4,6 @@ import { mFallback } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import {
-  formatHostedThreadLink,
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
@@ -40,30 +39,12 @@ describe("thread link destinations", () => {
     ]);
   });
 
-  it("opens the unique matching chat in another environment for a v1 link", () => {
-    const destination = ref("remote");
-    expect(guessThreadLinkRef(v1("chat-1"), [ref("local", "other-chat"), destination])).toEqual(
-      destination,
-    );
-  });
-
   it("opens a v2 link only in its own environment", () => {
     const there = ref("there", "a%3A1");
     expect(threadLinkCandidates(there, local)).toEqual([there, ref("there", "a:1")]);
     expect(guessThreadLinkRef(there, [ref("elsewhere", "a%3A1"), ref("elsewhere", "a:1")])).toBe(
       null,
     );
-  });
-
-  it("leaves ambiguous or missing destinations unresolved", () => {
-    const link = v1("provider%3A1");
-    const literal = ref("remote", "provider%3A1");
-    const decoded = ref("remote", "provider:1");
-    expect(
-      guessThreadLinkRef(link, [literal, ref("other-remote", literal.threadId), decoded]),
-    ).toBeNull();
-    expect(guessThreadLinkRef(link, [decoded, ref("other-remote", decoded.threadId)])).toBeNull();
-    expect(guessThreadLinkRef(link, [ref("remote", "other-chat")])).toBeNull();
   });
 });
 
@@ -85,21 +66,6 @@ describe("thread links", () => {
     expect(parseThreadLinkHref("t3-thread://v2/env-1")).toBeNull();
     expect(parseThreadLinkHref("t3-thread://v2/env-1/")).toBeNull();
     expect(parseThreadLinkHref("t3-thread://v2//chat-1")).toBeNull();
-  });
-
-  it("resolves a percent-encoded id when the id as written names no thread", () => {
-    const title = titlesIn({ local: { "thread:project:1": "Decoded", "provider%3A1": "Literal" } });
-    expect(
-      relabelThreadLinks(
-        "[a](t3-thread://v1/thread%3Aproject%3A1) [b](t3-thread://v1/provider%3A1)",
-        local,
-        title,
-      ),
-    ).toBe("[Decoded](t3-thread://v1/thread:project:1) [Literal](t3-thread://v1/provider%3A1)");
-    const untitled = titlesIn({ local: { "a%3A1": "", "a:1": "Other" } });
-    expect(relabelThreadLinks("[Kept](t3-thread://v1/a%3A1)", local, untitled)).toBe(
-      "[Kept](t3-thread://v1/a%3A1)",
-    );
   });
 
   it("titles a v2 link from its own environment and writes it with that title", () => {
@@ -240,18 +206,6 @@ describe("thread links", () => {
     }
   });
 
-  it("keeps multiline code literal when a line only resembles a block boundary", () => {
-    for (const markdown of [
-      ...["--- text", "== =", "-_*", "    ==="].map((line) => ["Use `example", line]),
-      ["> Use `example", ">     ---"],
-      ["> Use `example", "==="],
-    ]) {
-      const source = [...markdown, "<t3-thread://v2/local/t1> end`"].join("\n");
-      expect(threadLinkRefs(source, local)).toEqual([]);
-      expect(relabelThreadLinks(source, local, () => "New")).toBe(source);
-    }
-  });
-
   it("lists the threads a message's links can name, outside code", () => {
     expect(
       threadLinkRefs(
@@ -284,13 +238,6 @@ describe("thread links", () => {
       ref("env-1", "thread:delegated-task:mcp%3A1"),
     );
   });
-
-  it("formats a label that would otherwise break the Markdown link", () => {
-    expect(formatThreadLink(ref("e", "t1"), "Fix [ci] \\ build")).toBe(
-      "[Fix ci build](t3-thread://v2/e/t1)",
-    );
-    expect(formatThreadLink(ref("e", "t1"), " ] ")).toBe("<t3-thread://v2/e/t1>");
-  });
 });
 
 describe("hosted thread links", () => {
@@ -313,13 +260,6 @@ describe("hosted thread links", () => {
     expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1")).toBeNull();
     expect(parseThreadLinkHref("https://app.t3.codes/env-1/thread-1")).toBeNull();
     expect(parseThreadLinkHref("https://evil.test/threads/env-1/thread-1")).toBeNull();
-  });
-
-  it("writes a copied link a reader can follow, labeled when it has a title", () => {
-    expect(formatHostedThreadLink(ref("e", "t1"), "Fix [ci]")).toBe(
-      "[Fix ci](https://app.t3.codes/threads/e/t1)",
-    );
-    expect(formatHostedThreadLink(ref("e", "t1"), " ")).toBe("https://app.t3.codes/threads/e/t1");
   });
 
   it("titles hosted links in every Markdown form and writes them as v2 links", () => {

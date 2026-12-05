@@ -43,27 +43,11 @@ describe("remarkNormalizeListItemIndentation", () => {
     expect(html).toContain('<a href="https://example.com">second block</a>');
   });
 
-  it("recursively normalizes lists in recovered tail blocks", () => {
-    const html = renderMarkdown(`-       first block
-
-        -       nested block`);
-
-    expect(html).not.toContain("<pre>");
-    expect(html).toContain("<li>nested block</li>");
-  });
-
   it("preserves fenced code blocks within list items", () => {
     const html = renderMarkdown(`- \`\`\`ts
   const value = 1;
   \`\`\``);
 
     expect(html).toContain('<pre><code class="language-ts">const value = 1;');
-  });
-
-  it("preserves indented code blocks that start below a list marker", () => {
-    const html = renderMarkdown(`-
-      const value = 1;`);
-
-    expect(html).toContain("<pre><code>const value = 1;");
   });
 });

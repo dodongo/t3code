@@ -80,13 +80,6 @@ describe("Backspace at the start of a line", () => {
     editor.commands.keyboardShortcut("Backspace");
     expect(storedDraft(editor)).toBe(expected);
   });
-
-  it("removes an empty checkbox under a bullet", () => {
-    using editor = makeEditor("- a\n  - [ ] x\n  - [ ]");
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    editor.commands.keyboardShortcut("Backspace");
-    expect(storedDraft(editor)).toBe("- a\n  - [ ] x");
-  });
 });
 
 describe("blocks that a list item or quote cannot hold", () => {

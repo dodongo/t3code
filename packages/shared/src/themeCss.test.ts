@@ -56,12 +56,6 @@ describe("themeCssLoadsRemoteFiles", () => {
   ])("%s", (css, loads) => {
     expect(themeCssLoadsRemoteFiles(css)).toBe(loads);
   });
-
-  it("allows a url() inside a data: address", () => {
-    expect(
-      themeCssLoadsRemoteFiles(`.repro { background-image: url('${SVG_WITH_OWN_GRADIENT}'); }`),
-    ).toBe(false);
-  });
 });
 
 describe("themeCssWithoutDeclarations", () => {

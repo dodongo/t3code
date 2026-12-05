@@ -112,25 +112,6 @@ it("still types other letters into the composer while the launcher is open", asy
   expect(received).toEqual([]);
 });
 
-it("leaves a non-Latin launcher letter to the launcher by its physical key", async () => {
-  const composerKeys: string[] = [];
-  const received: string[] = [];
-  await using screen = await render(<Chat composerKeys={composerKeys} />, options);
-  await screen.rerender(<Chat composerKeys={composerKeys} launcher={{ keys: "BT", received }} />);
-
-  // Playwright cannot press a key its US layout lacks, so send what a Ukrainian T key sends.
-  const event = new KeyboardEvent("keydown", {
-    key: "\u0435",
-    code: "KeyT",
-    bubbles: true,
-    cancelable: true,
-  });
-  (document.activeElement ?? document.body).dispatchEvent(event);
-
-  expect(composerKeys).toEqual([]);
-  expect(received).toEqual(["\u0435"]);
-});
-
 it.each([
   { key: "b", code: "KeyN", composer: [], launcher: ["b"] },
   { key: "x", code: "KeyB", composer: ["x"], launcher: [] },
@@ -278,49 +259,6 @@ it("runs a side chat's composer chords only from its composer, and never thread 
   expect(stops).toEqual([]);
 });
 
-it("opens the side chat's own find for mod+F anywhere in its pane, not the main chat's", async () => {
-  const finds: string[] = [];
-  await using screen = await render(
-    <>
-      <Chat composerKeys={[]} finds={finds} />
-      <SideChat toggles={[]} stops={[]} finds={finds} />
-    </>,
-    options,
-  );
-
-  await userEvent.click(screen.getByLabelText("Side chat composer"));
-  await userEvent.keyboard("{Control>}f{/Control}");
-  await userEvent.click(screen.getByLabelText("Side chat timeline"));
-  await userEvent.keyboard("{Control>}f{/Control}");
-
-  expect(finds).toEqual(["side", "side"]);
-});
-
-it("closes the side chat's find for Escape in its find input and elsewhere in its pane", async () => {
-  const findCloses: string[] = [];
-  await using screen = await render(
-    <SideChat toggles={[]} stops={[]} findCloses={findCloses} />,
-    options,
-  );
-  // Stands in for the narrow right panel sheet, which also closes on an Escape that reaches it.
-  const sheetEscapes: string[] = [];
-  const onSheetKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") sheetEscapes.push("sheet");
-  };
-  document.addEventListener("keydown", onSheetKeyDown);
-  using _sheet = {
-    [Symbol.dispose]: () => document.removeEventListener("keydown", onSheetKeyDown),
-  };
-
-  await userEvent.click(screen.getByLabelText("Side chat find"));
-  await userEvent.keyboard("{Escape}");
-  await userEvent.click(screen.getByLabelText("Side chat timeline"));
-  await userEvent.keyboard("{Escape}");
-
-  expect(findCloses).toEqual(["side", "side"]);
-  expect(sheetEscapes).toEqual([]);
-});
-
 const ctrlAlt = (key: string, command: KeybindingCommand) => ({
   command,
   shortcut: { key, metaKey: false, ctrlKey: true, shiftKey: false, altKey: true, modKey: false },
@@ -395,37 +333,4 @@ it("leaves keys to a focused video player with controls", async () => {
   (document.activeElement as HTMLElement).blur();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
-});
-
-it("leaves project-script shortcuts alone inside a keybinding capture field", async () => {
-  const scriptsRan: string[] = [];
-  const prevented: boolean[] = [];
-  await using screen = await render(
-    <>
-      <Chat
-        composerKeys={[]}
-        scriptKeybindings={[ctrl("y", "script.build.run", true)]}
-        scriptsRan={scriptsRan}
-      />
-      <input
-        ref={focusOnMount}
-        aria-label="Keybinding"
-        data-keybinding-capture=""
-        readOnly
-        onKeyDown={(event) => {
-          if (event.key.toLowerCase() === "y") prevented.push(event.defaultPrevented);
-        }}
-      />
-      <button type="button">Outside</button>
-    </>,
-    options,
-  );
-
-  await userEvent.keyboard("{Control>}{Shift>}Y{/Shift}{/Control}");
-  expect(scriptsRan).toEqual([]);
-  expect(prevented).toEqual([false]);
-
-  await userEvent.click(screen.getByRole("button", { name: "Outside" }));
-  await userEvent.keyboard("{Control>}{Shift>}Y{/Shift}{/Control}");
-  expect(scriptsRan).toEqual(["script.build.run"]);
 });

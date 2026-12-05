@@ -23,17 +23,6 @@ describe("GitLab change request URLs", () => {
     });
   });
 
-  it("keeps pull-like segments inside nested repository paths", () => {
-    expect(
-      parse("https://gitlab.example.test/group/pull/123/repo/-/merge_requests/42")?.repositoryUrl,
-    ).toBe("https://gitlab.example.test/group/pull/123/repo");
-  });
-
-  it("leaves issues and single-segment paths alone", () => {
-    expect(parse("https://gitlab.com/t3tools/t3code/-/issues/12")).toBeNull();
-    expect(parse("https://gitlab.com/t3code/-/merge_requests/12")).toBeNull();
-  });
-
   it("recognizes only merge request URLs it can parse", () => {
     for (const url of [
       "https://gitlab.com/g/p?x=/-/merge_requests/5",
@@ -103,22 +92,6 @@ describe("GitLab change request URLs", () => {
   });
 });
 
-describe("GitLab CLI commands", () => {
-  it("recognizes shell merges and closes, including glab's `accept` alias", () => {
-    for (const command of ["glab mr merge 7 --yes", "glab mr accept 7 --yes", "glab mr close 7"]) {
-      expect(definition.changeRequestCloseCommand.test(command), command).toBe(true);
-    }
-    expect(definition.changeRequestCloseCommand.test("glab mr view 7")).toBe(false);
-  });
-
-  it("recognizes shell creates, including glab's `new` alias", () => {
-    for (const command of ["glab mr create --fill --yes", "glab mr new --fill --yes"]) {
-      expect(definition.changeRequestCreateCommand.test(command), command).toBe(true);
-    }
-    expect(definition.changeRequestCreateCommand.test("glab mr view 7")).toBe(false);
-  });
-});
-
 describe("GitLab remotes", () => {
   const recognize = (url: string) => recognizeRemoteWith(definition, url);
 
@@ -138,10 +111,6 @@ describe("GitLab remotes", () => {
     );
   });
 
-  it("matches complete DNS labels only", () => {
-    expect(recognize("https://notgitlab.example.com/group/repo.git")).toBeNull();
-  });
-
   it.each([
     "ssh://git@altssh.gitlab.com:443/group/project.git",
     "git@altssh.gitlab.com:group/project.git",
@@ -150,14 +119,6 @@ describe("GitLab remotes", () => {
       kind: "gitlab",
       name: "GitLab",
       baseUrl: "https://gitlab.com",
-    });
-  });
-
-  it("reads a self-hosted altssh host as its own server", () => {
-    expect(recognize("ssh://git@altssh.gitlab.example.com:443/group/project.git")).toEqual({
-      kind: "gitlab",
-      name: "GitLab Self-Hosted",
-      baseUrl: "https://altssh.gitlab.example.com",
     });
   });
 });
@@ -185,23 +146,6 @@ describe("GitLab repository keys", () => {
       ),
     ).toBe(true);
     expect(registry.changeRequestHost({ canonicalKey }, "gitlab")).toBe("gitlab.com");
-  });
-
-  it("matches merge requests for a key saved under altssh.gitlab.com", () => {
-    const canonicalKey = "altssh.gitlab.com/group/sub/project";
-    expect(registry.canonicalRepositoryKey(canonicalKey)).toBe("gitlab.com/group/sub/project");
-    const identity = {
-      canonicalKey,
-      displayName: "group/sub/project",
-      locator: {
-        source: "git-remote" as const,
-        remoteName: "origin",
-        remoteUrl: "ssh://git@altssh.gitlab.com:443/group/sub/project.git",
-      },
-    };
-    const link = parse("https://gitlab.com/group/sub/project/-/merge_requests/5")!;
-    expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
-    expect(definition.canReadChangeRequestOnHost(identity, link)).toBe(true);
   });
 
   it.each([

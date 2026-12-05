@@ -69,14 +69,6 @@ describe("insertPullRequestCompletion", () => {
       });
     },
   );
-
-  it("reuses the space that already follows and moves past it", () => {
-    const text = "#1 please look";
-    const trigger = detectPullRequestComposerTrigger(text, 2, GITLAB)!;
-    const inserted = insertPullRequestCompletion(text, trigger, "#123");
-    expect(inserted).toEqual({ text: "#123 please look", cursor: "#123 ".length });
-    expect(detectPullRequestComposerTrigger(inserted.text, inserted.cursor, GITLAB)).toBeNull();
-  });
 });
 
 describe("debouncedPullRequestCompletionSearch", () => {

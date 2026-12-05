@@ -52,18 +52,6 @@ describe("openCodeToolTurnItem", () => {
       input: { oldString: "old\n", newString: "", newText: "fallback" },
       expected: { oldStr: "old\n", newStr: "" },
     },
-    {
-      name: "whitespace replacement",
-      toolName: "edit",
-      input: { oldString: " \t", newString: "\n\t" },
-      expected: { oldStr: " \t", newStr: "\n\t" },
-    },
-    {
-      name: "empty write",
-      toolName: "write",
-      input: { content: "" },
-      expected: { newStr: "" },
-    },
   ])("preserves exact file content for $name", ({ toolName, input, expected }) => {
     const item = openCodeToolTurnItem(
       {

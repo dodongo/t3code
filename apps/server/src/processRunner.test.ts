@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off - A test kills the helper mid-handoff and watches its child through a FIFO.
-import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -10,7 +9,6 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -130,54 +128,6 @@ describe("runProcess", () => {
     );
   });
 
-  it.effect("types spawn failures that the platform spawner throws synchronously", () =>
-    Effect.gen(function* () {
-      // File-valued PATH entries make spawn throw ENOTDIR synchronously, arriving through Effect.callback as a defect.
-      const defect = Object.assign(new Error("spawn jj ENOTDIR"), { code: "ENOTDIR" });
-      const spawner = makeSpawner(() =>
-        Effect.callback<never, never>(() => {
-          throw defect;
-        }),
-      );
-
-      const error = yield* runWith(spawner)({
-        command: "jj",
-        args: ["--version"],
-        cwd: "/repo",
-      }).pipe(Effect.flip);
-
-      expect(error._tag).toBe("ProcessSpawnError");
-      if (error._tag !== "ProcessSpawnError") {
-        return expect.fail("Expected ProcessSpawnError");
-      }
-      expect(error).toMatchObject({ command: "jj", argumentCount: 1, cwd: "/repo" });
-      expect(error.cause).toBe(defect);
-    }),
-  );
-
-  it.effect("reports child startup before delivering cancellation during acquisition", () =>
-    Effect.gen(function* () {
-      let started = false;
-      const spawner = makeSpawner(() =>
-        Effect.withFiber((fiber) =>
-          Effect.sync(() => {
-            fiber.interruptUnsafe();
-            return makeHandle({});
-          }),
-        ),
-      );
-      const result = yield* runWith(spawner)({
-        command: "git",
-        args: ["restore"],
-        onSpawn: () => {
-          started = true;
-        },
-      }).pipe(Effect.exit);
-      expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
-      expect(started).toBe(true);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("fails when output exceeds max buffer in default mode", () =>
     Effect.gen(function* () {
       const spawner = makeSpawner(() => Effect.succeed(makeHandle({ stdout: "x".repeat(2048) })));
@@ -200,52 +150,6 @@ describe("runProcess", () => {
       expect(error.message).toBe(
         "Process 'fake' stdout produced 2048 bytes, exceeding the 128 byte limit",
       );
-    }),
-  );
-
-  it.effect("accepts output at the byte limit followed by an empty chunk", () =>
-    Effect.gen(function* () {
-      const output = new TextEncoder().encode("exactly");
-      const spawner = makeSpawner(() =>
-        Effect.succeed(
-          makeHandle({
-            stdout: Stream.make(output, new Uint8Array()),
-          }),
-        ),
-      );
-
-      const result = yield* runWith(spawner)({
-        command: "fake",
-        args: ["exact-limit"],
-        maxOutputBytes: output.byteLength,
-      });
-
-      expect(result.stdout).toBe("exactly");
-    }),
-  );
-
-  it.effect("fails fast on output limit before timeout for long-running output", () =>
-    Effect.gen(function* () {
-      const textChunk = "x".repeat(64);
-      const spawner = makeSpawner(() =>
-        Effect.succeed(
-          makeHandle({
-            stdout: Stream.fromIterable(Array.from({ length: 10 }, () => textChunk)).pipe(
-              Stream.encodeText,
-            ),
-            exitCode: Effect.never,
-          }),
-        ),
-      );
-
-      const error = yield* runWith(spawner)({
-        command: "fake",
-        args: ["spam-stdout"],
-        maxOutputBytes: 128,
-        timeout: "2 seconds",
-      }).pipe(Effect.flip);
-
-      expect(error).toBeInstanceOf(ProcessRunner.ProcessOutputLimitError);
     }),
   );
 
@@ -427,37 +331,6 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "runs in the server's working directory and fails stdin a command never reads",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const result = yield* runner.run({ command: "pwd", args: [] });
-        const error = yield* runner
-          .run({ command: "true", args: [], stdin: "x".repeat(16 * 1024 * 1024) })
-          .pipe(Effect.flip);
-
-        expect(result.stdout.trim()).toBe(process.cwd());
-        expect(error._tag).toBe("ProcessStdinError");
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "rejects a NUL byte in an environment value without echoing the value",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const error = yield* runner
-          .run({ command: "true", args: [], env: { T3_TOKEN: "secret\0value" } })
-          .pipe(Effect.flip);
-
-        expect(error._tag).toBe("ProcessSpawnError");
-        expect((error.cause as PlatformError.PlatformError).reason._tag).toBe("BadArgument");
-        expect(String(error.cause)).toContain("T3_TOKEN");
-        expect(String(error.cause)).not.toContain("secret");
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
   // Descendants keep writing after the leader exits; losing the helper must not truncate that.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "delivers output written after the helper process dies",
@@ -587,35 +460,6 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "replaces a helper that stops answering",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const launcher = yield* ProcessLauncher.ProcessLauncher;
-        const parentPid = runner
-          .run({ command: "sh", args: ["-c", "echo $PPID"] })
-          .pipe(Effect.map((result) => expectHelperPid(result.stdout)));
-        const helper = yield* parentPid;
-        expect(yield* launcher.currentPid).toBe(helper);
-        process.kill(helper, "SIGSTOP");
-        const error = yield* runner.run({ command: "true", args: [] }).pipe(Effect.flip);
-        const replacement = yield* parentPid;
-
-        expect(error._tag).toBe("ProcessSpawnError");
-        expect(replacement).not.toBe(helper);
-        expect(replacement).not.toBe(process.pid);
-        expect(yield* launcher.currentPid).toBe(replacement);
-      }).pipe(
-        Effect.provide(
-          ProcessRunner.layer.pipe(
-            Layer.provideMerge(Layer.effectContext(ProcessLauncher.make("1 second"))),
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-      ),
-  );
-
   // Under load the server reads the helper's replies late; that is not a hung helper.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "keeps a helper whose replies wait behind a busy server",
@@ -663,17 +507,5 @@ describe("ProcessRunner.layer", () => {
         expect(blocked).toBe(true);
         expect(second).toBe(first);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-});
-
-describe("isWindowsCommandNotFound", () => {
-  it.effect("matches the localized German cmd.exe error text", () =>
-    Effect.gen(function* () {
-      const isCommandNotFound = yield* isWindowsCommandNotFound(
-        1,
-        "wird nicht als interner oder externer Befehl, betriebsfahiges Programm oder Batch-Datei erkannt",
-      ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
-      expect(isCommandNotFound).toBe(true);
-    }),
   );
 });

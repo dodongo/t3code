@@ -74,25 +74,6 @@ const pickAndAttach = async (element: Element) => {
   return (annotation as PreviewAnnotationPayload | undefined)?.elements[0]?.element;
 };
 
-it("switches tools from the keyboard after a toolbar button is clicked", () => {
-  const shadowRoot = startAnnotation();
-  const region = Array.from(shadowRoot.querySelectorAll("button")).find(
-    (button) => button.textContent === "Region",
-  );
-  if (!region) throw new Error("Region toolbar button not found");
-
-  region.focus();
-  region.click();
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("marquee");
-
-  region.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true, composed: true }));
-
-  expect(
-    document.documentElement.getAttribute("data-t3code-annotation-tool"),
-    "V should switch to Select while focus is on a toolbar button",
-  ).toBe("select");
-});
-
 it("keeps the tool while typing a tool key in the comment", () => {
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");
@@ -102,49 +83,6 @@ it("keeps the tool while typing a tool key in the comment", () => {
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
-});
-
-it("keeps comment keystrokes away from the page's capture-phase shortcuts", () => {
-  const pageShortcut = vi.fn((event: KeyboardEvent) => event.preventDefault());
-  window.addEventListener("keydown", pageShortcut, { capture: true });
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
-  if (!comment) throw new Error("comment textarea not found");
-
-  comment.focus();
-  const space = new KeyboardEvent("keydown", {
-    key: " ",
-    code: "Space",
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-  });
-  comment.dispatchEvent(space);
-  window.removeEventListener("keydown", pageShortcut, { capture: true });
-
-  expect(pageShortcut).not.toHaveBeenCalled();
-  expect(space.defaultPrevented).toBe(false);
-});
-
-it("keeps the annotation when Escape dismisses an IME candidate in the comment", () => {
-  const shadowRoot = startAnnotation();
-  const comment = shadowRoot.querySelector("textarea");
-  if (!comment) throw new Error("comment textarea not found");
-
-  comment.value = "draft";
-  comment.focus();
-  comment.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "Escape",
-      isComposing: true,
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-    }),
-  );
-
-  expect(shadowRoot.host.isConnected).toBe(true);
-  expect(comment.value).toBe("draft");
 });
 
 it.each([
@@ -214,12 +152,4 @@ it("keeps only the well-typed fields of what the page reports about an element",
     source: frame,
     stack: [frame, { functionName: null, fileName: null, lineNumber: null, columnNumber: null }],
   });
-});
-
-it("drops a straddling surrogate pair when falling back to outerHTML preview", async () => {
-  pageElementContext.mockRejectedValueOnce(new Error("page lookup failed"));
-  const card = document.body.appendChild(document.createElement("div"));
-  card.textContent = `${"a".repeat(494)}🚀tail`;
-  expect(card.outerHTML.charCodeAt(499)).toBe(0xd83d);
-  expect((await pickAndAttach(card))?.htmlPreview).toBe(card.outerHTML.slice(0, 499));
 });

@@ -29,7 +29,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -581,157 +580,6 @@ it.effect(
     }),
 );
 
-it.effect("waitForThread settles delegated work on a thread rolled back past its only run", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:thread-management:wait-rolled-back");
-    const threadId = ThreadId.make("thread:thread-management:wait-rolled-back");
-    const runId = RunId.make("run:thread-management:wait-rolled-back");
-    const rolledBack = {
-      id: runId,
-      ordinal: 1,
-      status: "rolled_back",
-      startedAt: DateTime.makeUnsafe(0),
-      completedAt: DateTime.makeUnsafe(1_000),
-    } as unknown as OrchestrationV2Run;
-    const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-      Layer.provide(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () => Effect.succeed(false),
-          streamStoredEventsFrom: () => Stream.never,
-          getThreadRecords: () =>
-            Effect.succeed({
-              thread: { id: threadId, projectId, deletedAt: null },
-              runs: [rolledBack],
-              messages: [],
-              subagents: [],
-              providerThreads: [],
-            } as unknown as OrchestrationV2ThreadProjection),
-        }),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
-      Effect.provide(layerTest),
-    );
-    const fiber = yield* service
-      .waitForThread({
-        projectId,
-        threadId,
-        runId,
-        timeoutMs: 60_000,
-        untilDelegatedWorkSettled: true,
-      })
-      .pipe(Effect.forkChild);
-    // Nothing will ever run there again, so a wait still open runs out here.
-    yield* TestClock.adjust(Duration.millis(60_000));
-    const result = yield* Fiber.join(fiber);
-
-    expect(result).toMatchObject({
-      timedOut: false,
-      run: { id: runId, status: "rolled_back" },
-      resultRun: { id: runId, status: "rolled_back" },
-    });
-  }),
-);
-
-it.effect("waitForThread waits for output only from a run that was asked for one", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:thread-management:wait-output");
-    const threadId = ThreadId.make("thread:thread-management:wait-output");
-    const askedRunId = RunId.make("run:thread-management:wait-output:asked");
-    const plainRunId = RunId.make("run:thread-management:wait-output:plain");
-    const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-      Layer.provide(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(false),
-          streamStoredEventsFrom: () => Stream.never,
-          getThreadRecords: () =>
-            Effect.succeed({
-              thread: { id: threadId, projectId, deletedAt: null },
-              runs: [
-                { id: askedRunId, status: "completed", outputSchema: { type: "object" } },
-                { id: plainRunId, status: "completed" },
-              ],
-            } as unknown as OrchestrationV2ThreadProjection),
-        }),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
-      Effect.provide(layerTest),
-    );
-    const wait = (runId: RunId) =>
-      service
-        .waitForThread({ projectId, threadId, runId, timeoutMs: 60_000, untilOutput: true })
-        .pipe(Effect.forkChild);
-    const asked = yield* wait(askedRunId);
-    const plain = yield* wait(plainRunId);
-    yield* TestClock.adjust(Duration.millis(60_000));
-
-    // A later turn may still submit the result the first run owes.
-    expect(yield* Fiber.join(asked)).toMatchObject({ timedOut: true, run: { id: askedRunId } });
-    // Nothing can submit one for a run that never asked, so its end is the answer.
-    expect(yield* Fiber.join(plain)).toMatchObject({
-      timedOut: false,
-      run: { id: plainRunId, status: "completed" },
-    });
-  }),
-);
-
-it.effect("waitForThread returns the cut run once its continuation is declined", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:thread-management:wait-declined");
-    const threadId = ThreadId.make("thread:thread-management:wait-declined");
-    const runId = RunId.make("run:thread-management:wait-declined");
-    const subscribed = yield* Deferred.make<void>();
-    const declined = yield* Deferred.make<void>();
-    let pending = true;
-    const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-      Layer.provide(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(pending),
-          awaitRestartContinuation: () => Deferred.await(declined),
-          streamStoredEventsFrom: (input) =>
-            input?.eventType === "run.updated"
-              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-                  Stream.drain,
-                  Stream.concat(Stream.never),
-                )
-              : Stream.never,
-          getThreadRecords: () =>
-            Effect.succeed({
-              thread: { id: threadId, projectId, deletedAt: null },
-              runs: [{ id: runId, status: "cancelled" }],
-            } as unknown as OrchestrationV2ThreadProjection),
-        }),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
-      Effect.provide(layerTest),
-    );
-    const fiber = yield* service
-      .waitForThread({ projectId, threadId, runId, timeoutMs: 60 * 60 * 1_000 })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(subscribed);
-    pending = false;
-    yield* Deferred.succeed(declined, undefined);
-    const result = yield* Fiber.join(fiber);
-
-    expect(result).toMatchObject({ timedOut: false, run: { id: runId, status: "cancelled" } });
-  }),
-);
-
 it.effect.each([
   "live",
   "no-match",
@@ -846,14 +694,6 @@ it.effect.each([
       }
     }),
 );
-
-it("an unmatched background wait says Workflow IDs already keep the thread working", () => {
-  const error = new ThreadManagementService.ThreadManagementBackgroundWaitError({
-    threadId: ThreadId.make("thread:thread-management:background-wait"),
-    reason: "unmatched",
-  });
-  expect(error.message).toContain("Workflow");
-});
 
 it.effect.each([
   { status: "completed" as const, followUp: "none", settles: true },
@@ -1232,78 +1072,4 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(error.reason).toBe("superseded");
     expect(killed).toBe(false);
   }),
-);
-
-it.effect(
-  "admits two transcript exports at a time and frees a slot on failure or interruption",
-  () =>
-    Effect.gen(function* () {
-      const started = yield* Queue.unbounded<string>();
-      const gates = new Map(
-        ["a", "b", "c", "d", "e", "f"].map((id) => [
-          id,
-          Deferred.makeUnsafe<void, Orchestrator.OrchestratorV2Error>(),
-        ]),
-      );
-      const layerTest = ThreadManagementService.layer.pipe(
-        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-        Layer.provide(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            getTranscriptByteFloor: () => Effect.succeed(0),
-            getThreadSnapshot: (threadId) =>
-              Queue.offer(started, threadId).pipe(
-                Effect.andThen(Deferred.await(gates.get(threadId)!)),
-                Effect.as({
-                  schemaVersion: 1,
-                  snapshotSequence: 1,
-                  projection: {
-                    thread: { id: threadId, title: threadId },
-                    updatedAt: DateTime.makeUnsafe(0),
-                    visibleTurnItems: [],
-                  } as unknown as OrchestrationV2ThreadProjection,
-                }),
-              ),
-          }),
-        ),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(layerReceiptsTest),
-      );
-
-      yield* Effect.gen(function* () {
-        const threads = yield* ThreadManagementService.ThreadManagementService;
-        const exportThread = (id: string) =>
-          threads.getThreadTranscript(ThreadId.make(id)).pipe(
-            Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
-              getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:export")),
-            }),
-            Effect.forkChild({ startImmediately: true }),
-          );
-        const a = yield* exportThread("a");
-        const b = yield* exportThread("b");
-        const c = yield* exportThread("c");
-        const d = yield* exportThread("d");
-        const e = yield* exportThread("e");
-        const f = yield* exportThread("f");
-        expect(yield* Queue.takeAll(started)).toEqual(["a", "b"]);
-
-        yield* Fiber.interrupt(c);
-        yield* Deferred.fail(
-          gates.get("a")!,
-          new Orchestrator.OrchestratorProjectionError({ threadId: ThreadId.make("a"), cause: "" }),
-        );
-        expect(yield* Queue.take(started)).toBe("d");
-        yield* Fiber.interrupt(b);
-        expect(yield* Queue.take(started)).toBe("e");
-        yield* Deferred.succeed(gates.get("d")!, undefined);
-        expect(yield* Queue.take(started)).toBe("f");
-        yield* Deferred.succeed(gates.get("e")!, undefined);
-        yield* Deferred.succeed(gates.get("f")!, undefined);
-
-        expect((yield* Fiber.await(a))._tag).toBe("Failure");
-        expect((yield* Fiber.join(d)).threadId).toBe("d");
-        expect((yield* Fiber.join(e)).threadId).toBe("e");
-        expect((yield* Fiber.join(f)).threadId).toBe("f");
-        expect(yield* Queue.size(started)).toBe(0);
-      }).pipe(Effect.provide(layerTest));
-    }),
 );

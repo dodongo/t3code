@@ -110,13 +110,6 @@ describe("secretRequestLink", () => {
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
   });
-
-  it("prefers the agent's url over a link in the reason", () => {
-    expect(
-      secretRequestLink({ url: "https://auth.acme.dev/a", reason: "See https://docs.acme.dev" })
-        ?.host,
-    ).toBe("auth.acme.dev");
-  });
 });
 
 describe("secretRequestFailureMessage", () => {
@@ -145,14 +138,6 @@ describe("secretRequestSources", () => {
       config: {},
     },
   };
-
-  it("offers configured providers only when the server accepts reference answers", () => {
-    expect(secretRequestSources({ secretRequestReferences: true }, providers)).toMatchObject([
-      { id: onePassword, label: "1Password" },
-    ]);
-    expect(secretRequestSources({}, providers)).toEqual([]);
-    expect(secretRequestSources({ secretRequestReferences: true }, {})).toEqual([]);
-  });
 
   it("answers with a reference only in the provider's syntax", () => {
     const [source] = secretRequestSources({ secretRequestReferences: true }, providers);

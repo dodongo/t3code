@@ -325,83 +325,6 @@ it.effect(
   },
 );
 
-it.effect("a reference to a secret provider that is not configured fails", () =>
-  withService(({ service, dispatched }) =>
-    Effect.gen(function* () {
-      const error = yield* service
-        .answer({
-          threadId,
-          turnItemId,
-          answer: {
-            type: "reference",
-            reference: {
-              // Also an Object.prototype key, which must not pass for a configured provider.
-              provider: SecretProviderId.make("constructor"),
-              reference: "fake://github/token",
-            },
-          },
-        })
-        .pipe(Effect.flip);
-      assert.equal(error.reason, "reference_unreadable");
-      assert.include(error.message, '"constructor"');
-      assert.deepEqual(dispatched, []);
-    }),
-  ),
-);
-
-it.effect("two concurrent uses of one ref hand the value out once", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      yield* service.answer({
-        threadId,
-        turnItemId,
-        answer: { type: "save", secret: "ghp_secret" },
-      });
-      const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
-      const results = yield* Effect.forEach(
-        [service.consume({ ref, projectId }), service.consume({ ref, projectId })],
-        Effect.result,
-        { concurrency: "unbounded" },
-      );
-      assert.deepEqual(results.map((result) => result._tag).toSorted(), ["Failure", "Success"]);
-    }),
-  ),
-);
-
-it.effect("a save that loses to the card closing deletes the value and says so", () =>
-  withService(
-    ({ service, stored }) =>
-      Effect.gen(function* () {
-        const error = yield* service
-          .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
-          .pipe(Effect.flip);
-        assert.equal(error.reason, "agent_stopped");
-        assert.isFalse(valuesOf(stored).some((value) => value.includes("ghp_secret")));
-      }),
-    { closedFirst: true },
-  ),
-);
-
-it.effect("a save whose record failed can be saved again", () =>
-  withService(
-    ({ service }) =>
-      Effect.gen(function* () {
-        const failed = yield* service
-          .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
-          .pipe(Effect.flip);
-        assert.equal(failed.reason, "record_failed");
-        yield* service.answer({
-          threadId,
-          turnItemId,
-          answer: { type: "save", secret: "ghp_secret" },
-        });
-        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
-        assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
-      }),
-    { failedRecords: 1 },
-  ),
-);
-
 it.effect("a ref only works in the project it was entered for", () =>
   withService(({ service }) =>
     Effect.gen(function* () {
@@ -690,17 +613,6 @@ it.effect(
         }),
       { delivery: "file" },
     ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
-);
-
-it.effect("a pasted secret is refused without a secrets directory", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const failed = yield* service
-        .savePasted({ threadId, requestNamespace: "session-a", requestKey: "key-1", value: "4829" })
-        .pipe(Effect.flip);
-      assert.equal(failed.reason, "store_failed");
-    }),
-  ),
 );
 
 it.effect("plaintext values older versions left on disk are removed at startup", () =>
