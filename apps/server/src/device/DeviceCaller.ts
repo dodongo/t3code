@@ -4,10 +4,7 @@ import { handlers } from "@t3tools/device/handlers";
 import * as Tools from "@t3tools/device/tools";
 import { McpSchema, Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import { ServerConfig } from "../config.ts";
 import { hiddenOutsideDeviceMount } from "../fork/deviceMount/visibility.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -57,9 +54,6 @@ const DeviceCloseTool = Tools.DeviceCloseTool.addDependency(
   .annotate(McpSchema.EnabledWhen, hiddenOutsideDeviceMount);
 const DeviceOpenTool = Tools.DeviceOpenTool.addDependency(McpInvocationContext.McpInvocationContext)
   .addDependency(ThreadManagementService)
-  .addDependency(FileSystem.FileSystem)
-  .addDependency(Path.Path)
-  .addDependency(ServerConfig)
   .addDependency(ProjectService)
   .annotate(McpSchema.EnabledWhen, hiddenOutsideDeviceMount);
 export const DeviceScreenshotTool = Tools.DeviceScreenshotTool.addDependency(

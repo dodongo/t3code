@@ -1265,14 +1265,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 });
 
 /** @public */
-/** @public */
 export const make = Effect.gen(function* () {
   const localHost = yield* DeviceHost.DeviceHost;
-  const config = yield* DeviceEnvironment;
+  const deviceEnvironment = yield* DeviceEnvironment;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
-  const settings = yield* DeviceEnvironment;
   const secrets = yield* SecretResolver.SecretResolver;
   const scope = yield* Scope.Scope;
   const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
@@ -1280,7 +1278,7 @@ export const make = Effect.gen(function* () {
   ]);
   const digest = yield* Digest.Digest;
   const configPath = (hostId: DeviceHostId, deviceId?: DeviceId) =>
-    agentDeviceConfigPath(config.stateDir, hostId, path, deviceId).pipe(
+    agentDeviceConfigPath(deviceEnvironment.stateDir, hostId, path, deviceId).pipe(
       Effect.provideService(Digest.Digest, digest),
     );
   const configureAgent = Effect.fn("DeviceService.configureAgent")(
@@ -1305,7 +1303,7 @@ export const make = Effect.gen(function* () {
     ),
   );
   const agentCli = resolveNodeExecutable("Device automation").pipe(
-    Effect.andThen(ensureAgentDevice(config.baseDir)),
+    Effect.andThen(ensureAgentDevice(deviceEnvironment.baseDir)),
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -1330,8 +1328,12 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const entryPath = yield* agentCli;
         // The unbound launcher stays current for agents that still call it with flags.
-        yield* ensureAgentDeviceShim({ entryPath, stateDir: config.stateDir });
-        return yield* bindAgentDeviceLauncher({ entryPath, stateDir: config.stateDir, ...input });
+        yield* ensureAgentDeviceShim({ entryPath, stateDir: deviceEnvironment.stateDir });
+        return yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: deviceEnvironment.stateDir,
+          ...input,
+        });
       },
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -1357,7 +1359,7 @@ export const make = Effect.gen(function* () {
       }),
     ),
     prune: (live) =>
-      pruneAgentDeviceLaunchers({ stateDir: config.stateDir, live }).pipe(
+      pruneAgentDeviceLaunchers({ stateDir: deviceEnvironment.stateDir, live }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       ),
@@ -1425,7 +1427,10 @@ export const make = Effect.gen(function* () {
       ),
     configureAgent,
     (tool) =>
-      (tool === "hub" ? ensureDeviceHub(config.baseDir) : ensureAgentDevice(config.baseDir)).pipe(
+      (tool === "hub"
+        ? ensureDeviceHub(deviceEnvironment.baseDir)
+        : ensureAgentDevice(deviceEnvironment.baseDir)
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -1452,7 +1457,7 @@ export const make = Effect.gen(function* () {
   const simlockAgentCli = Effect.fn("DeviceService.simlockAgentCli")(
     function* (hostId: string) {
       const nodePath = yield* resolveNodeExecutable("Device automation");
-      const tool = yield* ensureAgentDevice(config.baseDir).pipe(
+      const tool = yield* ensureAgentDevice(deviceEnvironment.baseDir).pipe(
         Effect.mapError(
           (cause) =>
             new DeviceHost.DeviceHostError({ hostId, step: "installing agent tools", cause }),
@@ -1517,7 +1522,7 @@ export const make = Effect.gen(function* () {
             hosts.set(host.id, instance);
             configured.set(host.id, { config: host, scope: hostScope });
             // Ask the gateway now, so a refused token shows in Settings before anyone opens a device.
-            if ((yield* settings.getSettings).enableDeviceSupport)
+            if ((yield* deviceEnvironment.getSettings).enableDeviceSupport)
               yield* instance
                 .platformAvailability("ios")
                 .pipe(
@@ -1566,7 +1571,7 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
-  const changes = yield* settings.subscribeChanges;
+  const changes = yield* deviceEnvironment.subscribeChanges;
   // Each kind has its own settings list; an id two lists share stays the first one's.
   const configuredHosts = (value: {
     readonly deviceHosts: ReadonlyArray<SshDeviceHostConfig>;
@@ -1583,7 +1588,7 @@ export const make = Effect.gen(function* () {
     }
     return hosts;
   };
-  yield* reconcile(configuredHosts(yield* settings.getSettings));
+  yield* reconcile(configuredHosts(yield* deviceEnvironment.getSettings));
   yield* changes.pipe(
     Stream.runForEach((value) => reconcile(configuredHosts(value))),
     Effect.forkIn(scope),
@@ -1599,8 +1604,9 @@ export const make = Effect.gen(function* () {
       const saved =
         input.hostId === undefined
           ? ""
-          : ((yield* settings.getSettings).easDeviceHosts.find((host) => host.id === input.hostId)
-              ?.accessToken ?? "");
+          : ((yield* deviceEnvironment.getSettings).easDeviceHosts.find(
+              (host) => host.id === input.hostId,
+            )?.accessToken ?? "");
       const credential = yield* EasDeviceHost.resolveSavedExpoCredential(
         secrets,
         input.accessToken ?? saved,
@@ -1641,7 +1647,7 @@ export const make = Effect.gen(function* () {
       const savedHost =
         input.hostId === undefined
           ? undefined
-          : (yield* settings.getSettings).simlockDeviceHosts.find(
+          : (yield* deviceEnvironment.getSettings).simlockDeviceHosts.find(
               (host) => host.id === input.hostId,
             );
       const token = input.agentToken
