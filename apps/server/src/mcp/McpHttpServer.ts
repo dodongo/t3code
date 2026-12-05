@@ -15,6 +15,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import {
+  cutText,
+  decodeAsAdvertised,
+  deviceScreenshotFailureText,
+  parameterValidationMessage,
+  imageToolOptions,
+  withAdvertisedInputSchema,
+} from "./McpToolWire.ts";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -24,7 +32,6 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
-  DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -458,13 +465,6 @@ const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
-const cutText = (text: string, max: number) => {
-  if (text.length <= max) return text;
-  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
-  const last = text.charCodeAt(max - 1);
-  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
-};
-
 const cutEntryStrings = <A>(entry: A): A =>
   typeof entry === "object" && entry !== null
     ? (Object.fromEntries(
@@ -632,50 +632,6 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
   );
   return screenshotPath;
 });
-
-const MAX_NAMED_ARGUMENTS = 5;
-const MAX_ARGUMENT_NAME_CHARS = 64;
-
-/**
- * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
- * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
- */
-const advertisedArgumentsOnly = (tool: Tool.Any) => {
-  const { properties } = advertisedJsonSchema(tool);
-  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
-  const acceptedText = [...accepted].join(", ") || "none";
-  return Schema.Record(Schema.String, Schema.Unknown).check(
-    Schema.makeFilter((input) => {
-      const unknown = Object.keys(input).filter((key) => !accepted.has(key));
-      if (unknown.length === 0) return undefined;
-      const named = unknown
-        .slice(0, MAX_NAMED_ARGUMENTS)
-        .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
-      const more =
-        unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
-      return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
-    }),
-  );
-};
-
-/** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
-const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
-  toolkit: Toolkit.Toolkit<Tools>,
-): Toolkit.Toolkit<Tools> =>
-  Toolkit.make(
-    ...Object.values(toolkit.tools).map((tool) =>
-      tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
-          Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
-        ),
-      ),
-    ),
-  ) as unknown as Toolkit.Toolkit<Tools>;
-
-const parameterValidationMessage = (error: unknown) =>
-  AiError.isAiError(error) && error.reason._tag === "ToolParameterValidationError"
-    ? error.reason.message
-    : undefined;
 
 const isPreviewAutomationError = Schema.is(PreviewAutomationError);
 const isPreviewScreenshotSaveError = Schema.is(PreviewScreenshotSaveError);
@@ -856,146 +812,51 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
   });
 });
 
-interface ImageToolResult {
-  readonly screenshot: {
-    readonly mimeType: "image/png";
-    readonly data: string;
-    readonly width: number;
-    readonly height: number;
-  };
-  readonly [key: string]: unknown;
-}
-
-/** Expose only undescribed failures' tags; remote messages may contain renderer or device output. */
-const imageToolFailure =
-  <E>(toolName: string, operation: string, failureText: string | ((error: E) => string)) =>
-  (cause: Cause.Cause<E>) => {
-    if (Cause.hasInterrupts(cause) || cause.reasons.some(Cause.isDieReason)) {
-      return Effect.failCause(cause).pipe(Effect.orDie);
-    }
-    const failures = cause.reasons.filter(Cause.isFailReason);
-    const firstFailure = failures[0]?.error;
-    const errorTag =
-      typeof firstFailure === "object" &&
-      firstFailure !== null &&
-      "_tag" in firstFailure &&
-      typeof firstFailure._tag === "string"
-        ? firstFailure._tag
-        : `${toolName}Error`;
-    const message =
-      typeof failureText === "string" || failures[0] === undefined
-        ? undefined
-        : failureText(failures[0].error);
-    const result = new McpSchema.CallToolResult({
-      isError: true,
-      structuredContent: {
-        error: {
-          _tag: errorTag,
-          operation,
-          failureCount: failures.length,
-          ...(message === undefined ? {} : { message }),
-        },
-      },
-      // Some clients show only the text content and others only structuredContent, so both carry it.
-      content: [
-        {
-          type: "text",
-          text: typeof failureText === "string" ? failureText : (message ?? `${toolName} failed.`),
-        },
-      ],
-    });
-    return Effect.logWarning(`${toolName} failed`, {
-      operation,
-      errorTag,
-      failureCount: failures.length,
-    }).pipe(Effect.as(result));
-  };
-
-/**
- * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
- * shape for a screenshot: the model needs image content.
- */
-const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function* <
-  T extends Tool.Any,
-  E,
-  R,
->(
-  tool: T,
-  handle: (payload: Schema.Json) => Effect.Effect<{ readonly encodedResult: unknown }, E, R>,
-  provide: (
-    effect: Effect.Effect<{ readonly encodedResult: unknown }, E, R>,
-  ) => Effect.Effect<
-    { readonly encodedResult: unknown },
-    E,
-    McpInvocationContext.McpInvocationContext
-  >,
-  operation: string,
-  failureText: string | ((error: E) => string),
+export const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function* (
+  options: ReturnType<typeof imageToolOptions>,
 ) {
   const server = yield* McpServer.McpServer;
-  yield* server.addTool({
-    tool: new McpSchema.Tool({
-      name: tool.name,
-      description: Tool.getDescription(tool),
-      inputSchema: advertisedJsonSchema(tool),
-      annotations: {
-        ...Context.getOption(tool.annotations, Tool.Title).pipe(
-          Option.map((title) => ({ title })),
-          Option.getOrUndefined,
-        ),
-        readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-        destructiveHint: Context.get(tool.annotations, Tool.Destructive),
-        idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
-        openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
-      },
-    }),
-    annotations: tool.annotations,
-    handle: (payload) =>
-      Effect.withFiber((fiber) => {
-        const invocation = Context.getUnsafe(
-          fiber.context,
-          McpInvocationContext.McpInvocationContext,
-        );
-        return provide(handle(payload)).pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.matchCauseEffect({
-            onFailure: imageToolFailure(tool.name, operation, failureText),
-            onSuccess: ({ encodedResult }) => {
-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
-              const metadata = {
-                ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-              };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
-          }),
-        );
-      }),
-  });
+  yield* server.addTool(options);
 });
+
+const registerImageToolForInvocation = Effect.fn("McpHttpServer.registerImageToolForInvocation")(
+  function <T extends Tool.Any, E, R>(
+    tool: T,
+    handle: (payload: Schema.Json) => Effect.Effect<{ readonly encodedResult: unknown }, E, R>,
+    provide: (
+      effect: Effect.Effect<{ readonly encodedResult: unknown }, E, R>,
+    ) => Effect.Effect<
+      { readonly encodedResult: unknown },
+      E,
+      McpInvocationContext.McpInvocationContext
+    >,
+    operation: string,
+    failureText: string | ((error: E) => string),
+  ) {
+    return registerImageTool(
+      imageToolOptions(
+        tool,
+        (payload) =>
+          Effect.withFiber((fiber) =>
+            provide(handle(payload)).pipe(
+              Effect.provideService(
+                McpInvocationContext.McpInvocationContext,
+                Context.getUnsafe(fiber.context, McpInvocationContext.McpInvocationContext),
+              ),
+            ),
+          ),
+        operation,
+        failureText,
+      ),
+    );
+  },
+);
 
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
-  yield* registerImageTool(
+  yield* registerImageToolForInvocation(
     DeviceScreenshotTool,
     (payload) =>
       built
@@ -1007,27 +868,17 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
     "screenshot",
-    (error) => {
-      if (!isDeviceToolError(error)) {
-        return isOrchestratorMcpFailure(error)
-          ? error.message
-          : (parameterValidationMessage(error) ?? "Device screenshot failed.");
-      }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
-        ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
-        : error.message;
-    },
+    deviceScreenshotFailureText,
   );
 });
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
-const isDeviceToolError = Schema.is(DeviceToolError);
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(HtmlPreviewToolkit);
-  yield* registerImageTool(
+  yield* registerImageToolForInvocation(
     HtmlPreviewTool,
     (payload) =>
       built
@@ -1389,10 +1240,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
-              tool: new McpSchema.Tool({
-                ...options.tool,
-                inputSchema: advertisedJsonSchema(tool),
-              }),
+              tool: withAdvertisedInputSchema(tool, options.tool),
             },
       );
     }),
@@ -1400,8 +1248,15 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, advertisingServer));
 });
 
+export const registerAdvertisedToolkit = <Tools extends Record<string, Tool.Any>>(
+  toolkit: Toolkit.Toolkit<Tools>,
+) => withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit)));
+
+export const deviceStdioLayer = <A, E, R>(version: string, registrations: Layer.Layer<A, E, R>) =>
+  McpServer.layerStdio({ name: "t3-device", version, protocols: mcpProtocols, registrations });
+
 /** Hands each call the services its registration was built with; the request's own still win. */
-const provideRegistrationServices = <Services>() =>
+export const provideRegistrationServices = <Services>() =>
   McpServer.middleware<{ provides: Services }>()(
     Effect.map(
       Effect.context<Services>(),
@@ -1423,13 +1278,7 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
-          ),
-        ),
-      ),
+      withToolResultCapture(withToolSpans(withClientInput(registerAdvertisedToolkit(toolkit)))),
     ),
   ).pipe(
     Layer.provide(

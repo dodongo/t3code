@@ -1,4 +1,4 @@
-import { DeviceToolUnavailableError } from "@t3tools/contracts";
+import { deviceAccessOff } from "./deviceAccess.ts";
 import { DeviceCaller } from "@t3tools/device/DeviceCaller";
 import { handlers } from "@t3tools/device/handlers";
 import * as Tools from "@t3tools/device/tools";
@@ -14,13 +14,7 @@ import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
 
 const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("device").pipe(
   Effect.map((scope) => scope.thread.threadId),
-  Effect.mapError(
-    () =>
-      new DeviceToolUnavailableError({
-        reason:
-          "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
-      }),
-  ),
+  Effect.mapError(deviceAccessOff),
 );
 
 const layerCaller = Layer.effect(

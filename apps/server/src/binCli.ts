@@ -1,3 +1,4 @@
+import { deviceCommand } from "./cli/deviceMcp.ts";
 import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
 import { settingsCommand } from "./cli/settings.ts";
@@ -115,6 +116,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       servicePreflightCommand,
       themeCommand,
       traceCommand,
+      deviceCommand,
       doctorCommand,
       policyCommand,
       settingsCommand,
