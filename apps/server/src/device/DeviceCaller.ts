@@ -1,7 +1,7 @@
 import { deviceAccessOff } from "./deviceAccess.ts";
-import { DeviceCaller } from "@t3tools/device/DeviceCaller";
-import { handlers } from "@t3tools/device/handlers";
-import * as Tools from "@t3tools/device/tools";
+import { DeviceCaller } from "@dotfiles/device/DeviceCaller";
+import { handlers } from "@dotfiles/device/handlers";
+import * as Tools from "@dotfiles/device/tools";
 import { McpSchema, Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

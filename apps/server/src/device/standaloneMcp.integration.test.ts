@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import {
   DeviceConfiguration,
   deviceConfigurationFromSettings,
-} from "@t3tools/device/DeviceEnvironment";
+} from "@dotfiles/device/DeviceEnvironment";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Queue from "effect/Queue";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -46,9 +46,9 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
-import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
-import * as DeviceService from "@t3tools/device/DeviceService";
-import type { DeviceHost, DeviceHostAgentReady } from "@t3tools/device/DeviceHost";
+import { DeviceEnvironment } from "@dotfiles/device/DeviceEnvironment";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import type { DeviceHost, DeviceHostAgentReady } from "@dotfiles/device/DeviceHost";
 import * as Scope from "effect/Scope";
 import { devices, StandaloneConfiguration, standaloneConfigurationLayer } from "./standaloneMcp.ts";
 import { t3DeviceConfigurationLayer } from "./t3DeviceConfiguration.ts";

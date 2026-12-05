@@ -217,8 +217,8 @@ import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
-import * as DeviceService from "@t3tools/device/DeviceService";
-import { remoteSshDeviceHosts } from "@t3tools/device/localSshDeviceHost";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import { remoteSshDeviceHosts } from "@dotfiles/device/localSshDeviceHost";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {

@@ -7,7 +7,7 @@ import {
 } from "./settingsSecretValue.ts";
 import { SecretProviderId } from "./secretReference.ts";
 import { DEFAULT_SERVER_SETTINGS, secretSettingsFields } from "./settings.ts";
-import { DEFAULT_DEVICE_SETTINGS } from "@t3tools/device/DeviceEnvironment";
+import { DEFAULT_DEVICE_SETTINGS } from "@dotfiles/device/DeviceEnvironment";
 
 describe("device settings", () => {
   it("marks the Expo access token as a secret setting", () => {

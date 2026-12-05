@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { EasDeviceHostConfig, SecretProviderId, SimlockDeviceHostConfig } from "@t3tools/contracts";
-import { DeviceSecrets } from "@t3tools/device/DeviceSecrets";
+import { DeviceSecrets } from "@dotfiles/device/DeviceSecrets";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

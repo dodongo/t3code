@@ -5,9 +5,9 @@ import {
   standardToolkit as standaloneStandardToolkit,
   screenshotToolkit as standaloneScreenshotToolkit,
 } from "../device/standaloneMcp.ts";
-import { handlers as standaloneDeviceHandlers } from "@t3tools/device/handlers";
-import { DeviceToolkit } from "@t3tools/device/tools";
-import { DeviceConfigureTool } from "@t3tools/device/DeviceConfigureTool";
+import { handlers as standaloneDeviceHandlers } from "@dotfiles/device/handlers";
+import { DeviceToolkit } from "@dotfiles/device/tools";
+import { DeviceConfigureTool } from "@dotfiles/device/DeviceConfigureTool";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
 import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
@@ -63,7 +63,7 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DeviceService from "@t3tools/device/DeviceService";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -137,7 +137,7 @@ import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as CuHandlers from "./toolkits/cu/handlers.ts";
 import { CuToolkit } from "./toolkits/cu/tools.ts";
 import * as CuaDriver from "./toolkits/cu/cuaDriver.ts";
-import { DeviceCaller } from "@t3tools/device/DeviceCaller";
+import { DeviceCaller } from "@dotfiles/device/DeviceCaller";
 import * as DeviceHandlers from "../device/DeviceCaller.ts";
 import {
   DeviceScreenshotTool,

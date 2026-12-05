@@ -18,12 +18,6 @@
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
-    "packages/device": {
-      // graphqlgen reads its config.
-      "entry": ["graphql.config.ts", "scripts/fetch-expo-schema.ts"],
-      // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
-    },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
       "entry": ["workflow-authoring/fixtures/*.ts"],

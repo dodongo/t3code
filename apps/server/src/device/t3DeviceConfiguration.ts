@@ -11,7 +11,7 @@ import {
   readSettingsFileFromDisk,
   watchSettingsFile,
 } from "../serverSettings.ts";
-import { deviceConfigurationFromSettings } from "@t3tools/device/DeviceEnvironment";
+import { deviceConfigurationFromSettings } from "@dotfiles/device/DeviceEnvironment";
 import { DeviceConfigurationSource } from "./standaloneMcp.ts";
 
 export const t3DeviceConfigurationLayer = Layer.effect(

@@ -2,16 +2,21 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { expect, it } from "@effect/vitest";
 import ts from "typescript";
 
-const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
+const repoRoot = NodePath.resolve(import.meta.dirname, "../../../..");
 const virtualRoot = "/repo";
 const upstreamToolsPath = "apps/server/src/mcp/toolkits/device/tools.ts";
-const forkToolsPath = "packages/device/src/tools.ts";
+const devicePackage = "@dotfiles/device";
+const devicePackageRoot = NodePath.dirname(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve(`${devicePackage}/tools`))),
+);
+const forkToolsPath = `${devicePackage}/lib/tools.ts`;
 const contractsModule = "@t3tools/contracts";
-const deviceSchemasModule = "@t3tools/device/schemas";
+const deviceSchemasModule = `${devicePackage}/schemas`;
 const hostWiringFields = new Set(["dependencies"]);
 const skippedChainMethods = new Set(["addDependency"]);
 const globals = new Set([
@@ -156,10 +161,14 @@ const upstreamSources = (commit: string): Sources => {
   };
 };
 
+const forkPath = (path: string) =>
+  path.startsWith(`${devicePackage}/`)
+    ? NodePath.join(devicePackageRoot, path.slice(devicePackage.length + 1))
+    : NodePath.join(repoRoot, path);
+
 const forkSources: Sources = {
-  exists: (path) =>
-    NodeFS.statSync(NodePath.join(repoRoot, path), { throwIfNoEntry: false })?.isFile() === true,
-  read: (path) => NodeFS.readFileSync(NodePath.join(repoRoot, path), "utf8"),
+  exists: (path) => NodeFS.statSync(forkPath(path), { throwIfNoEntry: false })?.isFile() === true,
+  read: (path) => NodeFS.readFileSync(forkPath(path), "utf8"),
 };
 
 const relativePath = (fileName: string) =>
@@ -205,7 +214,7 @@ const makeProgram = (sources: Sources, rootPath: string) => {
       allowImportingTsExtensions: true,
       paths: {
         [contractsModule]: [`${virtualRoot}/packages/contracts/src/index.ts`],
-        [deviceSchemasModule]: [`${virtualRoot}/packages/device/src/schemas.ts`],
+        [deviceSchemasModule]: [`${virtualRoot}/${devicePackage}/lib/schemas.ts`],
       },
     },
     host,

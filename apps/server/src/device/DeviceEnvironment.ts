@@ -1,4 +1,4 @@
-import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
+import { DeviceEnvironment } from "@dotfiles/device/DeviceEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";

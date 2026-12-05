@@ -3,28 +3,17 @@ import * as Option from "effect/Option";
 
 import { getPropertyName, unwrapExpression } from "../utils.ts";
 
-const DEVICE_TOOLS_FILE = "packages/device/src/tools.ts";
-const HOST_TOOL_FILE = "packages/device/src/DeviceConfigureTool.ts";
-const HOST_TOOL = "device_configure";
-const MESSAGE = `Define device MCP tools only in ${DEVICE_TOOLS_FILE}, so T3 Code and every other server serve the one contract its tests check against upstream. Only the host-only ${HOST_TOOL} lives in ${HOST_TOOL_FILE}.`;
-
-const isFile = (filename: string, path: string) =>
-  filename === path || filename.endsWith(`/${path}`);
+const DEVICE_PACKAGE = "@dotfiles/device";
+const MESSAGE = `Define device MCP tools only in ${DEVICE_PACKAGE}, so T3 Code and every other server serve the one contract its tests check against upstream.`;
 
 export default defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: `Disallow defining device MCP tools outside ${DEVICE_TOOLS_FILE}.`,
+      description: `Disallow defining device MCP tools outside ${DEVICE_PACKAGE}.`,
     },
   },
   create(context) {
-    const filename = context.filename.replaceAll("\\", "/");
-    const inToolsFile = isFile(filename, DEVICE_TOOLS_FILE);
-    const inHostToolFile = isFile(filename, HOST_TOOL_FILE);
-    const allowed = (name: string) =>
-      name === HOST_TOOL ? inHostToolFile : inToolsFile || !name.startsWith("device_");
-
     const variableOf = (
       identifier: Parameters<typeof context.sourceCode.getScope>[0] & { readonly name: string },
     ) => {
@@ -93,7 +82,7 @@ export default defineRule({
         const method = Option.getOrUndefined(getPropertyName(callee.value.property));
         if (method !== "make" && method !== "dynamic") return;
         if (!isToolModule(callee.value.object)) return;
-        if (Option.exists(staticName(node.arguments[0]), (name) => !allowed(name))) {
+        if (Option.exists(staticName(node.arguments[0]), (name) => name.startsWith("device_"))) {
           context.report({ node, message: MESSAGE });
         }
       },

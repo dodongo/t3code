@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { DeviceToolkit } from "@t3tools/device/tools";
+import { DeviceToolkit } from "@dotfiles/device/tools";
 import type { Tool } from "effect/ai";
 import { screenshotToolkit, standardToolkit } from "./standaloneMcp.ts";
 

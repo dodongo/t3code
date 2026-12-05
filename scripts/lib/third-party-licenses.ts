@@ -891,7 +891,7 @@ async function customEntries(
 ): Promise<ReadonlyArray<ThirdPartyLicenseEntry>> {
   const deviceToolVersions: unknown = JSON.parse(
     await NodeFSP.readFile(
-      new URL("../../packages/device/src/deviceToolVersions.json", import.meta.url),
+      new URL(import.meta.resolve("@dotfiles/device/deviceToolVersions.json")),
       "utf8",
     ),
   );

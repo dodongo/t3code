@@ -31,7 +31,7 @@ vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
 });
-vi.mock("@t3tools/device/DeviceService", () => {
+vi.mock("@dotfiles/device/DeviceService", () => {
   hooks.importsAttempted.push("DeviceService");
   throw new Error("Device service import failed");
 });

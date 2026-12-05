@@ -563,11 +563,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
   // CI's Lint job checks that generated GraphQL operations match their sources.
-  const graphql = [
-    "packages/device",
-    "packages/issue-tracker-linear",
-    "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+  const graphql = ["packages/issue-tracker-linear", "packages/source-control-github"].filter(
+    (dir) => files.some((file) => file.startsWith(`${dir}/`)),
+  );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(affected.length, Math.max(1, concurrency - 3));
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });

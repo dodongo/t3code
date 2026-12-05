@@ -1,8 +1,8 @@
-import type { DeviceCaller } from "@t3tools/device/DeviceCaller";
+import type { DeviceCaller } from "@dotfiles/device/DeviceCaller";
 import { DeviceToolUnavailableError, ThreadId } from "@t3tools/contracts";
 import { McpSchema } from "effect/ai";
 import * as Stream from "effect/Stream";
-import { DeviceService } from "@t3tools/device/DeviceService";
+import { DeviceService } from "@dotfiles/device/DeviceService";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,7 +21,7 @@ import {
   readDeviceEndpoint,
 } from "../cli/deviceEndpoint.ts";
 import { ServerConfig } from "../config.ts";
-import { DeviceConfiguration } from "@t3tools/device/DeviceEnvironment";
+import { DeviceConfiguration } from "@dotfiles/device/DeviceEnvironment";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
 
 import { deviceAccessOff, deviceAccessWithoutProject } from "./deviceAccess.ts";

@@ -34,18 +34,15 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as DeviceEnvironment from "../../apps/server/src/device/DeviceEnvironment.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
-import * as AgentDeviceShim from "../../packages/device/src/AgentDeviceShim.ts";
-import * as DeviceHostProcess from "../../packages/device/src/internal/HostProcess.ts";
-import {
-  agentDeviceConfigPath,
-  agentDeviceSession,
-} from "../../packages/device/src/AgentDeviceTarget.ts";
-import type * as DeviceHost from "../../packages/device/src/DeviceHost.ts";
-import * as DeviceService from "../../packages/device/src/DeviceService.ts";
+import * as AgentDeviceShim from "@dotfiles/device/AgentDeviceShim";
+import * as DeviceHostProcess from "@dotfiles/device/internal/HostProcess";
+import { agentDeviceConfigPath, agentDeviceSession } from "@dotfiles/device/AgentDeviceTarget";
+import type * as DeviceHost from "@dotfiles/device/DeviceHost";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { liveThreadsLayer } from "../../apps/server/src/mcp/McpToolAccess.testkit.ts";
-import { DeviceToolkit } from "../../packages/device/src/tools.ts";
+import { DeviceToolkit } from "@dotfiles/device/tools";
 import * as ProjectService from "../../apps/server/src/project/ProjectService.ts";
 import { ServerSettingsService } from "../../apps/server/src/serverSettings.ts";
 import { shellInvocations } from "./device-grading.ts";

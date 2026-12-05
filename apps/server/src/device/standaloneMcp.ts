@@ -1,11 +1,11 @@
 import { DEFAULT_SERVER_SETTINGS, type ServerSettingsError } from "@t3tools/contracts";
-import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
-import * as DeviceService from "@t3tools/device/DeviceService";
-import { DeviceToolkit } from "@t3tools/device/tools";
+import { DeviceEnvironment } from "@dotfiles/device/DeviceEnvironment";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import { DeviceToolkit } from "@dotfiles/device/tools";
 import { Toolkit } from "effect/ai";
-import * as DeviceNet from "@t3tools/device/internal/Net";
+import * as DeviceNet from "@dotfiles/device/internal/Net";
 import { layerDeviceSecrets } from "./deviceSecrets.ts";
-import * as ProcessRunner from "@t3tools/device/internal/processRunner";
+import * as ProcessRunner from "@dotfiles/device/internal/processRunner";
 import * as Context from "effect/Context";
 
 import * as Effect from "effect/Effect";
@@ -25,7 +25,7 @@ import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "../secrets/secretProviderD
 import {
   DeviceConfiguration,
   deviceConfigurationFromSettings,
-} from "@t3tools/device/DeviceEnvironment";
+} from "@dotfiles/device/DeviceEnvironment";
 
 const { device_list, device_open, device_close, device_screenshot } = DeviceToolkit.tools;
 export const standardToolkit = Toolkit.make(device_list, device_open, device_close);

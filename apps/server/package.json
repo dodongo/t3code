@@ -35,11 +35,11 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
     "@cursor/sdk": "1.5.0",
+    "@dotfiles/device": "github:dodongo/dotfiles#f617315c6579667be7bb573cf50fcf9f142a644f&path:/capabilities/mcp-servers/device",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
     "@muse-code/sdk": "1.4.6",
-    "@t3tools/device": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",
@@ -96,6 +96,7 @@
     "@types/yauzl": "^3.4.0",
     "effect-acp": "workspace:*",
     "effect-codex-app-server": "workspace:*",
+    "typescript": "6.0.3",
     "vite-plus": "catalog:"
   },
   "engines": {

@@ -1,1 +1,1 @@
-export * from "@t3tools/device/schemas";
+export * from "@dotfiles/device/schemas";

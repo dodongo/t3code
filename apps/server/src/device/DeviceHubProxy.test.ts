@@ -11,8 +11,8 @@ import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import type * as DeviceHost from "@t3tools/device/DeviceHost";
-import * as DeviceService from "@t3tools/device/DeviceService";
+import type * as DeviceHost from "@dotfiles/device/DeviceHost";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
 
 const disposers: Array<() => Promise<void>> = [];

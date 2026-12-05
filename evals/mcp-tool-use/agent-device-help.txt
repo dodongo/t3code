@@ -1,4 +1,4 @@
-agent-device 0.21.41 prints this help; packages/device/src/deviceToolVersions.json pins that version. Regenerate from
+agent-device 0.21.41 prints this help; @dotfiles/device's lib/deviceToolVersions.json pins that version. Regenerate from
 the repo root with: node scripts/node_modules/agent-device/bin/agent-device.mjs help [commands|record|screenshot|open|settings|fill]
 
 $ agent-device help

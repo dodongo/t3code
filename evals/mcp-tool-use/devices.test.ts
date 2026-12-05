@@ -137,7 +137,7 @@ it.effect("gives a native subagent T3's SubagentStart context instead of T3's ap
 it("pins agent-device's help to the version T3 installs", () => {
   const versions = JSON.parse(
     NodeFS.readFileSync(
-      new URL("../../packages/device/src/deviceToolVersions.json", import.meta.url),
+      new URL(import.meta.resolve("@dotfiles/device/deviceToolVersions.json")),
       "utf8",
     ),
   );

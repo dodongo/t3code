@@ -1,4 +1,4 @@
-import { DeviceSecrets } from "@t3tools/device/DeviceSecrets";
+import { DeviceSecrets } from "@dotfiles/device/DeviceSecrets";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
 import * as Effect from "effect/Effect";
