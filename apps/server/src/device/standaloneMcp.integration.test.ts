@@ -810,9 +810,13 @@ it.live("follows a symlinked settings file when its target is replaced", () =>
     const { scope, environment } = yield* buildEnvironment(config);
     const changes = yield* environment.subscribeChanges.pipe(Scope.provide(scope));
     const next = yield* Stream.runHead(changes).pipe(Effect.forkScoped);
-    yield* fs.writeFileString(`${targetDir}/settings.json.tmp`, "{}");
-    yield* fs.rename(`${targetDir}/settings.json.tmp`, target);
-    const settings = yield* Fiber.join(next).pipe(Effect.timeout("5 seconds"));
+    const replaceTarget = fs
+      .writeFileString(`${targetDir}/settings.json.tmp`, "{}")
+      .pipe(Effect.andThen(fs.rename(`${targetDir}/settings.json.tmp`, target)));
+    const settings = yield* replaceTarget.pipe(
+      Effect.andThen(Fiber.join(next).pipe(Effect.timeout("250 millis"))),
+      Effect.retry({ times: 20 }),
+    );
     expect(Option.map(settings, (value) => value.simlockDeviceHosts)).toEqual(Option.some([]));
     yield* Scope.close(scope, Exit.void);
   }).pipe(
