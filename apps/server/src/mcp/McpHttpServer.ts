@@ -1303,6 +1303,7 @@ export const deviceHttpLayer = <A, E, R>(
               return HttpServerResponse.stream(
                 Stream.tick("15 seconds").pipe(
                   Stream.map(() => deviceLeaseHeartbeat),
+                  Stream.prepend([deviceLeaseHeartbeat]),
                   Stream.ensuring(options.close(id)),
                 ),
                 { contentType: "application/octet-stream" },

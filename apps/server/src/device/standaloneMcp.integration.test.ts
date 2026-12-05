@@ -1,8 +1,12 @@
+import * as NodeStream from "@effect/platform-node/NodeStream";
+import * as Queue from "effect/Queue";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -23,8 +27,11 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
 import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
+import * as DeviceService from "@t3tools/device/DeviceService";
+import type { DeviceHost, DeviceHostAgentReady } from "@t3tools/device/DeviceHost";
 import * as Scope from "effect/Scope";
-import { standaloneEnvironment } from "./standaloneMcp.ts";
+import { devices, standaloneEnvironment } from "./standaloneMcp.ts";
+import { runDeviceShim } from "../cli/deviceShim.ts";
 import { serveDevice } from "./deviceServe.ts";
 import { deviceEndpointPaths, waitForDeviceEndpoint } from "../cli/deviceEndpoint.ts";
 
@@ -91,7 +98,7 @@ it.layer(
           params: { name, arguments: {} },
         })),
       ];
-      const server = serveDevice().pipe(
+      const server = serveDevice(devices).pipe(
         Effect.provideService(ServerConfig, config),
         Effect.provide(
           ManagedPolicy.layerTest(
@@ -201,7 +208,7 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
       endpoint,
       '{"pid":2147483647,"port":1,"token":"stale-token-that-is-no-longer-valid","version":"stale"}',
     );
-    const run = serveDevice().pipe(
+    const run = serveDevice(devices).pipe(
       Effect.provideService(ServerConfig, config),
       Effect.provide(ManagedPolicy.layerTest(undefined)),
       Effect.scoped,
@@ -213,12 +220,195 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
     const loser = yield* run.pipe(TestClock.withLive, Effect.forkScoped);
     yield* Fiber.join(loser).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
     expect(yield* waitForDeviceEndpoint(endpoint).pipe(TestClock.withLive)).toEqual(ready);
+    const input = yield* Queue.unbounded<string, Cause.Done>();
+    const output = yield* Queue.unbounded<string>();
+    const stdin = yield* NodeStream.toReadable(Stream.fromQueue(input));
+    const shim = yield* runDeviceShim(endpoint, config.baseDir, {
+      stdin,
+      write: (line) => {
+        Queue.offerUnsafe(output, line);
+      },
+    }).pipe(Effect.scoped, TestClock.withLive, Effect.forkScoped);
+    const request = (message: object) =>
+      Queue.offer(input, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`).pipe(
+        Effect.andThen(Queue.take(output)),
+      );
+    const initialized = yield* request({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test-shim", version: "1" },
+      },
+    });
+    expect(JSON.parse(initialized).result.protocolVersion).toBe("2025-06-18");
+    yield* Queue.offer(input, '{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    yield* TestClock.adjust("30 seconds");
+    expect(yield* fs.exists(endpoint)).toBe(true);
+    const listed = yield* request({ id: 2, method: "tools/list" });
+    expect(JSON.stringify(JSON.parse(listed).result)).toBe(JSON.stringify(fixture));
+    yield* Queue.end(input);
+    yield* Fiber.join(shim).pipe(Effect.timeout("3 seconds"), TestClock.withLive);
     yield* TestClock.adjust("29999 millis");
+    yield* Effect.sleep("25 millis").pipe(TestClock.withLive);
     expect(yield* fs.exists(endpoint)).toBe(true);
     yield* TestClock.adjust("1 millis");
     yield* Fiber.join(owner).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
     expect(yield* fs.exists(endpoint)).toBe(false);
   }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+    ),
+  ),
+);
+
+it.live("releases only the disconnected caller's devices", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    yield* fs.writeFileString(
+      config.settingsPath,
+      '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true}',
+    );
+    const released: string[] = [];
+    const hasReleased = yield* Deferred.make<void>();
+    const run = () => Effect.succeed({ stdout: " V....D libx264", stderr: "", code: 0 });
+    const ready: DeviceHostAgentReady = {
+      nodePath: process.execPath,
+      hub: { origin: "http://device.test" },
+      devices: {
+        list: Effect.succeed({
+          detail: undefined,
+          devices: [
+            {
+              id: "emulator-5554",
+              name: "Pixel",
+              version: "36",
+              platform: "android",
+              booted: true,
+              physical: false,
+            },
+          ],
+        }),
+        boot: (device) => Effect.succeed(device.id),
+        attach: () => Effect.void,
+        shutdown: () => Effect.void,
+        screenshot: () => Effect.succeed(new Uint8Array()),
+      },
+      agentDevice: { baseUrl: "http://device.test", token: "test", entryPath: "/agent-device" },
+      releaseAgentSession: (session) =>
+        Effect.sync(() => {
+          released.push(session);
+          Deferred.doneUnsafe(hasReleased, Exit.void);
+        }),
+      run,
+      helpers: { serveSimAxSettings: null, serveSimCli: null },
+    };
+    const host: DeviceHost["Service"] = {
+      id: "local",
+      label: "Local",
+      summary: Effect.succeed({
+        id: "local",
+        label: "Local",
+        kind: "local",
+        hubInstalled: true,
+        agentDeviceInstalled: true,
+        platforms: [{ platform: "android", available: true }],
+      }),
+      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+      ensureReady: () => Effect.succeed(ready),
+      ensureAgentReady: () => Effect.succeed(ready),
+      current: Effect.succeed(ready),
+      stopAgent: Effect.void,
+      stop: Effect.void,
+    };
+    const deviceLayer = Layer.effect(
+      DeviceService.DeviceService,
+      DeviceService.makeWithHosts(
+        new Map([[host.id, host]]),
+        undefined,
+        () => Effect.succeed("/agent-device.json"),
+        undefined,
+        {
+          bind: ({ session }) => Effect.succeed(`/agent-device/${session}`),
+          prune: () => Effect.void,
+        },
+      ),
+    ).pipe(Layer.provide(standaloneEnvironment));
+    yield* serveDevice(deviceLayer).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.provide(ManagedPolicy.layerTest(undefined)),
+      Effect.scoped,
+      Effect.forkScoped,
+    );
+    const { endpoint } = yield* deviceEndpointPaths(config.stateDir);
+    const { port, token } = yield* waitForDeviceEndpoint(endpoint);
+    const url = `http://127.0.0.1:${port}/mcp`;
+    const client = yield* HttpClient.HttpClient;
+    const headers = (id?: string) => ({
+      authorization: `Bearer ${token}`,
+      accept: "application/json, text/event-stream",
+      ...(id === undefined ? {} : { "mcp-session-id": id, "mcp-protocol-version": "2025-06-18" }),
+    });
+    const post = (message: object, id?: string) =>
+      client.execute(
+        HttpClientRequest.post(url, { headers: headers(id) }).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
+        ),
+      );
+    const connect = Effect.gen(function* () {
+      const response = yield* post({
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        },
+      });
+      yield* response.text;
+      const id = response.headers["mcp-session-id"]!;
+      yield* post({ method: "notifications/initialized" }, id).pipe(
+        Effect.flatMap((reply) => reply.text),
+      );
+      const opened = yield* post(
+        {
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "device_open",
+            arguments: { deviceId: "emulator-5554", platform: "android" },
+          },
+        },
+        id,
+      ).pipe(Effect.flatMap((reply) => reply.text));
+      const result = JSON.parse(opened).result;
+      expect(result.isError, opened).not.toBe(true);
+      return { id, session: result.structuredContent.agentDevice.session };
+    });
+    const a = yield* connect;
+    const b = yield* connect;
+    expect(a.session).not.toBe(b.session);
+    const leaseReady = yield* Deferred.make<void>();
+    const lease = yield* client.get(url, { headers: headers(a.id) }).pipe(
+      Effect.flatMap((response) =>
+        response.stream.pipe(
+          Stream.tap(() => Deferred.succeed(leaseReady, undefined)),
+          Stream.runDrain,
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(leaseReady).pipe(Effect.timeout("2 seconds"));
+    yield* Fiber.interrupt(lease);
+    yield* Deferred.await(hasReleased).pipe(Effect.timeout("2 seconds"));
+    expect(released).toEqual([a.session]);
+    expect((yield* client.del(url, { headers: headers(b.id) })).status).toBe(204);
+    expect(released).toEqual([a.session, b.session]);
+  }).pipe(
+    Effect.scoped,
     Effect.provide(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
     ),

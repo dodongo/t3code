@@ -23,6 +23,7 @@ const encodeError = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
   endpointPath: string,
   baseDir: string,
+  io: { readonly stdin: NodeJS.ReadableStream; readonly write: (line: string) => void },
 ) {
   const endpoint = yield* readDeviceEndpoint(endpointPath).pipe(
     Effect.catch(() =>
@@ -55,7 +56,7 @@ export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
     catch: (cause) =>
       new DeviceConnectionError({ message: "T3 device server connection failed", cause }),
     try: async (signal) => {
-      const input = NodeReadline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+      const input = NodeReadline.createInterface({ input: io.stdin, crlfDelay: Infinity });
       const connection = new AbortController();
       const lease = new AbortController();
       const pending = new Map<Promise<void>, string | number | null | undefined>();
@@ -107,10 +108,10 @@ export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
               .filter((line) => line.startsWith("data:"))
               .map((line) => line.slice(5).trimStart())
               .join("\n");
-            if (data.length > 0) process.stdout.write(`${data}\n`);
+            if (data.length > 0) io.write(`${data}\n`);
           }
         } else if (body.length > 0) {
-          if (body.trimEnd().length > 0) process.stdout.write(`${body.trimEnd()}\n`);
+          if (body.trimEnd().length > 0) io.write(`${body.trimEnd()}\n`);
         }
       };
       const abort = () => {
@@ -146,7 +147,7 @@ export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
       } catch (cause) {
         for (const id of pending.values()) {
           if (id !== undefined)
-            process.stdout.write(
+            io.write(
               `${encodeError({
                 jsonrpc: "2.0",
                 id,

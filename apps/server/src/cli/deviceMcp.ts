@@ -17,10 +17,12 @@ const mcpCommand = Command.make("mcp", authLocationFlags).pipe(
         const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
         const { endpoint } = yield* deviceEndpointPaths(config.stateDir);
         const { runDeviceShim } = yield* Effect.promise(() => import("./deviceShim.ts"));
-        yield* runDeviceShim(endpoint, config.baseDir).pipe(
-          Effect.scoped,
-          Effect.provide(FetchHttpClient.layer),
-        );
+        yield* runDeviceShim(endpoint, config.baseDir, {
+          stdin: process.stdin,
+          write: (line) => {
+            process.stdout.write(line);
+          },
+        }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer));
       },
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
@@ -42,8 +44,10 @@ const serveCommand = Command.make("serve", authLocationFlags).pipe(
   Command.withHandler(
     Effect.fn("cli.device.serve")(function* (flags) {
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
-      const { serveDevice } = yield* Effect.promise(() => import("../device/deviceServe.ts"));
-      yield* serveDevice().pipe(
+      const { devices, serveDevice } = yield* Effect.promise(
+        () => import("../device/deviceServe.ts"),
+      );
+      yield* serveDevice(devices).pipe(
         Effect.provide(ManagedPolicy.layer),
         Effect.provideService(ServerConfig, config),
         Effect.scoped,

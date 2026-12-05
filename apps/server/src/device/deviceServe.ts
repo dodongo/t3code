@@ -24,12 +24,15 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
 import { readSettingsFileFromDisk } from "../serverSettings.ts";
 import { deviceAccessOff, deviceAccessWithoutProject } from "./deviceAccess.ts";
-import { devices, registrations } from "./standaloneMcp.ts";
+export { devices } from "./standaloneMcp.ts";
+import { registrations } from "./standaloneMcp.ts";
 
 const idleGraceMillis = 30_000;
 const encodeEndpoint = Schema.encodeEffect(DeviceEndpoint);
 
-export const serveDevice = Effect.fn("serveDevice")(function* () {
+export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
+  deviceLayer: Layer.Layer<DeviceService, E, R>,
+) {
   const config = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -48,7 +51,7 @@ export const serveDevice = Effect.fn("serveDevice")(function* () {
   const services = yield* Effect.context<
     ServerConfig | ManagedPolicy.ManagedPolicy | FileSystem.FileSystem
   >();
-  const device = Context.get(yield* Layer.build(devices), DeviceService);
+  const device = Context.get(yield* Layer.build(deviceLayer), DeviceService);
   const sessions = new Map<string, "open" | "closing">();
   const isOpen = (id: string) => sessions.get(id) === "open";
   let idleSince = yield* Clock.currentTimeMillis;
