@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import { Command, GlobalFlag } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
@@ -21,6 +22,16 @@ const mcpCommand = Command.make("mcp", authLocationFlags).pipe(
           Effect.provide(FetchHttpClient.layer),
         );
       },
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
+        return Effect.logError(cause).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              process.exitCode = 1;
+            }),
+          ),
+        );
+      }),
       Effect.provide(Logger.layer([Logger.withConsoleError(Logger.formatLogFmt)])),
     ),
   ),
