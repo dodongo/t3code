@@ -1,18 +1,21 @@
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { DeviceEnvironment, type DeviceSettings } from "./DeviceEnvironment.ts";
+import {
+  DEFAULT_DEVICE_SETTINGS,
+  DeviceEnvironment,
+  type DeviceSettings,
+} from "./DeviceEnvironment.ts";
 
 export const layerSettings = (overrides: Partial<DeviceSettings> = {}) =>
   Layer.effect(
     DeviceEnvironment,
     Effect.gen(function* () {
       const settings = yield* Ref.make<DeviceSettings>({
-        ...DEFAULT_SERVER_SETTINGS,
+        ...DEFAULT_DEVICE_SETTINGS,
         ...overrides,
       });
       return {

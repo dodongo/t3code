@@ -4,11 +4,11 @@ import {
   DeviceToolVersions,
   deviceToolInstallMessage,
   type SshDeviceHostConfig,
-} from "@t3tools/contracts";
-import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
-import { SshCommandError } from "@t3tools/ssh/errors";
-import * as NetService from "@t3tools/shared/Net";
-import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
+} from "./schemas.ts";
+import { runSshCommand, baseSshArgs, resolveSshCommand } from "./internal/command.ts";
+import { SshCommandError } from "./internal/errors.ts";
+import * as NetService from "./internal/Net.ts";
+import { waitForHttpReady } from "./internal/httpReadiness.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";

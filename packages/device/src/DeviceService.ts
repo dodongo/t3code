@@ -30,12 +30,12 @@ import {
   type DeviceHostSummary,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { extractPng } from "@t3tools/shared/png";
-import { SshCommandError } from "@t3tools/ssh/errors";
+} from "./schemas.ts";
+import type { ThreadId } from "./baseSchemas.ts";
+import { extractPng } from "./internal/png.ts";
+import { SshCommandError } from "./internal/errors.ts";
 import * as FileSystem from "effect/FileSystem";
-import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "./internal/nodeRuntime.ts";
 import * as Path from "effect/Path";
 import {
   DeviceToolchainInstallError,
@@ -71,15 +71,14 @@ import * as HttpClient from "effect/http/HttpClient";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
 import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
-import * as ProcessRunner from "@t3tools/shared/processRunner";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as ProcessRunner from "./internal/processRunner.ts";
+import { DeviceSecrets } from "./DeviceSecrets.ts";
 
-import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "./internal/HostProcess.ts";
 import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
@@ -1274,7 +1273,7 @@ export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
-  const secrets = yield* SecretResolver.SecretResolver;
+  const secrets = yield* DeviceSecrets;
   const scope = yield* Scope.Scope;
   const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
     [localHost.id, localHost],
@@ -1655,7 +1654,7 @@ export const make = Effect.gen(function* () {
             );
       const token = input.agentToken
         ? {
-            agentToken: yield* requireSettingsSecret(secrets, input.agentToken),
+            agentToken: yield* secrets.require(input.agentToken),
             source: "entered" as const,
           }
         : yield* SimlockDeviceHost.resolveSimlockToken(secrets, gatewayUrl, savedHost, environment);

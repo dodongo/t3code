@@ -94,6 +94,9 @@ import { BUILT_IN_SOURCE_CONTROL_DRIVER_LIST } from "./sourceControl/sourceContr
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
+import { layerDeviceSecrets } from "./device/deviceSecrets.ts";
+import * as DeviceNet from "@t3tools/device/internal/Net";
+import * as DeviceProcessRunner from "@t3tools/device/internal/processRunner";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
@@ -565,9 +568,9 @@ const layerPreview = Layer.empty.pipe(
 
 const layerDevice = DeviceService.layer.pipe(
   Layer.provide(DeviceEnvironment.layer.pipe(Layer.provide(layerServerSettings))),
-  Layer.provide(SecretResolver.layer),
-  Layer.provide(ProcessRunner.layer),
-  Layer.provide(NetService.layer),
+  Layer.provide(layerDeviceSecrets.pipe(Layer.provide(SecretResolver.layer))),
+  Layer.provide(DeviceProcessRunner.layer),
+  Layer.provide(DeviceNet.layer),
 );
 
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));

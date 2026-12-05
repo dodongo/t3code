@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SecretProviderId, type SimlockDeviceHostConfig } from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { SimlockDeviceHostConfig } from "./schemas.ts";
+import { SecretProviderId } from "./secretValue.ts";
+import { DeviceSecrets } from "./DeviceSecrets.ts";
+import { layerTestSecrets } from "./DeviceSecrets.test-support.ts";
+import * as HostProcess from "./internal/HostProcess.ts";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
@@ -17,7 +19,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { layerTest } from "./DeviceEnvironment.test-support.ts";
-import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as ProcessRunner from "./internal/processRunner.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 
 const GATEWAY = "https://simlock.test:4700";
@@ -162,14 +164,14 @@ const fakePool = (
   });
 
 const makeSecretResolver = (values: Record<string, string> = {}) =>
-  Layer.succeed(SecretResolver.SecretResolver, {
+  layerTestSecrets({
     read: (references) =>
       Effect.succeed(references.map((reference) => values[reference.reference])),
     invalidate: () => Effect.void,
     label: (provider) => Effect.succeed(provider),
   });
 
-const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
+const layerWith = (secrets: Layer.Layer<DeviceSecrets>) =>
   Layer.mergeAll(layerTest({ prefix: "t3-simlock-host-" }), secrets).pipe(
     Layer.provideMerge(NodeServices.layer),
   );
@@ -328,7 +330,7 @@ describe("Simlock device host", () => {
 
       expect(
         yield* SimlockDeviceHost.resolveSimlockToken(
-          yield* SecretResolver.SecretResolver,
+          yield* DeviceSecrets,
           "https://elsewhere.example:4700",
           config({ agentToken: "saved-token" }),
           {},

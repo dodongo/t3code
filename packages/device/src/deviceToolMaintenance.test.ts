@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
-import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as ProcessRunner from "./internal/processRunner.ts";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // @effect-diagnostics nodeBuiltinImport:off - tests the same standalone script used by local and SSH hosts.
 import { describe, expect, it } from "@effect/vitest";

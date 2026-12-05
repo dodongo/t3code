@@ -26,6 +26,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@t3tools/device": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

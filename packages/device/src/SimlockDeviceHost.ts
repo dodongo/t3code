@@ -11,9 +11,9 @@ import {
   DeviceOperationError,
   type DevicePlatform,
   type DevicePlatformAvailability,
-  type SettingsSecretValue,
   type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "./schemas.ts";
+import type { SettingsSecretValue } from "./secretValue.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -26,14 +26,13 @@ import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { truncate } from "@t3tools/shared/String";
-import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import * as HostProcess from "./internal/HostProcess.ts";
+import { truncate } from "./internal/String.ts";
+import type { NodeRuntimeUnavailableError } from "./internal/nodeRuntime.ts";
 
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { DeviceSecrets } from "./DeviceSecrets.ts";
 import { DeviceEnvironment } from "./DeviceEnvironment.ts";
-import * as ProcessRunner from "@t3tools/shared/processRunner";
-import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
+import * as ProcessRunner from "./internal/processRunner.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 
@@ -139,14 +138,14 @@ export const machineSimlockToken = (environment: NodeJS.ProcessEnv) => {
  * instead of falling back to this machine's token.
  */
 export const resolveSimlockToken = Effect.fn("SimlockDeviceHost.resolveToken")(function* (
-  secrets: SecretResolver.SecretResolver["Service"],
+  secrets: DeviceSecrets["Service"],
   gatewayUrl: string,
   saved: { readonly gatewayUrl: string; readonly agentToken: SettingsSecretValue } | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
   if (saved?.agentToken && sameOrigin(saved.gatewayUrl, gatewayUrl))
     return {
-      agentToken: yield* requireSettingsSecret(secrets, saved.agentToken),
+      agentToken: yield* secrets.require(saved.agentToken),
       source: "settings" as const,
     };
   const machine = machineSimlockToken(environment);
@@ -213,7 +212,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const server = yield* DeviceEnvironment;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const environment = yield* HostProcess.Environment;
-  const secrets = yield* SecretResolver.SecretResolver;
+  const secrets = yield* DeviceSecrets;
   const hostId = config.id;
   const gateway = config.gatewayUrl.replace(/\/$/, "");
   const agentDeviceUrl = `${gateway}/v1/agent-device`;

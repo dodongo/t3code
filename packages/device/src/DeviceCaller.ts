@@ -1,4 +1,5 @@
-import type { DeviceToolUnavailableError, ThreadId } from "@t3tools/contracts";
+import type { DeviceToolUnavailableError } from "./schemas.ts";
+import type { ThreadId } from "./baseSchemas.ts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

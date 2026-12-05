@@ -3,7 +3,9 @@ import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
 import * as DeviceService from "@t3tools/device/DeviceService";
 import { DeviceToolkit } from "@t3tools/device/tools";
 import { Toolkit } from "effect/ai";
-import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as DeviceNet from "@t3tools/device/internal/Net";
+import { layerDeviceSecrets } from "./deviceSecrets.ts";
+import * as ProcessRunner from "@t3tools/device/internal/processRunner";
 import * as Context from "effect/Context";
 
 import * as Effect from "effect/Effect";
@@ -111,14 +113,21 @@ export const standaloneConfigurationLayer = Layer.effectContext(
 
 export const devices = DeviceService.layer.pipe(
   Layer.provide(
-    Layer.unwrap(
-      Effect.map(StandaloneConfiguration, ({ current }) =>
-        SecretResolverCore.layer({
-          drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
-          secretProviders: current.pipe(Effect.map((settings) => settings?.secretProviders ?? {})),
-        }),
+    layerDeviceSecrets.pipe(
+      Layer.provide(
+        Layer.unwrap(
+          Effect.map(StandaloneConfiguration, ({ current }) =>
+            SecretResolverCore.layer({
+              drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
+              secretProviders: current.pipe(
+                Effect.map((settings) => settings?.secretProviders ?? {}),
+              ),
+            }),
+          ),
+        ),
       ),
     ),
   ),
+  Layer.provide(DeviceNet.layer),
   Layer.provide(ProcessRunner.layer),
 );

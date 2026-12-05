@@ -6,7 +6,8 @@ import {
   screenshotToolkit as standaloneScreenshotToolkit,
 } from "../device/standaloneMcp.ts";
 import { handlers as standaloneDeviceHandlers } from "@t3tools/device/handlers";
-import { DeviceConfigureTool, DeviceToolkit } from "@t3tools/device/tools";
+import { DeviceToolkit } from "@t3tools/device/tools";
+import { DeviceConfigureTool } from "@t3tools/device/DeviceConfigureTool";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
 import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";

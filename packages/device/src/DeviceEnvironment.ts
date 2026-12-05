@@ -1,36 +1,61 @@
-import {
-  ProjectId,
-  ProjectSettingsOverrides,
-  ServerSettings,
-  type ServerSettingsError,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { SshDeviceHostConfigs, EasDeviceHostConfigs, SimlockDeviceHostConfigs } from "./schemas.ts";
+import { SecretProviderId, SecretProviderSlug } from "./secretValue.ts";
 import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
-const fields = ServerSettings.fields;
+const SecretProviderKind = SecretProviderSlug.pipe(Schema.brand("SecretProviderKind"));
+
+/** Kinds decode their own config; unknown-kind envelopes round-trip verbatim across versions. */
+const SecretProviderConfig = Schema.Struct({
+  kind: SecretProviderKind,
+  label: TrimmedNonEmptyString,
+  config: Schema.optionalKey(Schema.Unknown),
+});
+
+export type DeviceSettings = typeof DeviceSettingsSchema.Type;
+const DeviceSettingsSchema = Schema.Struct({
+  enableDeviceSupport: Schema.Boolean,
+  enableAgentDeviceAccess: Schema.Boolean,
+  deviceOnboardingCompleted: Schema.Boolean,
+  deviceHosts: SshDeviceHostConfigs,
+  easDeviceHosts: EasDeviceHostConfigs,
+  simlockDeviceHosts: SimlockDeviceHostConfigs,
+  simlockDeviceHostsEnabled: Schema.Boolean,
+});
+export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
+  enableDeviceSupport: false,
+  enableAgentDeviceAccess: false,
+  deviceOnboardingCompleted: false,
+  deviceHosts: [],
+  easDeviceHosts: [],
+  simlockDeviceHosts: [],
+  simlockDeviceHostsEnabled: false,
+};
+type ServerSettingsError = Error & { readonly _tag: "ServerSettingsError" };
 
 export const DeviceConfiguration = Schema.Struct({
-  enableDeviceSupport: Schema.toType(fields.enableDeviceSupport),
-  enableAgentDeviceAccess: Schema.toType(fields.enableAgentDeviceAccess),
-  deviceOnboardingCompleted: Schema.toType(fields.deviceOnboardingCompleted),
-  deviceHosts: Schema.toType(fields.deviceHosts),
-  easDeviceHosts: Schema.toType(fields.easDeviceHosts),
-  simlockDeviceHosts: Schema.toType(fields.simlockDeviceHosts),
-  simlockDeviceHostsEnabled: Schema.toType(fields.simlockDeviceHostsEnabled),
-  secretProviders: Schema.toType(fields.secretProviders),
+  ...DeviceSettingsSchema.fields,
+  deviceHosts: Schema.toType(SshDeviceHostConfigs),
+  easDeviceHosts: Schema.toType(EasDeviceHostConfigs),
+  simlockDeviceHosts: Schema.toType(SimlockDeviceHostConfigs),
+  secretProviders: Schema.toType(Schema.Record(SecretProviderId, SecretProviderConfig)),
   projectSettingsOverrides: Schema.Record(
     ProjectId,
     Schema.Struct({
-      enableAgentDeviceAccess: ProjectSettingsOverrides.fields.enableAgentDeviceAccess,
+      enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 });
 export type DeviceConfiguration = typeof DeviceConfiguration.Type;
 
-export const deviceConfigurationFromSettings = (settings: ServerSettings): DeviceConfiguration => ({
+export const deviceConfigurationFromSettings = (
+  settings: DeviceSettings &
+    Pick<DeviceConfiguration, "secretProviders" | "projectSettingsOverrides">,
+): DeviceConfiguration => ({
   enableDeviceSupport: settings.enableDeviceSupport,
   enableAgentDeviceAccess: settings.enableAgentDeviceAccess,
   deviceOnboardingCompleted: settings.deviceOnboardingCompleted,
@@ -48,17 +73,6 @@ export const deviceConfigurationFromSettings = (settings: ServerSettings): Devic
     ]),
   ),
 });
-
-export type DeviceSettings = Pick<
-  ServerSettings,
-  | "enableDeviceSupport"
-  | "enableAgentDeviceAccess"
-  | "deviceOnboardingCompleted"
-  | "deviceHosts"
-  | "easDeviceHosts"
-  | "simlockDeviceHosts"
-  | "simlockDeviceHostsEnabled"
->;
 
 export class DeviceEnvironment extends Context.Service<
   DeviceEnvironment,

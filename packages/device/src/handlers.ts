@@ -8,8 +8,8 @@ import {
   type DeviceSummary,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "./schemas.ts";
+import { splitsSurrogatePair } from "./internal/assistantCitations.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "./DeviceService.ts";
@@ -18,7 +18,7 @@ import type {
   DeviceToolOpenInput,
   DeviceToolCloseInput,
   DeviceToolTargetInput,
-} from "@t3tools/contracts";
+} from "./schemas.ts";
 
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
   return device.platform === "ios"

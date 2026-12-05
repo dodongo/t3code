@@ -11,8 +11,8 @@ import {
   DeviceOperationError,
   type DevicePlatform,
   type EasDeviceHostConfig,
-  type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "./schemas.ts";
+import type { SettingsSecretValue } from "./secretValue.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -29,12 +29,12 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { writeFileStringAtomically } from "./internal/atomicWrite.ts";
+import * as HostProcess from "./internal/HostProcess.ts";
 
 import { DeviceEnvironment } from "./DeviceEnvironment.ts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { requireSettingsSecret } from "@t3tools/secret-provider-core/server/settingsSecretValue";
+import { DeviceSecrets } from "./DeviceSecrets.ts";
+
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { findEasProjectId } from "./easProjectId.ts";
@@ -148,16 +148,16 @@ const decodePathSegment = (segment: string): string | null => {
  * it, so a named secret that cannot be read fails rather than falling back to another login.
  */
 export const resolveSavedExpoCredential = (
-  secrets: SecretResolver.SecretResolver["Service"],
+  secrets: DeviceSecrets["Service"],
   saved: SettingsSecretValue,
-) => requireSettingsSecret(secrets, saved).pipe(Effect.flatMap(resolveExpoCredential));
+) => secrets.require(saved).pipe(Effect.flatMap(resolveExpoCredential));
 
 export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDeviceHostConfig) {
   const http = yield* HttpClient.HttpClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const server = yield* DeviceEnvironment;
-  const secrets = yield* SecretResolver.SecretResolver;
+  const secrets = yield* DeviceSecrets;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | Effect.Services<ReturnType<typeof findEasProjectId>>
   >();

@@ -1,26 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   DeviceBootError,
   DeviceError,
   DeviceId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
-  ThreadId,
   type DeviceSummary,
   type SshDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "./schemas.ts";
+import { ThreadId } from "./baseSchemas.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NetService from "@t3tools/shared/Net";
-import { SshCommandError } from "@t3tools/ssh/errors";
+import * as NetService from "./internal/Net.ts";
+import { SshCommandError } from "./internal/errors.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { layerTestSecrets } from "./DeviceSecrets.test-support.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -35,12 +34,16 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { layerTest } from "./DeviceEnvironment.test-support.ts";
-import * as ProcessRunner from "@t3tools/shared/processRunner";
-import { DeviceEnvironment, type DeviceSettings } from "./DeviceEnvironment.ts";
+import * as ProcessRunner from "./internal/processRunner.ts";
+import {
+  DEFAULT_DEVICE_SETTINGS,
+  DeviceEnvironment,
+  type DeviceSettings,
+} from "./DeviceEnvironment.ts";
 import { layerSettings } from "./DeviceEnvironment.test-support.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import { NodeRuntimeUnavailableError } from "./internal/nodeRuntime.ts";
 
 import * as DeviceService from "./DeviceService.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
@@ -198,7 +201,7 @@ const fixture = Effect.fn("fixture")(function* (
     readonly onPlatformAvailability?: Effect.Effect<void>;
   } = {},
 ) {
-  const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+  const settings = yield* Ref.make(DEFAULT_DEVICE_SETTINGS);
   const starts: string[] = [];
   const agentStarts: string[] = [];
   const agentStops: string[] = [];
@@ -766,7 +769,7 @@ describe("device setup consent", () => {
   );
 });
 
-const layerSecretResolver = Layer.succeed(SecretResolver.SecretResolver, {
+const layerSecretResolver = layerTestSecrets({
   label: (provider) => Effect.succeed(provider),
   read: (references) => Effect.succeed(references.map(() => undefined)),
   invalidate: () => Effect.void,

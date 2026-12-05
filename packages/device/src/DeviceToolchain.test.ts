@@ -6,7 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as ProcessRunner from "./internal/processRunner.ts";
 import {
   deviceToolVersions,
   DEVICE_HUB_VERSION,

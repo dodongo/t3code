@@ -11,6 +11,7 @@ const virtualRoot = "/repo";
 const upstreamToolsPath = "apps/server/src/mcp/toolkits/device/tools.ts";
 const forkToolsPath = "packages/device/src/tools.ts";
 const contractsModule = "@t3tools/contracts";
+const deviceSchemasModule = "@t3tools/device/schemas";
 const hostWiringFields = new Set(["dependencies"]);
 const skippedChainMethods = new Set(["addDependency"]);
 const globals = new Set([
@@ -202,7 +203,10 @@ const makeProgram = (sources: Sources, rootPath: string) => {
       module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       allowImportingTsExtensions: true,
-      paths: { [contractsModule]: [`${virtualRoot}/packages/contracts/src/index.ts`] },
+      paths: {
+        [contractsModule]: [`${virtualRoot}/packages/contracts/src/index.ts`],
+        [deviceSchemasModule]: [`${virtualRoot}/packages/device/src/schemas.ts`],
+      },
     },
     host,
   );
