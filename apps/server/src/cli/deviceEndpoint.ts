@@ -1,50 +1,94 @@
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import { HttpClient } from "effect/http";
-import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
+// @effect-diagnostics nodeBuiltinImport:off -- Each agent session starts a shim, so discovery loads no Effect runtime.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
-export const DeviceEndpoint = Schema.fromJsonString(
-  Schema.Struct({
-    pid: Schema.Int.check(Schema.isGreaterThan(0)),
-    port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
-    token: Schema.String.check(Schema.isMinLength(32)),
-    version: Schema.String,
-  }),
-);
+export interface DeviceEndpoint {
+  readonly pid: number;
+  readonly port: number;
+  readonly token: string;
+  readonly version: string;
+}
 
-export class DeviceConnectionError extends Schema.TaggedError<DeviceConnectionError>()(
-  "DeviceConnectionError",
-  { message: Schema.String, cause: Schema.Defect() },
-) {}
+const isDeviceEndpoint = (value: unknown): value is DeviceEndpoint =>
+  typeof value === "object" &&
+  value !== null &&
+  "pid" in value &&
+  "port" in value &&
+  "token" in value &&
+  "version" in value &&
+  typeof value.pid === "number" &&
+  Number.isInteger(value.pid) &&
+  value.pid > 0 &&
+  typeof value.port === "number" &&
+  Number.isInteger(value.port) &&
+  value.port >= 1 &&
+  value.port <= 65535 &&
+  typeof value.token === "string" &&
+  value.token.length >= 32 &&
+  typeof value.version === "string";
 
-export const deviceEndpointPaths = Effect.fn("deviceEndpointPaths")(function* (stateDir: string) {
-  const path = yield* Path.Path;
-  const directory = path.join(stateDir, "device");
-  return { directory, endpoint: path.join(directory, "endpoint.json") };
-});
+export const deviceEndpointPath = (stateDir: string) =>
+  NodePath.join(stateDir, "device", "endpoint.json");
 
-export const readDeviceEndpoint = Effect.fn("readDeviceEndpoint")(function* (path: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const endpoint = yield* fs
-    .readFileString(path)
-    .pipe(Effect.flatMap(Schema.decodeEffect(DeviceEndpoint)));
-  const client = yield* HttpClient.HttpClient;
-  yield* HttpClient.filterStatusOk(client)
-    .get(`http://127.0.0.1:${endpoint.port}/mcp`, {
-      headers: { Authorization: `Bearer ${endpoint.token}` },
-    })
-    .pipe(Effect.timeout("500 millis"));
+/** Sends one authenticated request to the device server's MCP route and fails on a non-2xx status. */
+export const requestDeviceServer = (
+  endpoint: DeviceEndpoint,
+  options: {
+    readonly method: string;
+    readonly signal: AbortSignal;
+    readonly headers?: NodeHttp.OutgoingHttpHeaders;
+    readonly body?: string;
+  },
+) =>
+  new Promise<NodeHttp.IncomingMessage>((resolve, reject) => {
+    const request = NodeHttp.request(
+      {
+        host: "127.0.0.1",
+        port: endpoint.port,
+        path: "/mcp",
+        method: options.method,
+        signal: options.signal,
+        headers: { ...options.headers, Authorization: `Bearer ${endpoint.token}` },
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (status >= 200 && status < 300) return resolve(response);
+        response.resume();
+        reject(new Error(`T3 device server on port ${endpoint.port} answered ${status}`));
+      },
+    );
+    request.once("error", reject);
+    request.end(options.body);
+  });
+
+export const readText = async (response: NodeHttp.IncomingMessage) => {
+  response.setEncoding("utf8");
+  let text = "";
+  for await (const chunk of response) text += chunk;
+  return text;
+};
+
+export const readDeviceEndpoint = async (path: string): Promise<DeviceEndpoint> => {
+  const endpoint: unknown = JSON.parse(await NodeFSP.readFile(path, "utf8"));
+  if (!isDeviceEndpoint(endpoint)) throw new Error(`Invalid T3 device endpoint in ${path}`);
+  const response = await requestDeviceServer(endpoint, {
+    method: "GET",
+    signal: AbortSignal.timeout(500),
+  });
+  response.resume();
   return endpoint;
-});
+};
 
-export const waitForDeviceEndpoint = (path: string) =>
-  readDeviceEndpoint(path).pipe(
-    Effect.retry(Schedule.spaced("100 millis")),
-    Effect.timeout("15 seconds"),
-    Effect.mapError(
-      (cause) =>
-        new DeviceConnectionError({ message: "T3 device server did not become ready", cause }),
-    ),
-  );
+export const waitForDeviceEndpoint = async (path: string): Promise<DeviceEndpoint> => {
+  const deadline = AbortSignal.timeout(15_000);
+  for (;;) {
+    try {
+      return await readDeviceEndpoint(path);
+    } catch (cause) {
+      if (deadline.aborted) throw new Error("T3 device server did not become ready", { cause });
+      await NodeTimersPromises.setTimeout(100);
+    }
+  }
+};

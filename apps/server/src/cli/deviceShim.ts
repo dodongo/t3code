@@ -1,163 +1,240 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Each agent session starts a shim, so it loads no Effect runtime.
+import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
-import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
+import * as NodeSea from "node:sea";
 
 import {
-  DeviceConnectionError,
+  type DeviceEndpoint,
+  deviceEndpointPath,
   readDeviceEndpoint,
+  readText,
+  requestDeviceServer,
   waitForDeviceEndpoint,
 } from "./deviceEndpoint.ts";
 
-const requestEnvelope = Schema.fromJsonString(
-  Schema.Struct({
-    jsonrpc: Schema.Literal("2.0"),
-    id: Schema.optional(Schema.Union([Schema.String, Schema.Number, Schema.Null])),
-    method: Schema.String,
-  }),
-);
-const encodeError = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+type RequestId = string | number | null;
 
-export const runDeviceShim = Effect.fn("runDeviceShim")(function* (
-  endpointPath: string,
-  locationArgs: ReadonlyArray<string>,
-  io: { readonly stdin: NodeJS.ReadableStream; readonly write: (line: string) => void },
-) {
-  const endpoint = yield* readDeviceEndpoint(endpointPath).pipe(
-    Effect.catch(() =>
-      Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const entrypoint = process.argv[1];
-        const child = yield* spawner.spawn(
-          ChildProcess.make(
-            process.execPath,
-            [
-              ...process.execArgv,
-              ...(entrypoint === undefined ? [] : [entrypoint]),
-              "device",
-              "serve",
-              ...locationArgs,
-            ],
-            { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-          ),
-        );
-        yield* Effect.asVoid(child.unref);
-        return yield* waitForDeviceEndpoint(endpointPath);
-      }),
-    ),
+export interface DeviceShimInvocation {
+  readonly endpointPath: string;
+  readonly serveArgs: ReadonlyArray<string>;
+}
+
+export interface DeviceShimIo {
+  readonly stdin: NodeJS.ReadableStream;
+  readonly write: (line: string) => void;
+  readonly signal?: AbortSignal;
+}
+
+const locationFlags = new Set(["--base-dir", "--dev-url"]);
+
+const expandHome = (input: string, home: string) => {
+  if (input === "~") return home;
+  if (input.startsWith("~/") || input.startsWith("~\\")) return NodePath.join(home, input.slice(2));
+  return input;
+};
+
+/**
+ * Resolves `t3 device mcp` arguments the way the full CLI does, or returns undefined when only the
+ * full CLI can handle them, such as help, other flags, or an invalid URL.
+ */
+export const resolveDeviceShim = (
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+  home: string,
+): DeviceShimInvocation | undefined => {
+  const flags = new Map<string, string>();
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    const separator = arg.indexOf("=");
+    const name = separator === -1 ? arg : arg.slice(0, separator);
+    const value = separator === -1 ? args[(index += 1)] : arg.slice(separator + 1);
+    if (!locationFlags.has(name) || flags.has(name) || value === undefined) return undefined;
+    flags.set(name, value);
+  }
+  const rawDevUrl = flags.get("--dev-url") ?? env.VITE_DEV_SERVER_URL;
+  if (rawDevUrl !== undefined && !URL.canParse(rawDevUrl)) return undefined;
+  const explicitBaseDir = (flags.get("--base-dir") ?? env.T3CODE_HOME)?.trim() || undefined;
+  const baseDir =
+    explicitBaseDir === undefined
+      ? NodePath.join(home, ".t3")
+      : NodePath.resolve(expandHome(explicitBaseDir, home));
+  const stateDir = NodePath.join(
+    baseDir,
+    rawDevUrl !== undefined && explicitBaseDir === undefined ? "dev" : "userdata",
   );
-  const url = `http://127.0.0.1:${endpoint.port}/mcp`;
-  const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-  yield* Effect.tryPromise({
-    catch: (cause) =>
-      new DeviceConnectionError({ message: "T3 device server connection failed", cause }),
-    try: async (signal) => {
-      const input = NodeReadline.createInterface({ input: io.stdin, crlfDelay: Infinity });
-      const connection = new AbortController();
-      const lease = new AbortController();
-      const pending = new Map<Promise<void>, string | number | null | undefined>();
-      const failure = Promise.withResolvers<never>();
-      void failure.promise.catch(() => {});
-      let session: string | undefined;
-      const headers = () => ({
-        Authorization: `Bearer ${endpoint.token}`,
+  return {
+    endpointPath: deviceEndpointPath(stateDir),
+    serveArgs: [...flags].flatMap(([name, value]) =>
+      name === "--dev-url" ? [name, new URL(value).href] : [name, value],
+    ),
+  };
+};
+
+const startDeviceServer = (invocation: DeviceShimInvocation) =>
+  new Promise<DeviceEndpoint>((resolve, reject) => {
+    const entry = NodeSea.isSea() ? [] : [...process.execArgv, process.argv[1]!];
+    const child = NodeChildProcess.spawn(
+      process.execPath,
+      [...entry, "device", "serve", ...invocation.serveArgs],
+      { detached: true, stdio: "ignore" },
+    );
+    child.unref();
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (code !== 0) {
+        reject(new Error(`T3 device server exited with ${code ?? signal} before it was ready`));
+      }
+    });
+    waitForDeviceEndpoint(invocation.endpointPath).then(resolve, reject);
+  });
+
+const requestId = (
+  line: string,
+): { readonly id: RequestId | undefined; readonly method: unknown } => {
+  const message: unknown = JSON.parse(line);
+  if (typeof message !== "object" || message === null) return { id: undefined, method: undefined };
+  const id =
+    "id" in message &&
+    (typeof message.id === "string" || typeof message.id === "number" || message.id === null)
+      ? message.id
+      : undefined;
+  return { id, method: "method" in message ? message.method : undefined };
+};
+
+const writeBody = (
+  body: string,
+  contentType: string | undefined,
+  write: (line: string) => void,
+) => {
+  if (contentType?.startsWith("text/event-stream")) {
+    for (const event of body.split(/\r?\n\r?\n/)) {
+      const data = event
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data.length > 0) write(`${data}\n`);
+    }
+  } else if (body.trim().length > 0) {
+    write(`${body.trimEnd()}\n`);
+  }
+};
+
+/** Forwards newline-delimited MCP messages from stdin to the shared device server. */
+export const runDeviceShim = async (invocation: DeviceShimInvocation, io: DeviceShimIo) => {
+  const endpoint = await readDeviceEndpoint(invocation.endpointPath).catch(() =>
+    startDeviceServer(invocation),
+  );
+  const connection = new AbortController();
+  const lease = new AbortController();
+  const failure = Promise.withResolvers<never>();
+  failure.promise.catch(() => {});
+  const pending = new Map<Promise<void>, RequestId | undefined>();
+  let session: string | undefined;
+  const call = (method: string, signal: AbortSignal, body?: string) =>
+    requestDeviceServer(endpoint, {
+      method,
+      signal,
+      ...(body === undefined ? {} : { body }),
+      headers: {
         Accept: "application/json, text/event-stream",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         ...(session === undefined
           ? {}
-          : {
-              "Mcp-Session-Id": session,
-              "MCP-Protocol-Version": "2025-06-18",
-            }),
+          : { "Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18" }),
+      },
+    });
+  const holdLease = async () => {
+    for await (const _ of await call("GET", lease.signal));
+    throw new Error("T3 device server closed the MCP connection");
+  };
+  const send = async (line: string, initialize: boolean) => {
+    const response = await call("POST", connection.signal, line);
+    const body = await readText(response);
+    if (initialize) {
+      const id = response.headers["mcp-session-id"];
+      if (typeof id !== "string") throw new Error("T3 device server did not create an MCP session");
+      session = id;
+      holdLease().catch((cause: unknown) => {
+        if (!lease.signal.aborted) failure.reject(cause);
       });
-      const send = async (line: string, initialize: boolean) => {
-        const { response, body } = await runPromise(
-          Effect.gen(function* () {
-            const response = yield* client.execute(
-              HttpClientRequest.post(url, { headers: headers() }).pipe(
-                HttpClientRequest.bodyText(line, "application/json"),
-              ),
-            );
-            return { response, body: yield* response.text };
-          }),
-          { signal: connection.signal },
-        );
-        if (initialize) {
-          session = response.headers["mcp-session-id"];
-          if (session === undefined) throw new Error("Device server did not create an MCP session");
-          void runPromise(
-            client
-              .get(url, { headers: headers() })
-              .pipe(Effect.flatMap((result) => Stream.runDrain(result.stream))),
-            { signal: lease.signal },
-          )
-            .then(() => {
-              throw new Error("Device server closed the MCP connection");
-            })
-            .catch((cause) => {
-              if (!lease.signal.aborted) failure.reject(cause);
-            });
-        }
-        if (response.headers["content-type"]?.startsWith("text/event-stream")) {
-          for (const event of body.split(/\r?\n\r?\n/)) {
-            const data = event
-              .split(/\r?\n/)
-              .filter((line) => line.startsWith("data:"))
-              .map((line) => line.slice(5).trimStart())
-              .join("\n");
-            if (data.length > 0) io.write(`${data}\n`);
-          }
-        } else if (body.length > 0) {
-          if (body.trimEnd().length > 0) io.write(`${body.trimEnd()}\n`);
-        }
-      };
-      const abort = () => {
-        connection.abort();
-        input.close();
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      const cleanup = async () => {
-        signal.removeEventListener("abort", abort);
-        abort();
-        try {
-          if (session !== undefined) {
-            await runPromise(
-              client.del(url, { headers: headers() }).pipe(Effect.timeout("2 seconds")),
-            );
-          }
-        } finally {
-          lease.abort();
-        }
-      };
+    }
+    writeBody(body, response.headers["content-type"], io.write);
+  };
+  const input = NodeReadline.createInterface({ input: io.stdin, crlfDelay: Infinity });
+  const stop = () => input.close();
+  io.signal?.addEventListener("abort", stop, { once: true });
+  const cleanup = async () => {
+    io.signal?.removeEventListener("abort", stop);
+    input.close();
+    connection.abort();
+    try {
+      if (session !== undefined) (await call("DELETE", AbortSignal.timeout(2_000))).resume();
+    } finally {
+      lease.abort();
+    }
+  };
+  try {
+    const lines = input[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await Promise.race([lines.next(), failure.promise]);
+      if (next.done) break;
+      if (next.value.trim().length === 0) continue;
+      let message: ReturnType<typeof requestId>;
       try {
-        const lines = input[Symbol.asyncIterator]();
-        while (true) {
-          const next = await Promise.race([lines.next(), failure.promise]);
-          if (next.done) break;
-          const message = await runPromise(Schema.decodeEffect(requestEnvelope)(next.value));
-          const initialize = message.method === "initialize";
-          const request = send(next.value, initialize);
-          pending.set(request, message.id);
-          void request.then(() => pending.delete(request), failure.reject);
-          if (initialize || message.method === "notifications/initialized") await request;
-        }
-      } catch (cause) {
-        for (const id of pending.values()) {
-          if (id !== undefined)
-            io.write(
-              `${encodeError({
-                jsonrpc: "2.0",
-                id,
-                error: { code: -32603, message: "T3 device server connection failed" },
-              })}\n`,
-            );
-        }
-        await cleanup().catch(() => {});
-        throw cause;
+        message = requestId(next.value);
+      } catch {
+        io.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`,
+        );
+        continue;
       }
-      await cleanup();
-    },
-  });
-});
+      const initialize = message.method === "initialize";
+      const request = send(next.value, initialize);
+      pending.set(request, message.id);
+      request.then(
+        () => pending.delete(request),
+        (cause: unknown) => failure.reject(cause),
+      );
+      if (initialize || message.method === "notifications/initialized") await request;
+    }
+  } catch (cause) {
+    for (const id of pending.values()) {
+      if (id === undefined) continue;
+      io.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32603, message: "T3 device server connection failed" },
+        })}\n`,
+      );
+    }
+    await cleanup().catch(() => {});
+    throw cause;
+  }
+  await cleanup();
+};
+
+/** Runs the shim on the process's own stdio and reports a failure on stderr. */
+export const runDeviceShimCli = async (invocation: DeviceShimInvocation) => {
+  const shutdown = new AbortController();
+  const stop = () => shutdown.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  try {
+    await runDeviceShim(invocation, {
+      stdin: process.stdin,
+      write: (line) => {
+        process.stdout.write(line);
+      },
+      signal: shutdown.signal,
+    });
+  } catch (cause) {
+    process.stderr.write(`${cause instanceof Error ? cause.message : String(cause)}\n`);
+    process.exitCode = 1;
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+  }
+};

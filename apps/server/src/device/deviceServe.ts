@@ -13,8 +13,8 @@ import { HttpRouter, HttpServer } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
-  DeviceEndpoint,
-  deviceEndpointPaths,
+  type DeviceEndpoint,
+  deviceEndpointPath,
   waitForDeviceEndpoint,
 } from "../cli/deviceEndpoint.ts";
 import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
@@ -28,7 +28,16 @@ export { devices } from "./standaloneMcp.ts";
 import { registrations } from "./standaloneMcp.ts";
 
 const idleGraceMillis = 30_000;
-const encodeEndpoint = Schema.encodeEffect(DeviceEndpoint);
+const encodeEndpoint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+class DeviceServerNotReadyError extends Schema.TaggedError<DeviceServerNotReadyError>()(
+  "DeviceServerNotReadyError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Another T3 device server holds the lock but did not become ready";
+  }
+}
 
 export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   deviceLayer: Layer.Layer<DeviceService, E, R>,
@@ -36,14 +45,18 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   const config = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { directory, endpoint } = yield* deviceEndpointPaths(config.stateDir);
+  const endpoint = deviceEndpointPath(config.stateDir);
+  const directory = path.dirname(endpoint);
   yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
   const acquired = yield* holdServerOwnershipLock(path.join(directory, "ownership")).pipe(
     Effect.as(true),
     Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeed(false) }),
   );
   if (!acquired) {
-    yield* waitForDeviceEndpoint(endpoint);
+    yield* Effect.tryPromise({
+      try: () => waitForDeviceEndpoint(endpoint),
+      catch: (cause) => new DeviceServerNotReadyError({ cause }),
+    });
     return;
   }
   const random = yield* SecureRandom.SecureRandom;
@@ -115,16 +128,16 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   yield* Effect.addFinalizer(() =>
     fs.remove(temporary, { force: true }).pipe(Effect.ignore({ log: true })),
   );
-  yield* fs.writeFileString(
-    temporary,
-    yield* encodeEndpoint({
-      pid: process.pid,
-      port: address.port,
-      token,
-      version: packageJson.version,
-    }),
-    { mode: 0o600, flag: "wx" },
-  );
+  const published: DeviceEndpoint = {
+    pid: process.pid,
+    port: address.port,
+    token,
+    version: packageJson.version,
+  };
+  yield* fs.writeFileString(temporary, yield* encodeEndpoint(published), {
+    mode: 0o600,
+    flag: "wx",
+  });
   yield* fs.rename(temporary, endpoint);
   while (sessions.size > 0 || (yield* Clock.currentTimeMillis) - idleSince < idleGraceMillis) {
     yield* Effect.sleep("100 millis");

@@ -33,7 +33,9 @@ import * as Scope from "effect/Scope";
 import { devices, standaloneEnvironment } from "./standaloneMcp.ts";
 import { runDeviceShim } from "../cli/deviceShim.ts";
 import { serveDevice } from "./deviceServe.ts";
-import { deviceEndpointPaths, waitForDeviceEndpoint } from "../cli/deviceEndpoint.ts";
+import { deviceEndpointPath, waitForDeviceEndpoint } from "../cli/deviceEndpoint.ts";
+
+const waitForEndpoint = (path: string) => Effect.promise(() => waitForDeviceEndpoint(path));
 
 const tools = ["device_list", "device_open", "device_close", "device_screenshot"];
 
@@ -123,8 +125,7 @@ it.layer(
         Effect.scoped,
       );
       yield* server.pipe(Effect.forkScoped);
-      const { endpoint } = yield* deviceEndpointPaths(config.stateDir);
-      const { token, port } = yield* waitForDeviceEndpoint(endpoint);
+      const { token, port } = yield* waitForEndpoint(deviceEndpointPath(config.stateDir));
       const client = yield* HttpClient.HttpClient;
       const url = `http://127.0.0.1:${port}/mcp`;
       let sessionId: string | undefined;
@@ -202,8 +203,8 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped();
     const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
-    const { directory, endpoint } = yield* deviceEndpointPaths(config.stateDir);
-    yield* fs.makeDirectory(directory, { recursive: true });
+    const endpoint = deviceEndpointPath(config.stateDir);
+    yield* fs.makeDirectory(`${config.stateDir}/device`, { recursive: true });
     yield* fs.writeFileString(
       endpoint,
       '{"pid":2147483647,"port":1,"token":"stale-token-that-is-no-longer-valid","version":"stale"}',
@@ -214,21 +215,26 @@ it.effect("replaces a stale endpoint, admits one owner, and exits after its idle
       Effect.scoped,
     );
     const owner = yield* run.pipe(Effect.forkScoped);
-    const ready = yield* waitForDeviceEndpoint(endpoint).pipe(TestClock.withLive);
+    const ready = yield* waitForEndpoint(endpoint);
     expect(ready.version).not.toBe("stale");
     expect(ready.pid).toBe(process.pid);
     const loser = yield* run.pipe(TestClock.withLive, Effect.forkScoped);
     yield* Fiber.join(loser).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
-    expect(yield* waitForDeviceEndpoint(endpoint).pipe(TestClock.withLive)).toEqual(ready);
+    expect(yield* waitForEndpoint(endpoint)).toEqual(ready);
     const input = yield* Queue.unbounded<string, Cause.Done>();
     const output = yield* Queue.unbounded<string>();
     const stdin = yield* NodeStream.toReadable(Stream.fromQueue(input));
-    const shim = yield* runDeviceShim(endpoint, ["--base-dir", config.baseDir], {
-      stdin,
-      write: (line) => {
-        Queue.offerUnsafe(output, line);
-      },
-    }).pipe(Effect.scoped, TestClock.withLive, Effect.forkScoped);
+    const shim = yield* Effect.promise(() =>
+      runDeviceShim(
+        { endpointPath: endpoint, serveArgs: ["--base-dir", config.baseDir] },
+        {
+          stdin,
+          write: (line) => {
+            Queue.offerUnsafe(output, line);
+          },
+        },
+      ),
+    ).pipe(Effect.forkScoped);
     const request = (message: object) =>
       Queue.offer(input, `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`).pipe(
         Effect.andThen(Queue.take(output)),
@@ -343,8 +349,7 @@ it.live("releases only the disconnected caller's devices", () =>
       Effect.scoped,
       Effect.forkScoped,
     );
-    const { endpoint } = yield* deviceEndpointPaths(config.stateDir);
-    const { port, token } = yield* waitForDeviceEndpoint(endpoint);
+    const { port, token } = yield* waitForEndpoint(deviceEndpointPath(config.stateDir));
     const url = `http://127.0.0.1:${port}/mcp`;
     const client = yield* HttpClient.HttpClient;
     const headers = (id?: string) => ({
