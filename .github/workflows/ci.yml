@@ -300,6 +300,10 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
+      # The device contract test reads the upstream commit it was last reviewed against.
+      - name: Fetch the reviewed upstream device commit
+        run: git fetch --no-tags --depth=1 origin "$(jq -r .device.reviewed scripts/upstream-watch.json)"
+
       - uses: ./.github/actions/setup-apt-mirrors
 
       # The desktop tests compile the browser secret helper. The install runs in
