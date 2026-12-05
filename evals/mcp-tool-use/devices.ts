@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as DeviceEnvironment from "../../apps/server/src/device/DeviceEnvironment.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as AgentDeviceShim from "../../packages/device/src/AgentDeviceShim.ts";
 import {
@@ -774,6 +775,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     McpHttpServer.layerDeviceToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(devices),
+      Layer.provide(DeviceEnvironment.layer),
       Layer.provideMerge(
         Layer.mergeAll(
           liveThreadsLayer,
