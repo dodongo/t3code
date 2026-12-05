@@ -56,6 +56,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { advertisedJsonSchema } from "@t3tools/shared/advertisedJsonSchema";
+import deviceToolsFixture from "./testFixtures/t3-device-tools.json" with { type: "json" };
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -2467,14 +2468,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
                   .find((message) => message.id === 2),
               ),
             );
-          return {
-            listed: rpc("tools/list", {}).pipe(
-              Effect.map((body) =>
-                (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
-                  .map((listed) => listed.name)
-                  .sort(),
-              ),
+          const served = rpc("tools/list", {}).pipe(
+            Effect.map(
+              (body) =>
+                (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools,
             ),
+          );
+          return {
+            served,
+            listed: served.pipe(Effect.map((tools) => tools.map((listed) => listed.name).sort())),
             callRaw: (name: string, args: object) =>
               rpcRaw("tools/call", { name, arguments: args }),
             call: (name: string, args: object) =>
@@ -2522,6 +2524,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+      // Captured from the shipped build's tools/list: the mount must serve these bytes.
+      expect(
+        JSON.stringify({
+          tools: (yield* mount.served).filter((served) => served.name.startsWith("device_")),
+        }),
+      ).toBe(JSON.stringify(deviceToolsFixture));
       expect((yield* other.call("device_screenshot", {})).error?.message).toContain(
         "Tool 'device_screenshot' not found",
       );

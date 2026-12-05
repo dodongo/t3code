@@ -18,7 +18,10 @@
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
     "packages/device": {
-      "entry": ["graphql.config.ts"],
+      // graphqlgen reads its config.
+      "entry": ["graphql.config.ts", "scripts/fetch-expo-schema.ts"],
+      // The generated operations export every selection's class.
+      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
@@ -62,16 +65,11 @@
         "src/claude-history-worker.ts!",
         "src/process-launcher.ts!",
         "scripts/cli.ts",
-        "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
-        // graphqlgen reads its config.
-        "graphql.config.ts",
       ],
-      // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
