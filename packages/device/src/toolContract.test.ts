@@ -84,9 +84,30 @@ const upstreamSources = (commit: string): Sources => {
     );
   }
   const files = new Set(git("ls-tree", "-r", "--name-only", commit).split("\n"));
+  const blobs = new Map<string, string>();
+  // One `git cat-file` per directory: a process per file makes the check take seconds.
+  const readDirectory = (directory: string) => {
+    const paths = [...files].filter((file) => NodePath.posix.dirname(file) === directory);
+    const output = NodeChildProcess.execFileSync("git", ["cat-file", "--batch"], {
+      cwd: repoRoot,
+      input: paths.map((file) => `${commit}:${file}\n`).join(""),
+      maxBuffer: 512 * 1024 * 1024,
+    });
+    let offset = 0;
+    for (const file of paths) {
+      const headerEnd = output.indexOf(10, offset);
+      const size = Number(output.toString("utf8", offset, headerEnd).split(" ")[2]);
+      blobs.set(file, output.toString("utf8", headerEnd + 1, headerEnd + 1 + size));
+      offset = headerEnd + 1 + size + 1;
+    }
+  };
   return {
     exists: (path) => files.has(path),
-    read: (path) => git("show", `${commit}:${path}`),
+    read: (path) => {
+      if (!files.has(path)) throw new Error(`${path} is not in upstream ${commit}`);
+      if (!blobs.has(path)) readDirectory(NodePath.posix.dirname(path));
+      return blobs.get(path)!;
+    },
   };
 };
 
@@ -531,44 +552,72 @@ it("matches T3 Code's device tool contract at the reviewed upstream commit", () 
   expect(compareContracts(upstream, fork, forkOverrides)).toEqual([]);
 });
 
-const topLevelDeclaration = (source: string, name: string) => {
+/** A top-level binding's source: a variable's initializer, or a whole function or class. */
+const declarationText = (source: string, name: string) => {
   const file = ts.createSourceFile("prompt.ts", source, ts.ScriptTarget.ESNext, true);
-  return file.statements
-    .filter(ts.isVariableStatement)
-    .flatMap((statement) => [...statement.declarationList.declarations])
-    .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name);
+  for (const statement of file.statements) {
+    if (ts.isVariableStatement(statement)) {
+      const found = statement.declarationList.declarations.find(
+        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
+      );
+      if (found !== undefined) return found.initializer?.getText() ?? "";
+    } else if (
+      (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
+      statement.name?.text === name
+    ) {
+      return statement.getText();
+    }
+  }
+  return undefined;
 };
+
+const comparePromptDeviations = (
+  upstream: Sources,
+  fork: Sources,
+  deviations: typeof forkPromptDeviations,
+  recordedText: (file: string) => string,
+) =>
+  deviations.flatMap(({ path, declaration, upstreamText }) => {
+    const current = upstream.exists(path)
+      ? declarationText(upstream.read(path), declaration)
+      : undefined;
+    const redefined =
+      fork.exists(path) && declarationText(fork.read(path), declaration) !== undefined;
+    return [
+      ...(current === undefined
+        ? [`${path}#${declaration}: upstream no longer defines it; drop the deviation`]
+        : current.trimEnd() === recordedText(upstreamText).trimEnd()
+          ? []
+          : [
+              `${path}#${declaration}: upstream changed the prompt the fork replaces; port it, then update ${upstreamText}`,
+            ]),
+      ...(redefined
+        ? [`${path}#${declaration}: the fork defines it again; drop the deviation`]
+        : []),
+    ];
+  });
 
 it("records every upstream prompt the fork replaces, with the text it replaces", () => {
   const watch = JSON.parse(
     NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
   ) as Record<string, { readonly reviewed: string }>;
-  const upstream = upstreamSources(watch.device!.reviewed);
-  const mismatches = forkPromptDeviations.flatMap(({ path, declaration, upstreamText }) => {
-    const recorded = NodeFS.readFileSync(NodePath.join(import.meta.dirname, upstreamText), "utf8");
-    const current = topLevelDeclaration(upstream.read(path), declaration)?.initializer?.getText();
-    const fork = forkSources.exists(path)
-      ? topLevelDeclaration(forkSources.read(path), declaration)
-      : undefined;
-    return [
-      ...(current === undefined
-        ? [`${path}#${declaration}: upstream no longer defines it; drop the deviation`]
-        : current.trimEnd() === recorded.trimEnd()
-          ? []
-          : [
-              `${path}#${declaration}: upstream changed the prompt the fork replaces; port it, then update ${upstreamText}`,
-            ]),
-      ...(fork === undefined
-        ? []
-        : [`${path}#${declaration}: the fork defines it again; drop the deviation`]),
-    ];
-  });
-  expect(mismatches).toEqual([]);
+  expect(
+    comparePromptDeviations(
+      upstreamSources(watch.device!.reviewed),
+      forkSources,
+      forkPromptDeviations,
+      (file) => NodeFS.readFileSync(NodePath.join(import.meta.dirname, file), "utf8"),
+    ),
+  ).toEqual([]);
 });
 
 const memorySources = (files: Readonly<Record<string, string>>): Sources => ({
   exists: (path) => path in files,
-  read: (path) => files[path] ?? "",
+  read: (path) => {
+    const file = files[path];
+    if (file === undefined) throw new Error(`${path} does not exist`);
+    return file;
+  },
 });
 
 const schemas = `import * as Schema from "effect/Schema";
@@ -785,4 +834,44 @@ it("holds an override to the upstream text it replaces", () => {
   expect(
     diff(repo(namedTools), forked, { ...overrides, device_close: { description: "x" } }),
   ).toEqual(["device_close.description: the override matches no field on both sides"]);
+});
+
+it("finds an upstream prompt change and a fork prompt in any declaration form", () => {
+  const deviation = [{ path: "prompt.ts", declaration: "rules", upstreamText: "rules.txt" }];
+  const recorded = () => "`Use the device tools.`";
+  const compare = (upstream: string, fork?: string) =>
+    comparePromptDeviations(
+      memorySources({ "prompt.ts": upstream }),
+      memorySources(fork === undefined ? {} : { "prompt.ts": fork }),
+      deviation,
+      recorded,
+    );
+  const unchanged = "export const rules = `Use the device tools.`;\n";
+  expect(compare(unchanged)).toEqual([]);
+  expect(compare(unchanged, "export const other = 1;\n")).toEqual([]);
+  expect(compare("export const rules = `Use the device tools first.`;\n")).toEqual([
+    "prompt.ts#rules: upstream changed the prompt the fork replaces; port it, then update rules.txt",
+  ]);
+  expect(compare("export function rules() {\n  return `Use the device tools.`;\n}\n")).toEqual([
+    "prompt.ts#rules: upstream changed the prompt the fork replaces; port it, then update rules.txt",
+  ]);
+  for (const upstream of ["export const other = 1;\n", undefined]) {
+    expect(
+      comparePromptDeviations(
+        memorySources(upstream === undefined ? {} : { "prompt.ts": upstream }),
+        memorySources({}),
+        deviation,
+        recorded,
+      ),
+    ).toEqual(["prompt.ts#rules: upstream no longer defines it; drop the deviation"]);
+  }
+  for (const fork of [
+    unchanged,
+    "export function rules() {\n  return `Use the device tools.`;\n}\n",
+    "export class rules {}\n",
+  ]) {
+    expect(compare(unchanged, fork)).toEqual([
+      "prompt.ts#rules: the fork defines it again; drop the deviation",
+    ]);
+  }
 });

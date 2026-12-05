@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,7 +21,9 @@ import { deviceAccessOff } from "./deviceAccess.ts";
 import fixture from "../mcp/testFixtures/t3-device-tools.json" with { type: "json" };
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
-import { deviceMcpLayer } from "./standaloneMcp.ts";
+import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
+import * as Scope from "effect/Scope";
+import { deviceMcpLayer, standaloneEnvironment } from "./standaloneMcp.ts";
 
 const tools = ["device_list", "device_open", "device_close", "device_screenshot"];
 
@@ -44,7 +47,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         locked: true,
       },
       { name: "invalid settings", settings: "{invalid", locked: false },
-    ])("$name", (scenario) =>
+      {
+        name: "invalid settings over enabling defaults",
+        settings: "{invalid",
+        locked: false,
+        defaultsOn: true,
+      },
+      {
+        name: "a project override, with no project",
+        settings:
+          '{"enableAgentDeviceAccess":true,"enableDeviceSupport":true,"projectSettingsOverrides":{"project-1":{"enableAgentDeviceAccess":true}}}',
+        locked: false,
+      },
+    ] as ReadonlyArray<{
+      readonly name: string;
+      readonly settings: string;
+      readonly locked: boolean;
+      readonly defaultsOn?: boolean;
+    }>)("$name", (scenario) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped();
@@ -109,7 +129,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                     organization: "Example Corp",
                     settings: { enableAgentDeviceAccess: { value: false, locked: true } },
                   }
-                : undefined,
+                : scenario.defaultsOn
+                  ? {
+                      schemaVersion: 1,
+                      organization: "Example Corp",
+                      settings: {
+                        enableAgentDeviceAccess: { value: true, locked: false },
+                        enableDeviceSupport: { value: true, locked: false },
+                      },
+                    }
+                  : undefined,
             ),
           ),
         );
@@ -147,7 +176,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         });
         expect(yield* fs.readFileString(config.settingsPath)).toBe(enabledSettings);
         expect(yield* fs.exists(config.dbPath)).toBe(false);
+        expect(yield* fs.readDirectory(`${config.stateDir}/device-mcp`)).toEqual([]);
       }),
     );
   },
 );
+
+it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("device MCP state", (it) => {
+  it.effect("gives each process its own state directory and removes it on exit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+      const build = Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const services = yield* Layer.buildWithScope(
+          standaloneEnvironment.pipe(
+            Layer.provide(ManagedPolicy.layerTest(undefined)),
+            Layer.provide(Layer.succeed(ServerConfig, config)),
+          ),
+          scope,
+        );
+        const { stateDir } = Context.get(services, DeviceEnvironment);
+        return { scope, stateDir };
+      });
+      const first = yield* build;
+      const second = yield* build;
+      expect(first.stateDir).not.toBe(second.stateDir);
+      for (const { stateDir } of [first, second]) {
+        expect(stateDir.startsWith(`${config.stateDir}/device-mcp/`)).toBe(true);
+        expect(yield* fs.exists(stateDir)).toBe(true);
+      }
+      yield* Scope.close(first.scope, Exit.void);
+      expect(yield* fs.exists(first.stateDir)).toBe(false);
+      expect(yield* fs.exists(second.stateDir)).toBe(true);
+      yield* Scope.close(second.scope, Exit.void);
+      expect(yield* fs.readDirectory(`${config.stateDir}/device-mcp`)).toEqual([]);
+    }),
+  );
+});

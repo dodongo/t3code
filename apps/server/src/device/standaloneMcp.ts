@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { Toolkit } from "effect/ai";
 import packageJson from "../../package.json" with { type: "json" };
 import { ServerConfig } from "../config.ts";
-import { deviceAccessOff } from "./deviceAccess.ts";
+import { deviceAccessOff, deviceAccessWithoutProject } from "./deviceAccess.ts";
 import {
   deviceStdioLayer,
   provideRegistrationServices,
@@ -30,7 +30,7 @@ import {
 } from "../mcp/McpToolWire.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
-import { readServerSettingsFromDisk } from "../serverSettings.ts";
+import { readServerSettingsFromDisk, readSettingsFileFromDisk } from "../serverSettings.ts";
 
 const { device_list, device_open, device_close, device_screenshot } = DeviceToolkit.tools;
 export const standardToolkit = Toolkit.make(device_list, device_open, device_close);
@@ -60,7 +60,8 @@ const registrations = Layer.effectDiscard(
   }),
 ).pipe(Layer.provide(DeviceToolkit.toLayer(handlers)));
 
-const environment = Layer.effect(
+/** Device state lives in a directory of this process's own, removed when it stops. */
+export const standaloneEnvironment = Layer.effect(
   DeviceEnvironment,
   Effect.gen(function* () {
     const config = yield* ServerConfig;
@@ -71,9 +72,11 @@ const environment = Layer.effect(
     >().pipe(
       Effect.map((services) => readServerSettingsFromDisk.pipe(Effect.provideContext(services))),
     );
+    const processesDir = path.join(config.stateDir, "device-mcp");
+    yield* fs.makeDirectory(processesDir, { recursive: true });
     return {
       baseDir: config.baseDir,
-      stateDir: path.join(config.stateDir, "device-mcp"),
+      stateDir: yield* fs.makeTempDirectoryScoped({ directory: processesDir }),
       environmentIdPath: config.environmentIdPath,
       getSettings,
       subscribeChanges: Effect.succeed(
@@ -99,12 +102,14 @@ export const deviceMcpLayer = (threadId: ThreadId, cwd: string) => {
   const caller = Layer.effect(
     DeviceCaller,
     Effect.gen(function* () {
-      const { getSettings } = yield* DeviceEnvironment;
+      const services = yield* Effect.context<
+        ServerConfig | ManagedPolicy.ManagedPolicy | FileSystem.FileSystem
+      >();
       return {
-        requireDeviceAccess: getSettings.pipe(
-          Effect.orDie,
-          Effect.flatMap((settings) =>
-            settings.enableDeviceSupport && settings.enableAgentDeviceAccess
+        requireDeviceAccess: readSettingsFileFromDisk.pipe(
+          Effect.provideContext(services),
+          Effect.flatMap((file) =>
+            file.valid && deviceAccessWithoutProject(file.settings)
               ? Effect.succeed(threadId)
               : Effect.fail(deviceAccessOff()),
           ),
@@ -126,7 +131,7 @@ export const deviceMcpLayer = (threadId: ThreadId, cwd: string) => {
       ),
       Layer.provide(caller),
       Layer.provide(devices),
-      Layer.provide(environment),
+      Layer.provide(standaloneEnvironment),
     ),
   );
 };
