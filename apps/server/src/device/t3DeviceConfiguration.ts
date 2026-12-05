@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -19,10 +20,22 @@ export const t3DeviceConfigurationLayer = Layer.effect(
     const { settingsPath } = yield* ServerConfig;
     const read = readSettingsFileFromDisk.pipe(
       Effect.flatMap(({ settings, valid }) =>
-        materializeStoredSecrets(settingsPath, settings).pipe(
+        materializeStoredSecrets(settingsPath, {
+          ...DEFAULT_SERVER_SETTINGS,
+          deviceHosts: settings.deviceHosts,
+          easDeviceHosts: settings.easDeviceHosts,
+          simlockDeviceHosts: settings.simlockDeviceHosts,
+          secretProviders: settings.secretProviders,
+        }).pipe(
           Effect.map((materialized) => ({
-            ...deviceConfigurationFromSettings(materialized),
-            enableAgentDeviceAccess: valid && materialized.enableAgentDeviceAccess,
+            ...deviceConfigurationFromSettings({
+              ...settings,
+              deviceHosts: materialized.deviceHosts,
+              easDeviceHosts: materialized.easDeviceHosts,
+              simlockDeviceHosts: materialized.simlockDeviceHosts,
+              secretProviders: materialized.secretProviders,
+            }),
+            enableAgentDeviceAccess: valid && settings.enableAgentDeviceAccess,
           })),
         ),
       ),

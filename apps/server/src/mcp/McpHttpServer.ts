@@ -1351,11 +1351,17 @@ export const deviceHttpLayer = <A, E, R>(
               const workspaceRoot = decodeWorkspaceRoot(
                 request.headers["t3-device-workspace-root"],
               );
-              if (opening && (workspaceRoot === undefined || !path.isAbsolute(workspaceRoot))) {
+              const rootHeader = request.headers["t3-device-workspace-root"];
+              if (
+                opening &&
+                (workspaceRoot === undefined
+                  ? !host || rootHeader !== undefined
+                  : !path.isAbsolute(workspaceRoot))
+              ) {
                 return HttpServerResponse.empty({ status: 400 });
               }
               const response = yield* next;
-              if (opening && workspaceRoot !== undefined) {
+              if (opening) {
                 yield* HttpEffect.appendPreResponseHandler((_request, result) => {
                   const id = result.headers["mcp-session-id"];
                   return id === undefined

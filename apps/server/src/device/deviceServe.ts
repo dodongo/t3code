@@ -51,7 +51,11 @@ export interface DeviceTransportOptions {
   readonly token: string;
   readonly hostToken: string;
   readonly isHost: (id: string) => boolean | undefined;
-  readonly open: (id: string, workspaceRoot: string, host: boolean) => Effect.Effect<void>;
+  readonly open: (
+    id: string,
+    workspaceRoot: string | undefined,
+    host: boolean,
+  ) => Effect.Effect<void>;
   readonly attach: (id: string) => boolean;
   readonly probed: Effect.Effect<void>;
   readonly caller: (id: string | undefined) => DeviceCaller["Service"];
@@ -100,7 +104,7 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, Li
   const sessions = new Map<
     string,
     {
-      readonly workspaceRoot: string;
+      readonly workspaceRoot: string | undefined;
       readonly host: boolean;
       readonly calls: Set<Fiber.Fiber<unknown, unknown>>;
       state: "pending" | "leased" | "closing";
@@ -228,7 +232,7 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, Li
             ? Effect.fail(
                 new DeviceToolUnavailableError({
                   reason:
-                    "Agent device access is turned off. Open T3 Code once to configure the device server.",
+                    "Agent device access is turned off until a host configures the device server.",
                 }),
               )
             : id !== undefined && isLive(id) && deviceAccessWithoutProject(settings)

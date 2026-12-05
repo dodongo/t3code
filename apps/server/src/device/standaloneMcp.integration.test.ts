@@ -1,4 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   DeviceConfiguration,
@@ -74,7 +78,7 @@ const tools = ["device_list", "device_open", "device_close", "device_screenshot"
 const deviceSession = Effect.fn("deviceSession")(function* (
   port: number,
   token: string,
-  root: string,
+  root: string | undefined,
 ) {
   const client = yield* HttpClient.HttpClient;
   const url = `http://127.0.0.1:${port}/mcp`;
@@ -86,7 +90,7 @@ const deviceSession = Effect.fn("deviceSession")(function* (
           headers: {
             authorization: `Bearer ${bearer}`,
             accept: "application/json, text/event-stream",
-            "t3-device-workspace-root": encodeURIComponent(root),
+            ...(root === undefined ? {} : { "t3-device-workspace-root": encodeURIComponent(root) }),
             ...(sessionId === undefined
               ? {}
               : {
@@ -860,6 +864,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
+    it.effect("reads device tokens when another saved secret cannot be read", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          yield* service.updateSettings({
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: true,
+            simlockDeviceHosts: [simlockHost],
+            providerInstances: {
+              [ProviderInstanceId.make("codex_personal")]: {
+                driver: ProviderDriverKind.make("codex"),
+                environment: [{ name: "FOO", value: "stored-foo", sensitive: true }],
+                config: {},
+              },
+            },
+          });
+        }).pipe(
+          Effect.provide(
+            ServerSettings.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(ManagedPolicy.layerTest(undefined)),
+              Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+              Layer.provide(Layer.succeed(ServerConfig, config)),
+            ),
+          ),
+        );
+        const unrelated = `${config.secretsDir}/provider-env-Y29kZXhfcGVyc29uYWw-Rk9P.bin`;
+        yield* fs.remove(unrelated);
+        yield* fs.makeDirectory(unrelated);
+        const { scope, environment } = yield* buildEnvironment(config);
+        const settings = yield* environment.getSettings;
+        expect(settings.enableAgentDeviceAccess).toBe(true);
+        expect(settings.simlockDeviceHosts[0]?.agentToken).toBe(simlockHost.agentToken);
+        yield* Scope.close(scope, Exit.void);
+      }),
+    );
+
     it.effect("keeps one fixed runtime directory across server runs", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -931,7 +978,31 @@ it.layer(
         deviceEndpointPath(config.stateDir),
       );
       const agent = yield* deviceSession(port, token, baseDir);
-      const host = yield* deviceSession(port, hostToken, baseDir);
+      const rootless = yield* HttpClient.HttpClient.pipe(
+        Effect.flatMap((client) =>
+          client.execute(
+            HttpClientRequest.post(`http://127.0.0.1:${port}/mcp`, {
+              headers: {
+                authorization: `Bearer ${token}`,
+                accept: "application/json, text/event-stream",
+              },
+            }).pipe(
+              HttpClientRequest.bodyJsonUnsafe({
+                jsonrpc: "2.0",
+                id: 0,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-06-18",
+                  capabilities: {},
+                  clientInfo: { name: "test", version: "1" },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+      expect(rootless.status).toBe(400);
+      const host = yield* deviceSession(port, hostToken, undefined);
       const list = { id: 1, method: "tools/list" };
       expect(JSON.stringify((yield* agent(list)).reply.result)).toBe(JSON.stringify(fixture));
       expect(
@@ -943,7 +1014,7 @@ it.layer(
       expect((yield* host(configure, token)).status).toBe(404);
       expect(
         (yield* agent(toolCall(3, "device_screenshot"))).reply.result.content[0].text,
-      ).toContain("Open T3 Code once");
+      ).toContain("until a host configures the device server");
     }).pipe(TestClock.withLive),
   );
 
