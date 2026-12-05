@@ -32,6 +32,14 @@ describe("t3code/no-device-tool-outside-package", () => {
     `,
   );
 
+  toolsFile.invalid(
+    "reports the host-only configure tool in the agent tools file",
+    `
+      import { Tool } from "effect/ai";
+      export const DeviceConfigureTool = Tool.make("device_configure", {});
+    `,
+  );
+
   hostToolFile.valid(
     "allows the host-only configure tool in its own file",
     `

@@ -20,8 +20,10 @@ export default defineRule({
   },
   create(context) {
     const filename = context.filename.replaceAll("\\", "/");
-    if (isFile(filename, DEVICE_TOOLS_FILE)) return {};
-    const allowed = isFile(filename, HOST_TOOL_FILE) ? HOST_TOOL : undefined;
+    const inToolsFile = isFile(filename, DEVICE_TOOLS_FILE);
+    const inHostToolFile = isFile(filename, HOST_TOOL_FILE);
+    const allowed = (name: string) =>
+      name === HOST_TOOL ? inHostToolFile : inToolsFile || !name.startsWith("device_");
 
     const variableOf = (
       identifier: Parameters<typeof context.sourceCode.getScope>[0] & { readonly name: string },
@@ -91,12 +93,7 @@ export default defineRule({
         const method = Option.getOrUndefined(getPropertyName(callee.value.property));
         if (method !== "make" && method !== "dynamic") return;
         if (!isToolModule(callee.value.object)) return;
-        if (
-          Option.exists(
-            staticName(node.arguments[0]),
-            (name) => name.startsWith("device_") && name !== allowed,
-          )
-        ) {
+        if (Option.exists(staticName(node.arguments[0]), (name) => !allowed(name))) {
           context.report({ node, message: MESSAGE });
         }
       },
