@@ -4,14 +4,35 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { expect, it } from "@effect/vitest";
-import { parseSync } from "oxc-parser";
+import ts from "typescript";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
+const virtualRoot = "/repo";
 const upstreamToolsPath = "apps/server/src/mcp/toolkits/device/tools.ts";
 const forkToolsPath = "packages/device/src/tools.ts";
-const contractsIndexPath = "packages/contracts/src/index.ts";
-const contractFields = ["description", "parameters", "success", "failure", "failureMode"] as const;
-const hostWiringAnnotations = new Set(["McpSchema.EnabledWhen"]);
+const contractsModule = "@t3tools/contracts";
+const hostWiringFields = new Set(["dependencies"]);
+const skippedChainMethods = new Set(["addDependency"]);
+const globals = new Set([
+  "undefined",
+  "globalThis",
+  "Array",
+  "Boolean",
+  "Date",
+  "Error",
+  "JSON",
+  "Map",
+  "Math",
+  "Number",
+  "Object",
+  "Promise",
+  "Record",
+  "RegExp",
+  "Set",
+  "String",
+  "Symbol",
+  "URL",
+]);
 
 const forkOverrides: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   device_open: {
@@ -20,232 +41,433 @@ const forkOverrides: Readonly<Record<string, Readonly<Record<string, string>>>> 
   },
 };
 
-type Node = { readonly type: string; readonly start: number; readonly end: number } & Record<
-  string,
-  unknown
->;
-type Reader = (path: string) => string;
-type ContractField = { readonly text: string; readonly value?: string | undefined };
-
-interface ParsedFile {
-  readonly source: string;
-  readonly imports: Map<string, { readonly module: string; readonly imported: string }>;
-  readonly declarations: Map<string, ReadonlyArray<Node>>;
-  readonly exportStars: ReadonlyArray<string>;
-  readonly program: Node;
+interface Sources {
+  readonly exists: (path: string) => boolean;
+  readonly read: (path: string) => string;
 }
 
-const isNode = (value: unknown): value is Node =>
-  typeof value === "object" && value !== null && typeof (value as Node).type === "string";
+interface ToolContract {
+  readonly fields: ReadonlyMap<string, { readonly text: string; readonly value?: string }>;
+  readonly annotations: string;
+}
 
-const parseFile = (path: string, source: string): ParsedFile => {
-  const { program, errors } = parseSync(path, source);
-  if (errors.length > 0) throw new Error(`${path} does not parse: ${errors[0]?.message}`);
-  const imports = new Map<string, { module: string; imported: string }>();
-  const declarations = new Map<string, Node[]>();
-  const declare = (name: string, node: Node) =>
-    declarations.set(name, [...(declarations.get(name) ?? []), node]);
-  const exportStars: string[] = [];
-  for (const raw of program.body as unknown as ReadonlyArray<Node>) {
-    if (raw.type === "ImportDeclaration") {
-      const module = (raw.source as Node).value as string;
-      for (const specifier of raw.specifiers as ReadonlyArray<Node>) {
-        const local = ((specifier.local as Node).name as string) ?? "";
-        const imported =
-          specifier.type === "ImportNamespaceSpecifier"
-            ? "*"
-            : specifier.type === "ImportDefaultSpecifier"
-              ? "default"
-              : ((specifier.imported as Node).name as string);
-        imports.set(local, { module, imported });
-      }
-      continue;
-    }
-    if (raw.type === "ExportAllDeclaration") {
-      exportStars.push((raw.source as Node).value as string);
-      continue;
-    }
-    const statement =
-      raw.type === "ExportNamedDeclaration" && isNode(raw.declaration) ? raw.declaration : raw;
-    if (statement.type === "VariableDeclaration") {
-      for (const declarator of statement.declarations as ReadonlyArray<Node>) {
-        const id = declarator.id as Node;
-        if (id.type === "Identifier" && isNode(declarator.init)) {
-          declare(id.name as string, declarator.init);
-        }
-      }
-    } else if (isNode(statement.id) && statement.id.type === "Identifier") {
-      declare(statement.id.name as string, statement);
-    }
+interface Contract {
+  readonly tools: ReadonlyMap<string, ToolContract>;
+  readonly toolkit: ReadonlyArray<string>;
+}
+
+const git = (...args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync("git", args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  });
+
+const upstreamSources = (commit: string): Sources => {
+  try {
+    git("cat-file", "-e", `${commit}^{commit}`);
+  } catch {
+    throw new Error(
+      `Upstream commit ${commit} is missing from this clone; fetch it with \`git fetch upstream ${commit}\`.`,
+    );
   }
-  return { source, imports, declarations, exportStars, program: program as unknown as Node };
+  const files = new Set(git("ls-tree", "-r", "--name-only", commit).split("\n"));
+  return {
+    exists: (path) => files.has(path),
+    read: (path) => git("show", `${commit}:${path}`),
+  };
 };
 
-const skippedKeys = new Set(["type", "start", "end", "range", "loc", "raw", "parent"]);
-const plainNameKeys = new Set(["key", "property", "id", "label"]);
+const forkSources: Sources = {
+  exists: (path) =>
+    NodeFS.statSync(NodePath.join(repoRoot, path), { throwIfNoEntry: false })?.isFile() === true,
+  read: (path) => NodeFS.readFileSync(NodePath.join(repoRoot, path), "utf8"),
+};
 
-const makeCanonicalizer = (read: Reader) => {
-  const files = new Map<string, ParsedFile>();
-  const declarationText = new Map<string, string>();
-  const active = new Set<string>();
+const relativePath = (fileName: string) =>
+  fileName.startsWith(`${virtualRoot}/`) ? fileName.slice(virtualRoot.length + 1) : undefined;
 
-  const file = (path: string) => {
-    const cached = files.get(path);
-    if (cached) return cached;
-    const parsed = parseFile(path, read(path));
-    files.set(path, parsed);
-    return parsed;
+const makeProgram = (sources: Sources, rootPath: string) => {
+  const repoFile = (fileName: string) => {
+    const path = relativePath(fileName);
+    return path !== undefined && !path.split("/").includes("node_modules") && sources.exists(path)
+      ? path
+      : undefined;
   };
-
-  const resolveModule = (from: string, module: string): string | undefined => {
-    if (module === "@t3tools/contracts") return contractsIndexPath;
-    if (module.startsWith(".")) return NodePath.posix.join(NodePath.posix.dirname(from), module);
-    return undefined;
+  const host: ts.CompilerHost = {
+    fileExists: (fileName) => repoFile(fileName) !== undefined,
+    readFile: (fileName) => {
+      const path = repoFile(fileName);
+      return path === undefined ? undefined : sources.read(path);
+    },
+    getSourceFile: (fileName, languageVersion) => {
+      const path = repoFile(fileName);
+      return path === undefined
+        ? undefined
+        : ts.createSourceFile(fileName, sources.read(path), languageVersion, true);
+    },
+    directoryExists: (directory) =>
+      relativePath(directory) !== undefined || directory === virtualRoot,
+    getDefaultLibFileName: () => `${virtualRoot}/lib.d.ts`,
+    getCurrentDirectory: () => virtualRoot,
+    getCanonicalFileName: (fileName) => fileName,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    writeFile: () => undefined,
   };
+  return ts.createProgram(
+    [`${virtualRoot}/${rootPath}`],
+    {
+      noLib: true,
+      noEmit: true,
+      types: [],
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      allowImportingTsExtensions: true,
+      paths: { [contractsModule]: [`${virtualRoot}/packages/contracts/src/index.ts`] },
+    },
+    host,
+  );
+};
 
-  const findExport = (path: string, name: string, seen: Set<string>): string | undefined => {
-    const key = `${path}#${name}`;
-    if (seen.has(key)) return undefined;
-    seen.add(key);
-    const parsed = file(path);
-    if (parsed.declarations.has(name)) return declaration(path, name);
-    const imported = parsed.imports.get(name);
-    if (imported) return importedName(path, imported.module, imported.imported);
-    for (const star of parsed.exportStars) {
-      const target = resolveModule(path, star);
-      const found = target === undefined ? undefined : findExport(target, name, seen);
-      if (found !== undefined) return found;
+const isInternalModule = (module: string) =>
+  module.startsWith(".") || module.startsWith("@t3tools/");
+
+const aliasModule = (declaration: ts.Declaration): string | undefined => {
+  const specifier = ts.isImportSpecifier(declaration)
+    ? declaration.parent.parent.parent.moduleSpecifier
+    : ts.isNamespaceImport(declaration)
+      ? declaration.parent.parent.moduleSpecifier
+      : ts.isImportClause(declaration)
+        ? declaration.parent.moduleSpecifier
+        : ts.isExportSpecifier(declaration)
+          ? declaration.parent.parent.moduleSpecifier
+          : ts.isNamespaceExport(declaration)
+            ? declaration.parent.moduleSpecifier
+            : undefined;
+  return specifier !== undefined && ts.isStringLiteral(specifier) ? specifier.text : undefined;
+};
+
+const importedName = (declaration: ts.Declaration, symbol: ts.Symbol) =>
+  ts.isImportSpecifier(declaration) || ts.isExportSpecifier(declaration)
+    ? (declaration.propertyName ?? declaration.name).text
+    : ts.isNamespaceImport(declaration) || ts.isNamespaceExport(declaration)
+      ? "*"
+      : ts.isImportClause(declaration)
+        ? "default"
+        : symbol.name;
+
+const isTopLevel = (declaration: ts.Declaration) => {
+  const container = ts.isVariableDeclaration(declaration)
+    ? declaration.parent.parent.parent
+    : declaration.parent;
+  return container !== undefined && ts.isSourceFile(container);
+};
+
+const isNamePosition = (identifier: ts.Identifier) => {
+  const parent = identifier.parent;
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === identifier;
+  if (ts.isQualifiedName(parent)) return parent.right === identifier;
+  if (ts.isShorthandPropertyAssignment(parent)) return false;
+  return (parent as ts.NamedDeclaration).name === identifier;
+};
+
+const makeCanonicalizer = (program: ts.Program) => {
+  const checker = program.getTypeChecker();
+  const memo = new Map<ts.Symbol, string>();
+  const stack: ts.Symbol[] = [];
+  let cycleFloor = Number.POSITIVE_INFINITY;
+
+  const resolve = (start: ts.Symbol, where: ts.Node): string => {
+    let symbol = start;
+    while (symbol.flags & ts.SymbolFlags.Alias) {
+      const declaration = symbol.declarations?.[0];
+      if (declaration === undefined) throw new Error(`${symbol.name} has no declaration`);
+      const module = aliasModule(declaration);
+      if (module !== undefined && !isInternalModule(module)) {
+        return `${module}#${importedName(declaration, symbol)}`;
+      }
+      const next = checker.getImmediateAliasedSymbol(symbol);
+      if (next === undefined || (next.declarations ?? []).length === 0) {
+        throw new Error(
+          `Cannot resolve ${symbol.name} in ${where.getSourceFile().fileName} through ${module ?? "a local export"}`,
+        );
+      }
+      symbol = next;
     }
-    return undefined;
-  };
-
-  const importedName = (from: string, module: string, imported: string): string => {
-    const target = resolveModule(from, module);
-    if (target === undefined || imported === "*" || imported === "default") {
-      return `${module}#${imported}`;
+    if (symbol.flags & ts.SymbolFlags.ValueModule) {
+      return unsupported(where, `use of the module namespace ${symbol.name}; name its export`);
     }
-    const found = findExport(target, imported, new Set());
-    if (found === undefined) throw new Error(`${target} does not export ${imported}`);
-    return found;
-  };
-
-  const declaration = (path: string, name: string): string => {
-    const key = `${path}#${name}`;
-    const cached = declarationText.get(key);
+    const declarations = symbol.declarations ?? [];
+    if (declarations.some(ts.isBindingElement)) {
+      return unsupported(where, `destructured declaration ${symbol.name}`);
+    }
+    if (declarations.length === 0 || !declarations.every(isTopLevel)) return `~${symbol.name}`;
+    const cached = memo.get(symbol);
     if (cached !== undefined) return cached;
-    if (active.has(key)) return `@${name}`;
-    active.add(key);
-    const text = `${name}=${canonical(path, file(path).declarations.get(name))}`;
-    active.delete(key);
-    declarationText.set(key, text);
+    const activeIndex = stack.indexOf(symbol);
+    if (activeIndex >= 0) {
+      cycleFloor = Math.min(cycleFloor, activeIndex);
+      return `@${symbol.name}`;
+    }
+    const index = stack.length;
+    stack.push(symbol);
+    const outerFloor = cycleFloor;
+    cycleFloor = Number.POSITIVE_INFINITY;
+    const text = `${symbol.name}=${declarations
+      .map((declaration) =>
+        ts.isVariableDeclaration(declaration)
+          ? `${declaration.type ? canonical(declaration.type) : ""}:${declaration.initializer ? canonical(declaration.initializer) : ""}`
+          : canonical(declaration),
+      )
+      .join("|")}`;
+    const innerFloor = cycleFloor;
+    stack.pop();
+    if (innerFloor >= index) memo.set(symbol, text);
+    cycleFloor = Math.min(outerFloor, innerFloor < index ? innerFloor : Number.POSITIVE_INFINITY);
     return text;
   };
 
-  const reference = (path: string, name: string) => {
-    const parsed = file(path);
-    if (parsed.declarations.has(name)) return declaration(path, name);
-    const imported = parsed.imports.get(name);
-    if (imported) return importedName(path, imported.module, imported.imported);
-    return `~${name}`;
+  const identifier = (node: ts.Identifier): string => {
+    if (isNamePosition(node)) return node.text;
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    if (symbol !== undefined) return resolve(symbol, node);
+    if (globals.has(node.text)) return `~${node.text}`;
+    return unsupported(node, `reference ${node.text}; it resolves to no declaration`);
   };
 
-  const canonical = (path: string, node: unknown, plainName = false): string => {
-    if (Array.isArray(node)) return `[${node.map((item) => canonical(path, item)).join(",")}]`;
-    if (!isNode(node)) return JSON.stringify(node) ?? "undefined";
-    if (node.type === "Identifier") {
-      return plainName ? (node.name as string) : reference(path, node.name as string);
-    }
-    const parts = Object.keys(node)
-      .filter((key) => !skippedKeys.has(key))
-      .map(
-        (key) =>
-          `${key}:${canonical(path, node[key], plainNameKeys.has(key) && node.computed !== true)}`,
-      );
-    return `${node.type}{${parts.join(",")}}`;
+  const namespaceMember = (node: ts.PropertyAccessExpression) => {
+    if (!ts.isIdentifier(node.expression)) return undefined;
+    const owner = checker.getSymbolAtLocation(node.expression);
+    const declaration = owner?.declarations?.[0];
+    if (declaration === undefined || !ts.isNamespaceImport(declaration)) return undefined;
+    const module = aliasModule(declaration);
+    if (module === undefined || !isInternalModule(module)) return undefined;
+    const member = checker.getSymbolAtLocation(node.name);
+    return member === undefined
+      ? unsupported(node, `member ${node.name.text} of ${module}`)
+      : resolve(member, node);
   };
 
-  return { file, canonical };
-};
-
-const stringValue = (node: Node | undefined) =>
-  node?.type === "Literal" && typeof node.value === "string" ? node.value : undefined;
-
-const toolContract = (read: Reader, path: string) => {
-  const { file, canonical } = makeCanonicalizer(read);
-  const parsed = file(path);
-  const tools = new Map<string, Map<string, ContractField>>();
-  for (const init of [...parsed.declarations.values()].flat()) {
-    const annotations: Node[] = [];
-    let node: Node = init;
-    while (
-      node.type === "CallExpression" &&
-      (node.callee as Node).type === "MemberExpression" &&
-      ((node.callee as Node).property as Node).name === "annotate"
-    ) {
-      annotations.unshift(node);
-      node = (node.callee as Node).object as Node;
+  const canonical = (node: ts.Node): string => {
+    if (ts.isIdentifier(node)) return identifier(node);
+    if (ts.isPropertyAccessExpression(node)) {
+      const member = namespaceMember(node);
+      if (member !== undefined) return member;
     }
+    if (ts.isPrivateIdentifier(node)) return node.text;
     if (
-      node.type !== "CallExpression" ||
-      parsed.source.slice((node.callee as Node).start, (node.callee as Node).end) !== "Tool.make"
+      (node.kind >= ts.SyntaxKind.FirstLiteralToken &&
+        node.kind <= ts.SyntaxKind.LastLiteralToken) ||
+      (node.kind >= ts.SyntaxKind.FirstTemplateToken &&
+        node.kind <= ts.SyntaxKind.LastTemplateToken)
     ) {
-      continue;
+      return `${ts.SyntaxKind[node.kind]}:${JSON.stringify((node as ts.LiteralLikeNode).text)}`;
     }
-    const [nameNode, configNode] = node.arguments as ReadonlyArray<Node>;
-    const name = stringValue(nameNode);
-    if (name === undefined || configNode?.type !== "ObjectExpression") {
-      throw new Error(`${path}: Tool.make needs a literal name and an object literal`);
+    const children: string[] = [];
+    node.forEachChild((child) => {
+      children.push(canonical(child));
+    });
+    return `${ts.SyntaxKind[node.kind]}(${children.join(",")})`;
+  };
+
+  const staticString = (node: ts.Node): string | undefined => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+    if (ts.isParenthesizedExpression(node)) return staticString(node.expression);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const left = staticString(node.left);
+      const right = staticString(node.right);
+      return left === undefined || right === undefined ? undefined : left + right;
     }
-    const fields = new Map<string, ContractField>();
-    for (const property of configNode.properties as ReadonlyArray<Node>) {
-      const key = (property.key as Node).name as string;
-      if (!(contractFields as ReadonlyArray<string>).includes(key)) continue;
-      const value = property.value as Node;
-      fields.set(key, { text: canonical(path, value), value: stringValue(value) });
+    if (ts.isIdentifier(node)) {
+      let symbol = checker.getSymbolAtLocation(node);
+      if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) {
+        symbol = checker.getAliasedSymbol(symbol);
+      }
+      const declaration = symbol?.valueDeclaration;
+      if (
+        declaration !== undefined &&
+        ts.isVariableDeclaration(declaration) &&
+        declaration.parent.flags & ts.NodeFlags.Const &&
+        declaration.initializer !== undefined
+      ) {
+        return staticString(declaration.initializer);
+      }
     }
-    const served = annotations
-      .map((call) => call.arguments as ReadonlyArray<Node>)
-      .filter(([key]) => !hostWiringAnnotations.has(parsed.source.slice(key!.start, key!.end)))
-      .map(([key, value]) => `${canonical(path, key)}=${canonical(path, value)}`);
-    fields.set("annotations", { text: served.join(";") });
-    tools.set(name, fields);
-  }
-  return tools;
+    return undefined;
+  };
+
+  return { canonical, resolve, staticString, checker };
 };
 
-const git = (...args: ReadonlyArray<string>) =>
-  NodeChildProcess.execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+const unsupported = (node: ts.Node, what: string): never => {
+  const file = node.getSourceFile();
+  const { line } = file.getLineAndCharacterOfPosition(node.getStart());
+  throw new Error(`${relativePath(file.fileName)}:${line + 1}: unsupported ${what}`);
+};
+
+const readContract = (sources: Sources, path: string): Contract => {
+  const program = makeProgram(sources, path);
+  const file = program.getSourceFile(`${virtualRoot}/${path}`);
+  if (file === undefined) throw new Error(`${path} is missing`);
+  const { canonical, resolve, staticString, checker } = makeCanonicalizer(program);
+
+  const isToolMake = (call: ts.CallExpression) => {
+    const callee = call.expression;
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "make") return false;
+    const symbol = checker.getSymbolAtLocation(callee.expression);
+    return symbol !== undefined && resolve(symbol, callee) === "effect/ai#Tool";
+  };
+
+  const makeCalls: ts.CallExpression[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && isToolMake(node)) makeCalls.push(node);
+    node.forEachChild(visit);
+  };
+  visit(file);
+
+  const tools = new Map<string, ToolContract>();
+  const toolByDeclaration = new Map<string, string>();
+  const consumed = new Set<ts.CallExpression>();
+  for (const statement of file.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const annotations: ts.CallExpression[] = [];
+      let node = declaration.initializer;
+      while (
+        node !== undefined &&
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        !isToolMake(node)
+      ) {
+        const method = node.expression.name.text;
+        if (method === "annotate") annotations.unshift(node);
+        else if (!skippedChainMethods.has(method)) break;
+        node = node.expression.expression;
+      }
+      if (node === undefined || !ts.isCallExpression(node) || !isToolMake(node)) continue;
+      consumed.add(node);
+      const [nameNode, config] = node.arguments;
+      if (nameNode === undefined || !ts.isStringLiteral(nameNode)) {
+        return unsupported(node, "tool name; use a string literal");
+      }
+      if (
+        config === undefined ||
+        !ts.isObjectLiteralExpression(config) ||
+        node.arguments.length !== 2
+      ) {
+        return unsupported(node, "Tool.make arguments; pass a name and an object literal");
+      }
+      const fields = new Map<string, { text: string; value?: string }>();
+      for (const property of config.properties) {
+        const entry = ts.isShorthandPropertyAssignment(property)
+          ? { key: property.name.text, value: property.name }
+          : ts.isPropertyAssignment(property) &&
+              (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
+            ? { key: property.name.text, value: property.initializer }
+            : unsupported(property, "Tool.make config entry; use plain keys");
+        if (hostWiringFields.has(entry.key)) continue;
+        const { key, value } = entry;
+        const text = staticString(value);
+        fields.set(key, {
+          text: text === undefined ? canonical(value) : JSON.stringify(text),
+          ...(text === undefined ? {} : { value: text }),
+        });
+      }
+      const served = annotations.flatMap((call) => {
+        const [key, value] = call.arguments;
+        if (key === undefined || value === undefined || call.arguments.length !== 2) {
+          return unsupported(call, "annotate call; pass a key and a value");
+        }
+        const keyOwner = ts.isPropertyAccessExpression(key)
+          ? checker.getSymbolAtLocation(key.expression)
+          : undefined;
+        const hostWiring =
+          ts.isPropertyAccessExpression(key) &&
+          key.name.text === "EnabledWhen" &&
+          keyOwner !== undefined &&
+          resolve(keyOwner, key) === "effect/ai#McpSchema";
+        return hostWiring ? [] : [`${canonical(key)}=${canonical(value)}`];
+      });
+      if (tools.has(nameNode.text)) unsupported(nameNode, `second definition of ${nameNode.text}`);
+      tools.set(nameNode.text, { fields, annotations: served.join(";") });
+      if (ts.isIdentifier(declaration.name))
+        toolByDeclaration.set(declaration.name.text, nameNode.text);
+    }
+  }
+  for (const call of makeCalls) {
+    if (!consumed.has(call)) unsupported(call, "Tool.make outside a top-level tool declaration");
+  }
+
+  const toolkitDeclaration = file.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find(
+      (declaration) =>
+        ts.isIdentifier(declaration.name) && declaration.name.text === "DeviceToolkit",
+    );
+  const toolkitCall = toolkitDeclaration?.initializer;
+  if (toolkitCall === undefined || !ts.isCallExpression(toolkitCall)) {
+    throw new Error(`${path} has no DeviceToolkit = Toolkit.make(...)`);
+  }
+  const toolkit = toolkitCall.arguments.map((argument) => {
+    let node: ts.Expression = argument;
+    while (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      skippedChainMethods.has(node.expression.name.text)
+    ) {
+      node = node.expression.expression;
+    }
+    const tool = ts.isIdentifier(node) ? toolByDeclaration.get(node.text) : undefined;
+    return tool ?? unsupported(argument, "DeviceToolkit member; pass a tool declared in this file");
+  });
+
+  return { tools, toolkit: toolkit.sort() };
+};
 
 const firstDifference = (left: string, right: string) => {
   let index = 0;
   while (index < left.length && left[index] === right[index]) index += 1;
-  return `upstream …${left.slice(Math.max(0, index - 60), index + 60)}… fork …${right.slice(Math.max(0, index - 60), index + 60)}…`;
+  const around = (text: string) => text.slice(Math.max(0, index - 60), index + 60);
+  return `upstream …${around(left)}… fork …${around(right)}…`;
 };
 
-it("matches T3 Code's device tool contract at the reviewed upstream commit", () => {
-  const watch = JSON.parse(
-    NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
-  ) as Record<string, { readonly reviewed: string }>;
-  const reviewed = watch.device?.reviewed;
-  if (reviewed === undefined) throw new Error("scripts/upstream-watch.json has no device area");
-  const upstream = toolContract((path) => git("show", `${reviewed}:${path}`), upstreamToolsPath);
-  const fork = toolContract(
-    (path) => NodeFS.readFileSync(NodePath.join(repoRoot, path), "utf8"),
-    forkToolsPath,
-  );
+type Overrides = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
-  expect([...fork.keys()].sort()).toEqual([...upstream.keys()].sort());
+const compareContracts = (upstream: Contract, fork: Contract, overrides: Overrides) => {
   const mismatches: string[] = [];
-  for (const [name, upstreamFields] of upstream) {
-    const forkFields = fork.get(name)!;
-    for (const field of new Set([...upstreamFields.keys(), ...forkFields.keys()])) {
-      const upstreamField = upstreamFields.get(field);
-      const forkField = forkFields.get(field);
-      const override = forkOverrides[name]?.[field];
+  const toolkit = (contract: Contract) => contract.toolkit.join(",");
+  if (toolkit(fork) !== toolkit(upstream)) {
+    mismatches.push(`DeviceToolkit: upstream [${toolkit(upstream)}] fork [${toolkit(fork)}]`);
+  }
+  const names = (contract: Contract) => [...contract.tools.keys()].sort().join(",");
+  if (names(fork) !== names(upstream)) {
+    mismatches.push(`tools: upstream [${names(upstream)}] fork [${names(fork)}]`);
+  }
+  const used = new Set<string>();
+  for (const [name, upstreamTool] of upstream.tools) {
+    const forkTool = fork.tools.get(name);
+    if (forkTool === undefined) continue;
+    if (forkTool.annotations !== upstreamTool.annotations) {
+      mismatches.push(
+        `${name}.annotations: ${firstDifference(upstreamTool.annotations, forkTool.annotations)}`,
+      );
+    }
+    for (const field of new Set([...upstreamTool.fields.keys(), ...forkTool.fields.keys()])) {
+      const upstreamField = upstreamTool.fields.get(field);
+      const forkField = forkTool.fields.get(field);
+      const override = overrides[name]?.[field];
       if (override !== undefined) {
+        used.add(`${name}.${field}`);
         if (upstreamField?.value !== override) {
           mismatches.push(`${name}.${field}: upstream changed the text this fork overrides`);
-        } else if (forkField?.text === upstreamField.text) {
+        } else if (forkField?.value === undefined) {
+          mismatches.push(`${name}.${field}: an overridden field must be a static string`);
+        } else if (forkField.value === override) {
           mismatches.push(`${name}.${field}: matches upstream again; drop its override`);
         }
         continue;
@@ -257,21 +479,193 @@ it("matches T3 Code's device tool contract at the reviewed upstream commit", () 
       }
     }
   }
-  expect(mismatches).toEqual([]);
+  for (const [name, fields] of Object.entries(overrides)) {
+    for (const field of Object.keys(fields)) {
+      if (!used.has(`${name}.${field}`)) {
+        mismatches.push(`${name}.${field}: the override matches no field on both sides`);
+      }
+    }
+  }
+  return mismatches;
+};
+
+it("matches T3 Code's device tool contract at the reviewed upstream commit", () => {
+  const watch = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
+  ) as Record<string, { readonly reviewed: string }>;
+  const reviewed = watch.device?.reviewed;
+  if (reviewed === undefined) throw new Error("scripts/upstream-watch.json has no device area");
+  const upstream = readContract(upstreamSources(reviewed), upstreamToolsPath);
+  const fork = readContract(forkSources, forkToolsPath);
+  expect(compareContracts(upstream, fork, forkOverrides)).toEqual([]);
 });
 
-it("defines the device tools only in the device package", () => {
-  const definitions = git(
-    "grep",
-    "--untracked",
-    "-l",
-    "-E",
-    `Tool\\.make\\(\\s*"device_`,
-    "--",
-    ".",
-    ":!.repos",
-  )
-    .split("\n")
-    .filter((line) => line.length > 0);
-  expect(definitions).toEqual([forkToolsPath]);
+const memorySources = (files: Readonly<Record<string, string>>): Sources => ({
+  exists: (path) => path in files,
+  read: (path) => files[path] ?? "",
+});
+
+const schemas = `import * as Schema from "effect/Schema";
+export const DeviceId = Schema.String.annotate({ description: "Device id." });
+export const OpenInput = Schema.Struct({ deviceId: DeviceId });
+export type OpenInput = typeof OpenInput.Type;
+`;
+
+const tools = (imports: string, parameters: string, extra = "") => `${imports}
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+export const OpenTool = Tool.make("device_open", {
+  description: "Open a device.",
+  parameters: ${parameters},
+  dependencies: [],${extra}
+})
+  .annotate(Tool.Title, "Open device")
+  .annotate(McpSchema.EnabledWhen, () => true);
+export const DeviceToolkit = Toolkit.make(OpenTool);
+`;
+
+const namedTools = tools(`import { OpenInput } from "@t3tools/contracts";`, "OpenInput");
+
+const repo = (
+  toolsSource: string,
+  contracts: Readonly<Record<string, string>> = {},
+): Record<string, string> => ({
+  "packages/contracts/src/index.ts": `export * from "./device.ts";\n`,
+  "packages/contracts/src/device.ts": schemas,
+  "tools.ts": toolsSource,
+  ...Object.fromEntries(
+    Object.entries(contracts).map(([path, source]) => [`packages/contracts/src/${path}`, source]),
+  ),
+});
+
+const diff = (
+  upstream: Readonly<Record<string, string>>,
+  fork: Readonly<Record<string, string>>,
+  overrides: Overrides = {},
+) =>
+  compareContracts(
+    readContract(memorySources(upstream), "tools.ts"),
+    readContract(memorySources(fork), "tools.ts"),
+    overrides,
+  );
+
+const changedSchemas = schemas.replace("Device id.", "Changed id.");
+
+it("accepts host wiring changes and a description moved into a const", () => {
+  const fork = tools(`import { OpenInput } from "@t3tools/contracts";`, "OpenInput")
+    .replace(`description: "Open a device.",`, `description: openHelp,`)
+    .replace(`dependencies: [],`, `dependencies: [OpenInput],`)
+    .replace(`  .annotate(McpSchema.EnabledWhen, () => true);`, `  .addDependency(OpenInput);`)
+    .replace(
+      `export const OpenTool`,
+      `const openHelp = "Open a " + "device.";\nexport const OpenTool`,
+    );
+  expect(diff(repo(namedTools), repo(fork))).toEqual([]);
+});
+
+it("finds a schema change behind a named import, a namespace import and a named re-export", () => {
+  expect(diff(repo(namedTools), repo(namedTools, { "device.ts": changedSchemas }))).toEqual([
+    expect.stringMatching(/^device_open\.parameters: .*Changed id/u),
+  ]);
+  const namespaced = tools(
+    `import * as Contracts from "@t3tools/contracts";`,
+    "Contracts.OpenInput",
+  );
+  expect(diff(repo(namespaced), repo(namespaced, { "device.ts": changedSchemas }))).toEqual([
+    expect.stringMatching(/^device_open\.parameters: .*Changed id/u),
+  ]);
+  const shadowed = repo(namedTools, {
+    "index.ts": `export * from "./device.ts";\nexport { OpenInput } from "./shadow.ts";\n`,
+    "shadow.ts": changedSchemas,
+  });
+  expect(diff(repo(namedTools), shadowed)).toEqual([
+    expect.stringMatching(/^device_open\.parameters: /u),
+  ]);
+});
+
+it("ignores a private binding that shares a schema's name", () => {
+  const fork = repo(namedTools, {
+    "index.ts": `export * from "./private.ts";\nexport * from "./device.ts";\n`,
+    "private.ts": `const OpenInput = 1;\nexport const used = OpenInput;\n`,
+  });
+  expect(diff(repo(namedTools), fork)).toEqual([]);
+});
+
+it("finds a change inside a reference cycle whichever tool reaches it first", () => {
+  const cyclic = `import * as Schema from "effect/Schema";
+export const Node: Schema.Schema<unknown> = Schema.suspend(() => Tree).annotate({ description: "Node." });
+export const Tree = Schema.Struct({ child: Schema.optional(Node) });
+`;
+  const twoTools = `import { Node, Tree } from "@t3tools/contracts";
+import { Tool, Toolkit } from "effect/ai";
+export const OpenTool = Tool.make("device_open", { parameters: Node });
+export const CloseTool = Tool.make("device_close", { parameters: Tree });
+export const DeviceToolkit = Toolkit.make(OpenTool, CloseTool);
+`;
+  const mismatches = diff(
+    repo(twoTools, { "device.ts": cyclic }),
+    repo(twoTools, { "device.ts": cyclic.replace("Node.", "Changed node.") }),
+  );
+  expect(mismatches).toContainEqual(expect.stringMatching(/^device_close\.parameters: /u));
+});
+
+it("compares every Tool.make option except dependencies", () => {
+  expect(
+    diff(
+      repo(namedTools),
+      repo(
+        tools(
+          `import { OpenInput } from "@t3tools/contracts";`,
+          "OpenInput",
+          "\n  needsApproval: true,",
+        ),
+      ),
+    ),
+  ).toEqual([expect.stringMatching(/^device_open\.needsApproval: /u)]);
+});
+
+it("fails on forms it cannot compare", () => {
+  const computed = namedTools.replace(
+    `description: "Open a device.",`,
+    `["descr" + "iption"]: "Open a device.",`,
+  );
+  expect(() => diff(repo(namedTools), repo(computed))).toThrow(
+    /unsupported Tool\.make config entry/u,
+  );
+  const piped = namedTools.replace(
+    `  .annotate(McpSchema.EnabledWhen, () => true);`,
+    `  .pipe((tool) => tool);`,
+  );
+  expect(() => diff(repo(namedTools), repo(piped))).toThrow(
+    /Tool\.make outside a top-level tool declaration/u,
+  );
+  const unimported = namedTools.replace(`import { OpenInput } from "@t3tools/contracts";`, "");
+  expect(() => diff(repo(namedTools), repo(unimported))).toThrow(/reference OpenInput/u);
+  const workspace = tools(`import { OpenInput } from "@t3tools/shared/device";`, "OpenInput");
+  expect(() => diff(repo(namedTools), repo(workspace))).toThrow(/Cannot resolve OpenInput/u);
+  const duplicate = namedTools.replace(
+    "export const DeviceToolkit",
+    `export const Again = Tool.make("device_open", { description: "Again." });\nexport const DeviceToolkit`,
+  );
+  expect(() => diff(repo(namedTools), repo(duplicate))).toThrow(
+    /second definition of device_open/u,
+  );
+});
+
+it("holds an override to the upstream text it replaces", () => {
+  const overrides = { device_open: { description: "Open a device." } };
+  const forked = repo(namedTools.replace(`"Open a device."`, `"Open a device, then drive it."`));
+  expect(diff(repo(namedTools), forked, overrides)).toEqual([]);
+  expect(diff(repo(namedTools), repo(namedTools), overrides)).toEqual([
+    "device_open.description: matches upstream again; drop its override",
+  ]);
+  expect(
+    diff(repo(namedTools.replace(`"Open a device."`, `"Open it."`)), forked, overrides),
+  ).toEqual(["device_open.description: upstream changed the text this fork overrides"]);
+  const removed = repo(namedTools.replace(`  description: "Open a device.",\n`, ""));
+  expect(diff(repo(namedTools), removed, overrides)).toEqual([
+    "device_open.description: an overridden field must be a static string",
+  ]);
+  expect(
+    diff(repo(namedTools), forked, { ...overrides, device_close: { description: "x" } }),
+  ).toEqual(["device_close.description: the override matches no field on both sides"]);
 });
