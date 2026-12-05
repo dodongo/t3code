@@ -15,11 +15,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
-import {
-  type DeviceEndpoint,
-  deviceEndpointPath,
-  readDeviceEndpoint,
-} from "../cli/deviceEndpoint.ts";
+import { type DeviceEndpoint, deviceEndpointPath, readDeviceEndpoint } from "./deviceEndpoint.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceConfiguration } from "@dotfiles/device/DeviceEnvironment";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
@@ -73,17 +69,17 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, Li
   const config = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const endpoint = deviceEndpointPath(config.stateDir);
+  const endpoint = yield* deviceEndpointPath(config.stateDir);
   const directory = path.dirname(endpoint);
   yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
   const acquired = yield* holdServerOwnershipLock(path.join(directory, "ownership")).pipe(
     Effect.as(true),
     Effect.catchTags({
       ServerAlreadyRunningError: (cause) =>
-        Effect.tryPromise({
-          try: () => readDeviceEndpoint(endpoint),
-          catch: () => new DeviceServerNotReadyError({ cause }),
-        }).pipe(Effect.as(false)),
+        readDeviceEndpoint(endpoint).pipe(
+          Effect.mapError(() => new DeviceServerNotReadyError({ cause })),
+          Effect.as(false),
+        ),
     }),
     Effect.retry({
       while: (error) => error._tag === "DeviceServerNotReadyError",

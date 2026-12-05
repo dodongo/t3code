@@ -1349,10 +1349,8 @@ export const deviceHttpLayer = <A, E, R>(
 
               const opening =
                 request.method === "POST" && request.headers["mcp-session-id"] === undefined;
-              const workspaceRoot = decodeWorkspaceRoot(
-                request.headers["t3-device-workspace-root"],
-              );
-              const rootHeader = request.headers["t3-device-workspace-root"];
+              const rootHeader = request.headers["mcp-workspace-root"];
+              const workspaceRoot = decodeWorkspaceRoot(rootHeader);
               if (
                 opening &&
                 (workspaceRoot === undefined

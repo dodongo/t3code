@@ -67,7 +67,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
         ["--help"],
         ["project", "--help"],
         ["thread", "--help"],
-        ["device", "mcp", "--help"],
+        ["device", "serve", "--help"],
       ]) {
         yield* runCli(args);
       }
@@ -75,12 +75,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
     }),
   );
 
-  it.effect("loads the device stdio shim without loading the server or device service", () =>
+  it.effect("loads the shared device server only when device serve runs", () =>
     Effect.gen(function* () {
       hooks.importsAttempted.length = 0;
-      const shim = yield* Effect.promise(() => import("./deviceShim.ts"));
-      assert.isFunction(shim.runDeviceShim);
-      assert.deepEqual(hooks.importsAttempted, []);
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const exit = yield* runCli(["device", "serve", "--base-dir", baseDir]).pipe(Effect.exit);
+      assert.isTrue(Exit.hasDies(exit));
+      assert.deepEqual(hooks.importsAttempted, ["deviceServe"]);
     }),
   );
 

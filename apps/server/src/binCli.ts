@@ -1,4 +1,4 @@
-import { deviceCommand } from "./cli/deviceMcp.ts";
+import { deviceCommand } from "./cli/device.ts";
 import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
 import { settingsCommand } from "./cli/settings.ts";

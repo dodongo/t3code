@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The service launcher starts before the CLI runtime.
 import * as NodeModule from "node:module";
-import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
@@ -52,20 +51,8 @@ if (
   const launcher =
     process.argv[2] === "__service-launcher" ? await import("./cli/serviceLauncher.ts") : undefined;
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
-  // Each agent session starts a device shim, so a valid one runs without loading the CLI.
-  const deviceShim =
-    process.argv[2] === "device" && process.argv[3] === "mcp"
-      ? await import("./cli/deviceShim.ts")
-      : undefined;
-  const deviceShimInvocation = deviceShim?.resolveDeviceShim(process.argv.slice(4), {
-    env: process.env,
-    home: NodeOS.homedir(),
-    cwd: process.cwd(),
-  });
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
-  } else if (deviceShim !== undefined && deviceShimInvocation !== undefined) {
-    await deviceShim.runDeviceShimCli(deviceShimInvocation);
   } else if (process.argv[2] === "__process-launcher") {
     // Single executables host the launcher here; other builds start process-launcher.mjs directly.
     const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
