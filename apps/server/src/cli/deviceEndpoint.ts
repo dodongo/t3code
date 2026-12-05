@@ -8,6 +8,7 @@ export interface DeviceEndpoint {
   readonly pid: number;
   readonly port: number;
   readonly token: string;
+  readonly hostToken: string;
   readonly version: string;
 }
 
@@ -17,6 +18,7 @@ const isDeviceEndpoint = (value: unknown): value is DeviceEndpoint =>
   "pid" in value &&
   "port" in value &&
   "token" in value &&
+  "hostToken" in value &&
   "version" in value &&
   typeof value.pid === "number" &&
   Number.isInteger(value.pid) &&
@@ -27,6 +29,9 @@ const isDeviceEndpoint = (value: unknown): value is DeviceEndpoint =>
   value.port <= 65535 &&
   typeof value.token === "string" &&
   value.token.length >= 32 &&
+  typeof value.hostToken === "string" &&
+  value.hostToken.length >= 32 &&
+  value.hostToken !== value.token &&
   typeof value.version === "string";
 
 const loopbackAgent = new NodeHttp.Agent({ keepAlive: true });

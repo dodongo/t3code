@@ -78,7 +78,12 @@ const serveCommand = Command.make("serve", authLocationFlags).pipe(
       const { devices, serveDevice } = yield* Effect.promise(
         () => import("../device/deviceServe.ts"),
       );
-      yield* serveDevice(devices).pipe(
+      const { t3DeviceConfigurationLayer } = yield* Effect.promise(
+        () => import("../device/t3DeviceConfiguration.ts"),
+      );
+      const { listenForDeviceMcp } = yield* Effect.promise(() => import("../mcp/McpHttpServer.ts"));
+      yield* serveDevice(devices, listenForDeviceMcp).pipe(
+        Effect.provide(t3DeviceConfigurationLayer),
         Effect.provide(ManagedPolicy.layer),
         Effect.provideService(ServerConfig, config),
         Effect.scoped,

@@ -1,3 +1,9 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  DeviceConfiguration,
+  deviceConfigurationFromSettings,
+} from "@t3tools/device/DeviceEnvironment";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Queue from "effect/Queue";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19,6 +25,7 @@ import {
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
+  HttpClientResponse,
   HttpRouter,
   HttpServer,
   HttpServerResponse,
@@ -39,9 +46,15 @@ import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
 import * as DeviceService from "@t3tools/device/DeviceService";
 import type { DeviceHost, DeviceHostAgentReady } from "@t3tools/device/DeviceHost";
 import * as Scope from "effect/Scope";
-import { devices, standaloneEnvironment } from "./standaloneMcp.ts";
+import { devices, StandaloneConfiguration, standaloneConfigurationLayer } from "./standaloneMcp.ts";
+import { t3DeviceConfigurationLayer } from "./t3DeviceConfiguration.ts";
 import { runDeviceShim } from "../cli/deviceShim.ts";
-import { serveDevice } from "./deviceServe.ts";
+import { serveDevice as serveCore } from "./deviceServe.ts";
+import { listenForDeviceMcp } from "../mcp/McpHttpServer.ts";
+
+const serveDeviceCore = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
+  serveCore(layer, listenForDeviceMcp);
+const encodeDeviceConfiguration = Schema.encodeEffect(DeviceConfiguration);
 import {
   deviceEndpointPath,
   readDeviceEndpoint,
@@ -49,9 +62,71 @@ import {
 } from "../cli/deviceEndpoint.ts";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
 
+const serveDevice = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
+  serveDeviceCore(layer).pipe(
+    Effect.provide(t3DeviceConfigurationLayer),
+    Effect.provide(FetchHttpClient.layer),
+  );
+
 const waitForEndpoint = (path: string) => Effect.promise(() => waitForDeviceEndpoint(path));
 
 const tools = ["device_list", "device_open", "device_close", "device_screenshot"];
+
+const deviceSession = Effect.fn("deviceSession")(function* (
+  port: number,
+  token: string,
+  root: string,
+) {
+  const client = yield* HttpClient.HttpClient;
+  const url = `http://127.0.0.1:${port}/mcp`;
+  let sessionId: string | undefined;
+  const send = (message: object, bearer = token) =>
+    Effect.gen(function* () {
+      const response = yield* client.execute(
+        HttpClientRequest.post(url, {
+          headers: {
+            authorization: `Bearer ${bearer}`,
+            accept: "application/json, text/event-stream",
+            "t3-device-workspace-root": encodeURIComponent(root),
+            ...(sessionId === undefined
+              ? {}
+              : {
+                  "mcp-session-id": sessionId,
+                  "mcp-protocol-version": "2025-06-18",
+                }),
+          },
+        }).pipe(HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message })),
+      );
+      sessionId ??= response.headers["mcp-session-id"];
+      const body = yield* response.text;
+      return { status: response.status, reply: body === "" ? undefined : JSON.parse(body) };
+    });
+  const initialized = yield* send({
+    id: 0,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    },
+  });
+  expect(initialized.status).toBe(200);
+  expect(sessionId).toBeDefined();
+  expect((yield* send({ method: "notifications/initialized" })).status).toBe(202);
+  return send;
+});
+
+const toolCall = (id: number, name: string, args: object = {}) => ({
+  id,
+  method: "tools/call",
+  params: { name, arguments: args },
+});
+
+const enabledConfiguration = {
+  ...deviceConfigurationFromSettings(DEFAULT_SERVER_SETTINGS),
+  enableDeviceSupport: true,
+  enableAgentDeviceAccess: true,
+};
 
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
@@ -369,7 +444,7 @@ it.live("takes ownership once a stopping server releases its lock", () =>
     if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
     yield* fs.writeFileString(
       endpoint,
-      `{"pid":1,"port":${address.port},"token":"${"x".repeat(32)}","version":"stopping"}`,
+      `{"pid":1,"port":${address.port},"token":"${"x".repeat(32)}","hostToken":"${"y".repeat(32)}","version":"stopping"}`,
     );
     const stopping = yield* Scope.make();
     yield* holdServerOwnershipLock(`${config.stateDir}/device/ownership`).pipe(
@@ -497,6 +572,7 @@ it.live("stops waiting for initialize on a shutdown signal", () =>
         pid: process.pid,
         port: address.port,
         token: "x".repeat(32),
+        hostToken: "y".repeat(32),
         version: "test",
       }),
     );
@@ -613,7 +689,7 @@ it.live("binds each caller's workspace and releases only the disconnected caller
           prune: () => Effect.void,
         },
       ),
-    ).pipe(Layer.provide(standaloneEnvironment));
+    );
     yield* serveDevice(deviceLayer).pipe(
       Effect.provideService(ServerConfig, config),
       Effect.provide(ManagedPolicy.layerTest(undefined)),
@@ -730,11 +806,25 @@ const buildEnvironment = (config: ServerConfig["Service"]) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const services = yield* Layer.buildWithScope(
-      standaloneEnvironment.pipe(
+      standaloneConfigurationLayer.pipe(
+        Layer.provide(t3DeviceConfigurationLayer),
         Layer.provide(ManagedPolicy.layerTest(undefined)),
         Layer.provide(Layer.succeed(ServerConfig, config)),
       ),
       scope,
+    );
+    const store = Context.get(services, StandaloneConfiguration);
+    yield* store.sourceChanges.pipe(
+      Stream.runForEach(() =>
+        store
+          .readSourceChange(true)
+          .pipe(
+            Effect.flatMap((settings) =>
+              settings === undefined ? Effect.void : store.replace(settings),
+            ),
+          ),
+      ),
+      Effect.forkIn(scope),
     );
     return { scope, environment: Context.get(services, DeviceEnvironment) };
   });
@@ -823,4 +913,236 @@ it.live("follows a symlinked settings file when its target is replaced", () =>
     Effect.scoped,
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
   ),
+);
+
+it.layer(
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+)("host device configuration", (it) => {
+  it.effect("hides and rejects device_configure from agents without changing their tool list", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+      yield* serveDeviceCore(devices).pipe(
+        Effect.provideService(ServerConfig, config),
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      const { port, token, hostToken } = yield* waitForEndpoint(
+        deviceEndpointPath(config.stateDir),
+      );
+      const agent = yield* deviceSession(port, token, baseDir);
+      const host = yield* deviceSession(port, hostToken, baseDir);
+      const list = { id: 1, method: "tools/list" };
+      expect(JSON.stringify((yield* agent(list)).reply.result)).toBe(JSON.stringify(fixture));
+      expect(
+        (yield* host(list)).reply.result.tools.map((tool: { name: string }) => tool.name).sort(),
+      ).toEqual([...tools, "device_configure"].sort());
+      const configure = toolCall(2, "device_configure", enabledConfiguration);
+      expect((yield* agent(configure)).reply.error?.message).toContain("device_configure");
+      expect((yield* agent(configure, hostToken)).status).toBe(404);
+      expect((yield* host(configure, token)).status).toBe(404);
+      expect(
+        (yield* agent(toolCall(3, "device_screenshot"))).reply.result.content[0].text,
+      ).toContain("Open T3 Code once");
+    }).pipe(TestClock.withLive),
+  );
+
+  it.effect(
+    "round-trips materialized EAS and Simlock tokens without returning them or accepting invalid payloads",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
+        );
+        const environment = yield* Deferred.make<DeviceEnvironment["Service"]>();
+        const running = yield* Deferred.make<DeviceService.DeviceService["Service"]>();
+        const simlockRequest = yield* Deferred.make<string | undefined>();
+        const expoRequest = yield* Deferred.make<string | undefined>();
+        const outbound = HttpClient.make((request) =>
+          (request.url.startsWith("https://simlock.test:")
+            ? Deferred.succeed(simlockRequest, request.headers.authorization)
+            : Deferred.succeed(expoRequest, request.headers.authorization)
+          ).pipe(
+            Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }))),
+          ),
+        );
+        const deviceLayer = devices.pipe(
+          Layer.provideMerge(
+            Layer.effectDiscard(
+              Effect.flatMap(DeviceService.DeviceService, (value) =>
+                Deferred.succeed(running, value),
+              ),
+            ).pipe(Layer.provide(devices)),
+          ),
+          Layer.provideMerge(
+            Layer.effectDiscard(
+              Effect.flatMap(DeviceEnvironment, (value) => Deferred.succeed(environment, value)),
+            ),
+          ),
+        );
+        yield* serveDeviceCore(deviceLayer).pipe(
+          Effect.provideService(HttpClient.HttpClient, outbound),
+          Effect.provideService(ServerConfig, config),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+        const { port, hostToken } = yield* waitForEndpoint(deviceEndpointPath(config.stateDir));
+        const host = yield* deviceSession(port, hostToken, baseDir);
+        const easToken = "eas-secret-fixture";
+        const settings = {
+          ...enabledConfiguration,
+          simlockDeviceHostsEnabled: true,
+          easDeviceHosts: [
+            {
+              kind: "eas" as const,
+              id: "expo",
+              label: "Expo",
+              accessToken: easToken,
+              maxSessionMinutes: 30,
+              idleMinutes: 10,
+              maxConcurrentSessions: 2,
+            },
+          ],
+          simlockDeviceHosts: [simlockHost],
+        };
+        const payload = yield* encodeDeviceConfiguration(settings);
+        const pushed = yield* host(toolCall(1, "device_configure", payload));
+        expect(pushed.reply.result.content).toEqual([
+          { type: "text", text: "Device configuration applied." },
+        ]);
+        const store = yield* Deferred.await(environment);
+        const stored = yield* store.getSettings;
+        expect(stored.easDeviceHosts[0]?.accessToken).toBe(easToken);
+        expect(stored.simlockDeviceHosts[0]?.agentToken).toBe(simlockHost.agentToken);
+        expect(yield* Deferred.await(simlockRequest).pipe(Effect.timeout("2 seconds"))).toBe(
+          `Bearer ${simlockHost.agentToken}`,
+        );
+        const service = yield* Deferred.await(running);
+        yield* service.easAccount({ hostId: "expo" }).pipe(Effect.exit);
+        expect(yield* Deferred.await(expoRequest).pipe(Effect.timeout("2 seconds"))).toBe(
+          `Bearer ${easToken}`,
+        );
+        const invalid = yield* host(
+          toolCall(2, "device_configure", {
+            ...payload,
+            enableDeviceSupport: "true",
+            easDeviceHosts: [],
+          }),
+        );
+        expect(invalid.reply.error?.message).toContain("Invalid device configuration");
+        expect(JSON.stringify(invalid)).not.toContain(simlockHost.agentToken);
+        expect(yield* store.getSettings).toEqual(stored);
+      }).pipe(TestClock.withLive),
+  );
+
+  it.effect.each(["host push", "T3 settings edit"] as const)(
+    "%s serves enabled settings on the first call and stops the agent daemon and hosts on disable",
+    (source) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
+        );
+        const stopped = yield* Queue.unbounded<string>();
+        const fakeHost: DeviceHost["Service"] = {
+          id: "local",
+          label: "Local",
+          summary: Effect.succeed({
+            id: "local",
+            label: "Local",
+            kind: "local",
+            hubInstalled: true,
+            agentDeviceInstalled: true,
+            platforms: [{ platform: "ios", available: true }],
+          }),
+          platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+          ensureReady: () => Effect.die("Unexpected host start"),
+          ensureAgentReady: () => Effect.die("Unexpected agent start"),
+          current: Effect.succeed(null),
+          stop: Queue.offer(stopped, "host").pipe(Effect.asVoid),
+          stopAgent: Queue.offer(stopped, "agent").pipe(Effect.asVoid),
+        };
+        const layer = Layer.effect(
+          DeviceService.DeviceService,
+          DeviceService.makeWithHosts(new Map([[fakeHost.id, fakeHost]])),
+        );
+        if (source === "T3 settings edit") {
+          yield* fs.writeFileString(config.settingsPath, JSON.stringify(enabledConfiguration));
+        }
+        const server = source === "T3 settings edit" ? serveDevice(layer) : serveDeviceCore(layer);
+        yield* server.pipe(
+          Effect.provideService(ServerConfig, config),
+          Effect.provide(ManagedPolicy.layerTest(undefined)),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+        const { port, token, hostToken } = yield* waitForEndpoint(
+          deviceEndpointPath(config.stateDir),
+        );
+        const agent = yield* deviceSession(port, token, baseDir);
+        const host = yield* deviceSession(port, hostToken, baseDir);
+        const apply = (settings: DeviceConfiguration) =>
+          source === "T3 settings edit"
+            ? fs.writeFileString(config.settingsPath, JSON.stringify(settings))
+            : host(toolCall(1, "device_configure", settings)).pipe(
+                Effect.map(({ reply }) => {
+                  expect(reply.result.content[0].text).toBe("Device configuration applied.");
+                }),
+              );
+        if (source === "host push") yield* apply(enabledConfiguration);
+        const screenshot = toolCall(2, "device_screenshot");
+        expect((yield* agent(screenshot)).reply.result.content[0].text).toContain(
+          "No device is open",
+        );
+        yield* apply({ ...enabledConfiguration, enableAgentDeviceAccess: false });
+        expect(yield* Queue.take(stopped).pipe(Effect.timeout("2 seconds"))).toBe("agent");
+        expect((yield* agent(screenshot)).reply.result.content[0].text).toBe(
+          deviceAccessOff().message,
+        );
+        yield* apply({
+          ...enabledConfiguration,
+          enableDeviceSupport: false,
+          enableAgentDeviceAccess: false,
+        });
+        expect(yield* Queue.take(stopped).pipe(Effect.timeout("2 seconds"))).toBe("host");
+        expect((yield* agent(screenshot)).reply.result.content[0].text).toBe(
+          deviceAccessOff().message,
+        );
+      }).pipe(TestClock.withLive),
+  );
+});
+
+it.live("keeps T3 settings and the secret store out of the device core import graph", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const seen = new Set<string>();
+    const pending = [
+      path.join(import.meta.dirname, "deviceServe.ts"),
+      path.join(import.meta.dirname, "standaloneMcp.ts"),
+    ];
+    while (pending.length > 0) {
+      const file = pending.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      expect(path.basename(file)).not.toMatch(
+        /^(?:serverSettings|ServerSecretStore|t3DeviceConfiguration)\.ts$/,
+      );
+      const content = yield* fs.readFileString(file);
+      expect(content).not.toMatch(
+        /\b(?:readServerSettingsFromDisk|readSettingsFileFromDisk|materializeStoredSecrets|watchSettingsFile|ServerSecretStore)\b/,
+      );
+      for (const [, specifier] of content.matchAll(
+        /(?:\bfrom\s+|\bimport\s*\(?\s*)["'](\.[^"']+\.ts)["']/g,
+      )) {
+        if (specifier !== undefined) pending.push(path.resolve(path.dirname(file), specifier));
+      }
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

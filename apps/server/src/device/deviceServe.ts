@@ -1,5 +1,7 @@
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { ThreadId } from "@t3tools/contracts";
+import type { DeviceCaller } from "@t3tools/device/DeviceCaller";
+import { DeviceToolUnavailableError, ThreadId } from "@t3tools/contracts";
+import { McpSchema } from "effect/ai";
+import * as Stream from "effect/Stream";
 import { DeviceService } from "@t3tools/device/DeviceService";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -11,7 +13,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServer } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
@@ -19,18 +20,17 @@ import {
   deviceEndpointPath,
   readDeviceEndpoint,
 } from "../cli/deviceEndpoint.ts";
-import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
 import { ServerConfig } from "../config.ts";
-import { deviceHttpLayer, provideRegistrationServices } from "../mcp/McpHttpServer.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { DeviceConfiguration } from "@t3tools/device/DeviceEnvironment";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
-import { readSettingsFileFromDisk } from "../serverSettings.ts";
+
 import { deviceAccessOff, deviceAccessWithoutProject } from "./deviceAccess.ts";
 export { devices } from "./standaloneMcp.ts";
-import { registrations } from "./standaloneMcp.ts";
+import { StandaloneConfiguration, standaloneConfigurationLayer } from "./standaloneMcp.ts";
 
 const idleGraceMillis = 30_000;
 const leaseAttachTimeout = "10 seconds";
+const decodeConfiguration = Schema.decodeUnknownEffect(DeviceConfiguration);
 const encodeEndpoint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 class DeviceServerNotReadyError extends Schema.TaggedError<DeviceServerNotReadyError>()(
@@ -42,8 +42,29 @@ class DeviceServerNotReadyError extends Schema.TaggedError<DeviceServerNotReadyE
   }
 }
 
-export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
+export interface DeviceTransportOptions {
+  readonly version: string;
+  readonly device: DeviceService["Service"];
+  readonly configure: (
+    payload: unknown,
+  ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InvalidParams | McpSchema.InternalError>;
+  readonly token: string;
+  readonly hostToken: string;
+  readonly isHost: (id: string) => boolean | undefined;
+  readonly open: (id: string, workspaceRoot: string, host: boolean) => Effect.Effect<void>;
+  readonly attach: (id: string) => boolean;
+  readonly probed: Effect.Effect<void>;
+  readonly caller: (id: string | undefined) => DeviceCaller["Service"];
+  readonly call: <A, E, R>(
+    id: string | undefined,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
+  readonly close: (id: string) => Effect.Effect<void>;
+}
+
+export const serveDevice = Effect.fn("serveDevice")(function* <E, R, ListenE, ListenR>(
   deviceLayer: Layer.Layer<DeviceService, E, R>,
+  listen: (options: DeviceTransportOptions) => Effect.Effect<number, ListenE, ListenR>,
 ) {
   const config = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -68,15 +89,19 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   if (!acquired) return;
   const random = yield* SecureRandom.SecureRandom;
   const token = `${yield* random.uuidV4()}${yield* random.uuidV4()}`;
-  const services = yield* Effect.context<
-    ServerConfig | ManagedPolicy.ManagedPolicy | FileSystem.FileSystem
-  >();
-  const device = Context.get(yield* Layer.build(deviceLayer), DeviceService);
+  const hostToken = `${yield* random.uuidV4()}${yield* random.uuidV4()}`;
+  const configuration = yield* Layer.build(standaloneConfigurationLayer);
+  const store = Context.get(configuration, StandaloneConfiguration);
+  const device = Context.get(
+    yield* Layer.build(deviceLayer.pipe(Layer.provide(Layer.succeedContext(configuration)))),
+    DeviceService,
+  );
   const scope = yield* Effect.scope;
   const sessions = new Map<
     string,
     {
       readonly workspaceRoot: string;
+      readonly host: boolean;
       readonly calls: Set<Fiber.Fiber<unknown, unknown>>;
       state: "pending" | "leased" | "closing";
     }
@@ -101,84 +126,135 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
         Effect.uninterruptible,
       );
     });
-  let idleSince = yield* Clock.currentTimeMillis;
-  const routes = deviceHttpLayer(
-    packageJson.version,
-    registrations.pipe(
-      Layer.provide(provideRegistrationServices<DeviceService>().layer),
-      Layer.provide(Layer.succeed(DeviceService, device)),
-    ),
-    {
-      token,
-      probed: Clock.currentTimeMillis.pipe(
-        Effect.map((now) => {
-          if (sessions.size === 0) idleSince = now;
-        }),
+  const apply = Effect.fnUntraced(function* (settings: DeviceConfiguration) {
+    const previous = yield* store.current;
+    yield* store.replace(settings);
+    if (
+      previous?.enableDeviceSupport !== settings.enableDeviceSupport ||
+      previous?.enableAgentDeviceAccess !== settings.enableAgentDeviceAccess ||
+      previous?.deviceOnboardingCompleted !== settings.deviceOnboardingCompleted
+    ) {
+      yield* device.configure(
+        {
+          enabled: settings.enableDeviceSupport,
+          ...(previous?.enableAgentDeviceAccess === settings.enableAgentDeviceAccess
+            ? {}
+            : { agentAccessEnabled: settings.enableAgentDeviceAccess }),
+          onboardingCompleted: settings.deviceOnboardingCompleted,
+        },
+        { refreshDevices: false },
+      );
+    }
+  });
+  const refresh = (force?: boolean) =>
+    store.lock.withPermit(
+      store.readSourceChange(force).pipe(
+        Effect.flatMap((settings) => (settings === undefined ? Effect.void : apply(settings))),
+        Effect.uninterruptible,
       ),
-      attach: (id) => {
-        const session = sessions.get(id);
-        if (session === undefined || session.state === "closing") return false;
-        session.state = "leased";
-        return true;
-      },
-      call: (id, effect) =>
-        Effect.suspend(() => {
-          const session = id === undefined ? undefined : sessions.get(id);
-          if (session === undefined || session.state === "closing") return effect;
-          return Effect.forkChild(effect, { startImmediately: false }).pipe(
-            Effect.flatMap((fiber) => {
-              session.calls.add(fiber);
-              return (session.state === "closing" ? Fiber.interrupt(fiber) : Effect.void).pipe(
-                Effect.andThen(Fiber.join(fiber)),
-                Effect.ensuring(Effect.sync(() => session.calls.delete(fiber))),
-              );
+    );
+  yield* store.sourceChanges.pipe(
+    Stream.runForEach(() =>
+      refresh(true).pipe(
+        Effect.catch(() => Effect.logWarning("Could not refresh device configuration.")),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+  let idleSince = yield* Clock.currentTimeMillis;
+  const port = yield* listen({
+    version: packageJson.version,
+    device,
+    configure: (payload) =>
+      decodeConfiguration(payload, { onExcessProperty: "error" }).pipe(
+        Effect.mapError(
+          () =>
+            new McpSchema.InvalidParams({
+              message: "Invalid device configuration. Check the required fields and their types.",
             }),
-          );
-        }),
-      caller: (id) => ({
-        workspaceRoot: Effect.fn("DeviceCaller.workspaceRoot")((threadId) =>
-          Effect.sync(() => sessions.get(threadId)?.workspaceRoot),
         ),
-        requireDeviceAccess: readSettingsFileFromDisk.pipe(
-          Effect.provideContext(services),
-          Effect.flatMap((file) =>
-            id !== undefined &&
-            isLive(id) &&
-            file.valid &&
-            deviceAccessWithoutProject(file.settings)
-              ? Effect.succeed(ThreadId.make(id))
-              : Effect.fail(deviceAccessOff()),
-          ),
-        ),
-      }),
-      open: (id, workspaceRoot) =>
-        Effect.sync(() => {
-          sessions.set(id, { workspaceRoot, calls: new Set(), state: "pending" });
-        }).pipe(
-          Effect.andThen(
-            Effect.sleep(leaseAttachTimeout).pipe(
-              Effect.andThen(
-                Effect.suspend(() =>
-                  sessions.get(id)?.state === "pending" ? close(id) : Effect.void,
-                ),
+        Effect.flatMap((settings) =>
+          store.lock.withPermit(
+            apply(settings).pipe(
+              Effect.mapError(
+                () =>
+                  new McpSchema.InternalError({
+                    message: "Could not apply the device configuration.",
+                  }),
               ),
-              Effect.forkIn(scope),
+              Effect.uninterruptible,
             ),
           ),
-          Effect.asVoid,
         ),
-      close,
-    },
-  );
-  const listener = yield* Layer.build(
-    HttpRouter.serve(routes, { disableLogger: true }).pipe(
-      Layer.provideMerge(
-        NodeHttpServer.layer(createGuardedHttpServer, { host: "127.0.0.1", port: 0 }),
+        Effect.as({ content: [{ type: "text" as const, text: "Device configuration applied." }] }),
       ),
+    token,
+    hostToken,
+    isHost: (id) => (isLive(id) ? sessions.get(id)?.host : undefined),
+    probed: Clock.currentTimeMillis.pipe(
+      Effect.map((now) => {
+        if (sessions.size === 0) idleSince = now;
+      }),
     ),
-  );
-  const { address } = Context.get(listener, HttpServer.HttpServer);
-  if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
+    attach: (id) => {
+      const session = sessions.get(id);
+      if (session === undefined || session.state === "closing") return false;
+      session.state = "leased";
+      return true;
+    },
+    call: (id, effect) =>
+      Effect.suspend(() => {
+        const session = id === undefined ? undefined : sessions.get(id);
+        if (session === undefined || session.state === "closing") return effect;
+        return Effect.forkChild(effect, { startImmediately: false }).pipe(
+          Effect.flatMap((fiber) => {
+            session.calls.add(fiber);
+            return (session.state === "closing" ? Fiber.interrupt(fiber) : Effect.void).pipe(
+              Effect.andThen(Fiber.join(fiber)),
+              Effect.ensuring(Effect.sync(() => session.calls.delete(fiber))),
+            );
+          }),
+        );
+      }),
+    caller: (id) => ({
+      workspaceRoot: Effect.fn("DeviceCaller.workspaceRoot")((threadId) =>
+        Effect.sync(() => sessions.get(threadId)?.workspaceRoot),
+      ),
+      requireDeviceAccess: refresh().pipe(
+        Effect.mapError(() => deviceAccessOff()),
+        Effect.andThen(store.current),
+        Effect.flatMap((settings) =>
+          settings === undefined
+            ? Effect.fail(
+                new DeviceToolUnavailableError({
+                  reason:
+                    "Agent device access is turned off. Open T3 Code once to configure the device server.",
+                }),
+              )
+            : id !== undefined && isLive(id) && deviceAccessWithoutProject(settings)
+              ? Effect.succeed(ThreadId.make(id))
+              : Effect.fail(deviceAccessOff()),
+        ),
+      ),
+    }),
+    open: (id, workspaceRoot, host) =>
+      Effect.sync(() => {
+        sessions.set(id, { workspaceRoot, host, calls: new Set(), state: "pending" });
+      }).pipe(
+        Effect.andThen(
+          Effect.sleep(leaseAttachTimeout).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                sessions.get(id)?.state === "pending" ? close(id) : Effect.void,
+              ),
+            ),
+            Effect.forkIn(scope),
+          ),
+        ),
+        Effect.asVoid,
+      ),
+    close,
+  });
   idleSince = yield* Clock.currentTimeMillis;
   const temporary = `${endpoint}.${process.pid}.tmp`;
   yield* Effect.addFinalizer(() =>
@@ -189,8 +265,9 @@ export const serveDevice = Effect.fn("serveDevice")(function* <E, R>(
   );
   const published: DeviceEndpoint = {
     pid: process.pid,
-    port: address.port,
+    port,
     token,
+    hostToken,
     version: packageJson.version,
   };
   yield* fs.writeFileString(temporary, yield* encodeEndpoint(published), {

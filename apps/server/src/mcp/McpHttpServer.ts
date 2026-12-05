@@ -1,3 +1,12 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
+import type { DeviceTransportOptions } from "../device/deviceServe.ts";
+import {
+  standardToolkit as standaloneStandardToolkit,
+  screenshotToolkit as standaloneScreenshotToolkit,
+} from "../device/standaloneMcp.ts";
+import { handlers as standaloneDeviceHandlers } from "@t3tools/device/handlers";
+import { DeviceConfigureTool, DeviceToolkit } from "@t3tools/device/tools";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ReviewApprovals from "../fork/reviewLoop/approvals.ts";
 import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
@@ -33,6 +42,7 @@ import {
   HttpBody,
   HttpEffect,
   HttpRouter,
+  HttpServer,
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
@@ -1259,6 +1269,18 @@ export const registerAdvertisedToolkit = <Tools extends Record<string, Tool.Any>
   toolkit: Toolkit.Toolkit<Tools>,
 ) => withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit)));
 
+/** Hands each call the services its registration was built with; the request's own still win. */
+export const provideRegistrationServices = <Services>() =>
+  McpServer.middleware<{ provides: Services }>()(
+    Effect.map(
+      Effect.context<Services>(),
+      (services) => (effect) =>
+        Effect.updateContext(effect, (request: Context.Context<never>) =>
+          Context.merge(services, request),
+        ),
+    ),
+  );
+
 const deviceLeaseHeartbeat = new Uint8Array([0]);
 const decodeWorkspaceRoot = (header: string | undefined) => {
   if (header === undefined) return undefined;
@@ -1272,18 +1294,7 @@ const decodeWorkspaceRoot = (header: string | undefined) => {
 export const deviceHttpLayer = <A, E, R>(
   version: string,
   registrations: Layer.Layer<A, E, R>,
-  options: {
-    readonly token: string;
-    readonly open: (id: string, workspaceRoot: string) => Effect.Effect<void>;
-    readonly attach: (id: string) => boolean;
-    readonly probed: Effect.Effect<void>;
-    readonly caller: (id: string | undefined) => DeviceCaller["Service"];
-    readonly call: <A, E, R>(
-      id: string | undefined,
-      effect: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E, R>;
-    readonly close: (id: string) => Effect.Effect<void>;
-  },
+  options: DeviceTransportOptions,
 ) =>
   McpServer.layerHttp({
     name: "t3-device",
@@ -1309,13 +1320,17 @@ export const deviceHttpLayer = <A, E, R>(
           (path) => (next) =>
             Effect.gen(function* () {
               const request = yield* HttpServerRequest.HttpServerRequest;
-              if (request.headers.authorization !== `Bearer ${options.token}`) {
+              const host = request.headers.authorization === `Bearer ${options.hostToken}`;
+              if (!host && request.headers.authorization !== `Bearer ${options.token}`) {
                 return HttpServerResponse.empty({ status: 401 });
               }
               if (request.headers.origin !== undefined)
                 return HttpServerResponse.empty({ status: 403 });
+              const id = request.headers["mcp-session-id"];
+              if (id !== undefined && options.isHost(id) !== host) {
+                return HttpServerResponse.empty({ status: 404 });
+              }
               if (request.method === "GET") {
-                const id = request.headers["mcp-session-id"];
                 if (id === undefined) {
                   yield* options.probed;
                   return HttpServerResponse.empty({ status: 200 });
@@ -1345,7 +1360,7 @@ export const deviceHttpLayer = <A, E, R>(
                   const id = result.headers["mcp-session-id"];
                   return id === undefined
                     ? Effect.succeed(result)
-                    : options.open(id, workspaceRoot).pipe(Effect.as(result));
+                    : options.open(id, workspaceRoot, host).pipe(Effect.as(result));
                 });
               }
               const closed = request.headers["mcp-session-id"];
@@ -1359,17 +1374,82 @@ export const deviceHttpLayer = <A, E, R>(
     ),
   );
 
-/** Hands each call the services its registration was built with; the request's own still win. */
-export const provideRegistrationServices = <Services>() =>
-  McpServer.middleware<{ provides: Services }>()(
-    Effect.map(
-      Effect.context<Services>(),
-      (services) => (effect) =>
-        Effect.updateContext(effect, (request: Context.Context<never>) =>
-          Context.merge(services, request),
+const standaloneDeviceRegistrations = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* registerAdvertisedToolkit(standaloneStandardToolkit);
+    const screenshot = yield* decodeAsAdvertised(standaloneScreenshotToolkit);
+    const services = yield* Effect.context<DeviceService.DeviceService>();
+    yield* registerImageTool(
+      imageToolOptions(
+        standaloneScreenshotToolkit.tools.device_screenshot,
+        (payload) =>
+          Effect.withFiber((fiber) =>
+            screenshot
+              .handle("device_screenshot", payload)
+              .pipe(
+                Stream.unwrap,
+                Stream.run(Sink.last()),
+                Effect.flatMap(Effect.fromOption),
+                Effect.provideContext(services),
+                Effect.provideService(DeviceCaller, Context.getUnsafe(fiber.context, DeviceCaller)),
+              ),
+          ),
+        "screenshot",
+        deviceScreenshotFailureText,
+      ),
+    );
+  }),
+).pipe(Layer.provide(DeviceToolkit.toLayer(standaloneDeviceHandlers)));
+
+export const listenForDeviceMcp = Effect.fn("McpHttpServer.listenForDeviceMcp")(function* (
+  options: DeviceTransportOptions,
+) {
+  const configureRegistration = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      yield* server.addTool({
+        tool: new McpSchema.Tool({
+          name: DeviceConfigureTool.name,
+          description: DeviceConfigureTool.description,
+          inputSchema: advertisedJsonSchema(DeviceConfigureTool),
+        }),
+        annotations: Context.empty(),
+        handle: options.configure,
+      });
+    }),
+  ).pipe(
+    Layer.provide(
+      McpServer.visibility(({ sessionId, target }) =>
+        Effect.sync(
+          () =>
+            target !== DeviceConfigureTool.name ||
+            (sessionId !== undefined && options.isHost(sessionId) === true),
         ),
+      ).layerGlobal,
     ),
   );
+  const routes = deviceHttpLayer(
+    options.version,
+    Layer.merge(
+      configureRegistration,
+      standaloneDeviceRegistrations.pipe(
+        Layer.provide(provideRegistrationServices<DeviceService.DeviceService>().layer),
+        Layer.provide(Layer.succeed(DeviceService.DeviceService, options.device)),
+      ),
+    ),
+    options,
+  );
+  const listener = yield* Layer.build(
+    HttpRouter.serve(routes, { disableLogger: true }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(createGuardedHttpServer, { host: "127.0.0.1", port: 0 }),
+      ),
+    ),
+  );
+  const { address } = Context.get(listener, HttpServer.HttpServer);
+  if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
+  return address.port;
+});
 
 /**
  * Tools declare their handler services as request-level dependencies. Those

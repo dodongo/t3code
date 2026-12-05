@@ -202,6 +202,7 @@ export class DeviceService extends Context.Service<
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
     readonly configure: (
       input: DeviceConfigureInput,
+      options?: { readonly refreshDevices: boolean },
     ) => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly list: Effect.Effect<DeviceServiceState, DeviceError>;
     readonly updateTool: (tool: "hub" | "agent") => Effect.Effect<DeviceServiceState, DeviceError>;
@@ -697,7 +698,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   );
 
   const configure: DeviceService["Service"]["configure"] = Effect.fn("DeviceService.configure")(
-    function* (input) {
+    function* (input, options) {
       const currentSettings = yield* readDeviceSettings;
       const nextEnabled = input.enabled ?? currentSettings.enabled;
       const nextAgentAccess = input.agentAccessEnabled ?? currentSettings.agentAccessEnabled;
@@ -741,6 +742,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }));
         }),
       );
+      if (options?.refreshDevices === false)
+        return yield* Effect.map(SynchronizedRef.get(stateRef), ({ state }) => state);
       if (nextEnabled && nextAgentAccess && input.agentAccessEnabled === true) {
         yield* agentReadinessIfSupported();
       }

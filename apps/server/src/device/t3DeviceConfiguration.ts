@@ -1,0 +1,50 @@
+import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { ServerConfig } from "../config.ts";
+import {
+  materializeStoredSecrets,
+  readSettingsFileFromDisk,
+  watchSettingsFile,
+} from "../serverSettings.ts";
+import { deviceConfigurationFromSettings } from "@t3tools/device/DeviceEnvironment";
+import { DeviceConfigurationSource } from "./standaloneMcp.ts";
+
+export const t3DeviceConfigurationLayer = Layer.effect(
+  DeviceConfigurationSource,
+  Effect.gen(function* () {
+    const { settingsPath } = yield* ServerConfig;
+    const read = readSettingsFileFromDisk.pipe(
+      Effect.flatMap(({ settings, valid }) =>
+        materializeStoredSecrets(settingsPath, settings).pipe(
+          Effect.map((materialized) => ({
+            ...deviceConfigurationFromSettings(materialized),
+            enableAgentDeviceAccess: valid && materialized.enableAgentDeviceAccess,
+          })),
+        ),
+      ),
+    );
+    const services = yield* Effect.context<
+      Effect.Services<typeof read> | Stream.Services<ReturnType<typeof watchSettingsFile>>
+    >();
+    return {
+      read: read.pipe(Effect.provideContext(services)),
+      watch: Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const queue = yield* Queue.sliding<void>(1);
+        yield* watchSettingsFile(settingsPath, ready).pipe(
+          Stream.runForEach(() => Queue.offer(queue, undefined)),
+          Effect.provideContext(services),
+          Effect.ignoreCause({ log: true }),
+          Effect.ensuring(Deferred.succeed(ready, undefined)),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(ready);
+        return Stream.fromQueue(queue);
+      }),
+    };
+  }),
+).pipe(Layer.provide(ServerSecretStore.layer));
