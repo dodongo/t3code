@@ -1,8 +1,9 @@
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 const token = Schema.String.check(Schema.isMinLength(32));
 const endpointSchema = Schema.Struct({
@@ -32,4 +33,4 @@ export const readDeviceEndpoint = Effect.fn("readDeviceEndpoint")(function* (pat
     Effect.timeout("500 millis"),
   );
   return endpoint;
-}, Effect.provide(FetchHttpClient.layer));
+}, Effect.provide(NodeHttpClient.layerNodeHttp));
