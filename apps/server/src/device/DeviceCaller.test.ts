@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { DeviceToolkit } from "@t3tools/device/tools";
 import type { Tool } from "effect/ai";
-import { screenshotToolkit, standardToolkit } from "../cli/deviceMcp.ts";
+import { screenshotToolkit, standardToolkit } from "./standaloneMcp.ts";
 
 import {
   DeviceScreenshotTool,

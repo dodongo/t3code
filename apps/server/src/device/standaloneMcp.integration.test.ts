@@ -16,11 +16,11 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../config.ts";
-import { deviceAccessOff } from "../device/deviceAccess.ts";
+import { deviceAccessOff } from "./deviceAccess.ts";
 import fixture from "../mcp/testFixtures/t3-device-tools.json" with { type: "json" };
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { resolveCliAuthConfig } from "./config.ts";
-import { deviceMcpLayer } from "./deviceMcp.ts";
+import { resolveCliAuthConfig } from "../cli/config.ts";
+import { deviceMcpLayer } from "./standaloneMcp.ts";
 
 const tools = ["device_list", "device_open", "device_close", "device_screenshot"];
 
