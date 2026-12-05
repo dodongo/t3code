@@ -73,6 +73,15 @@ const serveDevice = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>
 
 const waitForEndpoint = (path: string) => Effect.promise(() => waitForDeviceEndpoint(path));
 
+const waitForHostEndpoint = (path: string) =>
+  waitForEndpoint(path).pipe(
+    Effect.flatMap(({ hostToken, ...endpoint }) =>
+      hostToken === undefined
+        ? Effect.die("The endpoint has no host token")
+        : Effect.succeed({ ...endpoint, hostToken }),
+    ),
+  );
+
 const tools = ["device_list", "device_open", "device_close", "device_screenshot"];
 
 const deviceSession = Effect.fn("deviceSession")(function* (
@@ -447,7 +456,7 @@ it.live("takes ownership once a stopping server releases its lock", () =>
     if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
     yield* fs.writeFileString(
       endpoint,
-      `{"pid":1,"port":${address.port},"token":"${"x".repeat(32)}","hostToken":"${"y".repeat(32)}","version":"stopping"}`,
+      `{"pid":1,"port":${address.port},"token":"${"x".repeat(32)}","version":"stopping"}`,
     );
     const stopping = yield* Scope.make();
     yield* holdServerOwnershipLock(`${config.stateDir}/device/ownership`).pipe(
@@ -575,7 +584,6 @@ it.live("stops waiting for initialize on a shutdown signal", () =>
         pid: process.pid,
         port: address.port,
         token: "x".repeat(32),
-        hostToken: "y".repeat(32),
         version: "test",
       }),
     );
@@ -974,7 +982,7 @@ it.layer(
         Effect.scoped,
         Effect.forkScoped,
       );
-      const { port, token, hostToken } = yield* waitForEndpoint(
+      const { port, token, hostToken } = yield* waitForHostEndpoint(
         deviceEndpointPath(config.stateDir),
       );
       const agent = yield* deviceSession(port, token, baseDir);
@@ -1060,7 +1068,7 @@ it.layer(
           Effect.scoped,
           Effect.forkScoped,
         );
-        const { port, hostToken } = yield* waitForEndpoint(deviceEndpointPath(config.stateDir));
+        const { port, hostToken } = yield* waitForHostEndpoint(deviceEndpointPath(config.stateDir));
         const host = yield* deviceSession(port, hostToken, baseDir);
         const easToken = "eas-secret-fixture";
         const settings = {
@@ -1152,7 +1160,7 @@ it.layer(
           Effect.scoped,
           Effect.forkScoped,
         );
-        const { port, token, hostToken } = yield* waitForEndpoint(
+        const { port, token, hostToken } = yield* waitForHostEndpoint(
           deviceEndpointPath(config.stateDir),
         );
         const agent = yield* deviceSession(port, token, baseDir);
