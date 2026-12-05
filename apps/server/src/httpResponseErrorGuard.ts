@@ -1,8 +1,10 @@
 // These guards run on the raw Node HTTP server before Effect handles requests.
 // @effect-diagnostics nodeBuiltinImport:off
-import type * as NodeHttp from "node:http";
+import * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+
+export const createGuardedHttpServer = () => guardHttpResponseWriteErrors(NodeHttp.createServer());
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,

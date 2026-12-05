@@ -1,0 +1,129 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { ThreadId } from "@t3tools/contracts";
+import { DeviceService } from "@t3tools/device/DeviceService";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { HttpRouter, HttpServer } from "effect/http";
+
+import packageJson from "../../package.json" with { type: "json" };
+import {
+  DeviceEndpoint,
+  deviceEndpointPaths,
+  waitForDeviceEndpoint,
+} from "../cli/deviceEndpoint.ts";
+import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
+import { ServerConfig } from "../config.ts";
+import { deviceHttpLayer, provideRegistrationServices } from "../mcp/McpHttpServer.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { holdServerOwnershipLock } from "../serverOwnership.ts";
+import { readSettingsFileFromDisk } from "../serverSettings.ts";
+import { deviceAccessOff, deviceAccessWithoutProject } from "./deviceAccess.ts";
+import { devices, registrations } from "./standaloneMcp.ts";
+
+const idleGraceMillis = 30_000;
+const encodeEndpoint = Schema.encodeEffect(DeviceEndpoint);
+
+export const serveDevice = Effect.fn("serveDevice")(function* () {
+  const config = yield* ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { directory, endpoint } = yield* deviceEndpointPaths(config.stateDir);
+  yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+  const acquired = yield* holdServerOwnershipLock(path.join(directory, "ownership")).pipe(
+    Effect.as(true),
+    Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeed(false) }),
+  );
+  if (!acquired) {
+    yield* waitForDeviceEndpoint(endpoint);
+    return;
+  }
+  const random = yield* SecureRandom.SecureRandom;
+  const token = `${yield* random.uuidV4()}${yield* random.uuidV4()}`;
+  const services = yield* Effect.context<
+    ServerConfig | ManagedPolicy.ManagedPolicy | FileSystem.FileSystem
+  >();
+  const device = Context.get(yield* Layer.build(devices), DeviceService);
+  const sessions = new Map<string, "open" | "closing">();
+  const isOpen = (id: string) => sessions.get(id) === "open";
+  let idleSince = yield* Clock.currentTimeMillis;
+  const routes = deviceHttpLayer(
+    packageJson.version,
+    registrations.pipe(
+      Layer.provide(provideRegistrationServices<DeviceService>().layer),
+      Layer.provide(Layer.succeed(DeviceService, device)),
+    ),
+    {
+      token,
+      has: isOpen,
+      caller: (id) => ({
+        workspaceRoot: Effect.fn("DeviceCaller.workspaceRoot")(() => Effect.succeed(config.cwd)),
+        requireDeviceAccess: readSettingsFileFromDisk.pipe(
+          Effect.provideContext(services),
+          Effect.flatMap((file) =>
+            id !== undefined &&
+            isOpen(id) &&
+            file.valid &&
+            deviceAccessWithoutProject(file.settings)
+              ? Effect.succeed(ThreadId.make(id))
+              : Effect.fail(deviceAccessOff()),
+          ),
+        ),
+      }),
+      open: (id) =>
+        Effect.sync(() => {
+          sessions.set(id, "open");
+        }),
+      close: (id) =>
+        Effect.suspend(() => {
+          if (!isOpen(id)) return Effect.void;
+          sessions.set(id, "closing");
+          return device.close({ threadId: ThreadId.make(id) }).pipe(
+            Effect.ignore({ log: true }),
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.map((now) => {
+              sessions.delete(id);
+              if (sessions.size === 0) idleSince = now;
+            }),
+            Effect.uninterruptible,
+          );
+        }),
+    },
+  );
+  const listener = yield* Layer.build(
+    HttpRouter.serve(routes, { disableLogger: true }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(createGuardedHttpServer, { host: "127.0.0.1", port: 0 }),
+      ),
+    ),
+  );
+  const { address } = Context.get(listener, HttpServer.HttpServer);
+  if (address._tag !== "InetAddressV4") return yield* Effect.die("Expected an IPv4 listener");
+  idleSince = yield* Clock.currentTimeMillis;
+  const temporary = `${endpoint}.${process.pid}.tmp`;
+  yield* Effect.addFinalizer(() =>
+    fs.remove(endpoint, { force: true }).pipe(Effect.ignore({ log: true })),
+  );
+  yield* Effect.addFinalizer(() =>
+    fs.remove(temporary, { force: true }).pipe(Effect.ignore({ log: true })),
+  );
+  yield* fs.writeFileString(
+    temporary,
+    yield* encodeEndpoint({
+      pid: process.pid,
+      port: address.port,
+      token,
+      version: packageJson.version,
+    }),
+    { mode: 0o600, flag: "wx" },
+  );
+  yield* fs.rename(temporary, endpoint);
+  while (sessions.size > 0 || (yield* Clock.currentTimeMillis) - idleSince < idleGraceMillis) {
+    yield* Effect.sleep("100 millis");
+  }
+});

@@ -29,7 +29,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  HttpBody,
+  HttpEffect,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import {
   AuthSessionId,
   OrchestratorMcpFailure,
@@ -120,6 +126,7 @@ import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as CuHandlers from "./toolkits/cu/handlers.ts";
 import { CuToolkit } from "./toolkits/cu/tools.ts";
 import * as CuaDriver from "./toolkits/cu/cuaDriver.ts";
+import { DeviceCaller } from "@t3tools/device/DeviceCaller";
 import * as DeviceHandlers from "../device/DeviceCaller.ts";
 import {
   DeviceScreenshotTool,
@@ -1252,8 +1259,75 @@ export const registerAdvertisedToolkit = <Tools extends Record<string, Tool.Any>
   toolkit: Toolkit.Toolkit<Tools>,
 ) => withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit)));
 
-export const deviceStdioLayer = <A, E, R>(version: string, registrations: Layer.Layer<A, E, R>) =>
-  McpServer.layerStdio({ name: "t3-device", version, protocols: mcpProtocols, registrations });
+const deviceLeaseHeartbeat = new Uint8Array([0]);
+
+export const deviceHttpLayer = <A, E, R>(
+  version: string,
+  registrations: Layer.Layer<A, E, R>,
+  options: {
+    readonly token: string;
+    readonly open: (id: string) => Effect.Effect<void>;
+    readonly has: (id: string) => boolean;
+    readonly caller: (id: string | undefined) => DeviceCaller["Service"];
+    readonly close: (id: string) => Effect.Effect<void>;
+  },
+) =>
+  McpServer.layerHttp({
+    name: "t3-device",
+    version,
+    path: "/mcp",
+    protocols: [McpProtocol.v2025_06_18],
+    allowSessionTermination: true,
+    registrations: registrations.pipe(
+      Layer.provide(
+        McpServer.middleware<{ provides: DeviceCaller }>()((effect, { sessionId }) =>
+          Effect.provideService(effect, DeviceCaller, options.caller(sessionId)),
+        ).layerGlobal,
+      ),
+    ),
+  }).pipe(
+    Layer.provide(
+      HttpRouter.middleware()(
+        Effect.succeed((next) =>
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            if (request.headers.authorization !== `Bearer ${options.token}`) {
+              return HttpServerResponse.empty({ status: 401 });
+            }
+            if (request.headers.origin !== undefined)
+              return HttpServerResponse.empty({ status: 403 });
+            if (request.method === "GET") {
+              const id = request.headers["mcp-session-id"];
+              if (id === undefined) return HttpServerResponse.empty({ status: 200 });
+              if (!options.has(id)) return HttpServerResponse.empty({ status: 404 });
+              return HttpServerResponse.stream(
+                Stream.tick("15 seconds").pipe(
+                  Stream.map(() => deviceLeaseHeartbeat),
+                  Stream.ensuring(options.close(id)),
+                ),
+                { contentType: "application/octet-stream" },
+              );
+            }
+
+            const response = yield* next;
+            if (request.method === "POST" && request.headers["mcp-session-id"] === undefined) {
+              yield* HttpEffect.appendPreResponseHandler((_request, result) => {
+                const id = result.headers["mcp-session-id"];
+                return id === undefined
+                  ? Effect.succeed(result)
+                  : options.open(id).pipe(Effect.as(result));
+              });
+            }
+            const closed = request.headers["mcp-session-id"];
+            if (request.method === "DELETE" && response.status === 204 && closed !== undefined) {
+              yield* options.close(closed);
+            }
+            return response;
+          }),
+        ),
+      ).layer,
+    ),
+  );
 
 /** Hands each call the services its registration was built with; the request's own still win. */
 export const provideRegistrationServices = <Services>() =>

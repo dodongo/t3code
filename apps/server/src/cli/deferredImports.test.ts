@@ -31,6 +31,14 @@ vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
 });
+vi.mock("@t3tools/device/DeviceService", () => {
+  hooks.importsAttempted.push("DeviceService");
+  throw new Error("Device service import failed");
+});
+vi.mock("../device/deviceServe.ts", () => {
+  hooks.importsAttempted.push("deviceServe");
+  throw new Error("Device server import failed");
+});
 vi.mock("../mcp/McpHttpServer.ts", () => {
   hooks.importsAttempted.push("McpHttpServer");
   throw new Error("MCP server import failed");
@@ -63,6 +71,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
       ]) {
         yield* runCli(args);
       }
+      assert.deepEqual(hooks.importsAttempted, []);
+    }),
+  );
+
+  it.effect("loads the device stdio shim without loading the server or device service", () =>
+    Effect.gen(function* () {
+      hooks.importsAttempted.length = 0;
+      const shim = yield* Effect.promise(() => import("./deviceShim.ts"));
+      assert.isFunction(shim.runDeviceShim);
       assert.deepEqual(hooks.importsAttempted, []);
     }),
   );
