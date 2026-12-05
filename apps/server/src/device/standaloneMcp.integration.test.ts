@@ -12,6 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
@@ -19,7 +20,10 @@ import * as Stream from "effect/Stream";
 import { ServerConfig } from "../config.ts";
 import { deviceAccessOff } from "./deviceAccess.ts";
 import fixture from "../mcp/testFixtures/t3-device-tools.json" with { type: "json" };
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
 import { DeviceEnvironment } from "@t3tools/device/DeviceEnvironment";
 import * as Scope from "effect/Scope";
@@ -182,36 +186,112 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
   },
 );
 
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("device MCP state", (it) => {
-  it.effect("gives each process its own state directory and removes it on exit", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped();
-      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
-      const build = Effect.gen(function* () {
-        const scope = yield* Scope.make();
-        const services = yield* Layer.buildWithScope(
-          standaloneEnvironment.pipe(
-            Layer.provide(ManagedPolicy.layerTest(undefined)),
-            Layer.provide(Layer.succeed(ServerConfig, config)),
-          ),
-          scope,
+const simlockHost = {
+  kind: "simlock",
+  id: "pool",
+  label: "Device pool",
+  gatewayUrl: "https://simlock.test:4700",
+  agentToken: "agent-token-fixture",
+  maxLeases: 2,
+  maxLeaseMinutes: 60,
+} as const;
+
+const buildEnvironment = (config: ServerConfig["Service"]) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const services = yield* Layer.buildWithScope(
+      standaloneEnvironment.pipe(
+        Layer.provide(ManagedPolicy.layerTest(undefined)),
+        Layer.provide(Layer.succeed(ServerConfig, config)),
+      ),
+      scope,
+    );
+    return { scope, environment: Context.get(services, DeviceEnvironment) };
+  });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
+  "device MCP state",
+  (it) => {
+    it.effect("reads the tokens T3 Code saved in its secret store", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
         );
-        const { stateDir } = Context.get(services, DeviceEnvironment);
-        return { scope, stateDir };
-      });
-      const first = yield* build;
-      const second = yield* build;
-      expect(first.stateDir).not.toBe(second.stateDir);
-      for (const { stateDir } of [first, second]) {
-        expect(stateDir.startsWith(`${config.stateDir}/device-mcp/`)).toBe(true);
-        expect(yield* fs.exists(stateDir)).toBe(true);
-      }
-      yield* Scope.close(first.scope, Exit.void);
-      expect(yield* fs.exists(first.stateDir)).toBe(false);
-      expect(yield* fs.exists(second.stateDir)).toBe(true);
-      yield* Scope.close(second.scope, Exit.void);
-      expect(yield* fs.readDirectory(`${config.stateDir}/device-mcp`)).toEqual([]);
-    }),
-  );
-});
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          yield* service.updateSettings({ simlockDeviceHosts: [simlockHost] });
+        }).pipe(
+          Effect.provide(
+            ServerSettings.layer.pipe(
+              Layer.provide(ServerSecretStore.layer),
+              Layer.provide(ManagedPolicy.layerTest(undefined)),
+              Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+              Layer.provide(Layer.succeed(ServerConfig, config)),
+            ),
+          ),
+        );
+        expect(yield* fs.readFileString(config.settingsPath)).not.toContain(simlockHost.agentToken);
+        const { scope, environment } = yield* buildEnvironment(config);
+        const settings = yield* environment.getSettings;
+        expect(settings.simlockDeviceHosts[0]?.agentToken).toBe(simlockHost.agentToken);
+        yield* Scope.close(scope, Exit.void);
+      }),
+    );
+
+    it.effect("gives each process its own state directory and removes it on exit", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
+        );
+        const build = Effect.map(buildEnvironment(config), ({ scope, environment }) => ({
+          scope,
+          stateDir: environment.stateDir,
+        }));
+        const first = yield* build;
+        const second = yield* build;
+        expect(first.stateDir).not.toBe(second.stateDir);
+        for (const { stateDir } of [first, second]) {
+          expect(stateDir.startsWith(`${config.stateDir}/device-mcp/`)).toBe(true);
+          expect(yield* fs.exists(stateDir)).toBe(true);
+        }
+        yield* Scope.close(first.scope, Exit.void);
+        expect(yield* fs.exists(first.stateDir)).toBe(false);
+        expect(yield* fs.exists(second.stateDir)).toBe(true);
+        yield* Scope.close(second.scope, Exit.void);
+        expect(yield* fs.readDirectory(`${config.stateDir}/device-mcp`)).toEqual([]);
+      }),
+    );
+  },
+);
+
+it.live("follows a symlinked settings file when its target is replaced", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const targetDir = yield* fs.makeTempDirectoryScoped();
+    const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
+    const target = `${targetDir}/settings.json`;
+    yield* fs.writeFileString(target, JSON.stringify({ simlockDeviceHosts: [simlockHost] }));
+    yield* fs.makeDirectory((yield* Path.Path).dirname(config.settingsPath), {
+      recursive: true,
+    });
+    yield* fs.symlink(target, config.settingsPath);
+    const { scope, environment } = yield* buildEnvironment(config);
+    const changes = yield* environment.subscribeChanges.pipe(Scope.provide(scope));
+    const next = yield* Stream.runHead(changes).pipe(Effect.forkScoped);
+    yield* fs.writeFileString(`${targetDir}/settings.json.tmp`, "{}");
+    yield* fs.rename(`${targetDir}/settings.json.tmp`, target);
+    const settings = yield* Fiber.join(next).pipe(Effect.timeout("5 seconds"));
+    expect(Option.map(settings, (value) => value.simlockDeviceHosts)).toEqual(Option.some([]));
+    yield* Scope.close(scope, Exit.void);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  ),
+);

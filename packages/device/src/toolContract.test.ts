@@ -83,7 +83,11 @@ const upstreamSources = (commit: string): Sources => {
       `Upstream commit ${commit} is missing from this clone; fetch it with \`git fetch upstream ${commit}\`.`,
     );
   }
-  const files = new Set(git("ls-tree", "-r", "--name-only", commit).split("\n"));
+  const files = new Set(
+    git("ls-tree", "-r", "--name-only", commit)
+      .split("\n")
+      .filter((file) => file !== ""),
+  );
   const blobs = new Map<string, string>();
   // One `git cat-file` per directory: a process per file makes the check take seconds.
   const readDirectory = (directory: string) => {

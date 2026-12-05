@@ -5,11 +5,13 @@ import * as DeviceService from "@t3tools/device/DeviceService";
 import { handlers } from "@t3tools/device/handlers";
 import { DeviceToolkit } from "@t3tools/device/tools";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient } from "effect/http";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
@@ -30,7 +32,13 @@ import {
 } from "../mcp/McpToolWire.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
-import { readServerSettingsFromDisk, readSettingsFileFromDisk } from "../serverSettings.ts";
+import {
+  materializeStoredSecrets,
+  readServerSettingsFromDisk,
+  readSettingsFileFromDisk,
+  watchSettingsFile,
+} from "../serverSettings.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 const { device_list, device_open, device_close, device_screenshot } = DeviceToolkit.tools;
 export const standardToolkit = Toolkit.make(device_list, device_open, device_close);
@@ -67,10 +75,16 @@ export const standaloneEnvironment = Layer.effect(
     const config = yield* ServerConfig;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const getSettings = yield* Effect.context<
-      ServerConfig | ManagedPolicy.ManagedPolicy | FileSystem.FileSystem
-    >().pipe(
-      Effect.map((services) => readServerSettingsFromDisk.pipe(Effect.provideContext(services))),
+    const services = yield* Effect.context<
+      | ServerConfig
+      | ManagedPolicy.ManagedPolicy
+      | FileSystem.FileSystem
+      | Path.Path
+      | ServerSecretStore.ServerSecretStore
+    >();
+    const getSettings = readServerSettingsFromDisk.pipe(
+      Effect.flatMap((settings) => materializeStoredSecrets(config.settingsPath, settings)),
+      Effect.provideContext(services),
     );
     const processesDir = path.join(config.stateDir, "device-mcp");
     yield* fs.makeDirectory(processesDir, { recursive: true });
@@ -79,16 +93,23 @@ export const standaloneEnvironment = Layer.effect(
       stateDir: yield* fs.makeTempDirectoryScoped({ directory: processesDir }),
       environmentIdPath: config.environmentIdPath,
       getSettings,
-      subscribeChanges: Effect.succeed(
-        fs.watch(path.dirname(config.settingsPath)).pipe(
-          Stream.filter(
-            (event) =>
-              path.resolve(path.dirname(config.settingsPath), event.path) === config.settingsPath,
-          ),
+      subscribeChanges: Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const changes = yield* Queue.sliding<void>(1);
+        yield* watchSettingsFile(config.settingsPath, ready).pipe(
+          Stream.runForEach(() => Queue.offer(changes, undefined)),
+          Effect.provideContext(services),
+          Effect.ignoreCause({ log: true }),
+          Effect.ensuring(Deferred.succeed(ready, undefined)),
+          Effect.forkScoped,
+        );
+        // Edits made once the subscription returns must reach a registered watch.
+        yield* Deferred.await(ready);
+        return Stream.fromQueue(changes).pipe(
           Stream.mapEffect(() => getSettings),
           Stream.ignoreCause({ log: true }),
-        ),
-      ),
+        );
+      }),
       updateSettings: Effect.fn("DeviceEnvironment.updateSettings")(() =>
         Effect.fail(
           new ServerSettingsError({ settingsPath: config.settingsPath, operation: "write-file" }),
@@ -96,7 +117,7 @@ export const standaloneEnvironment = Layer.effect(
       ),
     };
   }),
-);
+).pipe(Layer.provide(ServerSecretStore.layer));
 
 export const deviceMcpLayer = (threadId: ThreadId, cwd: string) => {
   const caller = Layer.effect(

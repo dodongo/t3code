@@ -767,6 +767,145 @@ function foldLegacyProjectSettings(
   };
 }
 
+/** Settings with each secret the server saved for them read back from its secret store. */
+export const materializeStoredSecrets = Effect.fn("serverSettings.materializeStoredSecrets")(
+  function* (
+    settingsPath: string,
+    settings: ServerSettings,
+  ): Effect.fn.Return<ServerSettings, ServerSettingsError, ServerSecretStore.ServerSecretStore> {
+    const secretStore = yield* ServerSecretStore.ServerSecretStore;
+    const storedSecrets = new Map<string, string>();
+    const pending = new Map<string, SettingsSecret>();
+    mapSettingsSecrets(settings, (secret) => {
+      if (secret.sensitive && secret.redacted) pending.set(secret.secretName, secret);
+      return secret;
+    });
+    for (const secret of pending.values()) {
+      const value = yield* secretStore.get(secret.secretName).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ServerSettingsError({
+              settingsPath,
+              operation: "read-secret",
+              providerInstanceId: secret.providerInstanceId,
+              environmentVariable: secret.environmentVariable,
+              cause,
+            }),
+        ),
+      );
+      storedSecrets.set(
+        secret.secretName,
+        Option.isSome(value) ? textDecoder.decode(value.value) : "",
+      );
+    }
+    return mapSettingsSecrets(settings, (secret) => ({
+      value:
+        secret.sensitive && secret.redacted
+          ? (storedSecrets.get(secret.secretName) ?? "")
+          : secret.value,
+      redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
+    }));
+  },
+);
+
+/**
+ * One tick for each settled change to the settings file, following a symlink to its target,
+ * the link being repointed, and the target's directory being replaced. `ready` completes once
+ * the watches are registered, or once they fail to be.
+ */
+export const watchSettingsFile = (settingsPath: string, ready: Deferred.Deferred<void>) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const pathService = yield* Path.Path;
+      // `ready` completes once the watch is registered, or once it fails to be.
+      const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
+        const directory = pathService.dirname(filePath);
+        const fileName = pathService.basename(filePath);
+        const resolvedFilePath = pathService.resolve(filePath);
+        const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
+        return fs.watch(directory, { onReady: markReady }).pipe(
+          Stream.filter(
+            (event) =>
+              event.path === fileName ||
+              event.path === filePath ||
+              pathService.resolve(directory, event.path) === resolvedFilePath,
+          ),
+          Stream.as(undefined),
+          Stream.ensuring(Effect.sync(markReady)),
+        );
+      };
+
+      // A directory watch follows the directory's inode, so when the target's
+      // directory is renamed away and another takes its path, watch the new one.
+      const watchLinkTargetChanges = (linkTargetPath: string, ready: Deferred.Deferred<void>) =>
+        watchDirectoryReplacements(
+          (parentReady) => watchFileChanges(pathService.dirname(linkTargetPath), parentReady),
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const registered = yield* Deferred.make<void>();
+              return Stream.merge(
+                watchFileChanges(linkTargetPath, registered).pipe(
+                  Stream.ignoreCause({ log: true }),
+                ),
+                // Startup reloads once ready. Later watches trigger their own reload.
+                Stream.fromEffect(
+                  Deferred.await(registered).pipe(
+                    Effect.andThen(Deferred.succeed(ready, undefined)),
+                  ),
+                ).pipe(
+                  Stream.filter((completedStartup) => !completedStartup),
+                  Stream.as(undefined),
+                ),
+              );
+            }),
+          ),
+        );
+
+      // Watch symlink targets' directories for rewrites; re-resolve link changes to follow repointing.
+      const watchLinkTarget = Effect.gen(function* () {
+        const linkTargetPath = yield* resolveSymlinkTarget(settingsPath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, pathService),
+        );
+        if (linkTargetPath === pathService.resolve(settingsPath)) {
+          return Option.none<string>();
+        }
+        yield* fs
+          .makeDirectory(pathService.dirname(linkTargetPath), { recursive: true })
+          .pipe(Effect.ignore({ log: true }));
+        return Option.some(linkTargetPath);
+      }).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+
+      const settingsReady = yield* Deferred.make<void>();
+      const [settingsEvents, resolveEvents] = yield* watchFileChanges(
+        settingsPath,
+        settingsReady,
+      ).pipe(
+        Stream.ignoreCause({ log: true }),
+        Stream.broadcastN({ n: 2, capacity: 1, strategy: "sliding" }),
+      );
+      // Buffer settings path changes while resolving the first target.
+      const linkTargetEvents = Stream.fromEffect(
+        Deferred.await(settingsReady).pipe(Effect.andThen(watchLinkTarget)),
+      ).pipe(
+        Stream.concat(resolveEvents.pipe(Stream.mapEffect(() => watchLinkTarget))),
+        Stream.changes,
+        Stream.switchMap(
+          Option.match({
+            onNone: () => Stream.fromEffect(Deferred.succeed(ready, undefined)).pipe(Stream.drain),
+            onSome: (linkTargetPath) => watchLinkTargetChanges(linkTargetPath, ready),
+          }),
+        ),
+      );
+
+      // Saves emit multiple events; fs.watch may fire before content is flushed.
+      return Stream.merge(settingsEvents, linkTargetEvents).pipe(
+        Stream.debounce(Duration.millis(100)),
+      );
+    }),
+  ).pipe(Stream.ensuring(Effect.asVoid(Deferred.succeed(ready, undefined))));
+
 const make = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -1048,41 +1187,10 @@ const make = Effect.gen(function* () {
     return loaded;
   });
 
-  const materializeSettingsSecrets = Effect.fn("serverSettings.materializeSettingsSecrets")(
-    function* (settings: ServerSettings): Effect.fn.Return<ServerSettings, ServerSettingsError> {
-      const storedSecrets = new Map<string, string>();
-      const pending = new Map<string, SettingsSecret>();
-      mapSettingsSecrets(settings, (secret) => {
-        if (secret.sensitive && secret.redacted) pending.set(secret.secretName, secret);
-        return secret;
-      });
-      for (const secret of pending.values()) {
-        const value = yield* secretStore.get(secret.secretName).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ServerSettingsError({
-                settingsPath,
-                operation: "read-secret",
-                providerInstanceId: secret.providerInstanceId,
-                environmentVariable: secret.environmentVariable,
-                cause,
-              }),
-          ),
-        );
-        storedSecrets.set(
-          secret.secretName,
-          Option.isSome(value) ? textDecoder.decode(value.value) : "",
-        );
-      }
-      return mapSettingsSecrets(settings, (secret) => ({
-        value:
-          secret.sensitive && secret.redacted
-            ? (storedSecrets.get(secret.secretName) ?? "")
-            : secret.value,
-        redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
-      }));
-    },
-  );
+  const materializeSettingsSecrets = (settings: ServerSettings) =>
+    materializeStoredSecrets(settingsPath, settings).pipe(
+      Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+    );
 
   // Background sweeps read settings every few seconds; reading secret files each time is wasted.
   // Every secret write rewrites the settings file, so a new cached object implies fresh secrets.
@@ -1388,46 +1496,6 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  // `ready` completes once the watch is registered, or once it fails to be.
-  const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
-    const directory = pathService.dirname(filePath);
-    const fileName = pathService.basename(filePath);
-    const resolvedFilePath = pathService.resolve(filePath);
-    const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
-    return fs.watch(directory, { onReady: markReady }).pipe(
-      Stream.filter(
-        (event) =>
-          event.path === fileName ||
-          event.path === filePath ||
-          pathService.resolve(directory, event.path) === resolvedFilePath,
-      ),
-      Stream.as(undefined),
-      Stream.ensuring(Effect.sync(markReady)),
-    );
-  };
-
-  // A directory watch follows the directory's inode, so when the target's
-  // directory is renamed away and another takes its path, watch the new one.
-  const watchLinkTargetChanges = (linkTargetPath: string, ready: Deferred.Deferred<void>) =>
-    watchDirectoryReplacements(
-      (parentReady) => watchFileChanges(pathService.dirname(linkTargetPath), parentReady),
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const registered = yield* Deferred.make<void>();
-          return Stream.merge(
-            watchFileChanges(linkTargetPath, registered).pipe(Stream.ignoreCause({ log: true })),
-            // Startup reloads once ready. Later watches trigger their own reload.
-            Stream.fromEffect(
-              Deferred.await(registered).pipe(Effect.andThen(Deferred.succeed(ready, undefined))),
-            ).pipe(
-              Stream.filter((completedStartup) => !completedStartup),
-              Stream.as(undefined),
-            ),
-          );
-        }),
-      ),
-    );
-
   const startWatcher = Effect.gen(function* () {
     const settingsDir = pathService.dirname(settingsPath);
 
@@ -1443,60 +1511,17 @@ const make = Effect.gen(function* () {
     );
 
     const revalidateAndEmitSafely = revalidateAndEmit.pipe(Effect.ignoreCause({ log: true }));
-
-    // Watch symlink targets' directories for rewrites; re-resolve link changes to follow repointing.
-    const watchLinkTarget = Effect.gen(function* () {
-      const linkTargetPath = yield* resolveSymlinkTarget(settingsPath).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, pathService),
-      );
-      if (linkTargetPath === pathService.resolve(settingsPath)) {
-        return Option.none<string>();
-      }
-      yield* fs
-        .makeDirectory(pathService.dirname(linkTargetPath), { recursive: true })
-        .pipe(Effect.ignore({ log: true }));
-      return Option.some(linkTargetPath);
-    }).pipe(Effect.orElseSucceed(() => Option.none<string>()));
-
-    const settingsReady = yield* Deferred.make<void>();
-    const linkTargetReady = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const [settingsEvents, resolveEvents] = yield* watchFileChanges(
-        settingsPath,
-        settingsReady,
-      ).pipe(
-        Stream.ignoreCause({ log: true }),
-        Stream.broadcastN({ n: 2, capacity: 1, strategy: "sliding" }),
-      );
-      // Buffer settings path changes while resolving the first target.
-      const linkTargetEvents = Stream.fromEffect(
-        Deferred.await(settingsReady).pipe(Effect.andThen(watchLinkTarget)),
-      ).pipe(
-        Stream.concat(resolveEvents.pipe(Stream.mapEffect(() => watchLinkTarget))),
-        Stream.changes,
-        Stream.switchMap(
-          Option.match({
-            onNone: () =>
-              Stream.fromEffect(Deferred.succeed(linkTargetReady, undefined)).pipe(Stream.drain),
-            onSome: (linkTargetPath) => watchLinkTargetChanges(linkTargetPath, linkTargetReady),
-          }),
-        ),
-      );
-
-      // Saves emit multiple events; fs.watch may fire before content is flushed.
-      yield* Stream.merge(settingsEvents, linkTargetEvents).pipe(
-        Stream.debounce(Duration.millis(100)),
-        Stream.runForEach(() => revalidateAndEmitSafely),
-      );
-    }).pipe(
-      Effect.scoped,
+    const watchReady = yield* Deferred.make<void>();
+    yield* watchSettingsFile(settingsPath, watchReady).pipe(
+      Stream.runForEach(() => revalidateAndEmitSafely),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, pathService),
       Effect.ignoreCause({ log: true }),
-      Effect.ensuring(Deferred.succeed(linkTargetReady, undefined)),
+      Effect.ensuring(Deferred.succeed(watchReady, undefined)),
       Effect.forkIn(watcherScope),
     );
     // Edits made once `start` returns must reach a registered watch.
-    yield* Deferred.await(linkTargetReady);
+    yield* Deferred.await(watchReady);
   });
 
   const start = Effect.gen(function* () {
