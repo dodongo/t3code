@@ -11,10 +11,37 @@ const repoRoot = NodePath.resolve(import.meta.dirname, "../../../..");
 const virtualRoot = "/repo";
 const upstreamToolsPath = "apps/server/src/mcp/toolkits/device/tools.ts";
 const devicePackage = "@dotfiles/device";
-const devicePackageRoot = NodePath.dirname(
-  NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve(`${devicePackage}/tools`))),
+const devicePackageJsonPath = NodeURL.fileURLToPath(
+  import.meta.resolve(`${devicePackage}/package.json`),
 );
-const forkToolsPath = `${devicePackage}/lib/tools.ts`;
+const devicePackageRoot = NodePath.dirname(devicePackageJsonPath);
+const devicePackageExports = (
+  JSON.parse(NodeFS.readFileSync(devicePackageJsonPath, "utf8")) as { readonly exports: unknown }
+).exports;
+
+/** The source an export's types come from, once its runtime is that source's built copy in `dist/`. */
+const exportSource = (exports: unknown, subpath: string) => {
+  const target =
+    typeof exports === "object" && exports !== null
+      ? (exports as Record<string, unknown>)[subpath]
+      : undefined;
+  const { types, default: runtime } =
+    typeof target === "object" && target !== null
+      ? (target as { readonly types?: unknown; readonly default?: unknown })
+      : {};
+  if (
+    typeof types !== "string" ||
+    !types.startsWith("./") ||
+    runtime !== `./dist/${types.slice(2).replace(/\.ts$/, ".js")}`
+  ) {
+    throw new Error(
+      `${devicePackage} export ${subpath} must run the built copy of the source it types, got ${JSON.stringify(target)}`,
+    );
+  }
+  return `${devicePackage}/${types.slice(2)}`;
+};
+const forkToolsPath = exportSource(devicePackageExports, "./tools");
+const forkSchemasPath = exportSource(devicePackageExports, "./schemas");
 const contractsModule = "@t3tools/contracts";
 const deviceSchemasModule = `${devicePackage}/schemas`;
 const hostWiringFields = new Set(["dependencies"]);
@@ -218,7 +245,7 @@ const makeProgram = (sources: Sources, rootPath: string) => {
       allowImportingTsExtensions: true,
       paths: {
         [contractsModule]: [`${virtualRoot}/packages/contracts/src/index.ts`],
-        [deviceSchemasModule]: [`${virtualRoot}/${devicePackage}/lib/schemas.ts`],
+        [deviceSchemasModule]: [`${virtualRoot}/${forkSchemasPath}`],
       },
     },
     host,
@@ -657,6 +684,21 @@ const comparePromptDeviations = (
         : []),
     ];
   });
+
+it("reads the device package's tools from the source its runtime is built from", () => {
+  expect(forkToolsPath).toBe(`${devicePackage}/lib/tools.ts`);
+  for (const target of [
+    "./lib/tools.ts",
+    { types: "./lib/tools.ts", default: "./dist/lib/other.js" },
+    { types: "./lib/tools.ts", default: "./lib/tools.ts" },
+    { default: "./dist/lib/tools.js" },
+  ]) {
+    expect(() => exportSource({ "./tools": target }, "./tools")).toThrow(
+      "must run the built copy of the source it types",
+    );
+  }
+  expect(() => exportSource(undefined, "./tools")).toThrow();
+});
 
 it("records every upstream prompt the fork replaces, with the text it replaces", () => {
   const watch = JSON.parse(
