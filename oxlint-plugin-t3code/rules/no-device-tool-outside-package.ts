@@ -4,7 +4,12 @@ import * as Option from "effect/Option";
 import { getPropertyName, unwrapExpression } from "../utils.ts";
 
 const DEVICE_TOOLS_FILE = "packages/device/src/tools.ts";
-const MESSAGE = `Define device MCP tools only in ${DEVICE_TOOLS_FILE}, so T3 Code and every other server serve the one contract its tests check against upstream.`;
+const HOST_TOOL_FILE = "packages/device/src/DeviceConfigureTool.ts";
+const HOST_TOOL = "device_configure";
+const MESSAGE = `Define device MCP tools only in ${DEVICE_TOOLS_FILE}, so T3 Code and every other server serve the one contract its tests check against upstream. Only the host-only ${HOST_TOOL} lives in ${HOST_TOOL_FILE}.`;
+
+const isFile = (filename: string, path: string) =>
+  filename === path || filename.endsWith(`/${path}`);
 
 export default defineRule({
   meta: {
@@ -15,7 +20,8 @@ export default defineRule({
   },
   create(context) {
     const filename = context.filename.replaceAll("\\", "/");
-    if (filename === DEVICE_TOOLS_FILE || filename.endsWith(`/${DEVICE_TOOLS_FILE}`)) return {};
+    if (isFile(filename, DEVICE_TOOLS_FILE)) return {};
+    const allowed = isFile(filename, HOST_TOOL_FILE) ? HOST_TOOL : undefined;
 
     const variableOf = (
       identifier: Parameters<typeof context.sourceCode.getScope>[0] & { readonly name: string },
@@ -85,7 +91,12 @@ export default defineRule({
         const method = Option.getOrUndefined(getPropertyName(callee.value.property));
         if (method !== "make" && method !== "dynamic") return;
         if (!isToolModule(callee.value.object)) return;
-        if (Option.exists(staticName(node.arguments[0]), (name) => name.startsWith("device_"))) {
+        if (
+          Option.exists(
+            staticName(node.arguments[0]),
+            (name) => name.startsWith("device_") && name !== allowed,
+          )
+        ) {
           context.report({ node, message: MESSAGE });
         }
       },
