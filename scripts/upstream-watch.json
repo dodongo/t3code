@@ -8,7 +8,8 @@
       "apps/server/src/mcp/toolkits/device",
       "apps/server/src/device",
       "packages/contracts/src/device.ts",
-      "packages/contracts/src/orchestratorMcp.ts"
+      "packages/contracts/src/orchestratorMcp.ts",
+      "packages/provider-core/src/server/orchestrationInstructions.ts"
     ],
     "reviewed": "bc0f04da94f64b5e487c598761a43b4cf06b2ac9"
   }

@@ -41,6 +41,18 @@ const forkOverrides: Readonly<Record<string, Readonly<Record<string, string>>>> 
   },
 };
 
+const forkPromptDeviations: ReadonlyArray<{
+  readonly path: string;
+  readonly declaration: string;
+  readonly upstreamText: string;
+}> = [
+  {
+    path: "packages/provider-core/src/server/orchestrationInstructions.ts",
+    declaration: "deviceToolInstructions",
+    upstreamText: "upstreamPrompts/deviceToolInstructions.txt",
+  },
+];
+
 interface Sources {
   readonly exists: (path: string) => boolean;
   readonly read: (path: string) => string;
@@ -517,6 +529,41 @@ it("matches T3 Code's device tool contract at the reviewed upstream commit", () 
   const upstream = readContract(upstreamSources(reviewed), upstreamToolsPath);
   const fork = readContract(forkSources, forkToolsPath);
   expect(compareContracts(upstream, fork, forkOverrides)).toEqual([]);
+});
+
+const topLevelDeclaration = (source: string, name: string) => {
+  const file = ts.createSourceFile("prompt.ts", source, ts.ScriptTarget.ESNext, true);
+  return file.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name);
+};
+
+it("records every upstream prompt the fork replaces, with the text it replaces", () => {
+  const watch = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/upstream-watch.json"), "utf8"),
+  ) as Record<string, { readonly reviewed: string }>;
+  const upstream = upstreamSources(watch.device!.reviewed);
+  const mismatches = forkPromptDeviations.flatMap(({ path, declaration, upstreamText }) => {
+    const recorded = NodeFS.readFileSync(NodePath.join(import.meta.dirname, upstreamText), "utf8");
+    const current = topLevelDeclaration(upstream.read(path), declaration)?.initializer?.getText();
+    const fork = forkSources.exists(path)
+      ? topLevelDeclaration(forkSources.read(path), declaration)
+      : undefined;
+    return [
+      ...(current === undefined
+        ? [`${path}#${declaration}: upstream no longer defines it; drop the deviation`]
+        : current.trimEnd() === recorded.trimEnd()
+          ? []
+          : [
+              `${path}#${declaration}: upstream changed the prompt the fork replaces; port it, then update ${upstreamText}`,
+            ]),
+      ...(fork === undefined
+        ? []
+        : [`${path}#${declaration}: the fork defines it again; drop the deviation`]),
+    ];
+  });
+  expect(mismatches).toEqual([]);
 });
 
 const memorySources = (files: Readonly<Record<string, string>>): Sources => ({
