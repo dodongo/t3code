@@ -123,8 +123,6 @@ const legacyTask: ScheduledTask = {
   runCount: 0,
 };
 
-describe("editing scheduled task branch settings", () => {});
-
 describe("fixed-time scheduled tasks", () => {
   it("keeps a fixed run time and rejects a cleared one", () => {
     const draft = taskToDraft({

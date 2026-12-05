@@ -41,8 +41,6 @@ const BASE_TARGET = {
   workspaceRoot: "/workspace/project",
 };
 
-describe("resolveFileContextMenuAbsolutePath", () => {});
-
 describe("useFileContextMenu", () => {
   it.each<[string, RemoteOpenResolution]>([
     ["remote-unavailable", { state: { mode: "remote-unavailable" }, isResolved: true }],

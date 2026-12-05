@@ -692,8 +692,6 @@ describe("open file in preview browser", () => {
   });
 });
 
-describe("rendered Markdown select all", () => {});
-
 describe("rendered Markdown relative images", () => {
   it.each([
     ["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"],
@@ -708,8 +706,4 @@ describe("rendered Markdown relative images", () => {
       expect.objectContaining({ _tag: "media-file", path: expectedPath }),
     );
   });
-});
-
-describe("rendered Markdown scroll position", () => {
-  /** The first heading in view and its offset from the top of the viewport. */
 });

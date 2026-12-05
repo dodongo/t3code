@@ -79,10 +79,6 @@ function setup(
   mocks.rows = rows;
 }
 
-describe("SidebarUpdatePill release notes", () => {});
-
-describe("SidebarUpdatePill update everything", () => {});
-
 describe("SidebarUpdatePill stable release", () => {
   it("opens the release page of a stable release a build without updates should rebuild from", async () => {
     const openExternal = vi.fn(async () => true);

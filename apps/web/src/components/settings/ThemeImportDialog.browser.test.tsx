@@ -17,8 +17,6 @@ vi.mock("../../openVsxThemes", () => ({
   importOpenVsxThemeExtension: vi.fn(),
 }));
 
-describe("ThemeImportDialog", () => {});
-
 function isolateThemes() {
   const previous = localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
   localStorage.removeItem(CUSTOM_THEMES_STORAGE_KEY);

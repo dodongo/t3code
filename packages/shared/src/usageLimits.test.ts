@@ -1145,5 +1145,3 @@ describe("sameUsageLimitCommandCoverage", () => {
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
   });
 });
-
-describe("external usage settings", () => {});

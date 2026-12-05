@@ -140,5 +140,3 @@ describe("resolvePathLinkTarget", () => {
     expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
   });
 });
-
-describe("fileLinkLabel", () => {});

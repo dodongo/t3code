@@ -38,8 +38,6 @@ async function press(label: string, key: string, shift = false) {
   await userEvent.keyboard(shift ? `{Shift>}{${key}}{/Shift}` : `{${key}}`);
 }
 
-describe("theme color field", () => {});
-
 describe("provider accent color picker", () => {
   it("keeps live color editing and allows clearing back to unset", async () => {
     const onCommit = vi.fn();

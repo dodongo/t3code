@@ -369,8 +369,6 @@ describe("resolveComposerProviderSelection", () => {
   });
 });
 
-describe("worktree setup visibility", () => {});
-
 describe("waitForRevertedMessage", () => {
   const threadRef = { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("t") };
   const messageId = MessageId.make("message-2");

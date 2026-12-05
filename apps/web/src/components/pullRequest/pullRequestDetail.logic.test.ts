@@ -1129,8 +1129,6 @@ describe("seenPullRequestHead", () => {
   });
 });
 
-describe("readableFailure", () => {});
-
 describe("samePullRequestReadExceptStamps", () => {
   const read = {
     title: "Fix it",

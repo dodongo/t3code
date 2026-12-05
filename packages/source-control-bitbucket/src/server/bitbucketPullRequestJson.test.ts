@@ -123,8 +123,6 @@ describe("decodePullRequestJson", () => {
   });
 });
 
-describe("decodeViewerJson", () => {});
-
 describe("decodeCommentsJson", () => {
   it("keeps a posted comment and drops deleted and unposted ones", () => {
     const decoded = expectSuccess(

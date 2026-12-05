@@ -31,5 +31,3 @@ describe("useSnoozeWakeClock", () => {
     await expect.element(screen.getByRole("status")).toHaveTextContent(String(lastWakeMs));
   });
 });
-
-describe("useThreadJumpHintsVisible", () => {});

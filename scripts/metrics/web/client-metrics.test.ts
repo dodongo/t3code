@@ -143,8 +143,6 @@ describe("soak", () => {
   });
 });
 
-describe("source names", () => {});
-
 describe("analyzeTrace", () => {
   const main = { pid: 1, tid: 2 };
   const stack = [{ url: "http://x/assets/app.js", lineNumber: 1, columnNumber: 10 }];

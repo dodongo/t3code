@@ -177,5 +177,3 @@ describe("thread relationships", () => {
     ).toBeNull();
   });
 });
-
-describe("web thread lineage ordering", () => {});

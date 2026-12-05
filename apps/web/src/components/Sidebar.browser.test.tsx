@@ -314,5 +314,3 @@ describe("sidebar thread click", () => {
     );
   });
 });
-
-describe("sidebar settled pagination", () => {});

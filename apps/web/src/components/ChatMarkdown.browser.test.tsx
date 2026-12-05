@@ -366,8 +366,6 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 });
 
-describe("ChatMarkdown headings", () => {});
-
 describe("ChatMarkdown inline code selection", () => {
   it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
     setup();

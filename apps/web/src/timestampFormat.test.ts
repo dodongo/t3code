@@ -19,7 +19,3 @@ describe("timestamps in an explicit time zone", () => {
     );
   });
 });
-
-describe("timestamps after the system time zone changes", () => {
-  // Built fresh with an explicit zone, so expectations follow the host locale but not a stale zone.
-});

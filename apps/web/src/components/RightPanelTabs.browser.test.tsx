@@ -245,8 +245,6 @@ describe("right panel thumb buttons", () => {
   });
 });
 
-describe("device tab rename", () => {});
-
 describe("add surface launcher", () => {
   it("hides the button, closes the open menu and stops taking Mod+T and the desktop menu action once no surface can be added", async () => {
     const menuListeners = new Set<(action: string) => void>();

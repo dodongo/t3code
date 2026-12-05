@@ -164,8 +164,6 @@ describe("terminalOutputResumeText with a saved cursor or trimmed output", () =>
   });
 });
 
-describe("terminalOutputTail", () => {});
-
 describe("terminalOutputSpans", () => {
   it("collapses the rest into plain text past the span limit", () => {
     const text = normalizeTerminalOutput("\u001b[31mx\u001b[32my".repeat(50)).text;

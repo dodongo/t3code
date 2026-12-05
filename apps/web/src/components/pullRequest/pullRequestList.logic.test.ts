@@ -224,8 +224,6 @@ describe("partitioning with the hosts' own priority reads", () => {
   });
 });
 
-describe("remembered pull request list controls", () => {});
-
 const ENV_1 = "env-1" as EnvironmentId;
 const ENV_2 = "env-2" as EnvironmentId;
 

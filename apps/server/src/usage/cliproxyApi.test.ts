@@ -129,8 +129,6 @@ function fixture(
   };
 }
 
-describe("CLIProxyAPI hub failures", () => {});
-
 describe("CLIProxyAPI built-in management API", () => {
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",

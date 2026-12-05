@@ -144,8 +144,6 @@ describe("readEnvironmentFromWindowsShell", () => {
     }),
   );
 
-  effectIt.layer(NodeServices.layer)("synchronous spawn failures", (_it) => {});
-
   effectIt.effect("returns an empty environment after both shell candidates fail", () =>
     Effect.gen(function* () {
       const execFile = vi.fn(() => Effect.succeed(Option.none<string>()));

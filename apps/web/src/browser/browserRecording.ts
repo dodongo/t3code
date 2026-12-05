@@ -235,7 +235,7 @@ export function readActiveBrowserRecordingTabIds(threadRef?: ScopedThreadRef): R
   return tabIds;
 }
 
-export function readActiveBrowserRecordingTargets(
+function readActiveBrowserRecordingTargets(
   threadRef: ScopedThreadRef,
 ): ReadonlyArray<ActiveBrowserRecordingTarget> {
   return Array.from(activeRecordings.values()).flatMap((recording) =>

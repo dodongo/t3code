@@ -82,8 +82,6 @@ describe("normalizeHistoryUrl", () => {
   });
 });
 
-describe("upsertHistoryEntry", () => {});
-
 const threadRef = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),

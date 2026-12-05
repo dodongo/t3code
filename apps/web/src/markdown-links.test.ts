@@ -42,8 +42,6 @@ describe("isLocalEditorFileHref", () => {
   });
 });
 
-describe("rewriteMarkdownFileUriHref", () => {});
-
 describe("relative links inside a rendered host file", () => {
   it("anchor to the file's directory while workspace membership follows cwd", () => {
     const meta = resolveMarkdownFileLinkMeta("appendix.md", "/repo", "/tmp/report");

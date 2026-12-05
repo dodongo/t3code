@@ -394,5 +394,3 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
   });
 });
-
-describe("EnvironmentProviderSettings health check interval", () => {});

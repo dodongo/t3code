@@ -202,8 +202,6 @@ describe("isWorktreeChangeBlocked", () => {
   );
 });
 
-describe("shouldIncludeBranchPickerItem", () => {});
-
 describe("isBranchHoldCurrent", () => {
   const environmentId = EnvironmentId.make("env-a");
   const hold = {

@@ -10,31 +10,6 @@
     "reason": "macOS: the case-insensitive file system cannot hold both pstack and PSTACK Clean v0.1.13 evidence: review-evidence/upstream-ClaudeSkills.test-1.log:64."
   },
   {
-    "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
-    "test": "installs both app id spellings without creating an icon cache",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-DesktopLinuxUrlHandler.test-1.log:42."
-  },
-  {
-    "file": "apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts",
-    "test": "replaces same-length stale icons and refreshes an existing cache once",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-DesktopLinuxUrlHandler.test-1.log:44."
-  },
-  {
-    "file": "packages/shared/src/shell.test.ts",
-    "test": "captures values when the profile replaces PATH and a DEBUG trap echoes commands",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-shell.test-1.log:6."
-  },
-  {
-    "file": "packages/ssh/src/tunnel.test.ts",
-    "test": "names missing gzip after verifying with sha256sum",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:4123."
-  },
-  {
-    "file": "packages/ssh/src/tunnel.test.ts",
-    "test": "names missing gzip after verifying with shasum",
-    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:4546."
-  },
-  {
     "file": "apps/server/src/cli/invocation.test.ts",
     "test": "proves the downloaded executable was started by a global npm launcher",
     "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-invocation.test-1.log:45."
@@ -115,16 +90,6 @@
     "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
   },
   {
-    "file": "apps/server/src/watchDirectoryReplacements.test.ts",
-    "test": "backs off stopped watches for an unchanged plain directory",
-    "reason": "Clean v0.1.12 also fails this file's timing-dependent watch tests on this macOS runner, a different test on each run. Clean v0.1.13 evidence: review-evidence/upstream-watchDirectoryReplacements.test-1.log:28."
-  },
-  {
-    "file": "apps/server/src/watchDirectoryReplacements.test.ts",
-    "test": "backs off stopped watches for an unchanged linked directory",
-    "reason": "Clean v0.1.13 reproduces the linked watcher probe ordering assertion on this macOS runner. Clean v0.1.13 evidence: final9-upstream-watcher-3.log."
-  },
-  {
     "file": "packages/shared/src/Net.test.ts",
     "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"0.0.0.0\"",
     "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7465."
@@ -138,10 +103,5 @@
     "file": "packages/shared/src/Net.test.ts",
     "test": "findAvailablePort keeps a port that only loopback uses for a specific bind address",
     "reason": "The LAN listener on this macOS host also holds the preferred port on the host's own IPv4 address, so the probe moves to the next port. The implementation and test are unchanged from upstream. It fails in 3 of 3 runs on fork base 269f35db78."
-  },
-  {
-    "file": "apps/web/src/components/CommandPalette.browser.test.tsx",
-    "test": "ignores repeated Escape keydowns after stepping back from file search",
-    "reason": "Upstream v0.1.13 and the fork intermittently leave focus on the palette dialog instead of its input. The same assertion failed in 9 of 10 upstream runs and 10 of 10 fork runs on this macOS runner. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/web/src/components/CommandPalette.browser.test.tsx#L348"
   }
 ]
