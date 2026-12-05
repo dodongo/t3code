@@ -251,10 +251,13 @@ const seamFiles = {
   ],
 };
 
+const forkPinFiles = new Set(["pnpm-lock.yaml", "scripts/upstream-watch.json"]);
+
 export const selectForkTests = (files: ReadonlyArray<string>) => {
   const runForkTests = files.some(
     (file) =>
       file.startsWith(forkRoot) ||
+      forkPinFiles.has(file) ||
       Object.values(seamFiles).some((callSites) => callSites.includes(file)),
   );
   return {

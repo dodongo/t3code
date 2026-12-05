@@ -87,6 +87,13 @@ describe("selectForkTests", () => {
     });
   });
 
+  it.each(["pnpm-lock.yaml", "scripts/upstream-watch.json"])(
+    "runs fork tests when %s moves a pin they compare against",
+    (file) => {
+      assert.strictEqual(selectForkTests([file]).runForkTests, true);
+    },
+  );
+
   it("selects every seam for live hook composition changes", () => {
     assert.deepEqual(selectForkTests(["apps/server/src/fork/live.ts"]).seamTests, allSeams);
   });

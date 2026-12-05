@@ -35,7 +35,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
     "@cursor/sdk": "1.5.0",
-    "@dotfiles/device": "github:dodongo/dotfiles#6fa0215f5eeabbf11929649415bfb5a0e24ca352&path:/capabilities/mcp-servers/device",
+    "@dotfiles/device": "github:dodongo/dotfiles#62e457d3f9faf0e66ae19d524e9655d154d02860&path:/capabilities/mcp-servers/device",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",

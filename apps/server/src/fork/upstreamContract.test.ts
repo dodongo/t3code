@@ -253,7 +253,9 @@ const makeProgram = (sources: Sources, rootPath: string) => {
 };
 
 const isInternalModule = (module: string) =>
-  module.startsWith(".") || module.startsWith("@t3tools/");
+  module.startsWith(".") ||
+  module.startsWith("@t3tools/") ||
+  module.startsWith(`${devicePackage}/`);
 
 const aliasModule = (declaration: ts.Declaration): string | undefined => {
   const specifier = ts.isImportSpecifier(declaration)
@@ -798,6 +800,25 @@ it("finds a schema change behind a named import, a namespace import and a named 
   expect(diff(repo(namedTools), shadowed)).toEqual([
     expect.stringMatching(/^device_open\.parameters: /u),
   ]);
+});
+
+it("follows schemas through the device package's schemas export", () => {
+  const withSchemas = (fork: Record<string, string>, source: string) => ({
+    ...fork,
+    [forkSchemasPath]: source,
+  });
+  const viaPackage = {
+    "tools.ts": tools(`import { OpenInput } from "${deviceSchemasModule}";`, "OpenInput"),
+  };
+  const viaContracts = repo(namedTools, {
+    "device.ts": `export * from "${deviceSchemasModule}";\n`,
+  });
+  for (const fork of [viaPackage, viaContracts]) {
+    expect(diff(repo(namedTools), withSchemas(fork, schemas))).toEqual([]);
+    expect(diff(repo(namedTools), withSchemas(fork, changedSchemas))).toEqual([
+      expect.stringMatching(/^device_open\.parameters: .*Changed id/u),
+    ]);
+  }
 });
 
 it("ignores a private binding that shares a schema's name", () => {
