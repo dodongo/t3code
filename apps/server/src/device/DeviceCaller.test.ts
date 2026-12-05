@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { DeviceToolkit } from "@t3tools/device/tools";
 import type { Tool } from "effect/ai";
+import { screenshotToolkit, standardToolkit } from "../cli/deviceMcp.ts";
 
 import {
   DeviceScreenshotTool,
@@ -30,6 +31,10 @@ type Served = typeof DeviceStandardToolkit.tools &
 type PackageContracts = Contracts<typeof DeviceToolkit.tools>;
 
 const servesPackageContract: Equal<Contracts<Served>, PackageContracts> = true;
+const stdioServesPackageContract: Equal<
+  Contracts<typeof standardToolkit.tools & typeof screenshotToolkit.tools>,
+  PackageContracts
+> = true;
 const mountsAreDisjoint: Equal<
   keyof typeof DeviceStandardToolkit.tools & keyof typeof DeviceScreenshotToolkit.tools,
   never
@@ -40,9 +45,10 @@ type ToolsWithoutContract<T> = {
 const everyToolHasAContract: Equal<ToolsWithoutContract<PackageContracts>, never> = true;
 
 it("serves the device package's tool contract on the T3 Code mount", () => {
-  expect([servesPackageContract, mountsAreDisjoint, everyToolHasAContract]).toEqual([
-    true,
-    true,
-    true,
-  ]);
+  expect([
+    servesPackageContract,
+    stdioServesPackageContract,
+    mountsAreDisjoint,
+    everyToolHasAContract,
+  ]).toEqual([true, true, true, true]);
 });

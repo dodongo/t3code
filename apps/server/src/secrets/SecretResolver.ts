@@ -6,15 +6,22 @@ import * as Layer from "effect/Layer";
 import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "./secretProviderDefinitions.ts";
 import * as Settings from "../serverSettings.ts";
 
+export const layerFromSettings = <E, R>(
+  getSettings: Effect.Effect<Pick<ServerSettings, "secretProviders">, E, R>,
+) =>
+  Layer.unwrap(
+    Effect.map(Effect.context<R>(), (services) =>
+      SecretResolverCore.layer({
+        drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
+        secretProviders: getSettings.pipe(
+          Effect.provideContext(services),
+          Effect.map((settings) => settings.secretProviders),
+          Effect.orElseSucceed((): ServerSettings["secretProviders"] => ({})),
+        ),
+      }),
+    ),
+  );
+
 export const layer = Layer.unwrap(
-  Effect.gen(function* () {
-    const serverSettings = yield* Settings.ServerSettingsService;
-    return SecretResolverCore.layer({
-      drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
-      secretProviders: serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.secretProviders),
-        Effect.orElseSucceed((): ServerSettings["secretProviders"] => ({})),
-      ),
-    });
-  }),
+  Effect.map(Settings.ServerSettingsService, (settings) => layerFromSettings(settings.getSettings)),
 );
