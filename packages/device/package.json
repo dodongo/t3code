@@ -32,6 +32,7 @@
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "graphql": "16.14.1",
+    "oxc-parser": "0.159.0",
     "vite-plus": "catalog:"
   }
 }
