@@ -46,6 +46,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../../orchestration-v2/DispatchModeLimit.ts";
+import { userFacingDispatchErrorMessage } from "../../orchestration-v2/UserFacingErrors.ts";
 import type { OrchestratorV2DispatchResult } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { requireSkillDenyListSupport } from "../../orchestration-v2/RuntimePolicy.ts";
@@ -822,14 +823,101 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
         : response;
     });
 
+  const finishThreadSend = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadSendInput,
+    key: string,
+    delegatedTaskTitle: string,
+    result: Effect.Success<
+      ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
+    >,
+  ) {
+    const { delegationProfile, modelSelection } = result.projection.thread;
+    let title = result.projection.thread.title;
+    if (
+      input.title !== undefined &&
+      result.delivery === "started" &&
+      result.run.delegatedTaskId !== undefined
+    ) {
+      const rename = yield* threadManagement
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: stableCommandId({
+            scope,
+            requestKey: key,
+            operation: "thread-send-title",
+          }),
+          threadId: input.threadId,
+          title: delegatedTaskTitle,
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (!rename.replayed) title = delegatedTaskTitle;
+    }
+    const profileNotice = yield* profileDriftNotice(delegationProfile, modelSelection);
+    return { title, profileNotice };
+  });
+
+  const dispatchDelegation = ({
+    scope,
+    input,
+    key,
+    delegatedFirstMessage,
+    persistent,
+    finishDelegation: finish,
+    command,
+    errorMessage,
+  }: {
+    scope: McpThreadInvocationScope;
+    input: OrchestratorMcpDelegateTaskInput;
+    key: string;
+    delegatedFirstMessage: string;
+    persistent: ReturnType<typeof persistentReuse>;
+    finishDelegation: ReturnType<typeof finishDelegation>;
+    command: Omit<
+      Extract<Parameters<typeof threadManagement.dispatch>[0], { type: "delegated_task.request" }>,
+      "type" | "createdBy" | "creationSource" | "completionWake"
+    >;
+    errorMessage: (error: unknown) => string;
+  }) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const dispatch = threadManagement
+          .dispatch(
+            {
+              ...command,
+              type: "delegated_task.request",
+              createdBy: "agent",
+              creationSource: "mcp",
+              completionWake: input.mode === "wait" ? "settled_only" : "always",
+            },
+            delegatedFirstMessage,
+          )
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "ThreadManagementProviderInstanceDisabledError"
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
+            ),
+          );
+        const result = yield* persistent === undefined
+          ? dispatch
+          : persistent.dispatchGuarded(dispatch, restore);
+        return yield* finish(scope, input, key, command.commandId, result, restore);
+      }),
+    );
+
   return {
+    dispatchDelegation,
     beforeThreadSend,
+    finishThreadSend,
     finishDelegation,
     readCapabilitySettings,
     listProfileCapabilities,
     plan,
     resolveTarget,
     persistentReuse,
-    profileDriftNotice,
   };
 });
