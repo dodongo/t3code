@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - the fake answers git process calls from the files the test writes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
