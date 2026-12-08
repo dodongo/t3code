@@ -16,6 +16,7 @@ const AddedTime = Schema.Record(
   Schema.Struct({ minutes: Schema.Int, keepUntilMs: Schema.Number }),
 );
 type AddedTime = typeof AddedTime.Type;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const AddedTimeJson = Schema.fromJsonString(AddedTime);
 
 /** Minutes parents added to delegated tasks' profile time limits. */
@@ -24,11 +25,14 @@ export class DelegatedTaskTime extends Context.Service<
   {
     /** Unreadable added time counts as none, so the profile's limit still holds. */
     readonly addedMinutes: (taskId: NodeId) => Effect.Effect<number>;
-    /** Adds minutes and returns the task's total added minutes; drops entries past `keepUntilMs`. */
+    /**
+     * Adds minutes to a task whose profile limit ends at `profileDeadlineMs` and returns its total
+     * added minutes. Each entry is kept until a day after its extended deadline.
+     */
     readonly addMinutes: (
       taskId: NodeId,
       minutes: number,
-      keepUntilMs: number,
+      profileDeadlineMs: number,
     ) => Effect.Effect<number, DelegatedTaskTimeError>;
   }
 >()("t3/fork/delegatedTaskTime") {}
@@ -54,12 +58,13 @@ const make = (
       Effect.orElseSucceed(() => 0),
     ),
     addMinutes: Effect.fn("DelegatedTaskTime.addMinutes")(
-      function* (taskId: NodeId, minutes: number, keepUntilMs: number) {
+      function* (taskId: NodeId, minutes: number, profileDeadlineMs: number) {
         const now = yield* Clock.currentTimeMillis;
         const kept = Object.fromEntries(
           Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
         );
         const total = (kept[taskId]?.minutes ?? 0) + minutes;
+        const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
         yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
         return total;
       },

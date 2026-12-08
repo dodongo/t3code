@@ -17,9 +17,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { steerDelegatedChild } from "../DelegatedTaskTimeLimitReactor.ts";
 import { DelegatedTaskTime } from "../delegatedTaskTime.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-const projectionFailure = ({ message }: { readonly message: string }) =>
+const orchestrationFailure = ({ message }: { readonly message: string }) =>
   Effect.fail(new OrchestratorMcpFailure({ code: "orchestration_error", message }));
 
 const invalid = (message: string) =>
@@ -85,16 +83,8 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       if (profileLimit === undefined) {
         return yield* invalid(`Task ${taskId} has no time limit.`);
       }
-      const startedAt = DateTime.toEpochMillis(task.startedAt);
-      const taskTime = yield* DelegatedTaskTime;
-      const added = yield* taskTime
-        .addMinutes(
-          taskId,
-          minutes,
-          startedAt +
-            (profileLimit + (yield* taskTime.addedMinutes(taskId)) + minutes) * 60_000 +
-            DAY_MS,
-        )
+      const added = yield* (yield* DelegatedTaskTime)
+        .addMinutes(taskId, minutes, DateTime.toEpochMillis(task.startedAt) + profileLimit * 60_000)
         .pipe(
           Effect.mapError(
             ({ message }) => new OrchestratorMcpFailure({ code: "orchestration_error", message }),
@@ -116,10 +106,11 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       return { taskId, timeLimitMinutes, childNotified };
     }).pipe(
       Effect.catchTags({
-        ProjectionStoreSetupError: projectionFailure,
-        ProjectionStoreApplyEventError: projectionFailure,
-        ProjectionStoreThreadNotFoundError: projectionFailure,
-        ProjectionStoreReadError: projectionFailure,
+        ProjectionStoreSetupError: orchestrationFailure,
+        ProjectionStoreApplyEventError: orchestrationFailure,
+        ProjectionStoreThreadNotFoundError: orchestrationFailure,
+        ProjectionStoreReadError: orchestrationFailure,
+        ServerSettingsError: orchestrationFailure,
       }),
     ),
   ),
