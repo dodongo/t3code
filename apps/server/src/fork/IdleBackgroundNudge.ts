@@ -117,9 +117,12 @@ const runningSummary = (
 type IdleStretch = { readonly runId: RunId; readonly seconds: number };
 
 const defaultInstructionText =
-  'Answer any user message you have not answered yet. Then do any work that doesn\'t wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.';
+  'Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn\'t wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.';
 
 type Reaction = { readonly threadId: ThreadId; readonly elapsed?: IdleStretch };
+
+const wakesAgent = ({ kind, awaited }: OrchestrationV2PendingBackgroundTask) =>
+  backgroundWorkHoldsCompletion([{ kind, awaited }]);
 
 export const run = Effect.fn("IdleBackgroundNudge.run")(function* (
   engine: Pick<OrchestratorV2["Service"], "dispatch" | "streamDomainEvents">,
@@ -164,9 +167,7 @@ export const run = Effect.fn("IdleBackgroundNudge.run")(function* (
           Queue.offerAll(
             reactions,
             threads
-              .filter((thread) =>
-                backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
-              )
+              .filter((thread) => (thread.pendingBackgroundTasks ?? []).some(wakesAgent))
               .map(({ id }) => ({ threadId: id })),
           ),
         ),
@@ -198,9 +199,7 @@ export const run = Effect.fn("IdleBackgroundNudge.run")(function* (
               DateTime.toEpochMillis(thread.latestRunCompletedAt))
         )
           return;
-        const tasks = (thread.pendingBackgroundTasks ?? []).filter((task) =>
-          backgroundWorkHoldsCompletion([task]),
-        );
+        const tasks = (thread.pendingBackgroundTasks ?? []).filter(wakesAgent);
         if (tasks.length === 0) return;
         const latest = yield* projections.getRun(threadId, thread.latestRunId);
         if (

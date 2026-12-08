@@ -63,6 +63,7 @@ const firstRun: OrchestrationV2Run = {
 
 type Scenario =
   | "background_task"
+  | "detached"
   | "subagent"
   | "delegated"
   | "side chat"
@@ -92,6 +93,7 @@ type Scenario =
 
 it.effect.each([
   "background_task",
+  "detached",
   "subagent",
   "delegated",
   "side chat",
@@ -246,6 +248,7 @@ it.effect.each([
             scenario === "command" || scenario === "monitor" || scenario === "subagent"
               ? scenario
               : "background_task",
+          ...(scenario === "detached" ? { detached: true as const } : {}),
         },
         { taskId: "watch", kind: "monitor" },
         ...codemodeTasks,
@@ -376,7 +379,7 @@ it.effect.each([
       assert.lengthOf(sent, 3);
       assert.equal(
         sent[2]?.text,
-        'Idle 8s, running: 1 task. Answer any user message you have not answered yet. Then do any work that doesn\'t wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.',
+        'Idle 8s, running: 1 task. Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn\'t wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.',
       );
       return;
     }
@@ -515,6 +518,7 @@ it.effect.each([
     yield* TestClock.adjust("1 second");
     if (
       scenario !== "background_task" &&
+      scenario !== "detached" &&
       scenario !== "subagent" &&
       scenario !== "own run" &&
       scenario !== "snooze ended" &&
@@ -530,7 +534,7 @@ it.effect.each([
     assert.equal(prompt.dispatchMode.type, "queue_after_active");
     assert.equal(
       prompt.text,
-      `Idle 10s, running: ${codemode ? `3 tasks, subagent (${"R".repeat(49)}…), Watching pull request #42` : scenario === "subagent" ? "subagent (Build project)" : "1 task"}.${scenario === "slow command" ? " Past runs: `/r make` 65s-3m, `/r test` 90s." : ""} Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.`,
+      `Idle 10s, running: ${codemode ? `3 tasks, subagent (${"R".repeat(49)}…), Watching pull request #42` : scenario === "subagent" ? "subagent (Build project)" : "1 task"}.${scenario === "slow command" ? " Past runs: `/r make` 65s-3m, `/r test` 90s." : ""} Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.`,
     );
     if (scenario !== "own run") {
       yield* TestClock.adjust("2 minutes");
