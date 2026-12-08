@@ -462,32 +462,29 @@ export function createFakeGit() {
 
   return {
     layer: Layer.succeed(VcsProcess.VcsProcess, {
-      run: (input) =>
-        Effect.suspend(() => {
-          if (input.command !== "git")
-            return Effect.die(
-              new Error(`Unfaked vcs command: ${input.command} ${input.args.join(" ")}`),
-            );
-          const res = runGit(input);
-          if (res.stdout.length > 0) input.onStdoutChunk?.(Buffer.from(res.stdout));
-          if (res.code !== 0 && !input.allowNonZeroExit)
-            return Effect.fail(
-              new VcsProcessExitError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                exitCode: ChildProcessSpawner.ExitCode(res.code),
-                detail: res.stderr?.trim() || "Process exited with a non-zero status.",
-              }),
-            );
-          return Effect.succeed({
+      run: Effect.fn("FakeGit.run")(function* (input) {
+        if (input.command !== "git")
+          return yield* Effect.die(
+            new Error(`Unfaked vcs command: ${input.command} ${input.args.join(" ")}`),
+          );
+        const res = runGit(input);
+        if (res.stdout.length > 0) input.onStdoutChunk?.(Buffer.from(res.stdout));
+        if (res.code !== 0 && !input.allowNonZeroExit)
+          return yield* new VcsProcessExitError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
             exitCode: ChildProcessSpawner.ExitCode(res.code),
-            stdout: res.stdout,
-            stderr: res.stderr ?? "",
-            stdoutTruncated: false,
-            stderrTruncated: false,
+            detail: res.stderr?.trim() || "Process exited with a non-zero status.",
           });
-        }),
+        return {
+          exitCode: ChildProcessSpawner.ExitCode(res.code),
+          stdout: res.stdout,
+          stderr: res.stderr ?? "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        };
+      }),
     }),
     initRepo(dir: string, branch = "main") {
       NodeFS.mkdirSync(dir, { recursive: true });
