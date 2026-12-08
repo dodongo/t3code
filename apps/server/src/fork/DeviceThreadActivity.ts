@@ -1,4 +1,4 @@
-import type { OrchestrationV2DomainEvent, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -8,27 +8,10 @@ import type { DeviceClient, ThreadActivity } from "../device/DeviceClient.ts";
 import type { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 
-const activityEvents = new Set<OrchestrationV2DomainEvent["type"]>([
-  "thread.archived",
-  "thread.unarchived",
-  "thread.deleted",
-  "thread.metadata-updated",
-  "run.created",
-  "run.updated",
-  "run.background-work-cancelled",
-  "subagent.updated",
-]);
-
-const changesActivity = (event: OrchestrationV2DomainEvent) =>
-  activityEvents.has(event.type) ||
-  (event.type === "turn-item.updated" &&
-    (event.payload.type === "command_execution" ||
-      event.payload.type === "dynamic_tool" ||
-      event.payload.type === "subagent"));
-
 /**
  * Tells the device server which threads holding a device session may still drive it: a thread
  * with an active run or background work its completion waits on. device_open releases the rest.
+ * Any event on a tracked thread rereads it, so no event that changes its activity is missed.
  */
 export const run = Effect.fn("DeviceThreadActivity.run")(function* (
   engine: Pick<OrchestratorV2["Service"], "streamDomainEvents">,
@@ -39,7 +22,6 @@ export const run = Effect.fn("DeviceThreadActivity.run")(function* (
   const reported = new Map<ThreadId, string | null>();
   const pending = yield* Queue.unbounded<ThreadId>();
   yield* engine.streamDomainEvents.pipe(
-    Stream.filter(changesActivity),
     Stream.runForEach(({ threadId }) =>
       tracked.has(threadId) ? Queue.offer(pending, threadId) : Effect.void,
     ),
