@@ -1799,7 +1799,11 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-export const layerForkTools = Layer.merge(forkTools.reviewApprovals, forkTools.threadPrune);
+export const layerForkTools = Layer.mergeAll(
+  forkTools.reviewApprovals,
+  forkTools.threadPrune,
+  forkTools.taskTime,
+);
 
 export const layer = layerMcpTransport(
   Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents).pipe(

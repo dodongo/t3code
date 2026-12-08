@@ -37,6 +37,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DelegatedTaskTime from "./delegatedTaskTime.ts";
 import { isTimeLimitMessage, start, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
 
 const parentId = ThreadId.make("parent");
@@ -166,7 +167,8 @@ type Scenario =
   | "queue-race"
   | "starting"
   | "queued"
-  | "second-run";
+  | "second-run"
+  | "added-time";
 
 it.effect.each([
   "live reminders",
@@ -185,6 +187,7 @@ it.effect.each([
   "starting",
   "queued",
   "second-run",
+  "added-time",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -350,7 +353,23 @@ it.effect.each([
       assert.isTrue(attempts.every((command) => command.commandId.endsWith(":task:100:child-run")));
       return;
     }
+    if (scenario === "added-time") {
+      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, Infinity);
+    }
     yield* startReactor;
+    if (scenario === "added-time") {
+      yield* TestClock.adjust("89 seconds");
+      assert.isEmpty(attempts);
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(
+        attempts.map(({ commandId }) => commandId),
+        ["server:delegated-task-time-limit:task:75"],
+      );
+      yield* TestClock.adjust("30 seconds");
+      assert.equal(attempts.at(-1)?.type, "run.interrupt");
+      assert.lengthOf(attempts, 3);
+      return;
+    }
     if (scenario === "no reminders") {
       yield* TestClock.adjust("59 seconds");
       assert.isEmpty(attempts);
@@ -535,11 +554,12 @@ it.effect.each([
     }
   }).pipe(
     Effect.provide(
-      Layer.merge(
+      Layer.mergeAll(
         ProjectionStore.layer.pipe(
           Layer.provide(NodeCrypto.layerDigest),
           Layer.provide(Sqlite.layerMemory),
         ),
+        DelegatedTaskTime.layerMemory,
         ServerSettings.layerTest({
           delegation: {
             profiles: {

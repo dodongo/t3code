@@ -1,0 +1,100 @@
+import { NodeId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import { ServerConfig } from "../config.ts";
+
+const AddedTime = Schema.Record(
+  NodeId,
+  Schema.Struct({ minutes: Schema.Int, keepUntilMs: Schema.Number }),
+);
+type AddedTime = typeof AddedTime.Type;
+const AddedTimeJson = Schema.fromJsonString(AddedTime);
+
+/** Minutes parents added to delegated tasks' profile time limits. */
+export class DelegatedTaskTime extends Context.Service<
+  DelegatedTaskTime,
+  {
+    /** Unreadable added time counts as none, so the profile's limit still holds. */
+    readonly addedMinutes: (taskId: NodeId) => Effect.Effect<number>;
+    /** Adds minutes and returns the task's total added minutes; drops entries past `keepUntilMs`. */
+    readonly addMinutes: (
+      taskId: NodeId,
+      minutes: number,
+      keepUntilMs: number,
+    ) => Effect.Effect<number, DelegatedTaskTimeError>;
+  }
+>()("t3/fork/delegatedTaskTime") {}
+
+export class DelegatedTaskTimeError extends Schema.TaggedError<DelegatedTaskTimeError>()(
+  "DelegatedTaskTimeError",
+  { message: Schema.String },
+) {}
+
+const make = (
+  read: Effect.Effect<AddedTime, DelegatedTaskTimeError>,
+  write: (added: AddedTime) => Effect.Effect<void, DelegatedTaskTimeError>,
+) => {
+  const writes = Semaphore.makeUnsafe(1);
+  return DelegatedTaskTime.of({
+    addedMinutes: Effect.fn("DelegatedTaskTime.addedMinutes")(
+      function* (taskId: NodeId) {
+        return (yield* read)[taskId]?.minutes ?? 0;
+      },
+      Effect.tapError((cause) =>
+        Effect.logWarning("Delegated task added time could not be read", { cause }),
+      ),
+      Effect.orElseSucceed(() => 0),
+    ),
+    addMinutes: Effect.fn("DelegatedTaskTime.addMinutes")(
+      function* (taskId: NodeId, minutes: number, keepUntilMs: number) {
+        const now = yield* Clock.currentTimeMillis;
+        const kept = Object.fromEntries(
+          Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
+        );
+        const total = (kept[taskId]?.minutes ?? 0) + minutes;
+        yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
+        return total;
+      },
+      (effect) => writes.withPermits(1)(effect),
+    ),
+  });
+};
+
+export const layer = Layer.effect(
+  DelegatedTaskTime,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join((yield* ServerConfig).stateDir, "delegated-task-added-time.json");
+    const read = fs.readFileString(file).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(AddedTimeJson)),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed<AddedTime>({})),
+      Effect.mapError((cause) => new DelegatedTaskTimeError({ message: `${file}: ${cause}` })),
+    );
+    const partial = `${file}.partial`;
+    const write = Effect.fn("DelegatedTaskTime.write")(
+      function* (added: AddedTime) {
+        yield* fs.writeFileString(partial, JSON.stringify(added));
+        yield* fs.rename(partial, file);
+      },
+      Effect.mapError((cause) => new DelegatedTaskTimeError({ message: `${file}: ${cause}` })),
+    );
+    return make(read, write);
+  }),
+);
+
+export const layerMemory = Layer.effect(
+  DelegatedTaskTime,
+  Effect.gen(function* () {
+    const store = yield* Ref.make<AddedTime>({});
+    return make(Ref.get(store), (added) => Ref.set(store, added));
+  }),
+);

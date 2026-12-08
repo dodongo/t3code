@@ -9,6 +9,8 @@ import * as VoiceHandlers from "../../mcp/toolkits/voice/handlers.ts";
 import * as ReviewApprovals from "../reviewLoop/approvals.ts";
 import { layerFill, PreviewFillToolkit } from "./previewFill.ts";
 import * as ThreadPrune from "../threadPrune/toolkit.ts";
+import * as DelegatedTaskTime from "../delegatedTaskTime.ts";
+import * as TaskTime from "./taskTime.ts";
 
 export const registrations = (register: typeof toolkitRegistration) => ({
   previewFill: register(PreviewFillToolkit, layerFill).pipe(
@@ -23,4 +25,7 @@ export const registrations = (register: typeof toolkitRegistration) => ({
     Layer.provide(ReviewApprovals.layerReadModel),
   ),
   threadPrune: register(ThreadPrune.toolkit, ThreadPrune.handlers),
+  taskTime: register(TaskTime.toolkit, TaskTime.handlers).pipe(
+    Layer.provide(DelegatedTaskTime.layer),
+  ),
 });

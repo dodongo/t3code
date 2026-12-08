@@ -21,6 +21,7 @@ import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionMan
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { DelegatedTaskTime } from "./delegatedTaskTime.ts";
 
 const messagePrefix = "message:delegated-task-time-limit:";
 
@@ -50,10 +51,43 @@ export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettin
   return `Time limit: you have ${minutes} minutes for this task${schedule}. Plan to return your result before it runs out.`;
 };
 
+/** Steers a time-limit message into a delegated child's running turn; false when it cannot be steered. */
+export const steerDelegatedChild = Effect.fn("DelegatedTaskTimeLimitReactor.steerDelegatedChild")(
+  function* (threadId: ThreadId, key: string, text: string) {
+    const engine = yield* OrchestratorV2;
+    const projections = yield* ProjectionStoreV2;
+    const sessions = yield* ProviderSessionManagerV2;
+    const { run, providerTurn, providerThread } =
+      yield* projections.getRunningTurnContext(threadId);
+    const session =
+      run !== undefined && providerTurn !== undefined && providerThread?.providerSessionId != null
+        ? yield* sessions.get(providerThread.providerSessionId)
+        : Option.none();
+    if (
+      run === undefined ||
+      Option.isNone(session) ||
+      !session.value.providerSession.capabilities.turns.supportsActiveSteering
+    )
+      return false;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:delegated-task-time-limit:${key}`),
+      messageId: MessageId.make(`${messagePrefix}${key}`),
+      threadId,
+      text,
+      attachments: [],
+      dispatchMode: { type: "steer_active", targetRunId: run.id },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    return true;
+  },
+);
+
 export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* () {
   const engine = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
-  const sessions = yield* ProviderSessionManagerV2;
+  const taskTime = yield* DelegatedTaskTime;
   const { getSettings, subscribeChanges } = yield* ServerSettingsService;
 
   yield* forkParked(
@@ -106,11 +140,11 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           const parentId = child.lineage.parentThreadId;
           const profile = child.delegationProfile;
           const { delegation } = yield* getSettings;
-          const limit =
+          const profileLimit =
             profile === undefined ? undefined : delegation.profiles[profile]?.timeLimitMinutes;
           const task =
             parentId === null ||
-            limit === undefined ||
+            profileLimit === undefined ||
             child.archivedAt !== null ||
             child.deletedAt !== null
               ? undefined
@@ -122,11 +156,12 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                       task.status === "waiting" ||
                       task.status === "pending"),
                 );
-          if (task?.startedAt == null || limit === undefined) {
+          if (task?.startedAt == null || profileLimit === undefined) {
             tracked.delete(threadId);
             yield* FiberMap.remove(timers, threadId);
             return;
           }
+          const limit = profileLimit + (yield* taskTime.addedMinutes(task.id));
           const previous = tracked.get(threadId);
           const state =
             previous?.taskId === task.id
@@ -147,8 +182,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
             ({ percent }) => percent > state.handledPercent && now >= atPercent(percent),
           );
           if (expired || reminder !== undefined) {
-            const { run, providerTurn, providerThread } =
-              yield* projections.getRunningTurnContext(threadId);
+            const { run } = yield* projections.getRunningTurnContext(threadId);
             let target = run?.delegatedTaskId === task.id ? run : undefined;
             if (target === undefined) {
               const { runs, messages, contextTransfers } = yield* projections.getThreadRecords(
@@ -215,40 +249,20 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                 );
               state.handledPercent = 100;
             } else if (reminder !== undefined) {
-              const session =
-                run !== undefined &&
-                providerTurn !== undefined &&
-                providerThread?.providerSessionId != null
-                  ? yield* sessions.get(providerThread.providerSessionId)
-                  : Option.none();
-              if (
-                run !== undefined &&
-                Option.isSome(session) &&
-                session.value.providerSession.capabilities.turns.supportsActiveSteering
-              ) {
-                const key = `${task.id}:${reminder.percent}`;
-                yield* engine
-                  .dispatch({
-                    type: "message.dispatch",
-                    commandId: CommandId.make(`server:delegated-task-time-limit:${key}`),
-                    messageId: MessageId.make(`${messagePrefix}${key}`),
+              const steered = yield* steerDelegatedChild(
+                threadId,
+                `${task.id}:${reminder.percent}`,
+                reminder.text,
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Delegated task time reminder was not delivered", {
                     threadId,
-                    text: reminder.text,
-                    attachments: [],
-                    dispatchMode: { type: "steer_active", targetRunId: run.id },
-                    createdBy: "agent",
-                    creationSource: "server",
-                  })
-                  .pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("Delegated task time reminder was not delivered", {
-                        threadId,
-                        taskId: task.id,
-                        cause,
-                      }),
-                    ),
-                  );
-              } else {
+                    taskId: task.id,
+                    cause,
+                  }).pipe(Effect.as(true)),
+                ),
+              );
+              if (!steered) {
                 yield* Effect.logWarning(
                   "Delegated task time reminder was not delivered: the child's turn cannot be steered",
                   { threadId, taskId: task.id },
