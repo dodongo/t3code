@@ -134,6 +134,18 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           Effect.forkScoped({ startImmediately: true }),
         );
         yield* enqueueActiveTasks;
+        yield* taskTime.changes.pipe(
+          Stream.runForEach((taskId) =>
+            Queue.offerAll(
+              updates,
+              [...tracked].flatMap(([threadId, state]) =>
+                state.taskId === taskId ? [threadId] : [],
+              ),
+            ),
+          ),
+          Effect.catchCause(logFailure),
+          Effect.forkScoped({ startImmediately: true }),
+        );
 
         const refresh = Effect.fnUntraced(function* (threadId: ThreadId) {
           const child = yield* projections.getThread(threadId);
@@ -164,25 +176,29 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           const added = yield* taskTime.addedMinutes(task.id);
           const limit = profileLimit + added;
           const previous = tracked.get(threadId);
+          const startedAt = DateTime.toEpochMillis(task.startedAt);
+          const atPercent = (percent: number) => startedAt + limit * percent * 600;
+          const deadline = atPercent(100);
+          const reminders = delegation.timeLimit?.reminders ?? defaultReminders;
+          const now = yield* Clock.currentTimeMillis;
+          const sameTask = previous?.taskId === task.id;
           const state =
-            previous?.taskId === task.id && previous.limit === limit
+            sameTask && previous.limit === limit
               ? previous
               : {
                   taskId: task.id,
                   limit,
-                  handledPercent: 0,
-                  stopped: previous?.taskId === task.id ? previous.stopped : new Set<RunId>(),
+                  // Reminders the new limit already passed were sent under the old one.
+                  handledPercent: sameTask
+                    ? (reminders.findLast(({ percent }) => now >= atPercent(percent))?.percent ?? 0)
+                    : 0,
+                  stopped: sameTask ? previous.stopped : new Set<RunId>(),
                 };
           tracked.set(threadId, state);
           if (task.status === "waiting") {
             yield* FiberMap.remove(timers, threadId);
             return;
           }
-          const startedAt = DateTime.toEpochMillis(task.startedAt);
-          const atPercent = (percent: number) => startedAt + limit * percent * 600;
-          const deadline = atPercent(100);
-          const reminders = delegation.timeLimit?.reminders ?? defaultReminders;
-          const now = yield* Clock.currentTimeMillis;
           const expired = now >= deadline;
           const reminder = reminders.findLast(
             ({ percent }) => percent > state.handledPercent && now >= atPercent(percent),

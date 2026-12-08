@@ -6,9 +6,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../config.ts";
 
@@ -44,6 +46,8 @@ export class DelegatedTaskTime extends Context.Service<
       minutes: number,
       profileDeadlineMs: number,
     ) => Effect.Effect<number | undefined, DelegatedTaskTimeError>;
+    /** The id of each task that got added time. */
+    readonly changes: Stream.Stream<NodeId>;
   }
 >()("t3/fork/delegatedTaskTime") {}
 
@@ -52,11 +56,12 @@ export class DelegatedTaskTimeError extends Schema.TaggedError<DelegatedTaskTime
   { message: Schema.String },
 ) {}
 
-const make = (
+const make = Effect.fnUntraced(function* (
   read: Effect.Effect<AddedTime, DelegatedTaskTimeError>,
   write: (added: AddedTime) => Effect.Effect<void, DelegatedTaskTimeError>,
-) =>
-  DelegatedTaskTime.of({
+) {
+  const changes = yield* PubSub.unbounded<NodeId>();
+  return DelegatedTaskTime.of({
     addedMinutes: Effect.fn("DelegatedTaskTime.addedMinutes")(
       function* (taskId: NodeId) {
         return (yield* read)[taskId]?.minutes ?? 0;
@@ -80,9 +85,12 @@ const make = (
       const total = previous + minutes;
       const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
       yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
+      yield* PubSub.publish(changes, taskId);
       return total;
     }, withDeadlineDecision),
+    changes: Stream.fromPubSub(changes),
   });
+});
 
 export const layer = Layer.effect(
   DelegatedTaskTime,
@@ -101,7 +109,7 @@ export const layer = Layer.effect(
         Effect.provideService(Path.Path, path),
         Effect.mapError((cause) => new DelegatedTaskTimeError({ message: `${file}: ${cause}` })),
       );
-    return make(read, write);
+    return yield* make(read, write);
   }),
 );
 
@@ -109,6 +117,6 @@ export const layerMemory = Layer.effect(
   DelegatedTaskTime,
   Effect.gen(function* () {
     const store = yield* Ref.make<AddedTime>({});
-    return make(Ref.get(store), (added) => Ref.set(store, added));
+    return yield* make(Ref.get(store), (added) => Ref.set(store, added));
   }),
 );

@@ -169,7 +169,8 @@ type Scenario =
   | "queued"
   | "second-run"
   | "added-time"
-  | "added-after-final";
+  | "added-after-final"
+  | "short extension";
 
 it.effect.each([
   "live reminders",
@@ -190,6 +191,7 @@ it.effect.each([
   "second-run",
   "added-time",
   "added-after-final",
+  "short extension",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -278,6 +280,14 @@ it.effect.each([
     if (scenario === "no reminders") {
       yield* settings.updateSettings({
         delegation: { ...delegation, timeLimit: { reminders: [] } },
+      });
+    }
+    if (scenario === "short extension") {
+      yield* settings.updateSettings({
+        delegation: {
+          ...delegation,
+          profiles: { worker: { ...delegation.profiles.worker!, timeLimitMinutes: 15 } },
+        },
       });
     }
     const deps = Layer.mergeAll(
@@ -370,6 +380,16 @@ it.effect.each([
       yield* TestClock.adjust("30 seconds");
       assert.equal(attempts.at(-1)?.type, "run.interrupt");
       assert.lengthOf(attempts, 3);
+      return;
+    }
+    if (scenario === "short extension") {
+      yield* TestClock.adjust("816 seconds");
+      assert.lengthOf(attempts, 2);
+      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, 900_000);
+      yield* TestClock.adjust("47 seconds");
+      assert.lengthOf(attempts, 2);
+      yield* TestClock.adjust("1 second");
+      assert.equal(attempts[2]?.commandId, "server:delegated-task-time-limit:task:16:90");
       return;
     }
     if (scenario === "added-after-final") {
