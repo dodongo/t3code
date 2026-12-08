@@ -2146,6 +2146,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             ...mockDelegationTimeline(),
             hasReceipt: () => Effect.succeed(false),
+            replayDelegatedTask: () => Effect.succeedNone,
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
