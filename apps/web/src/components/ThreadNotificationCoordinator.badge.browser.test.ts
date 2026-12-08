@@ -390,7 +390,6 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
-<<<<<<< ours
 it("closes a completion notification once the thread is read on another client", async () => {
   await using app = setup();
   app.start();
@@ -436,7 +435,8 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
   });
-=======
+});
+
 it("stays quiet for the thread in view, but sounds for it once the window loses focus", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
@@ -458,5 +458,4 @@ it("stays quiet for the thread in view, but sounds for it once the window loses 
   state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
   expect(state.sound).toHaveBeenCalledOnce();
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
->>>>>>> theirs
 });

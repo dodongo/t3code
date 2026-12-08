@@ -193,6 +193,7 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -203,20 +204,13 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-<<<<<<< ours
-  const gt = useGT();
-  const m = useMessages();
-  const locale = useLocale();
-  const formattingLocale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, formattingLocale);
-=======
-  const usedTokens = formatContextWindowTokens(usage.usedTokens);
   return {
     fill: used,
     tone: used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null,
     tick,
     value:
-      maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}` : usedTokens,
+      maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}` : usedTokens,
     ariaValue: used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`,
     tooltip: (
       <>
@@ -244,7 +238,6 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
 export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const gt = useGT();
   const meter = useContextWindowMeter(usage);
->>>>>>> theirs
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -259,37 +252,9 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           tone={meter.tone}
           tick={meter.tick}
           muted
-<<<<<<< ours
-          value={
-            maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}`
-              : usedTokens
-          }
-          ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
-          tooltip={
-            <>
-              <span className="text-foreground">
-                {used !== null
-                  ? gt`Context: ${{ used }}% used`
-                  : gt`Context: ${{ usedTokens }} tokens used`}
-              </span>
-              {maxTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
-                </span>
-              ) : null}
-              {threshold !== null && threshold > 0 ? (
-                <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
-                </span>
-              ) : null}
-            </>
-          }
-=======
           value={meter.value}
           ariaValue={meter.ariaValue}
           tooltip={meter.tooltip}
->>>>>>> theirs
         />
       </div>
     </ThreadDetailsSection>
