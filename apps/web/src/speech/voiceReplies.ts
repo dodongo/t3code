@@ -1,6 +1,7 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_READ_ALOUD_SETTINGS,
+  SPEECH_SYNTHESIS_MAX_TEXT,
   VOICE_OFF,
   type EnvironmentId,
   type RunId,
@@ -8,6 +9,7 @@ import {
   type VoiceMode,
   type VoiceState,
 } from "@t3tools/contracts";
+import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
@@ -117,13 +119,12 @@ interface ReplyAudio {
 }
 
 function play(
-  media: string | Blob,
+  url: string,
   rate: number,
   signal: AbortSignal,
   followSignal: AbortSignal,
   track: (audio: ReplyAudio | null) => void,
 ): Promise<void> {
-  const url = typeof media === "string" ? media : URL.createObjectURL(media);
   const audio = new Audio();
   audio.crossOrigin = "anonymous";
   audio.src = url;
@@ -134,21 +135,15 @@ function play(
       if (finished) return;
       finished = true;
       track(null);
-      clearTimeout(startTimeout);
       signal.removeEventListener("abort", stop);
       followSignal.removeEventListener("abort", stop);
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
-      if (typeof media !== "string") URL.revokeObjectURL(url);
       if (error === undefined) resolve();
       else reject(error);
     };
     const stop = () => finish();
-    const startTimeout = setTimeout(
-      () => finish(new Error("The reply audio did not start.")),
-      5_000,
-    );
     signal.addEventListener("abort", stop);
     followSignal.addEventListener("abort", stop);
     audio.addEventListener("ended", () => finish());
@@ -157,7 +152,6 @@ function play(
       "playing",
       () => {
         if (finished) return;
-        clearTimeout(startTimeout);
         signal.removeEventListener("abort", stop);
         track({ audio, stop });
       },
@@ -167,7 +161,7 @@ function play(
   });
 }
 
-/** Reads one sentence while the next is synthesized. */
+/** Reads `text` as one synthesis stream per maximum-length chunk. */
 async function readAloud(
   environmentId: EnvironmentId,
   text: string,
@@ -175,27 +169,12 @@ async function readAloud(
   followSignal: AbortSignal,
   track: (audio: ReplyAudio | null) => void,
 ) {
-  const sentences = toSpeakableSentences(text);
   const settings = voiceReplySettings(environmentId);
-  const speak = async (sentence: string, prefetch: boolean) => {
-    const speech = await startEnvironmentReadAloud(sentence, settings, signal, undefined);
-    let media: string | Blob = speech.url;
-    if (prefetch) {
-      const response = await fetch(speech.url, { signal });
-      if (!response.ok) throw new Error("The reply audio could not load.");
-      media = await response.blob();
-    }
-    return { media, rate: speech.rate(settings.speed) };
-  };
-  let next = sentences.length > 0 ? speak(sentences[0]!, false) : null;
-  for (let index = 0; next !== null; index += 1) {
-    const speech = await next;
+  const spoken = toSpeakableSentences(text).join(" ");
+  for (const chunk of splitReadAloudSpans(spoken, SPEECH_SYNTHESIS_MAX_TEXT)) {
+    const speech = await startEnvironmentReadAloud(chunk.text, settings, signal, undefined);
     if (signal.aborted) return;
-    const following = sentences[index + 1];
-    next = following === undefined ? null : speak(following, true);
-    // A stop leaves the prefetched sentence unread.
-    next?.catch(() => undefined);
-    await play(speech.media, speech.rate, signal, followSignal, track);
+    await play(speech.url, speech.rate(settings.speed), signal, followSignal, track);
     if (signal.aborted) return;
   }
 }

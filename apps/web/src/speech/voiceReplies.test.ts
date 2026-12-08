@@ -148,8 +148,6 @@ function follow({
     }
   }
   vi.stubGlobal("Audio", MockAudio);
-  const prefetch = vi.fn(async (_url: string, _options: RequestInit) => new Response("audio"));
-  vi.stubGlobal("fetch", prefetch);
   mocks.synthesize.mockImplementation(async () => Response.json({ token: "stream-token" }));
   mocks.readAloud.mockReturnValue(readAloud);
   const registry = AtomRegistry.make();
@@ -159,7 +157,6 @@ function follow({
   const stop = startVoiceReplies(registry);
   return {
     audio,
-    prefetch,
     cues,
     speaking,
     reply: (ordinal: number, text: string) => {
@@ -400,32 +397,51 @@ describe(startVoiceReplies, () => {
     expect(voice.speaking).toEqual([true, false]);
   });
 
-  it("buffers the next stream before its URL can expire and plays it after the first ends", async () => {
-    using voice = follow();
-    voice.reply(1, "First sentence. Second sentence.");
-    await flushPlayback();
-    expect(voice.prefetch).toHaveBeenCalledOnce();
-    expect(voice.audio).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(31_000);
-    voice.audio[0]?.dispatchEvent(new Event("ended"));
-    await flushPlayback();
-    expect(voice.audio).toHaveLength(2);
-    expect(voice.audio[1]?.src).toMatch(/^blob:/);
-    expect(voice.audio[1]?.play).toHaveBeenCalledOnce();
-  });
-
-  it("stops playback and drops prefetched audio on thread switch", async () => {
+  it("synthesizes the whole reply as one stream", async () => {
     using voice = follow();
     voice.reply(1, "First sentence. Second sentence.");
     await flushPlayback();
     expect(mocks.synthesize.mock.calls.map(([request]) => request.text)).toEqual([
-      "First sentence.",
-      "Second sentence.",
+      "First sentence. Second sentence.",
     ]);
-    expect(voice.prefetch).toHaveBeenCalledExactlyOnceWith(
-      "https://environment.example.test/api/voice/synthesis/audio?token=stream-token",
-      { signal: expect.any(AbortSignal) },
-    );
+    expect(voice.audio).toHaveLength(1);
+    voice.audio[0]?.dispatchEvent(new Event("ended"));
+    await flushPlayback();
+    expect(voice.audio).toHaveLength(1);
+    expect(voice.speaking).toEqual([true, false]);
+  });
+
+  it("splits a reply longer than one synthesis request and plays the parts in order", async () => {
+    using voice = follow();
+    const sentence = `${"word ".repeat(99)}end.`;
+    const text = Array.from({ length: 80 }, () => sentence).join(" ");
+    voice.reply(1, text);
+    await flushPlayback();
+    const first = mocks.synthesize.mock.calls.map(([request]) => request.text);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.length).toBeLessThanOrEqual(32_000);
+    voice.audio[0]?.dispatchEvent(new Event("ended"));
+    await flushPlayback();
+    const parts = mocks.synthesize.mock.calls.map(([request]) => request.text);
+    expect(parts).toHaveLength(2);
+    expect(parts.join(" ")).toBe(text);
+    expect(voice.audio).toHaveLength(2);
+  });
+
+  it("keeps waiting for a live stream that starts slowly", async () => {
+    using voice = follow({ pendingFirstPlay: true });
+    voice.reply(1, "First reply.");
+    await flushPlayback();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(voice.audio[0]?.pause).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(voice.speaking).toEqual([true]);
+  });
+
+  it("stops playback on thread switch", async () => {
+    using voice = follow();
+    voice.reply(1, "First sentence. Second sentence.");
+    await flushPlayback();
     voice.reply(2, "New reply.");
     voice.switchThread();
     expect(voice.audio[0]?.pause).toHaveBeenCalledOnce();
