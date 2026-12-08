@@ -3003,7 +3003,11 @@ const make = Effect.gen(function* () {
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(
           scope,
-          { ...input, ...(title === undefined ? {} : { title }), target: { ...input.target, environmentId } },
+          {
+            ...input,
+            ...(title === undefined ? {} : { title }),
+            target: { ...input.target, environmentId },
+          },
           yield* buildFirstMessage,
         );
         return yield* input.mode === "wait"

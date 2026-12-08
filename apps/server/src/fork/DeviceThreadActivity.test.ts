@@ -29,7 +29,9 @@ const runUpdated = (threadId: ThreadId) => event("run.updated", threadId);
 
 const harness = Effect.gen(function* () {
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-  const states = yield* Queue.unbounded<{ readonly sessions: ReadonlyArray<{ threadId: ThreadId }> }>();
+  const states = yield* Queue.unbounded<{
+    readonly sessions: ReadonlyArray<{ threadId: ThreadId }>;
+  }>();
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell | null>();
   const reads: Array<ThreadId> = [];
   const reports: Array<ReadonlyArray<ThreadActivity>> = [];
