@@ -8,6 +8,7 @@ import { VoiceToolkit } from "../../mcp/toolkits/voice/tools.ts";
 import * as VoiceHandlers from "../../mcp/toolkits/voice/handlers.ts";
 import * as ReviewApprovals from "../reviewLoop/approvals.ts";
 import { layerFill, PreviewFillToolkit } from "./previewFill.ts";
+import * as ThreadPrune from "../threadPrune/toolkit.ts";
 
 export const registrations = (register: typeof toolkitRegistration) => ({
   previewFill: register(PreviewFillToolkit, layerFill).pipe(
@@ -18,7 +19,10 @@ export const registrations = (register: typeof toolkitRegistration) => ({
     Layer.provide(OrchestratorMcpService.layer),
     Layer.provide(CuaDriver.layerLive),
   ),
-  reviewApprovals: register(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
-    Layer.provide(ReviewApprovals.layerReadModel),
+  reviewApprovals: Layer.merge(
+    register(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
+      Layer.provide(ReviewApprovals.layerReadModel),
+    ),
+    register(ThreadPrune.toolkit, ThreadPrune.handlers),
   ),
 });

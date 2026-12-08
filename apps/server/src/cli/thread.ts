@@ -38,6 +38,7 @@ import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { threadPruneCommand } from "../fork/threadPrune/cli.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -1203,5 +1204,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadPruneCommand,
   ]),
 );

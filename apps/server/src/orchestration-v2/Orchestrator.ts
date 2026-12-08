@@ -1,3 +1,5 @@
+import { readPruneBlocker } from "../fork/threadPrune/projection.ts";
+import type { PruneBlocker } from "../fork/threadPrune/eligibility.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -470,6 +472,7 @@ type DispatchCommand =
   | RunInterruptCommand;
 
 export interface OrchestratorV2DispatchResult {
+  readonly pruneBlocker?: PruneBlocker;
   readonly sequence: number;
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
   /** The command id was already accepted; analytics skip it. */
@@ -477,6 +480,9 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly liveDeletionCascadeIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorProjectionError>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -17357,6 +17363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly reason: string;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
+      readonly pruneBlocker?: PruneBlocker;
     },
     OrchestratorV2Error
   > {
@@ -17470,6 +17477,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         });
         // Checked under the thread lock: a message sent since the client looked keeps the thread.
+        if (command.onlyIfIdleBefore !== undefined) {
+          const cutoff = Date.parse(command.onlyIfIdleBefore);
+          for (const threadId of [command.threadId, ...cascadeIds]) {
+            const pruneBlocker = yield* readPruneBlocker(projectionStore, threadId, cutoff).pipe(
+              Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+            );
+            if (pruneBlocker !== null) return { events: [], effects: [], pruneBlocker };
+          }
+        }
         if (command.onlyIfUnused === true) {
           const usage = yield* projectionStore
             .getThreadRecords(command.threadId, ["runs", "messages"])
@@ -18055,7 +18071,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
+          (command.type === "thread.delete" &&
+            (command.onlyIfUnused === true || command.onlyIfIdleBefore !== undefined)),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -18165,6 +18182,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return {
         sequence: resultSequence,
         storedEvents: [],
+        ...(plan.pruneBlocker === undefined ? {} : { pruneBlocker: plan.pruneBlocker }),
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
@@ -19185,6 +19203,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    liveDeletionCascadeIds,
     refreshPersistentChildSelection: Effect.fn("OrchestratorV2.refreshPersistentChildSelection")(
       (input) => {
         const { parentThreadId, parentRun, command } = input;
