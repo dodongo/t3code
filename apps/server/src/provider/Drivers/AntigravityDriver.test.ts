@@ -1338,16 +1338,21 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  for (const profileThinking of [undefined, "high"] as const) {
+  for (const { profileThinking, encoded } of [
+    { profileThinking: undefined, encoded: false },
+    { profileThinking: "high", encoded: false },
+    { profileThinking: "low", encoded: false },
+    { profileThinking: "high", encoded: true },
+  ] as const) {
     it.effect.skipIf(windowsHost)(
-      `shows and requests the listed family for the default alias with profile thinking ${profileThinking}`,
+      `shows and requests the listed family for the default alias with profile thinking ${profileThinking}${encoded ? " encoded in the model ID" : ""}`,
       () =>
         Effect.gen(function* () {
           // The mock agent starts on `gemini-test-low` and also lists `gemini-test-high`.
           const h = yield* makeHarness({
-            defaultChatModel: "gemini-test-high-high",
+            defaultChatModel: encoded ? "gemini-test-low" : "gemini-test-high-high",
             statusCache: completeStatus,
-            environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+            environment: encoded ? [] : [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
           });
           yield* h.refresh();
           const snapshot = yield* h.instance.snapshot.getSnapshot;
@@ -1355,7 +1360,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             snapshot.models
               .filter((model) => model.isDefault || model.aliases !== undefined)
               .map((model) => [model.slug, model.aliases]),
-          ).toEqual([["gemini-test-high", [ANTIGRAVITY_DEFAULT_MODEL]]]);
+          ).toEqual([
+            [encoded ? "gemini-test-low" : "gemini-test-high", [ANTIGRAVITY_DEFAULT_MODEL]],
+          ]);
 
           const threadId = ThreadId.make("thread-antigravity-default-alias");
           const modelSelection = {
@@ -1403,7 +1410,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
                   request.params?.configId === "thought_level",
               )
               .map((request) => request.params?.value),
-          ).toEqual(profileThinking === undefined ? [] : [profileThinking]);
+          ).toEqual(profileThinking === undefined || encoded ? [] : [profileThinking]);
         }),
     );
   }
