@@ -7,6 +7,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as ServerConfig from "../../config.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { readSettingsFileFromDisk } from "./settingsFileReader.ts";
 
 const testLayers = Layer.mergeAll(
   ManagedPolicy.layerTest({
@@ -75,7 +76,7 @@ it.layer(testLayers)("readSettingsFileFromDisk", (it) => {
         },
       });
       const result = yield* Effect.provideService(
-        ServerSettings.readSettingsFileFromDisk,
+        readSettingsFileFromDisk,
         FileSystem.FileSystem,
         fs,
       );

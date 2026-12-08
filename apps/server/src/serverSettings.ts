@@ -6,7 +6,6 @@ import {
   ProjectId,
   ProjectScript,
   PROVIDER_DISPLAY_NAMES,
-  keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
@@ -15,7 +14,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
-  ResponseStreamingMode,
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
@@ -26,7 +24,6 @@ import {
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -38,23 +35,31 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as SchemaIssue from "effect/SchemaIssue";
-import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
-import { settingsFileReader } from "./fork/settings/settingsFileReader.ts";
+import {
+  decodeSettingsFile,
+  decodeSettingsFileJsonExit,
+} from "./fork/settings/decodeSettingsFile.ts";
+import {
+  reloadSettingsFile,
+  reportSettingsParseFailure,
+  settingsReloadEffects,
+  type SettingsFileProblem,
+} from "./fork/settings/settingsReload.ts";
+import { readSettingsFileFromDisk } from "./fork/settings/settingsFileReader.ts";
+import { materializeStoredSecrets } from "./fork/settings/materializeStoredSecrets.ts";
+import { watchSettingsFile } from "./fork/settings/watchSettingsFile.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
-import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
@@ -64,14 +69,12 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
-import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
 } from "./sourceControl/sourceControlHostSecrets.ts";
 import {
   forgetMissingMcpServerSecrets,
-  materializeMcpServerSecrets,
   mcpServerSecretNames,
   planMcpServerSecrets,
   redactMcpServerSecrets,
@@ -96,7 +99,6 @@ const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 // Conflicting flags resolve to false to preserve user disables.
 const normalizeProviderInstances = (settings: ServerSettings): ServerSettings => {
@@ -358,12 +360,6 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
-interface SettingsFileProblem {
-  readonly path: string;
-  readonly issues: string;
-  readonly runningOn: "defaults" | "kept-settings";
-}
-
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -483,196 +479,10 @@ export const layerTest = (
 ) => Layer.effect(ServerSettingsService, makeTest(overrides, managedPolicy));
 
 // Accept retired token delivery only on load so one old value cannot reset all settings.
-const PersistedResponseStreamingMode = Schema.Union([
-  ResponseStreamingMode,
-  Schema.Literal("token"),
-]).pipe(
-  Schema.decodeTo(
-    ResponseStreamingMode,
-    SchemaTransformation.transform({
-      decode: (mode) => (mode === "token" ? "paragraph" : mode),
-      encode: (mode) => mode,
-    }),
-  ),
-);
-const PersistedServerSettings = Schema.Struct({
-  ...ServerSettings.fields,
-  responseStreamingMode: PersistedResponseStreamingMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
-  ),
-  projectSettingsOverrides: Schema.Record(
-    ProjectId,
-    keepUnknownOverrideKeys(
-      Schema.Struct({
-        ...ProjectSettingsOverrides.fields,
-        responseStreamingMode: Schema.optionalKey(PersistedResponseStreamingMode),
-      }),
-    ),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-});
-// Parse first and decode second, so a managed policy can fill its defaults in between.
-const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
-const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
-
-/**
- * The settings on disk with the managed policy laid over them, read without the service: no
- * database, no write, no legacy migration. A missing, unreadable or rejected file reads as the
- * defaults; `valid` is false for the last two.
- */
-export const readSettingsFileFromDisk = settingsFileReader(decodeSettingsFile);
-
-/** {@link readSettingsFileFromDisk}'s settings. */
 export const readServerSettingsFromDisk = Effect.map(
   readSettingsFileFromDisk,
   (file) => file.settings,
 );
-const LegacyProviderSettingsJson = fromLenientJson(
-  Schema.Struct({
-    providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    bitbucket: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    github: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  }),
-);
-const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
-
-/**
- * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Headers (often a login)
- * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
- * redacted entry moves the value to the secret store.
- */
-function readMcpServerSnippet(entry: unknown): unknown {
-  if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown, sensitive?: true) =>
-    Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({
-          name,
-          value,
-          ...(sensitive && { sensitive }),
-        }))
-      : values;
-  const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
-  if (typeof entry.command === "string") {
-    const { args, env } = entry;
-    const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
-    return { ...enabled, transport: withoutUndefined(transport) };
-  }
-  // Google's docs and some editors write `serverUrl`.
-  const url = typeof entry.url === "string" ? entry.url : entry.serverUrl;
-  if (typeof url === "string") {
-    const { oauth } = entry;
-    const transport = {
-      type: "http",
-      url,
-      headers: variables(entry.headers, true),
-      oauth:
-        Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
-          ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }
-          : oauth,
-    };
-    return { ...enabled, transport: withoutUndefined(transport) };
-  }
-  return entry;
-}
-
-const withoutUndefined = (value: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
-
-function readMcpServerSnippets(file: unknown): unknown {
-  if (!Predicate.isObject(file)) return file;
-  const servers = (value: unknown) =>
-    Predicate.isObject(value)
-      ? Object.fromEntries(
-          Object.entries(value).map(([name, entry]) => [name, readMcpServerSnippet(entry)]),
-        )
-      : value;
-  const projects = file.projectSettingsOverrides;
-  return withoutUndefined({
-    ...file,
-    mcpServers: servers(file.mcpServers),
-    projectSettingsOverrides: Predicate.isObject(projects)
-      ? Object.fromEntries(
-          Object.entries(projects).map(([id, overrides]) => [
-            id,
-            Predicate.isObject(overrides) && overrides.mcpServers !== undefined
-              ? { ...overrides, mcpServers: servers(overrides.mcpServers) }
-              : overrides,
-          ]),
-        )
-      : projects,
-  });
-}
-
-/** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
-function readInstanceBinaryPaths(file: unknown): unknown {
-  if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
-  const providerInstances = Object.fromEntries(
-    Object.entries(file.providerInstances).map(([id, instance]) => {
-      if (!Predicate.isObject(instance) || typeof instance.binaryPath !== "string") {
-        return [id, instance];
-      }
-      const { binaryPath, ...rest } = instance;
-      const config = rest.config ?? {};
-      if (!Predicate.isObject(config) || Array.isArray(config) || config.binaryPath !== undefined) {
-        return [id, instance];
-      }
-      return [id, { ...rest, config: { ...config, binaryPath } }];
-    }),
-  );
-  return { ...file, providerInstances };
-}
-
-/**
- * A settings file as the server reads it: its settings, or the defaults when the file or its
- * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
- */
-export function decodeSettingsFile(
-  raw: string,
-  managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
-) {
-  const parsed = decodeSettingsFileJsonExit(raw);
-  const decoded = Exit.isFailure(parsed)
-    ? parsed
-    : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
-      );
-  const legacy = decodeLegacyProviderSettingsJsonExit(raw);
-  const failure = Exit.isFailure(decoded)
-    ? decoded.cause
-    : Exit.isFailure(legacy)
-      ? legacy.cause
-      : undefined;
-  const settings: ServerSettings =
-    Exit.isSuccess(decoded) && failure === undefined
-      ? decoded.value
-      : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
-        {
-          ...managed.defaults,
-          continueThreadsAfterServerUpdate: false,
-          usageHistoryRetentionDays: "unlimited",
-          requireConnectDeviceApproval: true,
-          enablePreviewTunnel: false,
-          enableAgentBrowserAccess: false,
-          defaultRuntimeMode: "approval-required",
-          sidebarAutoSettleAfterDays: null,
-          sidebarAutoSettleOnMerge: false,
-        };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
-}
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
-
-export function describeIssues(failure: Cause.Cause<Schema.SchemaError>): string {
-  const error = Cause.findErrorOption(failure);
-  if (Option.isNone(error)) return "Could not decode settings.";
-  return formatIssue(error.value.issue)
-    .issues.map(({ path = [], message }) =>
-      path.length > 0
-        ? `${path.map((part) => String(typeof part === "object" ? part.key : part)).join(".")}: ${message}`
-        : message,
-    )
-    .join("\n");
-}
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
   accessToken: "bitbucket-access-token",
@@ -954,159 +764,6 @@ function foldLegacyProjectSettings(
   };
 }
 
-/** Settings with each secret the server saved for them read back from its secret store. */
-export const materializeStoredSecrets = Effect.fn("serverSettings.materializeStoredSecrets")(
-  function* (
-    settingsPath: string,
-    settings: ServerSettings,
-  ): Effect.fn.Return<ServerSettings, ServerSettingsError, ServerSecretStore.ServerSecretStore> {
-    const secretStore = yield* ServerSecretStore.ServerSecretStore;
-    const storedSecrets = new Map<string, string>();
-    const pending = new Map<string, SettingsSecret>();
-    mapSettingsSecrets(settings, (secret) => {
-      if (secret.sensitive && secret.redacted) pending.set(secret.secretName, secret);
-      return secret;
-    });
-    for (const secret of pending.values()) {
-      const value = yield* secretStore.get(secret.secretName).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ServerSettingsError({
-              settingsPath,
-              operation: "read-secret",
-              providerInstanceId: secret.providerInstanceId,
-              environmentVariable: secret.environmentVariable,
-              cause,
-            }),
-        ),
-      );
-      storedSecrets.set(
-        secret.secretName,
-        Option.isSome(value) ? textDecoder.decode(value.value) : "",
-      );
-    }
-    const mcpSecrets = new Map<string, string>();
-    for (const secretName of mcpServerSecretNames(settings)) {
-      const value = yield* secretStore
-        .get(secretName)
-        .pipe(
-          Effect.mapError(
-            (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
-          ),
-        );
-      if (Option.isSome(value)) mcpSecrets.set(secretName, textDecoder.decode(value.value));
-    }
-    return materializeMcpServerSecrets(
-      mapSettingsSecrets(settings, (secret) => ({
-        value:
-          secret.sensitive && secret.redacted
-            ? (storedSecrets.get(secret.secretName) ?? "")
-            : secret.value,
-        redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
-      })),
-      mcpSecrets,
-    );
-  },
-);
-
-/**
- * One tick for each settled change to the settings file, following a symlink to its target,
- * the link being repointed, and the target's directory being replaced. `ready` completes once
- * the watches are registered, or once they fail to be.
- */
-export const watchSettingsFile = (settingsPath: string, ready: Deferred.Deferred<void>) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const pathService = yield* Path.Path;
-      // `ready` completes once the watch is registered, or once it fails to be.
-      const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
-        const directory = pathService.dirname(filePath);
-        const fileName = pathService.basename(filePath);
-        const resolvedFilePath = pathService.resolve(filePath);
-        const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
-        return fs.watch(directory, { onReady: markReady }).pipe(
-          Stream.filter(
-            (event) =>
-              event.path === fileName ||
-              event.path === filePath ||
-              pathService.resolve(directory, event.path) === resolvedFilePath,
-          ),
-          Stream.as(undefined),
-          Stream.ensuring(Effect.sync(markReady)),
-        );
-      };
-
-      // A directory watch follows the directory's inode, so when the target's
-      // directory is renamed away and another takes its path, watch the new one.
-      const watchLinkTargetChanges = (linkTargetPath: string, ready: Deferred.Deferred<void>) =>
-        watchDirectoryReplacements(
-          (parentReady) => watchFileChanges(pathService.dirname(linkTargetPath), parentReady),
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const registered = yield* Deferred.make<void>();
-              return Stream.merge(
-                watchFileChanges(linkTargetPath, registered).pipe(
-                  Stream.ignoreCause({ log: true }),
-                ),
-                // Startup reloads once ready. Later watches trigger their own reload.
-                Stream.fromEffect(
-                  Deferred.await(registered).pipe(
-                    Effect.andThen(Deferred.succeed(ready, undefined)),
-                  ),
-                ).pipe(
-                  Stream.filter((completedStartup) => !completedStartup),
-                  Stream.as(undefined),
-                ),
-              );
-            }),
-          ),
-        );
-
-      // Watch symlink targets' directories for rewrites; re-resolve link changes to follow repointing.
-      const watchLinkTarget = Effect.gen(function* () {
-        const linkTargetPath = yield* resolveSymlinkTarget(settingsPath).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, pathService),
-        );
-        if (linkTargetPath === pathService.resolve(settingsPath)) {
-          return Option.none<string>();
-        }
-        yield* fs
-          .makeDirectory(pathService.dirname(linkTargetPath), { recursive: true })
-          .pipe(Effect.ignore({ log: true }));
-        return Option.some(linkTargetPath);
-      }).pipe(Effect.orElseSucceed(() => Option.none<string>()));
-
-      const settingsReady = yield* Deferred.make<void>();
-      const [settingsEvents, resolveEvents] = yield* watchFileChanges(
-        settingsPath,
-        settingsReady,
-      ).pipe(
-        Stream.ignoreCause({ log: true }),
-        Stream.broadcastN({ n: 2, capacity: 1, strategy: "sliding" }),
-      );
-      // Buffer settings path changes while resolving the first target.
-      const linkTargetEvents = Stream.fromEffect(
-        Deferred.await(settingsReady).pipe(Effect.andThen(watchLinkTarget)),
-      ).pipe(
-        Stream.concat(resolveEvents.pipe(Stream.mapEffect(() => watchLinkTarget))),
-        Stream.changes,
-        Stream.switchMap(
-          Option.match({
-            onNone: () => Stream.fromEffect(Deferred.succeed(ready, undefined)).pipe(Stream.drain),
-            onSome: (linkTargetPath) => watchLinkTargetChanges(linkTargetPath, ready),
-          }),
-        ),
-      );
-
-      // Saves emit multiple events; fs.watch may fire before content is flushed.
-      return Stream.merge(settingsEvents, linkTargetEvents).pipe(
-        Stream.debounce(Duration.millis(100)),
-      );
-    }),
-  ).pipe(Stream.ensuring(Effect.asVoid(Deferred.succeed(ready, undefined))));
-
 const make = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -1260,17 +917,10 @@ const make = Effect.gen(function* () {
       }
       settings = file.settings;
       if (file.failure !== undefined) {
-        const problem = {
-          path: settingsPath,
-          issues: describeIssues(file.failure),
-          runningOn: previousValidSettings === undefined ? "defaults" : "kept-settings",
-        } as const;
-        parseFailure = Option.some({ ...problem, cause: Cause.squash(file.failure) });
-        yield* Effect.logWarning(
-          previousValidSettings === undefined
-            ? "failed to parse settings.json, using defaults"
-            : "failed to parse settings.json, keeping the last valid settings",
-          problem,
+        parseFailure = yield* reportSettingsParseFailure(
+          settingsPath,
+          file.failure,
+          previousValidSettings,
         );
         if (previousValidSettings !== undefined) {
           return { settings: previousValidSettings, parseFailure };
@@ -1394,18 +1044,7 @@ const make = Effect.gen(function* () {
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
     Effect.map((loaded) => loaded.settings),
   );
-  const reloadSettings = Effect.gen(function* () {
-    const previous = yield* Cache.getOption(settingsCache, cacheKey);
-    if (Option.isNone(previous)) return yield* Cache.get(settingsCache, cacheKey);
-    const previousValidSettings =
-      Option.isNone(previous.value.parseFailure) ||
-      previous.value.parseFailure.value.runningOn === "kept-settings"
-        ? previous.value.settings
-        : undefined;
-    const loaded = yield* loadSettingsFromDisk(previousValidSettings);
-    yield* Cache.set(settingsCache, cacheKey, loaded);
-    return loaded;
-  });
+  const reloadSettings = reloadSettingsFile(settingsCache, cacheKey, loadSettingsFromDisk);
 
   const materializeSettingsSecrets = (settings: ServerSettings) =>
     materializeStoredSecrets(settingsPath, settings).pipe(
@@ -1738,29 +1377,16 @@ const make = Effect.gen(function* () {
     writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
 
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
-  const revalidateAndEmit = writeSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const { settings, parseFailure } = yield* reloadSettings;
-      const value = yield* getMaterializedSettings.pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("failed to materialize settings secrets", {
-            operation: error.operation,
-            providerInstanceId: error.providerInstanceId,
-            environmentVariable: error.environmentVariable,
-            cause: error.cause,
-          }).pipe(Effect.as(toEffective(settings))),
-        ),
-      );
-      const last = yield* Ref.get(published);
-      if (
-        Option.isNone(parseFailure) ||
-        (parseFailure.value.runningOn === "defaults" &&
-          (Option.isNone(last) || !Equal.equals(last.value, value)))
-      ) {
-        yield* emitChange(value);
-      }
-    }),
+  const settingsReload = settingsReloadEffects(
+    settingsCache,
+    cacheKey,
+    reloadSettings,
+    getMaterializedSettings,
+    toEffective,
+    published,
+    emitChange,
   );
+  const revalidateAndEmit = writeSemaphore.withPermits(1)(settingsReload.revalidateAndEmit);
 
   const startWatcher = Effect.gen(function* () {
     const settingsDir = pathService.dirname(settingsPath);
@@ -1797,26 +1423,7 @@ const make = Effect.gen(function* () {
     }
 
     const startup = writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        yield* startWatcher;
-        const previous = yield* Cache.getOption(settingsCache, cacheKey);
-        const loaded = yield* reloadSettings;
-        const value = yield* getMaterializedSettings.pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("failed to materialize settings secrets", {
-              operation: error.operation,
-              providerInstanceId: error.providerInstanceId,
-              environmentVariable: error.environmentVariable,
-              cause: error.cause,
-            }).pipe(Effect.as(toEffective(loaded.settings))),
-          ),
-        );
-        if (Option.isSome(previous) && !Equal.equals(previous.value.settings, loaded.settings)) {
-          yield* emitChange(value);
-        } else {
-          yield* Ref.set(published, Option.some(value));
-        }
-      }),
+      startWatcher.pipe(Effect.andThen(settingsReload.reloadAfterStarting)),
     );
 
     const startupExit = yield* Effect.exit(startup);
@@ -1833,22 +1440,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    getSettingsSnapshot: writeSemaphore.withPermits(1)(
-      Cache.get(settingsCache, cacheKey).pipe(
-        Effect.flatMap(({ parseFailure }) =>
-          getMaterializedSettings.pipe(
-            Effect.map((settings) => ({
-              settings,
-              problem: Option.map(parseFailure, ({ path, issues, runningOn }) => ({
-                path,
-                issues,
-                runningOn,
-              })),
-            })),
-          ),
-        ),
-      ),
-    ),
+    getSettingsSnapshot: writeSemaphore.withPermits(1)(settingsReload.snapshot),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
