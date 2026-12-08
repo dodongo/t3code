@@ -45,18 +45,13 @@
     "reason": "fails on clean upstream v0.1.14 too: times out after 10 s, and at 120 s in the full fork run under load. The FIFO open only shows the shell began the redirection, not that the detached sleep finished exec or its group leader exited. The fork changes neither this test nor the process cleanup it covers."
   },
   {
-    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
-    "test": "a ref snapshot detects branch identity, ref and ancestry changes",
-    "reason": "slow on clean upstream v0.1.14 too: 31 s alone there and 33 s on the fork, nearly all in git process spawns, so it times out under load. The fork does not change this test or the ref snapshot it covers."
+    "file": "apps/server/src/workflows/WorkflowRuntime.test.ts",
+    "test": "a load that cannot find a helper counts it among the files it imports",
+    "reason": "macOS: the test keeps the /var temp path while the loader resolves /private/var; upstream v0.1.15 code, fails every run on this Mac."
   },
   {
     "file": "apps/desktop/src/preview/LoopbackTunnel.test.ts",
     "test": "forwards a port over the tunnel on the same local port until stopped",
     "reason": "flaky upstream: it expects the tunnel to reuse the remote port number locally, and under load another process takes that port first (got local 60939 for remote 60936). The fork leaves this test and LoopbackTunnel.ts identical to v0.1.14."
-  },
-  {
-    "file": "apps/server/src/workflows/WorkflowRuntime.test.ts",
-    "test": "a load that cannot find a helper counts it among the files it imports",
-    "reason": "macOS: the test keeps the /var temp path while the loader resolves /private/var; upstream v0.1.15 code, fails every run on this Mac."
   }
 ]
