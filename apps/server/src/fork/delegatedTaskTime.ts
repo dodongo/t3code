@@ -18,6 +18,14 @@ const AddedTime = Schema.Record(
 type AddedTime = typeof AddedTime.Type;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AddedTimeJson = Schema.fromJsonString(AddedTime);
+const deadlines = Semaphore.makeUnsafe(1);
+
+/**
+ * Runs a time-limit stop decision so that no parent extends a task between the check of its
+ * deadline and the stop.
+ */
+export const withDeadlineDecision = <A, E, R>(decide: Effect.Effect<A, E, R>) =>
+  deadlines.withPermits(1)(decide);
 
 /** Minutes parents added to delegated tasks' profile time limits. */
 export class DelegatedTaskTime extends Context.Service<
@@ -27,13 +35,14 @@ export class DelegatedTaskTime extends Context.Service<
     readonly addedMinutes: (taskId: NodeId) => Effect.Effect<number>;
     /**
      * Adds minutes to a task whose profile limit ends at `profileDeadlineMs` and returns its total
-     * added minutes. Each entry is kept until a day after its extended deadline.
+     * added minutes, or undefined when its extended deadline already passed. Each entry is kept
+     * until a day after its extended deadline.
      */
     readonly addMinutes: (
       taskId: NodeId,
       minutes: number,
       profileDeadlineMs: number,
-    ) => Effect.Effect<number, DelegatedTaskTimeError>;
+    ) => Effect.Effect<number | undefined, DelegatedTaskTimeError>;
   }
 >()("t3/fork/delegatedTaskTime") {}
 
@@ -45,9 +54,8 @@ export class DelegatedTaskTimeError extends Schema.TaggedError<DelegatedTaskTime
 const make = (
   read: Effect.Effect<AddedTime, DelegatedTaskTimeError>,
   write: (added: AddedTime) => Effect.Effect<void, DelegatedTaskTimeError>,
-) => {
-  const writes = Semaphore.makeUnsafe(1);
-  return DelegatedTaskTime.of({
+) =>
+  DelegatedTaskTime.of({
     addedMinutes: Effect.fn("DelegatedTaskTime.addedMinutes")(
       function* (taskId: NodeId) {
         return (yield* read)[taskId]?.minutes ?? 0;
@@ -57,21 +65,23 @@ const make = (
       ),
       Effect.orElseSucceed(() => 0),
     ),
-    addMinutes: Effect.fn("DelegatedTaskTime.addMinutes")(
-      function* (taskId: NodeId, minutes: number, profileDeadlineMs: number) {
-        const now = yield* Clock.currentTimeMillis;
-        const kept = Object.fromEntries(
-          Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
-        );
-        const total = (kept[taskId]?.minutes ?? 0) + minutes;
-        const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
-        yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
-        return total;
-      },
-      (effect) => writes.withPermits(1)(effect),
-    ),
+    addMinutes: Effect.fn("DelegatedTaskTime.addMinutes")(function* (
+      taskId: NodeId,
+      minutes: number,
+      profileDeadlineMs: number,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const kept = Object.fromEntries(
+        Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
+      );
+      const previous = kept[taskId]?.minutes ?? 0;
+      if (now >= profileDeadlineMs + previous * 60_000) return undefined;
+      const total = previous + minutes;
+      const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
+      yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
+      return total;
+    }, withDeadlineDecision),
   });
-};
 
 export const layer = Layer.effect(
   DelegatedTaskTime,

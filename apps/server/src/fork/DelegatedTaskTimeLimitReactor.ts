@@ -21,7 +21,7 @@ import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionMan
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
-import { DelegatedTaskTime } from "./delegatedTaskTime.ts";
+import { DelegatedTaskTime, withDeadlineDecision } from "./delegatedTaskTime.ts";
 
 const messagePrefix = "message:delegated-task-time-limit:";
 
@@ -227,26 +227,39 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                 yield* FiberMap.remove(timers, threadId);
                 return;
               }
-              state.stopped.add(target.id);
-              yield* engine
-                .dispatch({
-                  type: "run.interrupt",
-                  commandId: CommandId.make(
-                    `server:delegated-task-time-limit:${task.id}:100:${target.id}`,
-                  ),
-                  threadId,
-                  runId: target.id,
-                  reason: "time limit",
-                })
-                .pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Delegated task time limit did not stop the run", {
+              const runId = target.id;
+              const stopped = yield* withDeadlineDecision(
+                Effect.gen(function* () {
+                  const extended = profileLimit + (yield* taskTime.addedMinutes(task.id));
+                  if ((yield* Clock.currentTimeMillis) < startedAt + extended * 60_000)
+                    return false;
+                  state.stopped.add(runId);
+                  yield* engine
+                    .dispatch({
+                      type: "run.interrupt",
+                      commandId: CommandId.make(
+                        `server:delegated-task-time-limit:${task.id}:100:${runId}`,
+                      ),
                       threadId,
-                      taskId: task.id,
-                      cause,
-                    }),
-                  ),
-                );
+                      runId,
+                      reason: "time limit",
+                    })
+                    .pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Delegated task time limit did not stop the run", {
+                          threadId,
+                          taskId: task.id,
+                          cause,
+                        }),
+                      ),
+                    );
+                  return true;
+                }),
+              );
+              if (!stopped) {
+                yield* Queue.offer(updates, threadId);
+                return;
+              }
               state.handledPercent = 100;
             } else if (reminder !== undefined) {
               const steered = yield* steerDelegatedChild(

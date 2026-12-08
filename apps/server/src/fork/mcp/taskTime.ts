@@ -90,6 +90,11 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
             ({ message }) => new OrchestratorMcpFailure({ code: "orchestration_error", message }),
           ),
         );
+      if (added === undefined) {
+        return yield* invalid(
+          `Task ${taskId} already ran out of time. Continue it on its thread with t3_thread_send, which starts a new task with the profile's time limit.`,
+        );
+      }
       const timeLimitMinutes = profileLimit + added;
       const childNotified = yield* steerDelegatedChild(
         task.childThreadId,

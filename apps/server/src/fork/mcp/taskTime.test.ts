@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
@@ -23,6 +24,7 @@ import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as DelegatedTaskTime from "../delegatedTaskTime.ts";
+import { start } from "../DelegatedTaskTimeLimitReactor.ts";
 import { handlers, toolkit } from "./taskTime.ts";
 
 const parentId = ThreadId.make("parent");
@@ -117,7 +119,71 @@ it.effect("t3_task_add_time adds up minutes on a running task and refuses a fini
       15,
     );
     assert.include(JSON.stringify(yield* addTime("done", 5)), "t3_thread_send");
+    yield* TestClock.adjust("30 minutes");
+    assert.include(JSON.stringify(yield* addTime("running", 5)), "already ran out of time");
     assert.include(JSON.stringify(yield* addTime("other", 5)), "is not a delegated task");
     assert.isEmpty(dispatched);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a time-limit stop rechecks added time under the deadline lock", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const child = {
+      id: childId,
+      delegationProfile: "worker",
+      lineage: { parentThreadId: parentId },
+      archivedAt: null,
+      deletedAt: null,
+    } as unknown as OrchestrationV2AppThread;
+    const running = {
+      run: { id: RunId.make("child-run"), delegatedTaskId: NodeId.make("running") },
+    };
+    yield* TestClock.adjust("61 seconds");
+    yield* start().pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(DelegatedTaskTime.DelegatedTaskTime)({
+            addedMinutes: () => Effect.sync(() => (reads++ === 0 ? 0 : 1)),
+          }),
+          ServerSettings.layerTest({
+            delegation: {
+              profiles: {
+                worker: {
+                  model: "openai:worker",
+                  checkout: "shared",
+                  deniedSkills: [],
+                  timeLimitMinutes: 1,
+                },
+              },
+              timeLimit: { reminders: [] },
+            },
+          }),
+          Layer.mock(ProjectionStoreV2)({
+            listActiveSubagentThreadIds: () => Effect.succeed([childId]),
+            getThread: () => Effect.succeed(child),
+            getThreadRecords: () => Effect.succeed({ subagents } as never),
+            getRunningTurnContext: () => Effect.succeed(running as never),
+          }),
+          Layer.mock(OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 1, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeed(Option.none()) }),
+        ),
+      ),
+    );
+    yield* TestClock.adjust("58 seconds");
+    assert.isEmpty(commands);
+    yield* TestClock.adjust("1 second");
+    assert.deepEqual(
+      commands.map(({ type }) => type),
+      ["run.interrupt"],
+    );
+  }),
 );
