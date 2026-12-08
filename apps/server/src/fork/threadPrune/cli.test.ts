@@ -5,9 +5,7 @@ import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { Command } from "effect/cli";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
+import * as FileSystem from "effect/FileSystem";
 import { threadCommand } from "../../cli/thread.ts";
 
 it.effect("thread prune rejects retention below 30 days before signing in", () =>
@@ -27,11 +25,17 @@ it.effect("thread prune rejects retention below 30 days before signing in", () =
 );
 
 it.effect("thread prune lists without --apply or --json", () =>
-  Command.runWith(threadCommand, { version: "0.0.0" })([
-    "prune",
-    "--base-dir",
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prune-")),
-  ]).pipe(
+  Effect.gen(function* () {
+    const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "t3-prune-",
+    });
+    return yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "prune",
+      "--base-dir",
+      baseDir,
+    ]);
+  }).pipe(
+    Effect.scoped,
     Effect.flip,
     Effect.tap((error) =>
       Effect.sync(() => expect(error._tag).toBe("ThreadServerNotRunningError")),
