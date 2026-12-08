@@ -42,6 +42,6 @@
   {
     "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
     "test": "stops a job the CLI detached before a poll saw it when the session closes",
-    "reason": "upstream v0.1.14 flake: timed out at 120 s in the full fork run on 7d09bff5f5 under load. The FIFO open only shows the shell began the redirection, not that the detached sleep finished exec or its group leader exited. The fork changes neither this test nor the process cleanup it covers."
+    "reason": "fails on clean upstream v0.1.14 too: times out after 10 s, and at 120 s in the full fork run under load. The FIFO open only shows the shell began the redirection, not that the detached sleep finished exec or its group leader exited. The fork changes neither this test nor the process cleanup it covers."
   }
 ]
