@@ -10,7 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
+import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
+
+const upstreamHead = migrationManifest.at(-1)![0];
 
 const verifyUpgrade = (legacy: boolean) =>
   Effect.gen(function* () {
@@ -20,7 +22,7 @@ const verifyUpgrade = (legacy: boolean) =>
     ) => sql`SELECT type, name, sql FROM sqlite_master
       WHERE substr(tbl_name, 1, 5) <> 'fork_' ORDER BY type, name`;
     const baseline = yield* Effect.gen(function* () {
-      yield* runMigrations({ toMigrationInclusive: 119 });
+      yield* runMigrations({ toMigrationInclusive: upstreamHead });
       assert.isTrue(yield* hasPendingMigrations());
       const sql = yield* SqlClient.SqlClient;
       assert.lengthOf(
@@ -50,10 +52,9 @@ const verifyUpgrade = (legacy: boolean) =>
     assert.deepEqual(yield* upstreamSchema(sql), baseline);
     assert.deepEqual(
       yield* sql`SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 118`,
-      [
-        { migration_id: 118, name: "WorkflowPools" },
-        { migration_id: 119, name: "WorkflowRunSubject" },
-      ],
+      migrationManifest
+        .filter(([id]) => id >= 118)
+        .map(([migration_id, name]) => ({ migration_id, name })),
     );
     const ledger = yield* sql`SELECT * FROM fork_sql_migrations`;
     assert.deepEqual(yield* sql`SELECT name FROM fork_sql_migrations`, [
@@ -114,7 +115,7 @@ describe("runMigrations", () => {
         const sql = yield* SqlClient.SqlClient;
         const cleanup = scenario === "cleanup-only";
         if (scenario === "fork-only" || cleanup) {
-          yield* runMigrations({ toMigrationInclusive: 119 });
+          yield* runMigrations({ toMigrationInclusive: upstreamHead });
         }
         if (cleanup) {
           yield* sql`ALTER TABLE orchestration_v2_projection_messages ADD COLUMN report_sequence INTEGER`;
@@ -142,7 +143,7 @@ describe("runMigrations", () => {
         const options = cleanup
           ? { toMigrationInclusive: 117 }
           : scenario === "upstream-only"
-            ? { toMigrationInclusive: 119 }
+            ? { toMigrationInclusive: upstreamHead }
             : {};
         const ran = yield* runMigrations(options).pipe(Effect.provide(log));
         assert.equal(ran.length > 0, scenario === "upstream-only" || scenario === "both");
