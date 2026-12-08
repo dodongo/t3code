@@ -3371,9 +3371,9 @@ const make = Effect.gen(function* () {
         for (const run of stopped.runs) {
           if (
             run.status !== "queued" ||
-            (run.delegatedTaskId !== input.taskId &&
-              run.id !== current.childRunId &&
-              !parentMessageIds.has(run.userMessageId))
+            (run.delegatedTaskId === undefined
+              ? run.id !== current.childRunId && !parentMessageIds.has(run.userMessageId)
+              : run.delegatedTaskId !== input.taskId)
           )
             continue;
           // Stop preserves the queue for Resume. Cancelling a task must also
