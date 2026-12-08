@@ -610,6 +610,17 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: lint");
 });
 
+it("allows regenerated mobile catalogs but no other mobile change", () => {
+  using project = launcherFixture();
+  project.write("apps/mobile/src/i18n/translations/en.json", "{}\n");
+  const catalogs = project.run();
+  expect(catalogs.status, catalogs.stdout + catalogs.stderr).toBe(0);
+  project.write("apps/mobile/src/App.tsx", "export {};\n");
+  const source = project.run();
+  expect(source.status).not.toBe(0);
+  expect(source.stderr).toContain("apps/mobile must match upstream:\napps/mobile/src/App.tsx");
+});
+
 it("lints an Astro component and runs knip when only it changed", () => {
   using project = launcherFixture();
   const page = "packages/example/Page.astro";

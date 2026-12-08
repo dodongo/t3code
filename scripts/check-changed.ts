@@ -296,20 +296,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
   const upstream = yield* comparisonBase(root, Option.some("upstream/main"));
+  const mobileSource = ["apps/mobile", ":!apps/mobile/src/i18n/translations"];
   const mobileChanges = yield* lines(
     "diff",
     "--name-only",
     "--no-renames",
     upstream.base,
     "--",
-    "apps/mobile",
+    ...mobileSource,
   );
   const untrackedMobile = yield* lines(
     "ls-files",
     "--others",
     "--exclude-standard",
     "--",
-    "apps/mobile",
+    ...mobileSource,
   );
   if (mobileChanges.length > 0 || untrackedMobile.length > 0) {
     return yield* Effect.fail(
