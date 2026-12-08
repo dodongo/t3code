@@ -28,13 +28,7 @@ const PAGE_RULES =
   "Self-contained: inline <style> and <script>. Local images as absolute paths are inlined. Remote URLs load as-is.";
 
 export const HtmlPreviewTool = Tool.make("html_preview", {
-<<<<<<< HEAD
-  description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. ${PAGE_RULES} Theme and layout rules are in html_render.`,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  description: `Check an HTML page before html_render. Returns PNG, contentHeight, and console output. ${PAGE_RULES} Theme and layout rules are in html_render.`,
-=======
-  description: `Check an HTML page before html_render. Returns PNG, contentHeight, and console output. One preview in the active theme is enough when using theme CSS variables. ${PAGE_RULES} Theme and layout rules are in html_render.`,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+  description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. One preview in the active theme is enough when using theme CSS variables. ${PAGE_RULES} Theme and layout rules are in html_render.`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
@@ -45,13 +39,7 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
     ),
     appearance: Schema.optional(
       Schema.Literals(["dark", "light"]).annotate({
-<<<<<<< HEAD
-        description: "Override viewer mode.",
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        description: "Default dark.",
-=======
         description: "Default: active theme.",
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       }),
     ),
   }),

@@ -171,16 +171,10 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
-<<<<<<< HEAD
-  /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
-  readonly toolExposure?: McpToolExposureMode | undefined;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
   /** True when the request comes from the owned `device` server, which mounts the device tools. */
   readonly deviceMount?: boolean;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }
 
 /**

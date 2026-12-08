@@ -22,12 +22,8 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-<<<<<<< HEAD
 import * as Exit from "effect/Exit";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import * as Logger from "effect/Logger";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -78,7 +74,6 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-<<<<<<< HEAD
 const noManagedRuntime: ProviderInstallState = {
   driver: ProviderDriverKind.make("antigravity"),
   operationId: null,
@@ -98,8 +93,6 @@ const outdatedManagedRuntime: ProviderInstallState = {
   canRemove: true,
 };
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 function savedStatus(
   instanceId: ProviderInstanceId,
   models: ServerProvider["models"] = [],
@@ -139,26 +132,18 @@ const completeModels = ["gemini-test-low", "gemini-test-high"].map((slug) => ({
 
 const completeStatus = (instanceId: ProviderInstanceId) => savedStatus(instanceId, completeModels);
 
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
-<<<<<<< HEAD
     /** Provider status saved by an earlier server run. */
     readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
     readonly pathRuntime?: boolean;
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-    /** Provider status saved by an earlier server run. */
-    readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
-    readonly pathRuntime?: boolean;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -235,15 +220,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     beforeAcquire: Effect.Effect<void>;
-<<<<<<< HEAD
-  } = {
-    selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
-    failResolution: false,
-    beforeAcquire: Effect.void,
-  };
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  } = { selected: first, failResolution: false, beforeAcquire: Effect.void };
-=======
     onRelease: Effect.Effect<void>;
   } = {
     selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
@@ -251,7 +227,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     beforeAcquire: Effect.void,
     onRelease: Effect.void,
   };
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
   const launches: Array<{

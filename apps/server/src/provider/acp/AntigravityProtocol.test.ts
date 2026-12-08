@@ -207,39 +207,7 @@ describe("Antigravity permissions and questions", () => {
     ).toEqual({ outcome: { outcome: "selected", optionId: " choice: opaque " } });
   });
 
-<<<<<<< HEAD
   it.each(["arbitrary answer"])(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("does not treat a question's reject choice as cancellation", () => {
-    const request = {
-      ...questionRequest,
-      options: [{ optionId: "deny", name: "Do not trust", kind: "reject_once" as const }],
-    };
-    expect(makeAntigravityUserInputResponse(request, { interaction_9960062f: "deny" })).toEqual({
-      outcome: { outcome: "selected", optionId: "deny" },
-    });
-  });
-
-  it("preserves duplicate labels and rejects ambiguous label answers", () => {
-    const request = {
-      ...questionRequest,
-      options: questionRequest.options.map((option) => ({ ...option, name: "Same label" })),
-    };
-    expect(
-      extractAntigravityUserInputQuestion(request)?.options.map((option) => option.value),
-    ).toEqual(["1", "2"]);
-    expect(
-      makeAntigravityUserInputResponse(request, { interaction_9960062f: "Same label" }),
-    ).toBeUndefined();
-    expect(makeAntigravityUserInputResponse(request, { interaction_9960062f: "2" })).toEqual({
-      outcome: { outcome: "selected", optionId: "2" },
-    });
-  });
-
-  it.each([undefined, null, "", "arbitrary answer", [], ["1", "2"], { answer: "1" }, 1])(
-=======
-  it.each([undefined, null, "", "arbitrary answer", [], ["1", "2"], { answer: "1" }, 1])(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "keeps the question open for an unsupported answer: %j",
     (answer) => {
       expect(
@@ -822,57 +790,7 @@ describe("Antigravity served reads", () => {
     });
   });
 
-<<<<<<< HEAD
-  it("drops agy's toolSummary from T3 MCP call arguments only", () => {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("forgets an earlier turn's unannounced served read", () => {
-    const reads = makeAntigravityReadRepair();
-    reads.attempted("/repo/a.ts", true);
-    reads.reset();
-    reads.repair({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "call_refused",
-        title: "Running client_view_file",
-        kind: "read",
-        status: "in_progress",
-        locations: [{ path: "/repo/a.ts" }],
-      },
-    });
-    reads.attempted("/repo/a.ts", false);
-    expect(flush(reads, "call_refused")).toMatchObject({ status: "failed" });
-  });
-
-  it("drops an earlier turn's unanswered read so a new turn's served read gets the credit", () => {
-    const reads = makeAntigravityReadRepair();
-    const announce = (toolCallId: string) =>
-      reads.repair({
-        sessionId: "session-1",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId,
-          title: "Running client_view_file",
-          kind: "read",
-          status: "in_progress",
-          locations: [{ path: "/repo/a.ts" }],
-        },
-      });
-    announce("call_abandoned");
-    reads.reset();
-    announce("call_current");
-    reads.attempted("/repo/a.ts", true);
-    expect(flush(reads, "call_current")).toEqual({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "call_current",
-      status: "completed",
-    });
-  });
-
-  it("drops agy's toolSummary from T3 MCP call arguments only", () => {
-=======
   it("drops agy's toolSummary from T3 and codemode MCP call arguments only", () => {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const t3Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
@@ -890,7 +808,6 @@ describe("Antigravity served reads", () => {
     );
     expect(t3Call.data.rawInput).toEqual({ message: "Hello" });
 
-<<<<<<< HEAD
     const proxiedT3Call = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({
@@ -947,8 +864,6 @@ describe("Antigravity served reads", () => {
       },
     });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     for (const title of ["Run mcp_codemode_codemode", "Run mcp_codemode_codemode_background"]) {
       const codemodeCall = normalizeAntigravityToolCall(
         parseToolUpdate(
@@ -967,63 +882,7 @@ describe("Antigravity served reads", () => {
       );
       expect(codemodeCall.data.rawInput).toEqual({ code: "return 1;" });
     }
-    const proxiedT3Call = normalizeAntigravityToolCall(
-      parseToolUpdate(
-        normalizeAntigravitySessionUpdate({
-          sessionId: "session-1",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "call_t3_proxy_send",
-            title: "Run mcp_t3-code_tool_call",
-            kind: "other",
-            status: "in_progress",
-            rawInput: {
-              name: "send_to_user",
-              arguments: { message: "Hello", toolSummary: "Nested summary" },
-              toolSummary: "Outer summary",
-            },
-          },
-        }),
-      ).toolCall,
-    );
-    expect(proxiedT3Call.data.rawInput).toEqual({
-      name: "send_to_user",
-      arguments: { message: "Hello" },
-    });
 
-    const callMcpProxiedT3Call = normalizeAntigravityToolCall(
-      parseToolUpdate(
-        normalizeAntigravitySessionUpdate({
-          sessionId: "session-1",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "call_t3_call_mcp_proxy_send",
-            title: "MCP Tool tool_call",
-            kind: "execute",
-            status: "in_progress",
-            rawInput: {
-              ServerName: "t3-code",
-              ToolName: "tool_call",
-              Arguments: {
-                name: "send_to_user",
-                arguments: { message: "Hello", toolSummary: "Nested summary" },
-                toolSummary: "Outer summary",
-              },
-            },
-          },
-        }),
-      ).toolCall,
-    );
-    expect(callMcpProxiedT3Call.data.rawInput).toEqual({
-      ServerName: "t3-code",
-      ToolName: "tool_call",
-      Arguments: {
-        name: "send_to_user",
-        arguments: { message: "Hello" },
-      },
-    });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const foreignCall = normalizeAntigravityToolCall(
       parseToolUpdate(
         normalizeAntigravitySessionUpdate({

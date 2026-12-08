@@ -15,14 +15,8 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
-<<<<<<< HEAD
-import * as DeviceService from "../device/DeviceService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as DeviceService from "../device/DeviceService.ts";
-=======
 import * as DeviceService from "@dotfiles/device/DeviceService";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -137,42 +131,6 @@ const layerDeviceServiceMock = DeviceClient.layerLocal.pipe(
           openedAt: "2026-09-08T00:00:00.000Z",
         }),
 
-<<<<<<< HEAD
-  sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
-  agentClaims: () => Effect.succeed([]),
-  locateSession: (input) =>
-    Effect.succeed(
-      input.threadId === threadId && input.deviceId === openSession.deviceId
-        ? Option.some(openSession)
-        : Option.none(),
-    ),
-  screenshot: () => Effect.succeed({ device, png }),
-  close: () => Effect.void,
-  testHost: () => Effect.die("not used"),
-  // As for an Expo device, agent-device knows the device by a different id than T3.
-  agentTarget: () =>
-    Effect.succeed({
-      agentDeviceId: "SIM-UDID",
-      session: "thread-device",
-      args: ["--config", "/host.json", "--session", "thread-device"],
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
-  locateSession: (input) =>
-    Effect.succeed(
-      input.threadId === threadId && input.deviceId === openSession.deviceId
-        ? Option.some(openSession)
-        : Option.none(),
-    ),
-  screenshot: () => Effect.succeed({ device, png }),
-  close: () => Effect.void,
-  testHost: () => Effect.die("not used"),
-  // As for an Expo device, agent-device knows the device by a different id than T3.
-  agentTarget: () =>
-    Effect.succeed({
-      agentDeviceId: "SIM-UDID",
-      session: "thread-device",
-      args: ["--config", "/host.json", "--session", "thread-device"],
-=======
       sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
       locateSession: (input) =>
         Effect.succeed(
@@ -194,7 +152,6 @@ const layerDeviceServiceMock = DeviceClient.layerLocal.pipe(
         Effect.succeedSome(
           `/state/device/targets/thread-device/${targetArgs.join("_")}/agent-device`,
         ),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     }),
   ),
 );
@@ -402,44 +359,6 @@ describe("device targeting across hosts", () => {
   ) => {
     const opened: Array<{ hostId: string; deviceId: string }> = [];
     const closed: Array<{ hostId?: string | undefined; deviceId?: string | undefined }> = [];
-<<<<<<< HEAD
-    const layerDevices = Layer.mock(DeviceService.DeviceService)({
-      state: Effect.succeed(multiHostState),
-      list: Effect.succeed({ ...multiHostState, sessions }),
-      agentReadinessIfSupported: () => Effect.succeed(readiness),
-      open: (input) =>
-        Effect.sync(() => {
-          opened.push({ hostId: input.hostId ?? "local", deviceId: input.deviceId });
-          return session(input.hostId ?? "local", input.deviceId, input.platform);
-        }),
-      sessionsForThread: () => Effect.succeed(sessions),
-      agentClaims: () => Effect.succeed([]),
-      locateDevice: (input) =>
-        Effect.succeed(
-          Option.fromUndefinedOr(
-            multiHostState.devices.find(
-              (candidate) =>
-                candidate.id === input.deviceId &&
-                (input.hostId === undefined || candidate.hostId === input.hostId),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    const layerDevices = Layer.mock(DeviceService.DeviceService)({
-      state: Effect.succeed(multiHostState),
-      list: Effect.succeed({ ...multiHostState, sessions }),
-      agentReadinessIfSupported: () => Effect.succeed(readiness),
-      open: (input) =>
-        Effect.sync(() => {
-          opened.push({ hostId: input.hostId ?? "local", deviceId: input.deviceId });
-          return session(input.hostId ?? "local", input.deviceId, input.platform);
-        }),
-      sessionsForThread: () => Effect.succeed(sessions),
-      locateDevice: (input) =>
-        Effect.succeed(
-          Option.fromUndefinedOr(
-            multiHostState.devices.find(
-              (candidate) =>
-                candidate.id === input.deviceId &&
-                (input.hostId === undefined || candidate.hostId === input.hostId),
-=======
     const layerDevices = DeviceClient.layerLocal.pipe(
       Layer.provideMerge(
         Layer.mock(DeviceService.DeviceService)({
@@ -461,7 +380,6 @@ describe("device targeting across hosts", () => {
                     (input.hostId === undefined || candidate.hostId === input.hostId),
                 ),
               ),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             ),
           locateSession: (input) =>
             Effect.succeed(
@@ -564,70 +482,6 @@ describe("device targeting across hosts", () => {
         ]);
       }),
     ),
-  );
-
-  it.effect(
-    "frees a device from a thread that stopped running and names one that is still running",
-    () => {
-      const idle = ThreadId.make("thread-idle");
-      const gone = ThreadId.make("thread-deleted");
-      const running = ThreadId.make("thread-running");
-      const waking = ThreadId.make("thread-waking");
-      const released: Array<string> = [];
-      return run(
-        [],
-        ({ call }) =>
-          Effect.gen(function* () {
-            const result = yield* call("device_open", { deviceId: "MAC-UDID" });
-            expect(result.isError).toBe(false);
-            expect(released).toEqual([idle, gone]);
-            const { quickStart } = result.structuredContent as { quickStart: string };
-            expect(quickStart.split("\n")[0]).toBe(
-              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
-            );
-          }),
-        {
-          agentClaims: (opened) =>
-            Effect.succeed(
-              [idle, gone, running, waking].map((holder) => ({
-                ...session(opened.hostId, opened.deviceId, "ios"),
-                threadId: holder,
-              })),
-            ),
-          releaseIdleClaim: (claim, idle) =>
-            idle.pipe(
-              Effect.tap((isIdle) =>
-                Effect.sync(() => {
-                  if (isIdle) released.push(claim.threadId);
-                }),
-              ),
-            ),
-        },
-        (id) =>
-          id === gone
-            ? null
-            : id === idle
-              ? {
-                  ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
-                  status: "idle" as const,
-                  // A dev server left running does not keep the device.
-                  pendingBackgroundTasks: [
-                    { kind: "command" as const, taskId: "task-1", description: "vp run dev" },
-                  ],
-                }
-              : id === waking
-                ? {
-                    ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
-                    status: "idle" as const,
-                    title: "Nightly check",
-                    // A scheduled wakeup resumes the thread, so it keeps the device.
-                    pendingBackgroundTasks: [
-                      { kind: "background_task" as const, taskId: "claude-scheduled-wakeup" },
-                    ],
-                  }
-                : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
-      );
-    },
   );
 
   it.effect("binds the launcher to the id the device booted with", () => {

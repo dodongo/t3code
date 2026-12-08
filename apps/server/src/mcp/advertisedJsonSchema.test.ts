@@ -2,16 +2,10 @@ import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
-<<<<<<< HEAD
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
-=======
 import { advertisedJsonSchema } from "@t3tools/shared/advertisedJsonSchema";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {

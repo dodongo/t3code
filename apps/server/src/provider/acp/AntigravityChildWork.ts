@@ -1663,32 +1663,8 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     if (!NATIVE_ID.test(input.rootSessionId)) return [];
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-<<<<<<< HEAD
       if (profileRoot === undefined) return [];
       const detachedChildIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      const childIds =
-        profileRoot === undefined
-          ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
-      if (profileRoot === undefined || childIds === undefined) return [];
-      const reported = new Set(
-        (await readInbox(profileRoot, input.rootSessionId)).map((message) => message.sender),
-      );
-=======
-      const childIds =
-        profileRoot === undefined
-          ? undefined
-          : await listDetachedChildIds(profileRoot, input.rootSessionId);
-      if (profileRoot === undefined || childIds === undefined) return [];
-      const reported = new Set(
-        (await readInbox(profileRoot, input.rootSessionId)).map((message) =>
-          // A child that ends its turn without send_message is reported by the runtime's
-          // "has gone idle" notice, which names the child only in its metadata.
-          message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender,
-        ),
-      );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       const swarmMembers = await readDiskSwarmMembersByConversationId(
         profileRoot,
         input.rootSessionId,
