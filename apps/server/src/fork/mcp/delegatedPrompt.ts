@@ -6,6 +6,7 @@ import {
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import { buildDelegatedFirstMessage, renderInheritedText } from "../../mcp/delegatedContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -76,7 +77,12 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
         continue;
       const sources =
         message.createdBy === "user"
-          ? [message.text]
+          ? [
+              message.text,
+              ...collectAssistantCitations(message.text).flatMap(({ citation }) =>
+                citation.comment === undefined ? [] : [citation.comment],
+              ),
+            ]
           : message.createdBy === "agent" &&
               message.creationSource === "mcp" &&
               sourceThreadId === callerThreadId &&
