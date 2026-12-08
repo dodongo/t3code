@@ -273,48 +273,7 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-<<<<<<< HEAD
   it.effect("recovers abandoned sends and leaves native resume conflicts to the SDK", () =>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("constructs without loading and reports first-use load failures as runner errors", () =>
-    Effect.gen(function* () {
-      const failure = new Error("missing SDK chunk");
-      const load = vi.fn(() => {
-        throw failure;
-      });
-      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-        Effect.provideService(CursorSdk.CursorSdk, {
-          load,
-          loadSqlite: () => {
-            throw new Error("unused SQLite");
-          },
-        }),
-      );
-      assert.strictEqual(load.mock.calls.length, 0);
-      const result = yield* runner
-        .open({
-          operation: "create",
-          options: {},
-          threadId: ThreadId.make("lazy-load"),
-          providerSessionId: ProviderSessionId.make("lazy-load"),
-        })
-        .pipe(Effect.exit);
-      assert(Exit.isFailure(result));
-      assert.deepStrictEqual(
-        Cause.squash(result.cause),
-        new CursorAgentSdk.CursorAgentSdkRunnerError({
-          method: "agent.create",
-          cause: failure,
-        }),
-      );
-      assert.strictEqual(load.mock.calls.length, 1);
-    }),
-  );
-
-  it.effect("retries a resumed send after cancelling its abandoned local run", () =>
-=======
-  it.effect("retries a resumed send after cancelling its abandoned local run", () =>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     Effect.gen(function* () {
       cursorSdkMock.runOperations.length = 0;
       cursorSdkMock.listRuns.mockClear();

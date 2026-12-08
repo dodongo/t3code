@@ -1,11 +1,4 @@
 import { assert, describe, it } from "@effect/vitest";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
-=======
-import * as Deferred from "effect/Deferred";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

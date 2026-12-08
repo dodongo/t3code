@@ -1504,7 +1504,6 @@ layer("GitLabPullRequestCli.layer", (it) => {
         ["Pipeline", "success", "https://gitlab.com/bilal/web/-/pipelines/31"],
         ["deploy", "failure", "https://gitlab.com/bilal/web/-/pipelines/32"],
       ]);
-<<<<<<< HEAD
       expect(
         mockedExecute.mock.calls.find(([request]) => request.args[1]?.includes("/bridges"))?.[0]
           .host,
@@ -1512,61 +1511,6 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    }),
-  );
-
-  it.effect("keeps the one pipeline check when the trigger jobs cannot be read whole", () =>
-    Effect.gen(function* () {
-      const detailOutput = output(
-        mergeRequestJson({ head_pipeline: { id: 31, project_id: 12, status: "success" } }),
-      );
-      const failedChild = { name: "deploy", downstream_pipeline: { status: "failed" } };
-      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
-
-      for (const [scenario, bridges] of [
-        [
-          "read fails",
-          Effect.fail(
-            new GitLabCli.GitLabCliCommandError({
-              operation: "execute",
-              command: "glab",
-              cwd: "/w",
-              cause: new Error("403 Forbidden"),
-            }),
-          ),
-        ],
-        // A full page may have left out the trigger job whose pipeline failed.
-        [
-          "page is full",
-          Effect.succeed(output(JSON.stringify(Array.from({ length: 100 }, () => failedChild)))),
-        ],
-      ] as const) {
-        mockedExecute.mockImplementation((request) =>
-          request.args[1] === "graphql"
-            ? Effect.succeed(output("{}"))
-            : request.args[1]?.includes("/bridges")
-              ? bridges
-              : Effect.succeed(detailOutput),
-        );
-        const detail = yield* cli.getMergeRequestDetail({
-          cwd: "/w",
-          repository: "acme/web",
-          number: 7,
-        });
-        expect(
-          detail.checks.map((check) => [check.name, check.status]),
-          scenario,
-        ).toEqual([["Pipeline", "success"]]);
-      }
-    }),
-  );
-
-=======
-    }),
-  );
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect.each([
     {
       answer: JSON.stringify({

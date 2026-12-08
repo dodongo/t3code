@@ -122,7 +122,6 @@ it.effect.each(["merge"] as const)(
     }),
 );
 
-<<<<<<< HEAD
 it.effect(
   "reads and retries concrete GitLab jobs on their project and refreshes cached checks",
   () =>
@@ -355,53 +354,6 @@ it.effect(
     }),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("gitLabViewerPermissions", () => {
-  it("offers everything to a viewer GitLab says can merge", () => {
-    expect(
-      gitLabViewerPermissions({
-        viewerCanMerge: true,
-        viewerCanDeleteBranch: true,
-        viewerCanEditLabels: true,
-      }),
-    ).toEqual({
-      actions: [
-        "merge",
-        "ready",
-        "draft",
-        "close",
-        "reopen",
-        "update-branch",
-        "enable-auto-merge",
-        "disable-auto-merge",
-        "revert",
-        "delete-branch",
-      ],
-      comment: true,
-      resolve: true,
-      verdicts: ["comment", "approve", "request-changes"],
-      requestReviewers: true,
-      maintainerEdits: false,
-      labels: true,
-      updateMethods: ["rebase"],
-    });
-  });
-
-  it("keeps merge, now and later, from a viewer GitLab says cannot", () => {
-    expect(gitLabViewerPermissions({ viewerCanMerge: false })).toEqual({
-      actions: ["ready", "draft", "close", "reopen"],
-      comment: true,
-      resolve: true,
-      verdicts: ["comment", "approve", "request-changes"],
-      requestReviewers: true,
-      maintainerEdits: false,
-      labels: false,
-    });
-  });
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("getChangeRequest base freshness", () => {
   const detail = {
     number: 7,
@@ -550,7 +502,6 @@ describe("merge request reads", () => {
     }),
   );
 
-<<<<<<< HEAD
   it.effect("reads a merge request again in every checkout after a write in one", () =>
     Effect.gen(function* () {
       const { provider, calls, host } = yield* countingProvider;
@@ -583,24 +534,6 @@ describe("merge request reads", () => {
     }),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect.each([{ cwd: "/other" }, { host: "other.gitlab.test" }])(
-    "does not share reads with %j",
-    (other) =>
-      Effect.gen(function* () {
-        const { provider, calls } = yield* countingProvider;
-
-        yield* provider.getChangeRequest(reference);
-        yield* provider.getChangeRequest({ ...reference, ...other });
-        yield* provider.getChangeRequest(reference);
-        yield* provider.getChangeRequest({ ...reference, ...other });
-
-        expect(calls).toEqual({ detail: 2, mergeCapabilities: 2 });
-      }),
-  );
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("reads a merge request again once a minute has passed", () =>
     Effect.gen(function* () {
       const { provider, calls } = yield* countingProvider;

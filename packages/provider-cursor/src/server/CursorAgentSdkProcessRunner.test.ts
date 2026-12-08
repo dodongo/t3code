@@ -394,7 +394,6 @@ describe("CursorAgentSdkProcessRunner", () => {
         // Dead worker scope tears down immediately instead of waiting for sessions to close.
         yield* Deferred.await(unregistered);
         assert.isFalse(session.isAlive?.());
-<<<<<<< HEAD
         // The session hears of its worker's death without being closed.
         yield* session.ended!;
         yield* session.close;
@@ -403,100 +402,6 @@ describe("CursorAgentSdkProcessRunner", () => {
   );
 
   it.live(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        yield* session.close;
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.live(
-    "preserves an already-received runDone when the worker exits while onDelta is running",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scriptPath = yield* writeFakeWorker;
-          const executable = yield* HostProcess.ExecutablePath;
-          const workerTerminated = yield* Deferred.make<void>();
-
-          const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
-            resolveLaunch: Effect.succeed({
-              command: executable,
-              args: [scriptPath],
-              env: { FAKE_WORKER_MODE: "exit-after-done" },
-            }),
-            protocolLoggerFor: () => undefined,
-            onWorkerTerminated: () => {
-              Deferred.doneUnsafe(workerTerminated, Exit.void);
-            },
-          });
-
-          const session = yield* runner.open(openInput);
-          const deltaStarted = yield* Deferred.make<void>();
-          const releaseDelta = yield* Deferred.make<void>();
-          const run = yield* session.send({
-            message: "hi",
-            onDelta: (update) =>
-              Effect.gen(function* () {
-                if ((update as { readonly text?: string }).text === "early-") {
-                  yield* Deferred.succeed(deltaStarted, undefined);
-                  yield* Deferred.await(releaseDelta);
-                }
-              }),
-          });
-          yield* Deferred.await(deltaStarted);
-          yield* Deferred.await(workerTerminated);
-          yield* Deferred.succeed(releaseDelta, undefined);
-          const result = yield* run.wait;
-          assert.equal(result.status, "finished");
-          assert.equal(result.result, "early-late");
-          yield* session.close;
-        }),
-      ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.live("cancels a started run when send is interrupted before handing it off", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const scriptPath = yield* writeFakeWorker;
-        const executable = yield* HostProcess.ExecutablePath;
-        const startedLogged = yield* Deferred.make<void>();
-        const cancelled = yield* Deferred.make<void>();
-
-        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
-          resolveLaunch: Effect.succeed({
-            command: executable,
-            args: [scriptPath],
-            env: { FAKE_WORKER_MODE: "cancel" },
-          }),
-          protocolLoggerFor: () => (event) => {
-            if (event.payload.type === "run.started") {
-              return Deferred.succeed(startedLogged, undefined).pipe(Effect.andThen(Effect.never));
-            }
-            if (event.payload.type === "run.cancel" && event.direction === "incoming") {
-              return Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid);
-            }
-            return Effect.void;
-          },
-        });
-        const session = yield* runner.open(openInput);
-        const sending = yield* Effect.forkChild(session.send({ message: "hi" }));
-        yield* Deferred.await(startedLogged);
-        yield* Fiber.interrupt(sending);
-        yield* Deferred.await(cancelled);
-        yield* session.close;
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.live(
-=======
-        yield* session.close;
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.live(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "closes the session when send is interrupted after transmission before acknowledgment",
     () =>
       Effect.scoped(
