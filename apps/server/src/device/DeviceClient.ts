@@ -6,6 +6,7 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 
 import { makeRemote } from "./DeviceClientRemote.ts";
 import type { DeviceSettingsPush } from "@dotfiles/device/DeviceServer";
@@ -16,6 +17,12 @@ type Tool<K extends keyof Handlers> = (
   threadId: ThreadId,
   input: Parameters<Handlers[K]>[0],
 ) => Effect.Effect<Effect.Success<ReturnType<Handlers[K]>>, Effect.Error<ReturnType<Handlers[K]>>>;
+
+/** A thread's device claim holder, or null once it is idle and its claims may be released. */
+export interface ThreadActivity {
+  readonly threadId: ThreadId;
+  readonly holder: { readonly title: string } | null;
+}
 
 type HubRoute =
   | { readonly _tag: "NotRunning" }
@@ -51,6 +58,8 @@ export class DeviceClient extends Context.Service<
     readonly stateStream: ReturnType<typeof DeviceService.stateStream>;
     readonly hubRoute: (hubPath: string, search: string) => Effect.Effect<HubRoute>;
     readonly applySettings: (push: DeviceSettingsPush) => Effect.Effect<void>;
+    /** Records which threads may still drive their devices, so device_open can release idle claims. */
+    readonly threadActivity: (threads: ReadonlyArray<ThreadActivity>) => Effect.Effect<void>;
     readonly device_list: Tool<"device_list">;
     readonly device_open: (
       threadId: ThreadId,
@@ -69,6 +78,15 @@ export const layerLocal = Layer.effect(
   Effect.gen(function* () {
     const devices = yield* DeviceService.DeviceService;
     const tools = yield* handlers;
+    const holders = new Map<ThreadId, { readonly title: string } | null>();
+    const holderLocks = new Map<ThreadId, Semaphore.Semaphore>();
+    const holderLock = (threadId: ThreadId) => {
+      const existing = holderLocks.get(threadId);
+      if (existing) return existing;
+      const created = Semaphore.makeUnsafe(1);
+      holderLocks.set(threadId, created);
+      return created;
+    };
     const withCaller = <A, E>(
       effect: Effect.Effect<A, E, DeviceCaller>,
       threadId: ThreadId,
@@ -77,6 +95,11 @@ export const layerLocal = Layer.effect(
       Effect.provideService(effect, DeviceCaller, {
         requireDeviceAccess: Effect.succeed(threadId),
         workspaceRoot: () => Effect.succeed(workspaceRoot),
+        claimHolder: (holderId) =>
+          holders.has(holderId)
+            ? Effect.succeed(holders.get(holderId) ?? null)
+            : Effect.fail("unknown thread" as const),
+        withClaimHolderLock: (holderId, held) => holderLock(holderId).withPermit(held),
       });
     return {
       testHost: devices.testHost,
@@ -96,6 +119,13 @@ export const layerLocal = Layer.effect(
       sessionsForThread: devices.sessionsForThread,
       stateStream: DeviceService.stateStream(devices),
       applySettings: () => Effect.void,
+      threadActivity: (threads) =>
+        Effect.forEach(
+          threads,
+          ({ threadId, holder }) =>
+            holderLock(threadId).withPermit(Effect.sync(() => holders.set(threadId, holder))),
+          { discard: true },
+        ),
       device_list: (threadId, input) => withCaller(tools.device_list(input), threadId),
       device_open: (threadId, root, input) => withCaller(tools.device_open(input), threadId, root),
       device_screenshot: (threadId, input) => withCaller(tools.device_screenshot(input), threadId),

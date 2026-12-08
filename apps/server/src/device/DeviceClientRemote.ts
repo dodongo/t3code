@@ -27,6 +27,7 @@ import { RpcClient, RpcClientError, RpcGroup, RpcSerialization } from "effect/rp
 import { deviceConfigurationFromSettings } from "@dotfiles/device/DeviceEnvironment";
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import type { ThreadId } from "@t3tools/contracts";
 import type { DeviceClient } from "./DeviceClient.ts";
 import type { DeviceSettingsPush } from "@dotfiles/device/DeviceServer";
 import {
@@ -184,6 +185,7 @@ export const makeRemote = Effect.gen(function* () {
     revision: 0,
   });
   const changes = yield* PubSub.unbounded<DeviceServiceState>();
+  const activity = new Map<ThreadId, { readonly title: string } | null>();
   const published = yield* Deferred.make<void>();
   const publish = (next: DeviceServiceState) =>
     Ref.set(state, next).pipe(
@@ -237,6 +239,9 @@ export const makeRemote = Effect.gen(function* () {
     yield* rpc.applySettings({
       settings: deviceConfigurationFromSettings(yield* settings.getSettings),
       initial: true,
+    });
+    yield* rpc.threadActivity({
+      threads: [...activity].map(([threadId, holder]) => ({ threadId, holder })),
     });
     const { ready: connection } = yield* Ref.get(client);
     yield* rpc.state().pipe(
@@ -402,6 +407,15 @@ export const makeRemote = Effect.gen(function* () {
         Effect.orElseSucceed(() => ({ _tag: "NotRunning" as const })),
       ),
     applySettings,
+    threadActivity: (threads) =>
+      Effect.sync(() => {
+        for (const { threadId, holder } of threads) activity.set(threadId, holder);
+      }).pipe(
+        Effect.andThen(
+          request((rpc) => rpc.threadActivity({ threads }), operation("threadActivity"), true),
+        ),
+        Effect.ignore({ log: true }),
+      ),
     device_list: (threadId, input) =>
       requestTool((rpc) => rpc.deviceList({ threadId, input })).pipe(
         Effect.map((result) => ({ ...result, open: [...result.open] })),

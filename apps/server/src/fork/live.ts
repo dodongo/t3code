@@ -3,6 +3,8 @@ import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ForkHooks } from "./ForkHooks.ts";
 import * as IdleBackgroundNudge from "./IdleBackgroundNudge.ts";
+import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
+import { DeviceClient } from "../device/DeviceClient.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 import { makeAgentWorkspace } from "./agentWorktrees/policy.ts";
@@ -19,8 +21,16 @@ export const layerWithReadModel = Layer.effect(
     const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
     const { getSettings } = yield* ServerSettingsService;
     return {
-      startIdleBackgroundNudge: (engine, projections) =>
-        forkParked(IdleBackgroundNudge.run(engine, projections, getSettings)),
+      startReactors: (engine, projections) =>
+        forkParked(IdleBackgroundNudge.run(engine, projections, getSettings)).pipe(
+          Effect.andThen(
+            DeviceClient.pipe(
+              Effect.flatMap((devices) =>
+                forkParked(DeviceThreadActivity.run(engine, projections, devices)),
+              ),
+            ),
+          ),
+        ),
       agentWorkspace: makeAgentWorkspace(getSettings),
       beforeAgentRun: review.beforeAgentRun,
       steerOnly: isTimeLimitMessage,
