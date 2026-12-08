@@ -38,6 +38,9 @@ import { SecretRequests } from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
+import { layerWithReadModel } from "../live.ts";
+import { ForkReadModel } from "../ReadModel.ts";
+import { mockReadModel } from "../testkit/mock-read-model.ts";
 
 const threadId = ThreadId.make("thread:mcp-fork-seam");
 const shell = liveThreadShell(threadId);
@@ -69,6 +72,7 @@ const service = OrchestratorMcpService.layer.pipe(
       serviceDependencies,
       Layer.mock(ThreadManagementService)({
         ...mockQuoteTimeline,
+        getThreadShell: () => Effect.succeed(null),
         getThreadRecords: () => Effect.succeed(projection),
         hasReceipt: () => Effect.succeed(false),
         replayDelegatedTask: () => Effect.succeedNone,
@@ -110,6 +114,37 @@ it.effect("OrchestratorMcpService.delegateTask: refuse a worktree before startin
             beforeQueuedDelivery: () => Effect.void,
             runtimeInstructions: () => Effect.undefined,
           }),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("OrchestratorMcpService.delegateTask: production hooks enforce disabled worktrees", () =>
+  Effect.gen(function* () {
+    const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const refused = yield* mcp
+      .delegateTask(scope, {
+        task: "Review",
+        userWords: delegationUserWords,
+        isolation: "worktree",
+        clientRequestId: "production-worktree-policy",
+      })
+      .pipe(Effect.flip);
+    assert.equal(refused.code, "invalid_request");
+    assert.match(refused.message, /T3 worktrees are off here/);
+  }).pipe(
+    Effect.provide(
+      service.pipe(
+        Layer.provideMerge(
+          layerWithReadModel.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ForkReadModel, mockReadModel({ runs: [] })),
+                ServerSettings.layerTest({ delegation: { agentWorktrees: false } }),
+              ),
+            ),
+          ),
         ),
       ),
     ),
