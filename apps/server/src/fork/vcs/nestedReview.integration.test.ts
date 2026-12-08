@@ -55,64 +55,68 @@ const initRepoWithCommit = (cwd: string) =>
     yield* git(cwd, ["commit", "-m", "initial commit"]);
   });
 
+const makeNestedReviewFixture = Effect.gen(function* () {
+  const cwd = yield* makeTmpDir();
+  const fs = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
+  yield* initRepoWithCommit(cwd);
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+
+  const movedClean = pathService.join(cwd, "moved-clean");
+  yield* fs.makeDirectory(movedClean);
+  yield* initRepoWithCommit(movedClean);
+
+  const trackedDirty = pathService.join(cwd, "repos", "app");
+  yield* fs.makeDirectory(trackedDirty, { recursive: true });
+  yield* initRepoWithCommit(trackedDirty);
+  yield* writeTextFile(trackedDirty, "delete-me.txt", "bye\n");
+  yield* git(trackedDirty, ["add", "delete-me.txt"]);
+  yield* git(trackedDirty, ["commit", "-m", "add delete-me"]);
+
+  yield* git(cwd, ["add", "moved-clean", "repos/app"]);
+  yield* git(cwd, ["commit", "-m", "track nested repos"]);
+  yield* git(cwd, ["config", "diff.ignoresubmodules", "dirty"]);
+
+  yield* writeTextFile(movedClean, "README.md", "# committed move\n");
+  yield* git(movedClean, ["add", "README.md"]);
+  yield* git(movedClean, ["commit", "-m", "advance head cleanly"]);
+
+  yield* writeTextFile(trackedDirty, "README.md", "# edited in nested repo\n");
+  yield* fs.remove(pathService.join(trackedDirty, "delete-me.txt"));
+  yield* writeTextFile(trackedDirty, "notes.txt", "untracked nested\n");
+
+  const dirtyWorktree = pathService.join(cwd, "repos", "app.worktrees", "1");
+  yield* fs.makeDirectory(pathService.dirname(dirtyWorktree), { recursive: true });
+  yield* git(trackedDirty, ["worktree", "add", "--detach", dirtyWorktree, "HEAD"]);
+  yield* writeTextFile(dirtyWorktree, "worktree.txt", "dirty worktree file\n");
+
+  const cleanWorktree = pathService.join(cwd, "repos", "app.worktrees", "2");
+  yield* git(trackedDirty, ["worktree", "add", "--detach", cleanWorktree, "HEAD"]);
+
+  const branchWorktree = pathService.join(cwd, "repos", "app.worktrees", "3");
+  yield* git(trackedDirty, [
+    "worktree",
+    "add",
+    "-b",
+    "feat/worktree-label",
+    branchWorktree,
+    "HEAD",
+  ]);
+  yield* writeTextFile(branchWorktree, "branch.txt", "branch worktree file\n");
+
+  const unborn = pathService.join(cwd, "unborn");
+  yield* fs.makeDirectory(unborn);
+  yield* git(unborn, ["init"]);
+  yield* writeTextFile(unborn, "draft.txt", "unborn draft\n");
+
+  yield* writeTextFile(cwd, "README.md", "# outer edit\n");
+  return { cwd, driver };
+});
+
 it.layer(layerTest)("nested review production wiring", (it) => {
   it.effect("expands uncommitted files across tracked gitlinks, nested repos, and worktrees", () =>
     Effect.gen(function* () {
-      const cwd = yield* makeTmpDir();
-      const fs = yield* FileSystem.FileSystem;
-      const pathService = yield* Path.Path;
-      yield* initRepoWithCommit(cwd);
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-
-      const movedClean = pathService.join(cwd, "moved-clean");
-      yield* fs.makeDirectory(movedClean);
-      yield* initRepoWithCommit(movedClean);
-
-      const trackedDirty = pathService.join(cwd, "repos", "app");
-      yield* fs.makeDirectory(trackedDirty, { recursive: true });
-      yield* initRepoWithCommit(trackedDirty);
-      yield* writeTextFile(trackedDirty, "delete-me.txt", "bye\n");
-      yield* git(trackedDirty, ["add", "delete-me.txt"]);
-      yield* git(trackedDirty, ["commit", "-m", "add delete-me"]);
-
-      yield* git(cwd, ["add", "moved-clean", "repos/app"]);
-      yield* git(cwd, ["commit", "-m", "track nested repos"]);
-      yield* git(cwd, ["config", "diff.ignoresubmodules", "dirty"]);
-
-      yield* writeTextFile(movedClean, "README.md", "# committed move\n");
-      yield* git(movedClean, ["add", "README.md"]);
-      yield* git(movedClean, ["commit", "-m", "advance head cleanly"]);
-
-      yield* writeTextFile(trackedDirty, "README.md", "# edited in nested repo\n");
-      yield* fs.remove(pathService.join(trackedDirty, "delete-me.txt"));
-      yield* writeTextFile(trackedDirty, "notes.txt", "untracked nested\n");
-
-      const dirtyWorktree = pathService.join(cwd, "repos", "app.worktrees", "1");
-      yield* fs.makeDirectory(pathService.dirname(dirtyWorktree), { recursive: true });
-      yield* git(trackedDirty, ["worktree", "add", "--detach", dirtyWorktree, "HEAD"]);
-      yield* writeTextFile(dirtyWorktree, "worktree.txt", "dirty worktree file\n");
-
-      const cleanWorktree = pathService.join(cwd, "repos", "app.worktrees", "2");
-      yield* git(trackedDirty, ["worktree", "add", "--detach", cleanWorktree, "HEAD"]);
-
-      const branchWorktree = pathService.join(cwd, "repos", "app.worktrees", "3");
-      yield* git(trackedDirty, [
-        "worktree",
-        "add",
-        "-b",
-        "feat/worktree-label",
-        branchWorktree,
-        "HEAD",
-      ]);
-      yield* writeTextFile(branchWorktree, "branch.txt", "branch worktree file\n");
-
-      const unborn = pathService.join(cwd, "unborn");
-      yield* fs.makeDirectory(unborn);
-      yield* git(unborn, ["init"]);
-      yield* writeTextFile(unborn, "draft.txt", "unborn draft\n");
-
-      yield* writeTextFile(cwd, "README.md", "# outer edit\n");
-
+      const { cwd, driver } = yield* makeNestedReviewFixture;
       const fullPreview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
       for (const kind of ["working-tree", "branch-range"] as const) {
         const source = fullPreview.sources.find((entry) => entry.kind === kind)!;
@@ -164,7 +168,12 @@ it.layer(layerTest)("nested review production wiring", (it) => {
         );
         assert.include(source.diff, "diff --git a/unborn/draft.txt b/unborn/draft.txt");
       }
+    }),
+  );
 
+  it.effect("reads metadata and single nested files, including an aliased worktree", () =>
+    Effect.gen(function* () {
+      const { cwd, driver } = yield* makeNestedReviewFixture;
       const metadataPreview = yield* driver.getReviewDiffPreview({
         cwd,
         metadataOnly: true,
@@ -221,7 +230,12 @@ it.layer(layerTest)("nested review production wiring", (it) => {
         "diff --git a/repos/app [stale-branch #3]/branch.txt b/repos/app [stale-branch #3]/branch.txt",
       );
       assert.include(singleAliasedSource.diff, "+branch worktree file");
+    }),
+  );
 
+  it.effect("reads nested file contents and counts nested branch changes", () =>
+    Effect.gen(function* () {
+      const { cwd, driver } = yield* makeNestedReviewFixture;
       const modifiedContents = yield* driver.getReviewDiffFileContents({
         cwd,
         sourceKind: "branch-range",
