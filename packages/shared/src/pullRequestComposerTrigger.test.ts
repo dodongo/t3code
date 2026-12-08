@@ -46,7 +46,6 @@ describe("detectPullRequestComposerTrigger", () => {
 });
 
 describe("insertPullRequestCompletion", () => {
-<<<<<<< HEAD
   it.each([""])("replaces the partial token and adds a space before %j", (suffix) => {
     const text = `thanks @ju${suffix}`;
     const trigger = detectPullRequestComposerTrigger(text, "thanks @ju".length, GITLAB)!;
@@ -55,39 +54,6 @@ describe("insertPullRequestCompletion", () => {
       cursor: "thanks @julius ".length,
     });
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each(["", "\nnext line", "\r\nnext line"])(
-    "replaces the partial token and adds a space before %j",
-    (suffix) => {
-      const text = `thanks @ju${suffix}`;
-      const trigger = detectPullRequestComposerTrigger(text, "thanks @ju".length, GITLAB)!;
-      expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
-        text: `thanks @julius ${suffix}`,
-        cursor: "thanks @julius ".length,
-      });
-    },
-  );
-
-  it("reuses the space that already follows and moves past it", () => {
-    const text = "#1 please look";
-    const trigger = detectPullRequestComposerTrigger(text, 2, GITLAB)!;
-    const inserted = insertPullRequestCompletion(text, trigger, "#123");
-    expect(inserted).toEqual({ text: "#123 please look", cursor: "#123 ".length });
-    expect(detectPullRequestComposerTrigger(inserted.text, inserted.cursor, GITLAB)).toBeNull();
-  });
-=======
-  it.each(["", "\nnext line", "\r\nnext line"])(
-    "replaces the partial token and adds a space before %j",
-    (suffix) => {
-      const text = `thanks @ju${suffix}`;
-      const trigger = detectPullRequestComposerTrigger(text, "thanks @ju".length, GITLAB)!;
-      expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
-        text: `thanks @julius ${suffix}`,
-        cursor: "thanks @julius ".length,
-      });
-    },
-  );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("debouncedPullRequestCompletionSearch", () => {

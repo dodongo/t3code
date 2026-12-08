@@ -136,7 +136,6 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.updatedAt).toEqual(projection.updatedAt);
   });
 
-<<<<<<< HEAD
   it.each(["thread.pull-request-synced"] as const)(
     "keeps the thread's activity time on %s",
     (type) => {
@@ -152,48 +151,6 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     },
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("keeps live token usage when the terminal provider turn omits it", () => {
-    const providerTurnId = ProviderTurnId.make("provider-turn-reducer");
-    const running = {
-      id: providerTurnId,
-      providerThreadId: ProviderThreadId.make("provider-thread-reducer"),
-      nodeId: NodeId.make("provider-node-reducer"),
-      runAttemptId: null,
-      nativeTurnRef: null,
-      ordinal: 1,
-      status: "running" as const,
-      startedAt: now,
-      completedAt: null,
-      tokenUsage: {
-        usedTokens: 50_000,
-        maxTokens: 200_000,
-        updatedAt: "2026-08-29T00:00:00.000Z",
-      },
-    };
-    const projection = { ...emptyProjection, providerTurns: [running] };
-    const event = {
-      id: "event-provider-turn-terminal",
-      type: "provider-turn.updated",
-      threadId,
-      driver: "codex",
-      occurredAt: now,
-      payload: {
-        ...running,
-        status: "completed",
-        completedAt: now,
-        tokenUsage: undefined,
-      },
-    } as OrchestrationV2DomainEvent;
-
-    const next = applyOrchestrationV2ProjectionEvent(projection, event);
-
-    expect(next?.providerTurns[0]?.status).toBe("completed");
-    expect(next?.providerTurns[0]?.tokenUsage).toEqual(running.tokenUsage);
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("applies thread lifecycle payloads instead of leaving stale metadata", () => {
     const archivedAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
     const event = {

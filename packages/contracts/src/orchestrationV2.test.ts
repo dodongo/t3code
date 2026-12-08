@@ -28,14 +28,6 @@ const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
-const decodeCheckpointFileSummary = Schema.decodeSync(OrchestrationV2CheckpointFileSummary);
-const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
@@ -488,23 +480,20 @@ describe("background work kinds from older or newer servers", () => {
         { taskId: "bg-1", description: "Background sleep", taskType: "local_bash" },
         { taskId: "bg-2" },
         { taskId: "bg-3", description: "Nightly", kind: "workflow", schedule: "0 3 * * *" },
-        {
-          taskId: "bg-4",
-          description: "codemode/codemode",
-          kind: "background_task",
-          detached: true,
-        },
+        { taskId: "bg-4", description: "npm test", kind: "command" },
         { taskId: "bg-5", kind: "subagent", childThreadId: "thread-child" },
         { taskId: "bg-6", kind: "subagent", providerInstanceId: "claudeAgent" },
+        { taskId: "bg-detached", kind: "background_task", detached: true },
       ],
     });
     expect(providerThread.pendingBackgroundTasks).toEqual([
       { taskId: "bg-1", description: "Background sleep", kind: "background_task" },
       { taskId: "bg-2", kind: "background_task" },
       { taskId: "bg-3", description: "Nightly", kind: "background_task" },
-      { taskId: "bg-4", description: "codemode/codemode", kind: "background_task", detached: true },
+      { taskId: "bg-4", description: "npm test", kind: "command" },
       { taskId: "bg-5", kind: "subagent", childThreadId: "thread-child" },
       { taskId: "bg-6", kind: "subagent", providerInstanceId: "claudeAgent" },
+      { taskId: "bg-detached", kind: "background_task", detached: true },
     ]);
     const encoded = encodeOrchestrationV2ProviderThreadJson(providerThread).pendingBackgroundTasks;
     expect(encoded).toEqual(providerThread.pendingBackgroundTasks);
@@ -524,6 +513,7 @@ describe("background work kinds from older or newer servers", () => {
       "bg-4",
       "bg-5",
       "bg-6",
+      "bg-detached",
     ]);
     expect(() =>
       decodeOrchestrationV2ProviderThreadJson({

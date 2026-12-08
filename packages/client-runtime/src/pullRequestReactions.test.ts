@@ -1,19 +1,10 @@
 import { type PullRequestReaction, type PullRequestReactionContent } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-<<<<<<< HEAD
 import {
   applyPendingPullRequestReactions,
   retainPendingPullRequestReactions,
 } from "./pullRequestReactions.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  applyPendingPullRequestReactions,
-  canReactPullRequestComment,
-} from "./pullRequestReactions.ts";
-=======
-import { applyPendingPullRequestReactions } from "./pullRequestReactions.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReaction {
   return {
@@ -60,7 +51,6 @@ describe("pending reactions", () => {
       ),
     ).toEqual([]);
   });
-<<<<<<< HEAD
 
   it("keeps only unsaved toggles the host has not reported yet", () => {
     const retained = retainPendingPullRequestReactions(
@@ -74,15 +64,4 @@ describe("pending reactions", () => {
     );
     expect([...retained]).toEqual([["rocket", { reacted: true }]]);
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("ignores a pending state the host has already caught up with", () => {
-    const reactions = [reaction({ count: 3, viewerHasReacted: true })];
-    expect(applyPendingPullRequestReactions(reactions, pending([["heart", true]]))).toEqual(
-      reactions,
-    );
-    expect(applyPendingPullRequestReactions([], pending([["heart", false]]))).toEqual([]);
-  });
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

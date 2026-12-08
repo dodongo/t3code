@@ -71,49 +71,10 @@ describe("resolvePathLinkTarget", () => {
   });
 
   // regression: #19627 Windows home paths match case-insensitively
-<<<<<<< HEAD
   it.each([["C:\\users\\alice\\project", "C:\\users\\alice\\notes.md:3"]])(
     "resolves home paths against the Windows cwd %s",
     (cwd, expected) => {
       expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
     },
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each([
-    ["C:\\users\\alice\\project", "C:\\users\\alice\\notes.md:3"],
-    ["C:/uSeRs/alice/project", "C:/uSeRs/alice\\notes.md:3"],
-  ])("resolves home paths against the Windows cwd %s", (cwd, expected) => {
-    expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
-  });
-  it("keeps home paths unchanged when no supported home can be inferred", () => {
-    for (const cwd of ["C:/work/project", "/Home/alice/project", "/users/alice/project"]) {
-      expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe("~/notes.md:3");
-    }
-  });
-});
-
-describe("fileLinkLabel", () => {
-  it.each([
-    [{ path: "/repo/src/http.ts", line: 42, column: 7 }, "http.ts · L42:C7"],
-    [{ path: "/repo/src/http.ts", line: 42, endLine: 64 }, "http.ts · L42–64"],
-    // macOS file names can be NFD (decomposed Hangul jamo); the label shows composed syllables.
-    [{ path: "/repo/\u1109\u1175\u110b\u1161\u11ab" }, "\uc2dc\uc548"],
-  ])("labels %o", (file, label) => {
-    expect(fileLinkLabel(file, new Map())).toBe(label);
-  });
-
-  it("composes an NFD parent-folder suffix", () => {
-    const path = "/repo/\u1109\u1175\u110b\u1161\u11ab/a.txt";
-    expect(
-      fileLinkLabel({ path }, buildFileLinkParentSuffixByPath([path, "/repo/other/a.txt"])),
-    ).toBe("a.txt · repo/\uc2dc\uc548");
-  });
-=======
-  it.each([
-    ["C:\\users\\alice\\project", "C:\\users\\alice\\notes.md:3"],
-    ["C:/uSeRs/alice/project", "C:/uSeRs/alice\\notes.md:3"],
-  ])("resolves home paths against the Windows cwd %s", (cwd, expected) => {
-    expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

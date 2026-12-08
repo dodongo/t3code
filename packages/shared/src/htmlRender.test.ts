@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-<<<<<<< HEAD
   htmlRenderFrameHeight,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  htmlRenderFileName,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -15,7 +10,6 @@ import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
 
-<<<<<<< HEAD
 describe("htmlRenderFrameHeight", () => {
   const responsive = {
     attachmentId: "a",
@@ -35,18 +29,6 @@ describe("htmlRenderFrameHeight", () => {
   });
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("htmlRenderFileName", () => {
-  it("never ends on half of an emoji at the length limit", () => {
-    const fits = "a".repeat(118);
-    const crosses = "a".repeat(119);
-    expect(htmlRenderFileName(`${fits}🚀 report`)).toBe(`${fits}🚀.html`);
-    expect(htmlRenderFileName(`${crosses}🚀 report`)).toBe(`${crosses}.html`);
-  });
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("injectHtmlRenderBootstrap", () => {
   it("puts the theme ahead of the page's own head content", () => {
     const html =

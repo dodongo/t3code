@@ -22,7 +22,6 @@ describe("unseenConnectDevices", () => {
       newest: 2_000,
     });
   });
-<<<<<<< HEAD
 });
 
 describe("mergeUnseenConnectDevices", () => {
@@ -43,13 +42,4 @@ describe("mergeUnseenConnectDevices", () => {
       { proofKeyThumbprint: "laptop" },
     ]);
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("reports the first key on a host that had none when this client looked", () => {
-    const empty = unseenConnectDevices([], undefined);
-    const stranger = device("stranger", 2_000);
-    expect(unseenConnectDevices([stranger], empty.newest).unseen).toEqual([stranger]);
-  });
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

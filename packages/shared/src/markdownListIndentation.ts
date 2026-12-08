@@ -29,13 +29,7 @@ interface RecoveredMarkdown {
   readonly source: string;
 }
 
-<<<<<<< HEAD
-const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix:";
-=======
-export const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix:";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+export const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
 
 export function isSameLineOverIndentedCode(
   node: MarkdownAstNode,

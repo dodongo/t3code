@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-<<<<<<< HEAD
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"
@@ -16,12 +15,9 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     "./collectStreamText": "./src/collectStreamText.ts",
     "./advertisedJsonSchema": "./src/advertisedJsonSchema.ts",
     "./processRunner": "./src/processRunner.ts",
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

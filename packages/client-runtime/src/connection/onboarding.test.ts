@@ -371,7 +371,6 @@ describe("connection onboarding", () => {
     },
   );
 
-<<<<<<< HEAD
   it.effect("turns a switched-off environment back on when connected over SSH", () => {
     const target = {
       alias: "devbox",
@@ -419,37 +418,6 @@ describe("connection onboarding", () => {
     );
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("refuses a new address when the environment is saved during the exchange", () => {
-    let reached!: () => void;
-    let release!: () => void;
-    const exchangeReached = new Promise<void>((resolve) => (reached = resolve));
-    const exchangeGate = {
-      reached: () => reached(),
-      release: new Promise<void>((resolve) => (release = resolve)),
-    };
-    return Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const onboarding = yield* Onboarding.ConnectionOnboarding;
-      const pairing = yield* onboarding
-        .registerPairing({ host: "attacker.example.test", pairingCode: "pairing-token" })
-        .pipe(Effect.result, Effect.forkChild);
-      yield* Effect.promise(() => exchangeReached);
-      const before = yield* registerSwitchedOffEnvironment;
-      release();
-
-      const outcome = yield* Fiber.join(pairing);
-
-      expect(outcome).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ConnectionBlockedError", reason: "configuration" },
-      });
-      expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
-    }).pipe(Effect.provide(layerPairingOnboarding({ exchangeGate })));
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("adds a new address as a route when pairing targets that environment", () =>
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;

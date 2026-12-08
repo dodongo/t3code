@@ -2,23 +2,12 @@ import { type ServerConfig, type ServerConfigStreamEvent } from "@t3tools/contra
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-<<<<<<< HEAD
 import {
   applyServerConfigProjection,
   expandServerConfigStreamEvent,
   reuseUnchanged,
 } from "./serverConfigProjection.ts";
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { applyServerConfigProjection, reuseUnchanged } from "./serverConfigProjection.ts";
-
-const encodeSettings = Schema.encodeSync(ServerSettings);
-const decodeSettings = Schema.decodeSync(ServerSettings);
-
-=======
-import { applyServerConfigProjection, reuseUnchanged } from "./serverConfigProjection.ts";
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("reuseUnchanged", () => {
   const provider = (checkedAt: string, skills: ReadonlyArray<string>) => ({
     instanceId: "claude",

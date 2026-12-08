@@ -9,12 +9,7 @@ import {
   getCloneDirectoryName,
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
-<<<<<<< HEAD
   resolveAddProjectEnvironment,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  sortAddProjectProviderSources,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 

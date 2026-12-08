@@ -56,35 +56,8 @@ describe("fallbackTextGenerationModelSelection", () => {
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
   });
-<<<<<<< HEAD
   it.each(["claude_work"])("uses the configured driver's text model for %s", (id) => {
     const configured = ProviderInstanceId.make(id);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("replaces and clears the fallback without carrying model options", () => {
-    const fallbackModelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "new" };
-    const settings = applyServerSettingsPatch(
-      {
-        ...DEFAULT_SERVER_SETTINGS,
-        fallbackModelSelection: {
-          ...fallbackModelSelection,
-          model: "old",
-          options: [{ id: "effort", value: "high" }],
-        },
-      },
-      { fallbackModelSelection },
-    );
-    expect(settings.fallbackModelSelection).toEqual(fallbackModelSelection);
-    expect(
-      applyServerSettingsPatch(settings, { fallbackModelSelection: null }).fallbackModelSelection,
-    ).toBeNull();
-  });
-  it("falls back to a configured non-default instance", () => {
-    const configured = ProviderInstanceId.make("codex_work");
-=======
-  it("falls back to a configured non-default instance", () => {
-    const configured = ProviderInstanceId.make("codex_work");
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const providerInstances = {
       [configured]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
     };

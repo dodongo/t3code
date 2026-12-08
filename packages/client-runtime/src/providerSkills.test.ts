@@ -11,12 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   getProviderSkillsForSlashMenu,
-<<<<<<< HEAD
   getProviderSlashCommandsForSlashMenu,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  hasCompleteProviderWorkspaceSnapshot,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   isProviderWorkspaceSnapshotScanning,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,

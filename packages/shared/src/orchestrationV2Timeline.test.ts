@@ -185,7 +185,6 @@ describe.each([
     }
   });
 });
-<<<<<<< HEAD
 
 describe("looksLikeInterimNarration", () => {
   it.each([
@@ -197,88 +196,3 @@ describe("looksLikeInterimNarration", () => {
     expect(looksLikeInterimNarration(text)).toBe(expected);
   });
 });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-describe("indexed timeline visibility", () => {
-  it.each([
-    ...[...ordinaryStatuses, "queued" as const].flatMap(
-      (status) =>
-        [
-          {
-            statuses: ["rolled_back", status],
-            visible: status !== "queued",
-            ordinaryVisible: true,
-          },
-          { statuses: ["cancelled", status], visible: status !== "queued", ordinaryVisible: true },
-          { statuses: [status, "rolled_back"], visible: false, ordinaryVisible: false },
-          { statuses: [status, "cancelled"], visible: false, ordinaryVisible: true },
-        ] as const,
-    ),
-    { statuses: ["rolled_back", "cancelled"], visible: false, ordinaryVisible: true },
-    { statuses: ["cancelled", "rolled_back"], visible: false, ordinaryVisible: false },
-    {
-      statuses: ["rolled_back", "running", "cancelled", "completed"],
-      visible: true,
-      ordinaryVisible: true,
-    },
-  ] satisfies ReadonlyArray<{
-    statuses: ReadonlyArray<VisibilityInput["runs"][number]["status"]>;
-    visible: boolean;
-    ordinaryVisible: boolean;
-  }>)(
-    "uses the last duplicate run status in $statuses",
-    ({ statuses, visible, ordinaryVisible }) => {
-      const queued = { type: "user_message", inputIntent: "queued_turn", runId, nodeId } as const;
-      const ordinary = { type: "assistant_message", runId, nodeId } as const;
-      const isVisible = createOrchestrationV2TurnItemVisibility({
-        runs: statuses.map((status) => ({ id: runId, status })),
-        attempts: [],
-        items: [queued, ordinary],
-      });
-      expect(isVisible(queued)).toBe(visible);
-      expect(isVisible(ordinary)).toBe(ordinaryVisible);
-    },
-  );
-
-  it("preserves frozen rows and reads fresh status and attempt snapshots", () => {
-    const item = Object.freeze({ type: "run_interrupt_result", runId, nodeId } as const);
-    const queued = Object.freeze({
-      type: "user_message",
-      inputIntent: "queued_turn",
-      runId,
-      nodeId,
-    } as const);
-    const items = Object.freeze([item, queued]);
-    const attempts = Object.freeze([
-      Object.freeze({ runId, rootNodeId: nodeId, status: "superseded" } as const),
-    ]);
-    const runs = Object.freeze([Object.freeze({ id: runId, status: "running" } as const)]);
-    const input = Object.freeze({ runs, attempts, items });
-    const before = structuredClone(input);
-    const visible = items.filter(createOrchestrationV2TurnItemVisibility(input));
-    expect(visible).toEqual([queued]);
-    expect(visible[0]).toBe(queued);
-    expect(input).toEqual(before);
-    expect(
-      items.filter(createOrchestrationV2TurnItemVisibility({ ...input, attempts: [] })),
-    ).toEqual(items);
-    expect(
-      items.filter(
-        createOrchestrationV2TurnItemVisibility({
-          ...input,
-          runs: [{ id: runId, status: "cancelled" }],
-        }),
-      ),
-    ).toEqual([]);
-    expect(
-      items.filter(
-        createOrchestrationV2TurnItemVisibility({
-          ...input,
-          items: [...items, { type: "run_interrupt_request", runId, nodeId: null }],
-        }),
-      ),
-    ).toEqual(items);
-  });
-});
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

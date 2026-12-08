@@ -3,13 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   filePreviewKind,
   decodeFilePreviewText,
-<<<<<<< HEAD
   epubPreviewRequest,
   epubPreviewUrl,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  FILE_TEXT_PREVIEW_MAX_BYTES,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   hostPreviewMimeTypeFromExtension,
   isWorkspaceFontPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -53,7 +48,6 @@ describe("workspace file previews", () => {
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
   });
-<<<<<<< HEAD
   it.each(["ttf"])("previews %s fonts through signed host assets", (extension) => {
     expect(
       filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
@@ -67,47 +61,6 @@ describe("workspace file previews", () => {
       "archive",
     );
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("recognizes compound archives and MIME aliases", () => {
-    expect(filePreviewKind({ name: "archive.tar.gz" })).toBe("archive");
-    expect(filePreviewKind({ name: "download", mimeType: "application/x-gzip" })).toBe("archive");
-    expect(filePreviewKind({ name: "download", mimeType: "application/x-sqlite3" })).toBe("sqlite");
-    expect(filePreviewKind({ name: "misleading.zip", mimeType: "application/pdf" })).toBe("pdf");
-  });
-  it.each(["ttf", "otf", "woff", "woff2"])(
-    "previews %s fonts through signed host assets",
-    (extension) => {
-      expect(
-        filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
-      ).toBe("font");
-      expect(filePreviewKind({ name: "download", mimeType: `font/${extension}` })).toBe("font");
-      expect(isWorkspaceFontPreviewPath(`/tmp/sample.${extension.toUpperCase()}`)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(`sample.${extension}`)).toBe(true);
-      expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(`font/${extension}`);
-      expect(isWorkspaceFontPreviewPath(`sample.${extension}?download=1`)).toBe(false);
-      expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
-        "archive",
-      );
-    },
-  );
-=======
-  it.each(["ttf", "otf", "woff", "woff2"])(
-    "previews %s fonts through signed host assets",
-    (extension) => {
-      expect(
-        filePreviewKind({ name: `sample.${extension}`, mimeType: "application/octet-stream" }),
-      ).toBe("font");
-      expect(filePreviewKind({ name: "download", mimeType: `font/${extension}` })).toBe("font");
-      expect(isWorkspaceFontPreviewPath(`/tmp/sample.${extension.toUpperCase()}`)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(`sample.${extension}`)).toBe(true);
-      expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(`font/${extension}`);
-      expect(isWorkspaceFontPreviewPath(`sample.${extension}?download=1`)).toBe(false);
-      expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
-        "archive",
-      );
-    },
-  );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.each([
     [
       "quarterly-report.DOCX",

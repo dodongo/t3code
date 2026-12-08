@@ -97,7 +97,6 @@ describe("createInboxReturnTracker", () => {
     expect(tracker.returnedAt(thread("a", false))).toBe(14_500);
   });
 
-<<<<<<< HEAD
   it.each([{ hasPendingApprovals: true }, { pinnedAt: "2026-06-01T00:00:01Z" }])(
     "ends a grace immediately for attention or manual placement: %j",
     (change) => {
@@ -111,116 +110,6 @@ describe("createInboxReturnTracker", () => {
     },
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each([
-    { hasPendingApprovals: true },
-    { hasPendingUserInput: true },
-    { pendingSubagentRequest: "approval" as const },
-    { pendingSubagentRequest: "user_input" as const },
-    { pendingGuestMessageCount: 1 },
-    { interactionMode: "plan" as const, hasActionableProposedPlan: true },
-    { runtime: { ...thread("a", true).runtime!, status: "failed" as const, lastError: "failed" } },
-    { pinnedAt: "2026-06-01T00:00:01Z" },
-    { settledOverride: "settled" as const },
-    { snoozedUntil: "2026-06-02T00:00:00Z" },
-    { activeOrderKey: "manual-order" },
-  ])("ends a grace immediately for attention or manual placement: %j", (change) => {
-    const tracker = createInboxReturnTracker();
-    tracker.observe([thread("a", true)]);
-    tracker.observe([thread("a", false)]);
-    tracker.observe([{ ...thread("a", false), ...change }]);
-    expect(tracker.isWorking(thread("a", false))).toBe(false);
-    expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it.each(["interrupted", "cancelled", "rolled_back"] as const)(
-    "holds a %s run, because the server can still settle it",
-    (status) => {
-      const tracker = createInboxReturnTracker();
-      const stopped = {
-        ...thread("a", false),
-        latestRun: {
-          runId: RunId.make("stopped"),
-          status,
-          requestedAt: null,
-          startedAt: null,
-          completedAt: null,
-          assistantMessageId: null,
-        },
-      };
-      tracker.observe([thread("a", true)]);
-      tracker.observe([stopped]);
-      expect(tracker.isWorking(stopped)).toBe(true);
-      tracker.observe([{ ...stopped, settledOverride: "settled" as const }]);
-      expect(tracker.isWorking(stopped)).toBe(false);
-    },
-  );
-
-  it("grants grace after a retained expired snooze", () => {
-    const tracker = createInboxReturnTracker();
-    const retained = {
-      snoozedAt: "1970-01-01T00:00:01.000Z",
-      snoozedUntil: "1970-01-01T00:00:05.000Z",
-      latestRun: {
-        runId: RunId.make("completed-wake"),
-        status: "completed" as const,
-        requestedAt: "1970-01-01T00:00:02.000Z",
-        startedAt: "1970-01-01T00:00:02.000Z",
-        completedAt: "1970-01-01T00:00:09.000Z",
-        assistantMessageId: null,
-      },
-    };
-    const active = { ...thread("a", true), ...retained };
-    const finished = { ...thread("a", false), ...retained };
-    tracker.observe([active]);
-    tracker.observe([finished]);
-    expect(tracker.isWorking(finished)).toBe(true);
-    expect(tracker.returnedAt(finished)).toBeUndefined();
-    vi.advanceTimersByTime(1_999);
-    expect(tracker.isWorking(finished)).toBe(true);
-    vi.advanceTimersByTime(1);
-    expect(tracker.isWorking(finished)).toBe(false);
-    expect(tracker.returnedAt(finished)).toBe(12_000);
-  });
-
-  it("does not grant grace to a future snooze after background completion", () => {
-    const tracker = createInboxReturnTracker();
-    const retained = {
-      snoozedAt: "1970-01-01T00:00:01.000Z",
-      snoozedUntil: "1970-01-01T00:00:30.000Z",
-    };
-    tracker.observe([{ ...thread("a", true), ...retained }]);
-    const finished = { ...thread("a", false), ...retained };
-    tracker.observe([finished]);
-    expect(tracker.isWorking(finished)).toBe(false);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-=======
-  it.each([
-    { hasPendingApprovals: true },
-    { hasPendingUserInput: true },
-    { pendingSubagentRequest: "approval" as const },
-    { pendingSubagentRequest: "user_input" as const },
-    { pendingGuestMessageCount: 1 },
-    { interactionMode: "plan" as const, hasActionableProposedPlan: true },
-    { runtime: { ...thread("a", true).runtime!, status: "failed" as const, lastError: "failed" } },
-    { pinnedAt: "2026-06-01T00:00:01Z" },
-    { settledOverride: "settled" as const },
-    { snoozedUntil: "2026-06-02T00:00:00Z" },
-    { activeOrderKey: "manual-order" },
-  ])("ends a grace immediately for attention or manual placement: %j", (change) => {
-    const tracker = createInboxReturnTracker();
-    tracker.observe([thread("a", true)]);
-    tracker.observe([thread("a", false)]);
-    tracker.observe([{ ...thread("a", false), ...change }]);
-    expect(tracker.isWorking(thread("a", false))).toBe(false);
-    expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("stamps only stable returns and sorts them in their actual return order", () => {
     const tracker = createInboxReturnTracker();
     const a = { ...thread("a", false), createdAt: "1970-01-01T00:00:00Z" };
@@ -238,7 +127,6 @@ describe("createInboxReturnTracker", () => {
       "a",
     ]);
   });
-<<<<<<< HEAD
 });
 
 describe("resolveThreadListStatus", () => {
@@ -298,48 +186,4 @@ describe("resolveThreadListStatus", () => {
       }),
     ).toBe("waiting");
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("cancels pending timers for removed threads and disabled shelves", () => {
-    const tracker = createInboxReturnTracker();
-    const notify = vi.fn();
-    tracker.subscribe(notify);
-    tracker.observe([thread("a", true)]);
-    tracker.observe([thread("a", false)]);
-    tracker.observe([]);
-    expect(vi.getTimerCount()).toBe(0);
-    tracker.observe([thread("a", true)]);
-    tracker.observe([thread("a", false)]);
-    tracker.observe(null);
-    vi.advanceTimersByTime(2_000);
-    expect(notify).not.toHaveBeenCalled();
-    expect(tracker.returnedAt(thread("a", false))).toBeUndefined();
-  });
-});
-
-describe("sortWorkingThreadsBySend", () => {
-  it("orders by the last message the user sent, not by later runs", () => {
-    const sentFirst = {
-      ...thread("sent-first", true),
-      latestUserAuthoredMessageAt: "2026-06-01T01:00:00.000Z",
-      latestRun: {
-        runId: RunId.make("run:wake"),
-        status: "running" as const,
-        requestedAt: "2026-06-01T04:00:00.000Z",
-        startedAt: "2026-06-01T04:00:00.000Z",
-        completedAt: null,
-        assistantMessageId: null,
-      },
-    };
-    const sentLast = {
-      ...thread("sent-last", true),
-      latestUserAuthoredMessageAt: "2026-06-01T02:00:00.000Z",
-    };
-    const launched = { ...thread("launched", true), latestUserAuthoredMessageAt: null };
-    expect(
-      sortWorkingThreadsBySend([launched, sentFirst, sentLast]).map((thread) => thread.id),
-    ).toEqual(["sent-last", "sent-first", "launched"]);
-  });
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

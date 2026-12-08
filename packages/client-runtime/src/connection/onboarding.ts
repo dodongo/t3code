@@ -336,13 +336,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
   });
 });
 
-<<<<<<< HEAD
 const provisionSshRegistration = Effect.fn(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-export const prepareSshRegistration = Effect.fn(
-=======
-const prepareSshRegistration = Effect.fn(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "clientRuntime.connection.onboarding.prepareSshRegistration",
 )(function* (input: SshConnectionInput) {
   const gateway = yield* ClientCapabilities.SshEnvironmentGateway;

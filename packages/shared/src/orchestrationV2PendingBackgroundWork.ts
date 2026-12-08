@@ -100,10 +100,12 @@ export function hasPendingBackgroundSubagent(
 }
 
 export function backgroundWorkHoldsCompletion(
-  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "detached">>,
 ): boolean {
   return tasks.some(
-    (task) => task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind),
+    (task) =>
+      task.awaited === true ||
+      (task.detached !== true && backgroundWorkKindHoldsCompletion(task.kind)),
   );
 }
 
@@ -169,13 +171,8 @@ type PendingBackgroundWorkTurnItem = {
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
-<<<<<<< HEAD
   readonly origin?: string;
   readonly subagentId?: string;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-  readonly origin?: Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>["origin"];
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 };
 
 function isLatestRunSettledForBackgroundWait(

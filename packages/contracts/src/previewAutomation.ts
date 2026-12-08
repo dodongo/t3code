@@ -1,17 +1,12 @@
 import { Schema } from "effect";
 
-<<<<<<< HEAD
-import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-=======
 import {
   EnvironmentId,
+  NonBlankString,
   SECRET_REF_PATTERN,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
   PREVIEW_VIEWPORT_MAX_AREA,
   PreviewRenderedViewportSize,

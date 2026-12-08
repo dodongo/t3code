@@ -1,13 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-<<<<<<< HEAD
-import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-=======
-import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),

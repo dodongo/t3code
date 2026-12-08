@@ -19,29 +19,6 @@ describe("projectMonogram", () => {
     expect(projectMonogram("건강 상담")).toBe("건");
     expect(projectMonogram("〆切管理")).toBe("〆");
     expect(projectMonogram("ー長")).toBe("ー");
-<<<<<<< HEAD
     expect(projectMonogram("か\u309Aな")).toBe("か\u309A");
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  });
-
-  it("normalizes width and keeps supplementary ideographs whole", () => {
-    expect(projectMonogram("ｶﾞﾅ")).toBe("ガ");
-    expect(projectMonogram("𠮷野家")).toBe("𠮷");
-  });
-
-  it("keys mixed names on their first letter or number", () => {
-    expect(projectMonogram("健康App")).toBe("健");
-    expect(projectMonogram("  健康 Paseo")).toBe("健");
-    expect(projectMonogram("Paseo 健康")).toBe("P健");
-    expect(projectMonogram("AI助手")).toBe("A手");
-  });
-
-  it("falls back when the name has no letters or digits", () => {
-    expect(projectMonogram("")).toBe("PR");
-    expect(projectMonogram("—")).toBe("PR");
-  });
-=======
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

@@ -9,13 +9,6 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  ThreadId,
-  type OrchestrationV2ExecutionNode,
-=======
-  ThreadId,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";

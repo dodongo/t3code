@@ -1,28 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-<<<<<<< HEAD
 import * as Exit from "effect/Exit";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as Layer from "effect/Layer";
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as Option from "effect/Option";
-<<<<<<< HEAD
 import * as TestClock from "effect/testing/TestClock";
 import * as RpcSession from "../rpc/session.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as Ref from "effect/Ref";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import * as RpcSession from "../rpc/session.ts";
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
-<<<<<<< HEAD
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -31,17 +15,6 @@ import {
   SshConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  ConnectionBlockedError,
-  ConnectionTransientError,
-  SshConnectionTarget,
-  type PreparedConnection,
-} from "./model.ts";
-import * as ConnectionResolver from "./resolver.ts";
-=======
-import { ConnectionBlockedError, ConnectionTransientError, SshConnectionTarget } from "./model.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({

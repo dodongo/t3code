@@ -1,20 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-<<<<<<< HEAD
 import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  MIN_SCHEDULED_TASK_INTERVAL_MS,
-  ScheduledTaskSchedule,
-  ScheduledTaskUpsertSchedule,
-} from "./scheduledTask.ts";
-
-const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
-=======
-import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
 describe("ScheduledTaskSchedule", () => {

@@ -1,12 +1,3 @@
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-// @effect-diagnostics nodeBuiltinImport:off - The retention test forces garbage collection in Node.
-import * as NodeTimersPromises from "node:timers/promises";
-import * as NodeV8 from "node:v8";
-import * as NodeVM from "node:vm";
-=======
-// @effect-diagnostics nodeBuiltinImport:off - The retention test forces garbage collection in Node.
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
   EnvironmentId,
   IssueTrackerKind,

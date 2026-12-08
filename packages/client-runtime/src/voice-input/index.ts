@@ -29,12 +29,8 @@ export {
   prepareEnvironmentSpeech,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
-<<<<<<< HEAD
-  unloadEnvironmentSpeechModel,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
   speakEnvironmentText,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+  unloadEnvironmentSpeechModel,
   transcribeEnvironmentPcm,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,

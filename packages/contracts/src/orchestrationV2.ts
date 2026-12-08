@@ -546,7 +546,6 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
-<<<<<<< HEAD
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
@@ -564,8 +563,6 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 export const OrchestrationV2DeniedSkills = Schema.Array(SkillName);
 
 const delegatedSkillPolicyFields = {
@@ -573,7 +570,6 @@ const delegatedSkillPolicyFields = {
   delegationProfile: Schema.optional(DelegationProfileName),
 };
 
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,

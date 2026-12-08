@@ -93,7 +93,6 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
-<<<<<<< HEAD
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
     expect(
       projectThreadAwarenessV2({
@@ -105,19 +104,6 @@ describe("projectThreadAwarenessV2", () => {
     ).toBe("completed");
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("keeps an older activity run visible over a newer cancelled run", () => {
-    expect(
-      projectThreadAwarenessV2({
-        environmentId: "env-1" as EnvironmentId,
-        project,
-        thread: v2Thread({ status: "cancelled", activityRunStatus: "running" }),
-      }),
-    ).toMatchObject({ phase: "running", headline: "Agent is working" });
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.each([
     ["completed", "completed", false],
     ["monitor-held", "completed", true],

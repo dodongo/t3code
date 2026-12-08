@@ -195,27 +195,7 @@ describe("splitMarkdown", () => {
     expect(chunks.map((chunk) => chunk.text).join("\n")).toBe(md);
   });
 
-<<<<<<< HEAD
   it.each([""])("collects link definitions outside code with fence indent %j", (indent) => {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each([
-    ["one space", " # References"],
-    ["two spaces", "  ### References"],
-    ["three spaces", "   ###### References"],
-  ])("collects definitions after headings indented by %s without cutting there", (_, heading) => {
-    const intro = "[Release notes][release]\n";
-    const definition = "[release]: /releases";
-    const appendix = ["## Appendix", heading, definition].join("\n");
-    const result = splitMarkdown(`${intro}\n${appendix}`, 1);
-
-    expect(result.definitions).toBe(definition);
-    expect(result.chunks.map((chunk) => chunk.text)).toEqual([intro, appendix]);
-  });
-
-  it.each(["", " "])("collects link definitions outside code with fence indent %j", (indent) => {
-=======
-  it.each(["", " "])("collects link definitions outside code with fence indent %j", (indent) => {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const text = [
       "[![badge][b]][site]",
       "",

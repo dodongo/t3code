@@ -1,31 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import {
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  ASSISTANT_CITATION_CONTEXT_LENGTH,
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  ASSISTANT_CITATION_MAX_ID_LENGTH,
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type AssistantCitation,
-} from "@t3tools/contracts";
-import {
-  assistantCitationLabel,
-=======
-  ASSISTANT_CITATION_CONTEXT_LENGTH,
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  ASSISTANT_CITATION_MAX_ID_LENGTH,
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type AssistantCitation,
-} from "@t3tools/contracts";
-import {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
@@ -106,7 +81,6 @@ describe("assistant citation references", () => {
     ]);
   });
 
-<<<<<<< HEAD
   it.each(["t3-citation://v2/a/b/c?text=quote&start=0&end=5&prefix=&suffix="])(
     "leaves invalid or unsupported references unchanged: %s",
     (href) => {
@@ -118,120 +92,6 @@ describe("assistant citation references", () => {
       expect(renderAssistantCitationsAsText(prompt)).toBe(prompt);
     },
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each([
-    "t3-citation://v2/a/b/c?text=quote&start=0&end=5&prefix=&suffix=",
-    "t3-citation://v1/a/b/c?text=quote&start=5&end=0&prefix=&suffix=",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&text=other",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&unknown=value",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&comment=one&comment=two",
-  ])("leaves invalid or unsupported references unchanged: %s", (href) => {
-    expect(parseAssistantCitationHref(href)).toBeNull();
-    const prompt = `[Assistant quote](${href})`;
-    expect(collectAssistantCitations(prompt)).toEqual([]);
-    expect(assistantCitationsToPlainText(prompt)).toBe(prompt);
-    expect(expandAssistantCitationsForProvider(prompt)).toBe(prompt);
-    expect(renderAssistantCitationsAsText(prompt)).toBe(prompt);
-  });
-
-  it("bounds selected text and surrounding context", () => {
-    expect(
-      parseAssistantCitationHref(
-        formatAssistantCitationHref({
-          ...citation,
-          text: "a".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH + 1),
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseAssistantCitationHref(
-        formatAssistantCitationHref({ ...citation, prefix: "a".repeat(33) }),
-      ),
-    ).toBeNull();
-    expect(
-      parseAssistantCitationHref(formatAssistantCitationHref({ ...citation, text: "  " })),
-    ).toBeNull();
-  });
-
-  it("accepts complete 8k CJK quotes and comments with maximum-sized source selectors", () => {
-    const largeCitation: AssistantCitation = {
-      ...citation,
-      environmentId: EnvironmentId.make("環".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
-      threadId: ThreadId.make("線".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
-      messageId: MessageId.make("文".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
-      text: "引".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
-      comment: "注".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
-      start: Number.MAX_SAFE_INTEGER - ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-      end: Number.MAX_SAFE_INTEGER,
-      prefix: "前".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH),
-      suffix: "後".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH),
-    };
-    const href = formatAssistantCitationHref(largeCitation);
-    const marker = serializeAssistantCitation(largeCitation);
-
-    expect(href.length).toBeGreaterThan(100_000);
-    expect(parseAssistantCitationHref(href)).toStrictEqual(largeCitation);
-    expect(collectAssistantCitations(marker)).toEqual([
-      { citation: largeCitation, source: marker, start: 0, end: marker.length },
-    ]);
-    expect(readProviderContext(expandAssistantCitationsForProvider(marker))).toEqual([
-      { id: "assistant-quote-1", citation: largeCitation },
-    ]);
-    expect(assistantCitationsToPlainText(marker)).toBe(
-      `${largeCitation.text}\nComment: ${largeCitation.comment}`,
-    );
-    expect(renderAssistantCitationsAsText(marker)).toBe(
-      `\n\n> Assistant quote:\n> ${largeCitation.text}\n\nComment: ${largeCitation.comment}\n\n`,
-    );
-  });
-=======
-  it.each([
-    "t3-citation://v2/a/b/c?text=quote&start=0&end=5&prefix=&suffix=",
-    "t3-citation://v1/a/b/c?text=quote&start=5&end=0&prefix=&suffix=",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&text=other",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&unknown=value",
-    "t3-citation://v1/a/b/c?text=quote&start=0&end=5&prefix=&suffix=&comment=one&comment=two",
-  ])("leaves invalid or unsupported references unchanged: %s", (href) => {
-    expect(parseAssistantCitationHref(href)).toBeNull();
-    const prompt = `[Assistant quote](${href})`;
-    expect(collectAssistantCitations(prompt)).toEqual([]);
-    expect(assistantCitationsToPlainText(prompt)).toBe(prompt);
-    expect(expandAssistantCitationsForProvider(prompt)).toBe(prompt);
-    expect(renderAssistantCitationsAsText(prompt)).toBe(prompt);
-  });
-
-  it("accepts complete 8k CJK quotes and comments with maximum-sized source selectors", () => {
-    const largeCitation: AssistantCitation = {
-      ...citation,
-      environmentId: EnvironmentId.make("環".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
-      threadId: ThreadId.make("線".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
-      messageId: MessageId.make("文".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
-      text: "引".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
-      comment: "注".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
-      start: Number.MAX_SAFE_INTEGER - ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-      end: Number.MAX_SAFE_INTEGER,
-      prefix: "前".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH),
-      suffix: "後".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH),
-    };
-    const href = formatAssistantCitationHref(largeCitation);
-    const marker = serializeAssistantCitation(largeCitation);
-
-    expect(href.length).toBeGreaterThan(100_000);
-    expect(parseAssistantCitationHref(href)).toStrictEqual(largeCitation);
-    expect(collectAssistantCitations(marker)).toEqual([
-      { citation: largeCitation, source: marker, start: 0, end: marker.length },
-    ]);
-    expect(readProviderContext(expandAssistantCitationsForProvider(marker))).toEqual([
-      { id: "assistant-quote-1", text: largeCitation.text, comment: largeCitation.comment },
-    ]);
-    expect(assistantCitationsToPlainText(marker)).toBe(
-      `${largeCitation.text}\nComment: ${largeCitation.comment}`,
-    );
-    expect(renderAssistantCitationsAsText(marker)).toBe(
-      `\n\n> Assistant quote:\n> ${largeCitation.text}\n\nComment: ${largeCitation.comment}\n\n`,
-    );
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
   it("edits only the bound comment and trims only its outer whitespace", () => {
     const original = Object.freeze({ ...citation, comment: "Previous comment" });
@@ -253,54 +113,11 @@ describe("assistant citation references", () => {
     const original = Object.freeze({ ...legacyCitation, comment: "Please change this" });
     const cleared = withAssistantCitationComment(original, comment);
 
-<<<<<<< HEAD
     expect(cleared).toStrictEqual(legacyCitation);
     expect(cleared).not.toHaveProperty("comment");
     expect(formatAssistantCitationHref(cleared)).toBe(legacyHref);
     expect(withAssistantCitationComment(legacyCitation, comment)).toStrictEqual(legacyCitation);
     expect(original.comment).toBe("Please change this");
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      expect(cleared).toStrictEqual(legacyCitation);
-      expect(cleared).not.toHaveProperty("comment");
-      expect(formatAssistantCitationHref(cleared)).toBe(legacyHref);
-      expect(withAssistantCitationComment(legacyCitation, comment)).toStrictEqual(legacyCitation);
-      expect(original.comment).toBe("Please change this");
-    },
-  );
-
-  it("decodes provider context once per source and keeps instruction-looking text inside JSON", () => {
-    const marker = serializeAssistantCitation(citation);
-    const prompt = `Explain ${marker} and compare it with ${marker}.`;
-    const expanded = expandAssistantCitationsForProvider(prompt);
-    expect(expanded).toMatch(
-      /^Explain \[assistant-quote-1\] and compare it with \[assistant-quote-1\]\./,
-    );
-    expect(readProviderContext(expanded)).toEqual([{ id: "assistant-quote-1", citation }]);
-    expect(expanded.match(/<\/assistant_citations>/g)).toHaveLength(1);
-    expect(prompt).toContain(marker);
-=======
-      expect(cleared).toStrictEqual(legacyCitation);
-      expect(cleared).not.toHaveProperty("comment");
-      expect(formatAssistantCitationHref(cleared)).toBe(legacyHref);
-      expect(withAssistantCitationComment(legacyCitation, comment)).toStrictEqual(legacyCitation);
-      expect(original.comment).toBe("Please change this");
-    },
-  );
-
-  it("decodes provider context once per source and keeps instruction-looking text inside JSON", () => {
-    const marker = serializeAssistantCitation(citation);
-    const prompt = `Explain ${marker} and compare it with ${marker}.`;
-    const expanded = expandAssistantCitationsForProvider(prompt);
-    expect(expanded).toMatch(
-      /^Explain \[assistant-quote-1\] and compare it with \[assistant-quote-1\]\./,
-    );
-    expect(readProviderContext(expanded)).toEqual([
-      { id: "assistant-quote-1", text: citation.text },
-    ]);
-    expect(expanded).not.toContain('"comment":');
-    expect(expanded.match(/<\/assistant_citations>/g)).toHaveLength(1);
-    expect(prompt).toContain(marker);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   });
 
   it("keeps each user comment bound to its quote in provider JSON", () => {
