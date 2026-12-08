@@ -203,12 +203,6 @@ const decodeReviewThreadsJson = (raw: string) =>
 const decodeReviewThreadCommentsJson = (raw: string) =>
   through(ReviewThreadComments.result, toReviewThreadCommentsPage)(withReviewDefaults(raw));
 const decodeViewerPermissionsJson = through(ViewerPermissions.result, toViewerPermissions);
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const decodeLabelCandidatesJson = through(LabelCandidates.result, toLabelCandidates);
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const decodeReviewerCandidatesJson = through(ReviewerCandidates.result, toReviewerCandidates);
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
@@ -603,88 +597,7 @@ describe("pull request detail decoding", () => {
     ]);
   });
 
-<<<<<<< HEAD
   it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("keeps a cancelled check when the newer run is another workflow with the same name", () => {
-    const detail = detailOf([
-      inWorkflow({
-        name: "test",
-        workflowName: "CI",
-        workflowId: "W_kwDORLtfbc4N00ni",
-        runNumber: 95379,
-        conclusion: "CANCELLED",
-      }),
-      inWorkflow({
-        name: "lint",
-        workflowName: "CI",
-        workflowId: "W_kwDORLtfbc4ToKTh",
-        runNumber: 95380,
-        conclusion: "SUCCESS",
-      }),
-    ]);
-
-    expect(detail.checks.map((check) => [check.name, check.status])).toContainEqual([
-      "test",
-      "cancelled",
-    ]);
-    expect(detail.checksState).toBe("failing");
-  });
-
-  it("drops a required cancelled check once a newer run reports it, whenever it finished", () => {
-    const detail = detailOf([
-      inWorkflow({
-        name: "test",
-        workflowName: "CI",
-        runNumber: 41,
-        conclusion: "CANCELLED",
-        isRequired: true,
-        startedAt: "2026-10-30T10:00:00Z",
-        completedAt: "2026-10-30T10:09:00Z",
-      }),
-      inWorkflow({
-        name: "test",
-        workflowName: "CI",
-        runNumber: 42,
-        conclusion: "SUCCESS",
-        isRequired: true,
-        startedAt: "2026-10-30T10:01:00Z",
-        completedAt: "2026-10-30T10:05:00Z",
-      }),
-    ]);
-
-    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([["test", "success"]]);
-    expect(detail.checksState).toBe("passing");
-  });
-
-  it.each([
-    ["a push", "push", "push", "CANCELLED", false, "cancelled"],
-    ["another event", "pull_request", "pull_request_target", "CANCELLED", false, "cancelled"],
-    ["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"],
-    [
-      "a pull request run, if required",
-      "pull_request",
-      "pull_request",
-      "CANCELLED",
-      true,
-      "cancelled",
-    ],
-  ])(
-=======
-  it.each([
-    ["a push", "push", "push", "CANCELLED", false, "cancelled"],
-    ["another event", "pull_request", "pull_request_target", "CANCELLED", false, "cancelled"],
-    ["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"],
-    [
-      "a pull request run, if required",
-      "pull_request",
-      "pull_request",
-      "CANCELLED",
-      true,
-      "cancelled",
-    ],
-  ])(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "keeps an older run's check when the newer run is %s",
     (_label, olderEvent, newerEvent, conclusion, isRequired, status) => {
       const detail = detailOf([

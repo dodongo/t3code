@@ -493,22 +493,14 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
-<<<<<<< HEAD
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
    */
   readonly deferMcpTools?: boolean | "proxy";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
-  readonly deferMcpTools?: boolean;
-=======
-  /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
-  readonly deferMcpTools?: boolean | "proxy";
   /** The agent exposes injected MCP servers natively, so it never needs the terminal fallback note. */
   readonly omitAcpMcpFallbackInstructions?: boolean;
   readonly appendsSystemPrompt?: (initializeResult: EffectAcpSchema.InitializeResponse) => boolean;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
@@ -1274,7 +1266,6 @@ export function acpMcpContext(
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
-<<<<<<< HEAD
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
@@ -1305,11 +1296,6 @@ export function acpMcpContext(
       ],
     })),
   ];
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-  const exposure = mcpToolExposureMode(deferMcpTools);
-  const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
@@ -2148,7 +2134,6 @@ interface ActiveAcpTurn {
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
-<<<<<<< HEAD
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
@@ -2158,12 +2143,6 @@ interface ActiveAcpTurn {
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-  inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
-  /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
-  turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -3618,7 +3597,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? notePromptProgress()
               : Effect.void,
           );
-<<<<<<< HEAD
         // Released commands die with their agent; nothing else ends their rows.
         const endReleasedTools = Effect.fnUntraced(function* (
           terminalStatus: "failed" | "interrupted",
@@ -3669,35 +3647,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           yield* terminalizeCarryoverSubagents(previousCarryover, "failed");
         });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-        // Released commands die with their agent; nothing else ends their rows.
-        const failReleasedTools = Effect.fnUntraced(function* () {
-          const active = yield* Ref.get(activeTurn);
-          const owners = new Map(yield* Ref.getAndSet(detachedUnawaitedTools, new Map()));
-          if (active !== null) {
-            for (const toolCallId of active.unawaitedToolCallIds) owners.set(toolCallId, active);
-          }
-          for (const [toolCallId, owner] of owners) {
-            const tool = owner.tools.get(toolCallId);
-            const status = tool === undefined ? undefined : toolStatus(tool.status);
-            if (tool !== undefined && (status === "pending" || status === "running"))
-              yield* emitTool(owner, tool, "failed");
-          }
-        });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
-<<<<<<< HEAD
               yield* requireRuntimeRestart;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-              yield* Ref.set(runtimeRestartRequired, true);
-=======
-              yield* Ref.set(runtimeRestartRequired, true);
-              yield* failReleasedTools();
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
                 // settled (running tool, pending request, or open reply) has no prompt to fail it.
@@ -7678,13 +7632,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
-<<<<<<< HEAD
                 yield* reconcileOutlivingSubagents(context);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-                if (context.promptSettled) yield* idleReportedSubagents(context);
-=======
-                yield* idleReportedSubagents(context);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                 yield* rearmDeferredFinalize(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
                 context.replyOpen = true;
@@ -9878,12 +9826,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(completedCompactionIds, new Set());
             yield* Ref.set(snapshot, emptySnapshotState());
-<<<<<<< HEAD
             yield* endReleasedTools("failed");
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-            yield* failReleasedTools();
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             yield* continuationPermit.withPermit(
               Effect.gen(function* () {
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
@@ -11065,14 +11008,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             hasT3Mcp: mcpSession !== undefined,
-<<<<<<< HEAD
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
-=======
-            ...(toolExposure === undefined ? {} : { toolExposure }),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
           } satisfies T3AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined
@@ -11124,6 +11060,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             harness: flavor.runtimeHarness ?? driver,
             instructions: turnInput.runtimePolicy.instructions,
             model: turnInput.modelSelection.model,
+            runtimePolicy: turnInput.runtimePolicy,
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
@@ -11727,17 +11664,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               nativePromptId: undefined,
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
-<<<<<<< HEAD
               inactivityOutcomeCheck: undefined,
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerReply: null,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-              inactivityOutcomeCheck: undefined,
-              turnOutcomeCheck: undefined,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
@@ -12077,19 +12008,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.turnOutcomeCheck ??= checkPromptOutcome;
                   const released = context.foregroundIdle;
                   context.foregroundIdle = yield* Deferred.make<void>();
-<<<<<<< HEAD
                   const wasPromptSettled = context.promptSettled;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-                  if (yield* Deferred.isDone(context.promptWireSettled)) {
-                    context.promptWireSettled = yield* Deferred.make<void, never>();
-                  }
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
-<<<<<<< HEAD
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
                   if (trackSteer && context.steerBoundary !== undefined) {
                     const existingReply = lastAssistantReply(context);
@@ -12119,18 +12042,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (previousPromptSettled) {
                     context.promptWireSettled = yield* Deferred.make<void, never>();
                     context.promptDispatched = yield* Deferred.make<void, never>();
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-                  context.lastProgressAt = context.promptSentAt;
-                  const watchdog = context.inactivityWatchdog;
-                  context.inactivityWatchdog = undefined;
-                  if (watchdog !== undefined) {
-                    yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
-=======
-                  const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
-                  if (previousPromptSettled) {
-                    context.promptWireSettled = yield* Deferred.make<void, never>();
-                    context.promptDispatched = yield* Deferred.make<void, never>();
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                   }
                   if (promptInactivityTimeoutMillis !== undefined) {
                     context.inactivityOutcomeCheck = checkPromptOutcome;
@@ -12151,6 +12062,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const releasedForSteer = context.foregroundIdle;
                   // Once the open prompt has settled, the steer goes out as a plain prompt.
                   const steerMeta = previousPromptSettled ? undefined : flavor.steerPromptMeta;
+                  const userRequestMeta = flavor.promptUserRequestMeta
+                    ? { "t3code/userRequest": turnInput.message.text }
+                    : undefined;
                   const trackedSteer = pendingSteer;
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
@@ -12186,10 +12100,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       sendPromptWhenIdle(
                         context,
                         () =>
-<<<<<<< HEAD
                           runPromptAttempt({
                             prompt: steerPrompt,
-                            ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+                            ...(steerMeta === undefined && userRequestMeta === undefined
+                              ? {}
+                              : { _meta: { ...steerMeta, ...userRequestMeta } }),
                           }).pipe(
                             // The turn ended before it took the steer, so it starts the next
                             // prompt, unless Stop or a later steer came first.
@@ -12201,7 +12116,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 !context.interrupted &&
                                 !context.finalized &&
                                 !superseded(),
-                              () => runPromptAttempt({ prompt: steerPrompt }),
+                              () =>
+                                runPromptAttempt({
+                                  prompt: steerPrompt,
+                                  ...(userRequestMeta === undefined
+                                    ? {}
+                                    : { _meta: userRequestMeta }),
+                                }),
                             ),
                             Effect.tapError(() =>
                               trackedSteer !== undefined
@@ -12228,20 +12149,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                   )
                                 : Effect.void,
                             ),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-                          runtime.prompt(
-                            { prompt: steerPrompt },
-                            { dispatched, released: releasedForSteer },
-=======
-                          runtime.prompt(
-                            {
-                              prompt: steerPrompt,
-                              ...(flavor.promptUserRequestMeta
-                                ? { _meta: { "t3code/userRequest": turnInput.message.text } }
-                                : {}),
-                            },
-                            { dispatched, released: releasedForSteer },
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                           ),
                         superseded,
                       ).pipe(
@@ -12285,7 +12192,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   return true;
                 }),
               );
-<<<<<<< HEAD
               if (!Option.contains(steered, true)) return undefined;
               const promptDispatched = context.promptDispatched;
               // The provider prompt lives on if its caller stops waiting for dispatch.
@@ -12315,28 +12221,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ),
                 Effect.forkIn(sessionScope),
               );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-              if (!Option.contains(steered, true)) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver,
-                  detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,
-                });
-              }
-              return [dispatched, context] as const;
-=======
-              if (!Option.contains(steered, true)) return undefined;
-              const promptDispatched = context.promptDispatched;
-              // The provider prompt lives on if its caller stops waiting for dispatch.
-              return yield* Effect.raceFirst(
-                Deferred.await(dispatched).pipe(Effect.as(true)),
-                Deferred.await(context.completed).pipe(Effect.andThen(Deferred.isDone(dispatched))),
-              ).pipe(
-                Effect.tap((accepted) =>
-                  accepted ? Deferred.succeed(promptDispatched, undefined) : Effect.void,
-                ),
-                Effect.forkIn(sessionScope),
-              );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             }),
           );
           if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {

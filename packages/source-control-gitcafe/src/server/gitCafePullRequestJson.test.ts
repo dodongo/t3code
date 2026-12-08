@@ -2,14 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import * as GitCafePullRequestJson from "./gitCafePullRequestJson.ts";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-const decodePull = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafePull);
-const decodePullDetail = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafePullDetail);
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const decodeComments = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeComments);
 const decodeReviews = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeReviews);
 const decodeCommits = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeCommits);
@@ -26,34 +18,6 @@ const actor = {
   displayName: null,
   avatarUrl: "/avatars/one",
 };
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const pull = {
-  id: "pr_one",
-  number: 7,
-  title: "Change",
-  state: "open",
-  draft: true,
-  sourceBranch: "feature",
-  targetBranch: "main",
-  headOid: "abcdef",
-  author: actor,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-  version: 1,
-};
-const detail = {
-  ...pull,
-  draft: false,
-  description: "Body",
-  closedAt: null,
-  mergedAt: null,
-  sourceRepo: null,
-  capabilities: { comment: true, review: true, merge: true, edit: true, moderate: true },
-};
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const lineComment = {
   author: actor,
   body: "Review",
@@ -163,44 +127,7 @@ describe("toStack", () => {
 });
 
 describe("toDiff", () => {
-<<<<<<< HEAD
   it.each([["+", ">"]])("emits one marker for an explicit %s/%s EOF pair", (origin, marker) => {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each(["+", "-", " "])("marks unterminated ordinary %j lines", (origin) => {
-    const { patch } = GitCafePullRequestJson.toDiff(
-      decodeDiff({
-        items: [
-          {
-            path: "file.ts",
-            status: "modified",
-            hunks: [
-              {
-                oldStart: 1,
-                oldLines: origin === "+" ? 0 : 1,
-                newStart: 1,
-                newLines: origin === "-" ? 0 : 1,
-                lines: [{ origin, content: "value" }],
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    assert.isTrue(patch.endsWith(`${origin}value\n\\ No newline at end of file\n`));
-  });
-
-  it.each([
-    ["+", ">"],
-    ["-", "<"],
-    [" ", "="],
-  ])("emits one marker for an explicit %s/%s EOF pair", (origin, marker) => {
-=======
-  it.each([
-    ["+", ">"],
-    ["-", "<"],
-    [" ", "="],
-  ])("emits one marker for an explicit %s/%s EOF pair", (origin, marker) => {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const { patch } = GitCafePullRequestJson.toDiff(
       decodeDiff({
         items: [

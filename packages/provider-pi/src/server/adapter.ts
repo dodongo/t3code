@@ -3708,16 +3708,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
-<<<<<<< HEAD
             if (turnInput.runtimePolicy.interactionMode === "plan")
               return yield* protocolError("Pi does not support dedicated Plan mode");
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
             if (!hasSessionSkillPolicy(turnInput.runtimePolicy)) {
               return yield* protocolError("Pi turn skill deny list does not match this session");
             }
             yield* verifySessionCwd(turnInput.runtimePolicy);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             if (registrationInProgress)
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)

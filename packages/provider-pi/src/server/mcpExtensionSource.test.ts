@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
+import * as NodeURL from "node:url";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
@@ -34,7 +35,6 @@ type InputHook = (
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
-<<<<<<< HEAD
   toolPolicy?: {
     mode: string;
     cwd: string;
@@ -49,13 +49,9 @@ async function loadHooks(
       }>;
     };
   },
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-  env: NodeJS.ProcessEnv = {},
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+  extraEnv: NodeJS.ProcessEnv = {},
 ) {
   const handlers = new Map<string, unknown>();
-  const beforeAgentStart: Array<(event: unknown, ctx: unknown) => unknown> = [];
   const source = NodeModule.stripTypeScriptTypes(
     PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
       "export default async function",
@@ -63,40 +59,29 @@ async function loadHooks(
     ),
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-<<<<<<< HEAD
     process: {
-      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      env: { ...extraEnv, ...(toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {}) },
       argv,
       platform: NodePath.sep === "\\" ? "win32" : "posix",
       cwd: () => toolPolicy?.cwd,
     },
     Buffer,
     NodeFSP: toolPolicy?.fs ?? NodeFSP,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    process: { env: {}, argv },
-    NodeFSP,
-=======
-    process: { env, argv },
-    NodeOS,
-    NodeFSP,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     NodePath,
+    NodeOS,
+    NodeURL,
     stripFrontmatter: (content: string) => content,
     pi: {
-      on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
-        if (name === "before_agent_start") beforeAgentStart.push(handler);
-        else handlers.set(name, handler);
-      },
+      on: (name: string, handler: unknown) => handlers.set(name, handler),
       registerCommand: () => {},
       getCommands: () => commands,
       getAllTools: () => toolPolicy?.tools,
     },
   });
-  return { handlers, beforeAgentStart };
+  return handlers;
 }
 
-describe("Pi runtime note", () => {
-  const framing = "<runtime_info>running in T3 Code through the Pi harness. t3-code</runtime_info>";
+describe("Pi runtime instructions", () => {
   it.each([false, true])(
     "appends delegation instructions with MCP credentials omitted: %s",
     async (omitCredentials) => {
@@ -113,67 +98,8 @@ describe("Pi runtime note", () => {
       );
     },
   );
-
-  it("adds the note as a prompt section when Pi renders sections", async () => {
-    const bridge = await loadMcpBridge({ instructions: framing });
-    const hook = bridge.handlers.get("before_agent_start")!;
-    const sections: Record<string, string> = {};
-    const result = await hook(
-      { systemPrompt: "base", systemPromptOptions: { sections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.isUndefined(result);
-    assert.include(sections.t3_code_runtime, "running in T3 Code through the Pi harness.");
-  });
-
-  it.each([
-    {
-      name: "on Pi builds without prompt sections",
-      events: [
-        { systemPrompt: "base" },
-        { systemPrompt: "base", systemPromptOptions: {} },
-        { systemPrompt: "base", systemPromptOptions: { sections: null } },
-      ],
-    },
-<<<<<<< HEAD
-  ])("appends guidance $name", async ({ events }) => {
-    const bridge = await loadMcpBridge();
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    {
-      name: "when an earlier extension forces the system prompt",
-      events: [
-        {
-          systemPrompt: "forced",
-          systemPromptOptions: { sections: {}, forceSystemPrompt: "forced" },
-        },
-      ],
-    },
-  ])("appends guidance $name", async ({ events }) => {
-    const bridge = await loadMcpBridge();
-=======
-    {
-      name: "when an earlier extension forces the system prompt",
-      events: [
-        {
-          systemPrompt: "forced",
-          systemPromptOptions: { sections: {}, forceSystemPrompt: "forced" },
-        },
-      ],
-    },
-  ])("appends the note $name", async ({ events }) => {
-    const bridge = await loadMcpBridge({ instructions: framing });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
-    const hook = bridge.handlers.get("before_agent_start")!;
-    for (const event of events) {
-      const result = await hook(event, { ui: { notify: assert.fail } });
-      assert.isDefined(result);
-      assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n<runtime_info>`));
-      assert.include(result!.systemPrompt, "t3-code");
-    }
-  });
 });
 
-<<<<<<< HEAD
 describe("Pi image media types", () => {
   it("relabels a mislabelled image already in history before each model call", async () => {
     const handlers = (await loadHooks()) as Map<
@@ -212,54 +138,6 @@ describe("Pi image media types", () => {
       history[2],
     ]);
     assert.isUndefined(handlers.get("context")!({ messages: [history[1], history[2]] }));
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("Pi project trust", () => {
-  it.each([
-    { name: "a trusted folder", trusted: true, argv: [], notices: 0 },
-    { name: "an untrusted folder", trusted: false, argv: [], notices: 1 },
-    { name: "--no-approve", trusted: false, argv: ["--approve", "-na"], notices: 0 },
-  ])("sends $notices trust notice per session for $name", async ({ trusted, argv, notices }) => {
-    const sent: string[] = [];
-    const ctx = {
-      cwd: "/repo",
-      isProjectTrusted: () => trusted,
-      ui: { notify: (message: string) => sent.push(message) },
-    };
-    // Pi reruns extension factories on session replacement without asking about trust again.
-    for (const _session of [1, 2]) {
-      const handlers = (await loadHooks([], ["node", "pi", ...argv])) as Map<
-        string,
-        (event: unknown, ctx: unknown) => unknown
-      >;
-      for (const _turn of [1, 2]) await handlers.get("before_agent_start")!({}, ctx);
-    }
-    assert.equal(sent.length, notices * 2);
-    for (const message of sent)
-      assert.include(message, "for /repo because the folder is not trusted");
-=======
-describe("Pi project trust", () => {
-  it.each([
-    { name: "a trusted folder", trusted: true, argv: [], notices: 0 },
-    { name: "an untrusted folder", trusted: false, argv: [], notices: 1 },
-    { name: "--no-approve", trusted: false, argv: ["--approve", "-na"], notices: 0 },
-  ])("sends $notices trust notice per session for $name", async ({ trusted, argv, notices }) => {
-    const sent: string[] = [];
-    const ctx = {
-      cwd: "/repo",
-      isProjectTrusted: () => trusted,
-      ui: { notify: (message: string) => sent.push(message) },
-    };
-    // Pi reruns extension factories on session replacement without asking about trust again.
-    for (const _session of [1, 2]) {
-      const { beforeAgentStart } = await loadHooks([], ["node", "pi", ...argv]);
-      for (const _turn of [1, 2]) {
-        for (const hook of beforeAgentStart) await hook({ systemPrompt: "base" }, ctx);
-      }
-    }
-    assert.equal(sent.length, notices * 2);
-    for (const message of sent)
-      assert.include(message, "for /repo because the folder is not trusted");
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   });
 });
 
@@ -821,7 +699,6 @@ describe("Pi service tier", () => {
 });
 
 describe("Pi upstream output-budget workaround", () => {
-<<<<<<< HEAD
   it.each(["max_tokens"])("caps %s without changing the conversation or tools", async (key) => {
     const hook = await loadRequestHook();
     const payload = {
@@ -837,59 +714,10 @@ describe("Pi upstream output-budget workaround", () => {
     assert.equal(result?.model, payload.model);
     assert.equal(payload[key], 231_969);
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each(["max_tokens", "max_completion_tokens"])(
-    "caps %s without changing the conversation or tools",
-    async (key) => {
-      const hook = await loadRequestHook();
-      const payload = {
-        model: "moonshotai/kimi-k2.6",
-        messages: [{ role: "user", content: "hello" }],
-        tools: [{ type: "function", function: { name: "read" } }],
-        [key]: 231_969,
-      };
-      const result = hook({ payload }, { model: { provider: "openrouter" } });
-      assert.equal(result?.[key], 32_768);
-      assert.strictEqual(result?.messages, payload.messages);
-      assert.strictEqual(result?.tools, payload.tools);
-      assert.equal(result?.model, payload.model);
-      assert.equal(payload[key], 231_969);
-    },
-  );
-
-  it("preserves smaller budgets and other providers' payloads", async () => {
-    const hook = await loadRequestHook();
-    for (const payload of [{ max_tokens: 8192 }, { max_completion_tokens: 32_768 }, {}, null]) {
-      assert.isUndefined(hook({ payload }, { model: { provider: "openrouter" } }));
-    }
-    assert.isUndefined(
-      hook({ payload: { max_tokens: 231_969 } }, { model: { provider: "anthropic" } }),
-    );
-  });
-=======
-  it.each(["max_tokens", "max_completion_tokens"])(
-    "caps %s without changing the conversation or tools",
-    async (key) => {
-      const hook = await loadRequestHook();
-      const payload = {
-        model: "moonshotai/kimi-k2.6",
-        messages: [{ role: "user", content: "hello" }],
-        tools: [{ type: "function", function: { name: "read" } }],
-        [key]: 231_969,
-      };
-      const result = hook({ payload }, { model: { provider: "openrouter" } });
-      assert.equal(result?.[key], 32_768);
-      assert.strictEqual(result?.messages, payload.messages);
-      assert.strictEqual(result?.tools, payload.tools);
-      assert.equal(result?.model, payload.model);
-      assert.equal(payload[key], 231_969);
-    },
-  );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
-  const { handlers } = await loadHooks(commands);
+  const handlers = await loadHooks(commands);
   const hook = handlers.get("input");
   assert.isDefined(hook);
   return hook as InputHook;
@@ -911,12 +739,13 @@ describe("Pi skill references", () => {
       await NodeFSP.writeFile(denied, "DENIED_MARKER");
       await NodeFSP.writeFile(allowed, "ALLOWED_MARKER");
       await NodeFSP.symlink(denied, symlink);
-      const { handlers } = await loadHooks(
+      const handlers = await loadHooks(
         [
           { name: "skill:private:denied", source: "skill", sourceInfo: { path: denied } },
           { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
         ],
         [],
+        undefined,
         {
           [T3_PI_SKILL_POLICY_ENV]: JSON.stringify({
             deniedNames: ["private:denied"],

@@ -152,165 +152,6 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it("keeps unrecognized reasons and provider text out of category messages", () => {
-  for (const cause of [
-    "Private launch command",
-    { _tag: "ProviderAdapterProtocolError", detail: "Pi model 'private-config' is invalid" },
-    { _tag: "ProviderAdapterProtocolError", reason: "private-config" },
-    { _tag: "ProviderAdapterProtocolError", reason: "constructor" },
-    { _tag: "constructor", cause: "private-config" },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "thread/goal/set",
-      message: "thread not found: private-thread",
-    },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "turn/start",
-      message: "goal objective must be at most 4000 characters",
-    },
-    { _tag: "CommandExecutionError", command: "goal", message: "private-goal-output" },
-    {
-      _tag: "CommandExecutionError",
-      command: "review",
-      message: "A goal objective is limited to 4000 characters (got 4001).",
-    },
-  ]) {
-    assert.equal(
-      makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
-      "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.",
-    );
-  }
-  assert.equal(
-    makeProviderFailure({
-      cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
-it("names a managed Codex policy that refuses the thread's access mode", () => {
-  const message = makeProviderFailure({
-    cause: {
-      _tag: "ProviderAdapterTurnStartError",
-      cause: {
-        _tag: "CodexAppServerRequestError",
-        method: "turn/start",
-        code: -32600,
-        message:
-          "invalid thread settings override: invalid value for `sandbox_mode`: `DangerFullAccess` is not in the allowed set [ReadOnly, WorkspaceWrite] (set by /etc/codex/requirements.toml)",
-      },
-    },
-  }).message;
-  assert.notInclude(message, "Retry the turn");
-  assert.match(message, /requirements|policy/iu);
-});
-
-it("uses the innermost category without carrying an outer reason into it", () => {
-  assert.equal(
-    makeProviderFailure({
-      cause: {
-        _tag: "ProviderAdapterTurnStartError",
-        cause: {
-          _tag: "ProviderAdapterProtocolError",
-          reason: "previous_turn_active",
-          cause: Cause.fail({ _tag: "ProviderAdapterOpenSessionError" }),
-        },
-      },
-    }).message,
-    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
-  );
-});
-
-it("explains a native thread another client is writing to", () => {
-  const inUse = new ProviderAdapter.ProviderAdapterThreadInUseError({
-    driver: ProviderDriverKind.make("codex"),
-    providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
-    detail: "This conversation is open in another Codex client.",
-    cause: new Error("thread provider-thread:in-use already has an active writer"),
-  });
-  const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
-    driver: ProviderDriverKind.make("codex"),
-    threadId: ThreadId.make("thread:in-use"),
-    providerThreadId: ProviderThreadId.make("provider-thread:in-use"),
-    runId: RunId.make("run:in-use"),
-    cause: inUse,
-  });
-  assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, inUse.message);
-});
-
-=======
-it.each([
-  { skillName: "fixture-plugin:private-skill", source: "plugin or MCP namespace" },
-  { skillName: "mcp__fixture__private-skill", source: "MCP" },
-  { skillName: "missing-skill", source: "unknown" },
-])(
-  "shows a denied Claude skill and its $source source without exposing defect text",
-  ({ skillName, source }) => {
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const cause = new ProviderAdapter.ProviderAdapterOpenSessionError({
-      driver,
-      providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-      cause: new ProviderAdapter.ProviderAdapterProtocolError({
-        driver,
-        detail: "The workspace contains /private/workspace",
-        cause: {
-          _tag: "ClaudeSkillDenyRefusalError",
-          skillName,
-          source,
-          message: "Untrusted message",
-        },
-      }),
-    });
-    assert.equal(
-      makeProviderFailure({ cause: Cause.fail(cause) }).message,
-      `Cannot deny Claude skill "${skillName}" (source: ${source}).`,
-    );
-  },
-);
-
-it("keeps unrecognized reasons and provider text out of category messages", () => {
-  for (const cause of [
-    "Private launch command",
-    { _tag: "ProviderAdapterProtocolError", detail: "Pi model 'private-config' is invalid" },
-    { _tag: "ProviderAdapterProtocolError", reason: "private-config" },
-    { _tag: "ProviderAdapterProtocolError", reason: "constructor" },
-    { _tag: "ClaudeSkillDenyRefusalError", skillName: "private-skill", source: "/private/config" },
-    { _tag: "ClaudeSkillDenyRefusalError", skillName: "/private/config", source: "unknown" },
-    { _tag: "constructor", cause: "private-config" },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "thread/goal/set",
-      message: "thread not found: private-thread",
-    },
-    {
-      _tag: "CodexAppServerRequestError",
-      method: "turn/start",
-      message: "goal objective must be at most 4000 characters",
-    },
-    { _tag: "CommandExecutionError", command: "goal", message: "private-goal-output" },
-    {
-      _tag: "CommandExecutionError",
-      command: "review",
-      message: "A goal objective is limited to 4000 characters (got 4001).",
-    },
-  ]) {
-    assert.equal(
-      makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
-      "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.",
-    );
-  }
-  assert.equal(
-    makeProviderFailure({
-      cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
-    }).message,
-    "Provider turn failed.",
-  );
-});
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it("does not expose defect text nested inside a known error category", () => {
   const failure = makeProviderFailure({
     cause: {
@@ -388,4 +229,33 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.id, ingestorFallback.id);
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
+);
+
+it.each([
+  { skillName: "fixture-plugin:private-skill", source: "plugin or MCP namespace" },
+  { skillName: "mcp__fixture__private-skill", source: "MCP" },
+  { skillName: "missing-skill", source: "unknown" },
+])(
+  "shows a denied Claude skill and its $source source without exposing defect text",
+  ({ skillName, source }) => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const cause = new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver,
+      providerSessionId: ProviderSessionId.make("provider-session:private-id"),
+      cause: new ProviderAdapter.ProviderAdapterProtocolError({
+        driver,
+        detail: "The workspace contains /private/workspace",
+        cause: {
+          _tag: "ClaudeSkillDenyRefusalError",
+          skillName,
+          source,
+          message: "Untrusted message",
+        },
+      }),
+    });
+    assert.equal(
+      makeProviderFailure({ cause: Cause.fail(cause) }).message,
+      `Cannot deny Claude skill "${skillName}" (source: ${source}).`,
+    );
+  },
 );

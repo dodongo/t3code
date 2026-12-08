@@ -137,7 +137,6 @@ describe("Codex App Server stderr excerpt", () => {
     assert.isAtMost(excerpt.length, 512);
   });
 
-<<<<<<< HEAD
   it("keeps the Rust panic location ahead of the trailing backtrace hint", () => {
     const excerpt = stderrExcerpt(
       [
@@ -150,13 +149,6 @@ describe("Codex App Server stderr excerpt", () => {
     assert.include(excerpt, "thread 'main' panicked at");
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("returns nothing for blank stderr", () => {
-    assert.isUndefined(stderrExcerpt("\n \t\r\n\u001b[0m\n"));
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps only the newest stderr", () => {
     const tail = appendStderrTail("a".repeat(8_000), `${"b".repeat(400)}\nError: last`);
 
