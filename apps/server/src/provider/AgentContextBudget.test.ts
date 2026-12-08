@@ -168,13 +168,13 @@ it.effect(
     }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
-it.effect("no tool asks Claude Code to load it up front", () =>
+it.effect("only t3_background_wait asks Claude Code to load it up front", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
     const alwaysLoad = mcp.tools
       .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
       .map(({ tool }) => [tool.name, tool._meta]);
-    expect(alwaysLoad).toEqual([]);
+    expect(alwaysLoad).toEqual([["t3_background_wait", { "anthropic/alwaysLoad": true }]]);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
