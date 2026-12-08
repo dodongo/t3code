@@ -13,6 +13,7 @@ import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
 import { isTimeLimitMessage } from "./DelegatedTaskTimeLimitReactor.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
+export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";
 
 export const layerWithReadModel = Layer.effect(
