@@ -11,7 +11,11 @@ describe("backgroundWorkHoldsCompletion", () => {
     ["a dev server", false, [{ taskId: "dev", kind: "command" }]],
     ["a command the agent waits on", true, [{ taskId: "tests", kind: "command", awaited: true }]],
     ["a detached MCP call", false, [{ kind: "background_task", detached: true }]],
-    ["an awaited detached call", true, [{ kind: "background_task", detached: true, awaited: true }]],
+    [
+      "an awaited detached call",
+      true,
+      [{ kind: "background_task", detached: true, awaited: true }],
+    ],
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
     expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);

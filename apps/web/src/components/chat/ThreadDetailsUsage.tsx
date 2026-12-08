@@ -209,8 +209,7 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
     tick,
     value:
       maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}` : usedTokens,
-    ariaValue:
-      used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`,
+    ariaValue: used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`,
     tooltip: (
       <>
         <span className="text-foreground">

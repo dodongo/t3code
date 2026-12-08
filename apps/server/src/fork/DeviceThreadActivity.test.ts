@@ -23,12 +23,15 @@ const shell = (threadId: ThreadId, activeRunId: string | null) =>
     pendingBackgroundTasks: [],
   }) as unknown as OrchestrationV2ThreadShell;
 
-const runUpdated = (threadId: ThreadId) =>
-  ({ type: "run.updated", threadId }) as unknown as OrchestrationV2DomainEvent;
+const event = (type: OrchestrationV2DomainEvent["type"], threadId: ThreadId) =>
+  ({ type, threadId }) as unknown as OrchestrationV2DomainEvent;
+const runUpdated = (threadId: ThreadId) => event("run.updated", threadId);
 
 const harness = Effect.gen(function* () {
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-  const states = yield* Queue.unbounded<{ readonly sessions: ReadonlyArray<{ threadId: ThreadId }> }>();
+  const states = yield* Queue.unbounded<{
+    readonly sessions: ReadonlyArray<{ threadId: ThreadId }>;
+  }>();
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell | null>();
   const reads: Array<ThreadId> = [];
   const reports: Array<ReadonlyArray<ThreadActivity>> = [];
@@ -77,6 +80,31 @@ it.effect("reports a session holder's activity and each later change once", () =
     yield* settle;
     assert.deepStrictEqual(reports[1], [{ threadId: holder, holder: null }]);
   }),
+);
+
+it.effect.each(["provider-thread.updated", "thread.pull-request-synced"] as const)(
+  "rereads a holder when %s starts or ends work its completion waits on",
+  (type) =>
+    Effect.gen(function* () {
+      const { events, states, shells, reports, settle } = yield* harness;
+      shells.set(holder, shell(holder, null));
+      yield* Queue.offer(states, { sessions: [{ threadId: holder }] });
+      yield* settle;
+      shells.set(holder, {
+        ...shell(holder, null),
+        pendingBackgroundTasks: [{ kind: "subagent", status: "running" }],
+      } as never);
+      yield* Queue.offer(events, event(type, holder));
+      yield* settle;
+      shells.set(holder, shell(holder, null));
+      yield* Queue.offer(events, event(type, holder));
+      yield* settle;
+      assert.deepStrictEqual(reports, [
+        [{ threadId: holder, holder: null }],
+        [{ threadId: holder, holder: { title: "Thread holder" } }],
+        [{ threadId: holder, holder: null }],
+      ]);
+    }),
 );
 
 it.effect("reports a deleted or missing holder as idle", () =>
