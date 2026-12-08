@@ -26,15 +26,7 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
 
 const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
 
-<<<<<<< HEAD
 const machineLockFile = (lockKey: string) =>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-/** @internal */
-export const machineLockFile = (lockKey: string) =>
-=======
-/** @internal */
-const machineLockFile = (lockKey: string) =>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   NodePath.join(
     lockDirectory(),
     NodeCrypto.createHash("sha256").update(lockKey).digest("hex").slice(0, 32),

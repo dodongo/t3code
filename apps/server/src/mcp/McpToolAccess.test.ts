@@ -16,13 +16,6 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -442,7 +435,6 @@ it.effect.each([
   ),
 );
 
-<<<<<<< HEAD
 it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
   Effect.gen(function* () {
     let running = 0;
@@ -477,28 +469,6 @@ it.effect("runs two history reads at a time, so a burst leaves SQLite readers fo
   ),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect("refuses a linked environment to a tool that acts as its calling thread", () =>
-  Effect.gen(function* () {
-    const CallerToolkit = Toolkit.make(
-      Tool.make("acts_as_caller", linkedProbe).annotate(
-        McpSchema.EnabledWhen,
-        McpInvocationContext.hiddenFromOutsideClients,
-      ),
-    );
-    const built = yield* Layer.build(
-      McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(CallerToolkit, {
-          acts_as_caller: McpToolAccess.actsAsCaller(ranHere),
-        }),
-      ),
-    ).pipe(Effect.scoped, Effect.exit);
-    expect(Exit.isFailure(built) && Cause.hasDies(built.cause)).toBe(true);
-  }),
-);
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 // Discovery hides these tools. The handler must refuse on its own if that ever changes.
 it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
   "%s refuses an outside client behind discovery",

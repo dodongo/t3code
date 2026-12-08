@@ -1,15 +1,5 @@
 {
-<<<<<<< HEAD
-  "claudeSystemAppendBytes": 6348,
-  "codexAdditionalContextBytes": 7936,
-  "mcpToolListJsonBytes": 63544
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  "claudeSystemAppendBytes": 6245,
-  "codexAdditionalContextBytes": 7814,
-  "mcpToolListJsonBytes": 62140
-=======
   "claudeSystemAppendBytes": 540,
   "codexAdditionalContextBytes": 603,
   "mcpToolListJsonBytes": 68249
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }

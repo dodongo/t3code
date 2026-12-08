@@ -388,28 +388,6 @@ describe("AcpMcpStdioBridge", () => {
       expect(error.rpcError).toEqual(rpcError);
     }),
   );
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it.effect("aborts the pending fetch when the stdio bridge is interrupted", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<AbortSignal | undefined>();
-      const input = new NodeStream.PassThrough();
-      const fiber = yield* runAcpMcpStdioBridge({
-        endpoint: "http://127.0.0.1:1/mcp",
-        authorization: "Bearer bridge-test",
-        input,
-        output: { write: () => undefined },
-        fetchImplementation: pendingFetch(started),
-      }).pipe(Effect.forkChild);
-
-      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
-      const signal = yield* Deferred.await(started);
-      yield* Fiber.interrupt(fiber);
-      expect(signal?.aborted).toBe(true);
-    }),
-  );
-=======
 
   it.effect("forwards t3-tool-exposure when toolExposure is configured on the stdio bridge", () =>
     Effect.gen(function* () {
@@ -439,5 +417,4 @@ describe("AcpMcpStdioBridge", () => {
       expect(written).toHaveLength(1);
     }),
   );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

@@ -80,20 +80,11 @@ import {
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
-<<<<<<< HEAD
 import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { makeAntigravityProvider } from "../AntigravityProvider.ts";
-=======
-import {
-  AntigravityProbeIncompatibility,
-  makeAntigravityProvider,
-} from "../AntigravityProvider.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -266,24 +257,6 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-<<<<<<< HEAD
-    // The health check does not run a PATH agy, so start from the version and commands last saved.
-    const cachedStatus = yield* resolveProviderStatusCachePath({
-      cacheDir: host.paths.providerStatusCacheDir,
-      instanceId,
-    }).pipe(
-      Effect.flatMap(readProviderStatusCache),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-    const rememberedMetadata =
-      cachedStatus?.instanceId === instanceId &&
-      cachedStatus.driver === DRIVER &&
-      cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
-        : undefined;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     // The health check does not run a PATH agy, so start from the version and commands last saved.
     const cachedStatus = yield* resolveProviderStatusCachePath({
       cacheDir: host.paths.providerStatusCacheDir,
@@ -314,7 +287,6 @@ export const AntigravityDriver: ProviderDriver<
           )),
     );
     const instanceScope = yield* Scope.Scope;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),

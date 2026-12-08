@@ -32,12 +32,8 @@ import {
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
-<<<<<<< HEAD
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";

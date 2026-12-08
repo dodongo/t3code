@@ -57,7 +57,6 @@ it.effect("points a bare uuid at the mcp: thread it belongs to", () =>
   }),
 );
 
-<<<<<<< HEAD
 it.effect("points an attached thread's thread_ context id at the thread it names", () =>
   Effect.gen(function* () {
     const error = yield* readBare([bareId], client, ThreadId.make(`thread_${bareId}`));
@@ -69,65 +68,6 @@ it.effect("points an attached thread's thread_ context id at the thread it names
   }),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect("tells a caller with linked environments that the thread may be on one of them", () =>
-  Effect.gen(function* () {
-    const error = yield* readBare([], { ...client, linkedEnvironments: true });
-
-    expect(error.code).toBe("thread_not_found");
-    expect(error.message).toContain("t3_environment_links");
-    expect(error.message).toContain("environmentId");
-
-    const linksOff = yield* readBare([], { ...client, linkedEnvironments: false });
-    expect(linksOff.message).toBe("The thread was not found.");
-    const peerLink = yield* readBare([], {
-      ...client,
-      linkedEnvironments: true,
-      client: { ...claudeCode, linked: true },
-    });
-    expect(peerLink.message).toBe("The thread was not found.");
-
-    // A thread a fenced link started may not use this environment's links.
-    const fencedThread = ThreadId.make("thread:started-by-fenced-link");
-    const fenced = yield* readBare(
-      [
-        {
-          ...liveThreadShell(fencedThread),
-          linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
-        },
-      ],
-      {
-        ...client,
-        linkedEnvironments: true,
-        client: undefined,
-        thread: {
-          threadId: fencedThread,
-          providerSessionId: "provider-session",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-      },
-    );
-    expect(fenced.message).toBe("The thread was not found.");
-  }),
-);
-
-it.effect("points an unencoded delegated-task id at the encoded thread it belongs to", () =>
-  Effect.gen(function* () {
-    const commandId = `command:mcp:${bareId}:delegate-task:0e7d2c41-6b9a-4f3e-8d15-a2c4b6e8f019`;
-    const encoded = ThreadId.make(`thread:delegated-task:${encodeURIComponent(commandId)}`);
-    const error = yield* readBare(
-      [encoded],
-      client,
-      ThreadId.make(`thread:delegated-task:${commandId}`),
-    );
-
-    expect(error.code).toBe("thread_not_found");
-    expect(error.message).toContain(`\`${encoded}\``);
-  }),
-);
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("identifies the target and effective caller ceiling when a thread write is refused", () =>
   Effect.gen(function* () {
     for (const [runtimeMode, interactionMode, code] of [

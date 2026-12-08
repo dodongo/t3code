@@ -208,7 +208,6 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
     ),
   ),
 );
-<<<<<<< HEAD
 
 it.effect("t3_mcp_server_update with projectId switches the environment's server there", () => {
   const linear = {
@@ -271,18 +270,3 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-it("keeps agent feedback out of the preferences agents read and write", () => {
-  expect(
-    EnvironmentHandlers.preferences({
-      ...DEFAULT_SERVER_SETTINGS,
-      agentFeedback: { mode: "auto" },
-    }),
-  ).not.toHaveProperty("agentFeedback");
-  expect(
-    Object.keys(EnvironmentToolkit.tools.t3_environment_preferences_update.parametersSchema.fields),
-  ).not.toContain("agentFeedback");
-});
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

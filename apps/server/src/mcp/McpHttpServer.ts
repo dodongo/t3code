@@ -414,7 +414,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const forge =
       limited.thread === undefined
         ? undefined
-<<<<<<< HEAD
         : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
             Effect.forkIn(lookupScope),
             Effect.flatMap(Fiber.join),
@@ -422,12 +421,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId);
-=======
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId);
-    const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     return {
       ...limited,
       linkedEnvironments,
@@ -436,13 +429,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentWorktrees,
       origin,
       ...(forge === undefined ? {} : { forge }),
-<<<<<<< HEAD
-      ...(toolExposure === undefined ? {} : { toolExposure }),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
       ...(toolExposure === undefined ? {} : { toolExposure }),
       ...(request.headers[DEVICE_MOUNT_HEADER] === "1" ? { deviceMount: true } : {}),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
@@ -1558,15 +1546,8 @@ const layerToolExposure = Layer.effect(
   }),
 );
 
-<<<<<<< HEAD
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
-const isMcpInternalError = Schema.is(McpSchema.InternalError);
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 /**
  * Runs a deferred T3 MCP tool by name for ACP harnesses that freeze their tool list
  * per turn. Registered directly on `McpServer` so image results pass through intact.
@@ -1788,13 +1769,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 export const layerForkTools = forkTools.reviewApprovals;
 
 export const layer = layerMcpTransport(
-<<<<<<< HEAD
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
-=======
-  Layer.mergeAll(layerTools, layerForkTools, layerToolSearch, layerMilestoneEvents),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 );

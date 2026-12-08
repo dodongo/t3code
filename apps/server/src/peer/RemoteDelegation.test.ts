@@ -1353,11 +1353,6 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-<<<<<<< HEAD
-it.effect.each(["no active parent run"] as const)(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect.each(["no active parent run", "a newer run owned by another provider"] as const)(
-=======
 it.effect("delegate_task sends only the user's words and task to a linked environment", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1412,8 +1407,7 @@ it.effect("delegate_task sends only the user's words and task to a linked enviro
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each(["no active parent run", "a newer run owned by another provider"] as const)(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect.each(["no active parent run"] as const)(
   "preserves remote observation guards with %s",
   (observer) =>
     Effect.scoped(

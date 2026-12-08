@@ -152,36 +152,6 @@ const layerAdvertisedTools = Layer.mergeAll(
   Layer.provide(toolHandlerServices),
 );
 
-<<<<<<< HEAD
-// Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
-it.effect(
-  "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
-  () =>
-    Effect.gen(function* () {
-      const mcp = yield* McpServer.McpServer;
-      const alwaysLoad = mcp.tools
-        .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-        .map(({ tool }) => [tool.name, tool._meta]);
-      expect(alwaysLoad).toEqual([
-        ["t3_background_wait", { "anthropic/alwaysLoad": true }],
-        ["request_secret", { "anthropic/alwaysLoad": true }],
-        ["send_to_user", { "anthropic/alwaysLoad": true }],
-      ]);
-    }).pipe(Effect.provide(layerAdvertisedTools)),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-// Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
-it.effect("only request_secret and send_to_user ask Claude Code to load them up front", () =>
-  Effect.gen(function* () {
-    const mcp = yield* McpServer.McpServer;
-    const alwaysLoad = mcp.tools
-      .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-      .map(({ tool }) => [tool.name, tool._meta]);
-    expect(alwaysLoad).toEqual([
-      ["request_secret", { "anthropic/alwaysLoad": true }],
-      ["send_to_user", { "anthropic/alwaysLoad": true }],
-    ]);
-  }).pipe(Effect.provide(layerAdvertisedTools)),
-=======
 it.effect(
   "advertised tools keep T3 Code's device tools and secure desktop fill but omit direct desktop control",
   () =>
@@ -206,7 +176,6 @@ it.effect("no tool asks Claude Code to load it up front", () =>
       .map(({ tool }) => [tool.name, tool._meta]);
     expect(alwaysLoad).toEqual([]);
   }).pipe(Effect.provide(layerAdvertisedTools)),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 );
 
 // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth

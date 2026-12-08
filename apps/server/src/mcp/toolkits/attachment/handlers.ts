@@ -1,23 +1,5 @@
-<<<<<<< HEAD
 import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  ATTACHMENT_UPLOAD_URL_TTL_MS,
-  type ChatAttachment,
-  MessageId,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
-=======
 import { guardAgentThreadRun } from "../../../fork/mcp/agentToolGuards.ts";
-import {
-  ATTACHMENT_UPLOAD_URL_TTL_MS,
-  type ChatAttachment,
-  MessageId,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as Effect from "effect/Effect";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
 import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
