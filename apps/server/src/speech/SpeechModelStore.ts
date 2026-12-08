@@ -22,7 +22,6 @@ import type { SpeechModel } from "./model.ts";
 /** `filename` is the path inside the Hugging Face repository; `url` replaces that source. */
 export type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
   readonly url?: string;
-  readonly path?: string;
 };
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
@@ -95,8 +94,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
     }
   }
-  const modelPath = (model: ModelFile) =>
-    path.join(directory, model.path ?? path.basename(model.filename));
+  const modelPath = (model: ModelFile) => path.join(directory, path.basename(model.filename));
   const appDataDirectories =
     platform === "darwin"
       ? [path.join(home, "Library", "Application Support")]
@@ -301,7 +299,7 @@ const make = Effect.gen(function* () {
     function* (model, progress = {}) {
       yield* Effect.annotateCurrentSpan({ modelId: model.id });
       const finalPath = modelPath(model);
-      yield* fs.makeDirectory(path.dirname(finalPath), { recursive: true });
+      yield* fs.makeDirectory(directory, { recursive: true });
       if (yield* verifiedPath(model, finalPath, progress.onVerificationStart)) return finalPath;
       for (const copy of knownCopies(model)) {
         const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));

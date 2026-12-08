@@ -1,9 +1,6 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  prepareEnvironmentSpeech,
-  speakEnvironmentText,
-} from "@t3tools/client-runtime/voice-input";
-import {
+  DEFAULT_READ_ALOUD_SETTINGS,
   VOICE_OFF,
   type EnvironmentId,
   type RunId,
@@ -15,12 +12,12 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
+import { getClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { environmentSummaries } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
-import { readPreparedConnection } from "../state/session";
 import { environmentThreadDetails } from "../state/threads";
-import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import { startEnvironmentReadAloud, warmReadAloud } from "./readAloud";
 import { toSpeakableSentences } from "./speakable";
 import { playVoiceReplyCue } from "./voiceReplyCue";
 import { latestReply } from "./voiceReplies.logic";
@@ -106,10 +103,12 @@ function reportVoiceFailure(error: unknown) {
   });
 }
 
-function speak(environmentId: EnvironmentId, text: string): Promise<Uint8Array> {
-  const prepared = readPreparedConnection(environmentId);
-  if (prepared === null) return Promise.reject(new Error("The environment is not connected."));
-  return runEnvironmentSpeech(speakEnvironmentText(prepared, text));
+function voiceReplySettings(environmentId: EnvironmentId) {
+  const settings = getClientSettings().readAloud;
+  if (settings.provider === "local") {
+    return { ...settings, environmentId: settings.environmentId ?? environmentId };
+  }
+  return { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const, environmentId };
 }
 
 interface ReplyAudio {
@@ -118,15 +117,17 @@ interface ReplyAudio {
 }
 
 function play(
-  wav: Uint8Array,
+  media: string | Blob,
+  rate: number,
   signal: AbortSignal,
   followSignal: AbortSignal,
   track: (audio: ReplyAudio | null) => void,
 ): Promise<void> {
-  const url = URL.createObjectURL(
-    new Blob([wav as Uint8Array<ArrayBuffer>], { type: "audio/wav" }),
-  );
-  const audio = new Audio(url);
+  const url = typeof media === "string" ? media : URL.createObjectURL(media);
+  const audio = new Audio();
+  audio.crossOrigin = "anonymous";
+  audio.src = url;
+  audio.defaultPlaybackRate = audio.playbackRate = rate;
   return new Promise<void>((resolve, reject) => {
     let finished = false;
     const finish = (error?: unknown) => {
@@ -137,7 +138,9 @@ function play(
       signal.removeEventListener("abort", stop);
       followSignal.removeEventListener("abort", stop);
       audio.pause();
-      URL.revokeObjectURL(url);
+      audio.removeAttribute("src");
+      audio.load();
+      if (typeof media !== "string") URL.revokeObjectURL(url);
       if (error === undefined) resolve();
       else reject(error);
     };
@@ -173,15 +176,26 @@ async function readAloud(
   track: (audio: ReplyAudio | null) => void,
 ) {
   const sentences = toSpeakableSentences(text);
-  let next = sentences.length > 0 ? speak(environmentId, sentences[0]!) : null;
+  const settings = voiceReplySettings(environmentId);
+  const speak = async (sentence: string, prefetch: boolean) => {
+    const speech = await startEnvironmentReadAloud(sentence, settings, signal, undefined);
+    let media: string | Blob = speech.url;
+    if (prefetch) {
+      const response = await fetch(speech.url, { signal });
+      if (!response.ok) throw new Error("The reply audio could not load.");
+      media = await response.blob();
+    }
+    return { media, rate: speech.rate(settings.speed) };
+  };
+  let next = sentences.length > 0 ? speak(sentences[0]!, false) : null;
   for (let index = 0; next !== null; index += 1) {
-    const wav = await next;
+    const speech = await next;
     if (signal.aborted) return;
     const following = sentences[index + 1];
-    next = following === undefined ? null : speak(environmentId, following);
+    next = following === undefined ? null : speak(following, true);
     // A stop leaves the prefetched sentence unread.
     next?.catch(() => undefined);
-    await play(wav, signal, followSignal, track);
+    await play(speech.media, speech.rate, signal, followSignal, track);
     if (signal.aborted) return;
   }
 }
@@ -203,9 +217,7 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
     const track = (audio: ReplyAudio | null) => {
       currentAudio = audio;
     };
-    const prepared = readPreparedConnection(thread.environmentId);
-    if (prepared !== null)
-      runEnvironmentSpeech(prepareEnvironmentSpeech(prepared)).catch(reportVoiceFailure);
+    warmReadAloud(voiceReplySettings(thread.environmentId));
     const unsubscribe = registry.subscribe(
       environmentThreadDetails.threadAtom(thread),
       (detail) => {
@@ -263,6 +275,7 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
               activeReply = null;
               registry.set(voiceSpeakingAtom, false);
             }
+            playback.abort();
           }
         });
       },

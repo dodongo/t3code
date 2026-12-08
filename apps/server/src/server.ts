@@ -55,7 +55,6 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
-import * as KokoroVoice from "./speech/KokoroVoice.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -1050,12 +1049,6 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     OpenRouterSignIn.layer.pipe(
       Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
-    ),
-  ),
-  Layer.provide(
-    KokoroVoice.layer.pipe(
-      Layer.provide(KokoroVoice.layerSherpaEngine),
-      Layer.provide(SpeechModelStore.layer),
     ),
   ),
   Layer.provide(layerServerSettings),

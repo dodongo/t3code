@@ -1,4 +1,14 @@
-import { ThreadId } from "@t3tools/contracts";
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  EnvironmentId,
+  ThreadId,
+  type ReadAloudSettings,
+  type SpeechSynthesisRequest,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { HttpClientResponse } from "effect/http";
 import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -7,7 +17,9 @@ import { startVoiceReplies, voiceSpeakingAtom } from "./voiceReplies";
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
-  synthesize: vi.fn<(text: string) => Promise<Uint8Array>>(),
+  synthesize: vi.fn<(request: SpeechSynthesisRequest) => Promise<Response>>(),
+  readAloud: vi.fn<() => ReadAloudSettings>(),
+  request: vi.fn<(url: string) => void>(),
 }));
 const threadId = ThreadId.make("thread");
 const otherThread = ThreadId.make("other");
@@ -20,17 +32,75 @@ vi.mock("../state/presentation", async () => {
   return { environmentSummaries: { environmentIdsAtom: Atom.make(["environment"]) } };
 });
 vi.mock("../state/server", () => ({ serverEnvironment: { configValueAtom: () => config } }));
-vi.mock("../state/session", () => ({ readPreparedConnection: () => ({}) }));
+const target = new PrimaryConnectionTarget({
+  environmentId: EnvironmentId.make("environment"),
+  label: "Speech",
+  httpBaseUrl: "https://environment.example.test",
+  wsBaseUrl: "wss://environment.example.test",
+});
+vi.mock("../state/session", () => ({
+  readPreparedConnection: () => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    httpBaseUrl: target.httpBaseUrl,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: null,
+    target,
+  }),
+}));
+vi.mock("../hooks/useSettings", () => ({
+  getClientSettings: () => ({ readAloud: mocks.readAloud() }),
+}));
 vi.mock("../state/threads", () => ({
   environmentThreadDetails: { threadAtom: () => detail },
 }));
-vi.mock("@t3tools/client-runtime/voice-input", () => ({
-  prepareEnvironmentSpeech: () => Promise.resolve(),
-  speakEnvironmentText: (_prepared: object, text: string) => mocks.synthesize(text),
-}));
-vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: (result: object) => result }));
+vi.mock("../connection/runtime", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const Layer = await import("effect/Layer");
+  const { HttpClient } = await import("effect/http");
+  return {
+    connectionAtomRuntime: Atom.runtime(
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.promise(async () => {
+            const path = new URL(request.url).pathname;
+            mocks.request(path);
+            switch (path) {
+              case "/api/voice/synthesis/local/prepare":
+                return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
+              case "/api/voice/synthesis/local/models":
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ ...EMPTY_SPEECH_SYNTHESIS_CATALOG, defaultModel: "kokoro-82m" }),
+                );
+              case "/api/voice/synthesis/local/stream": {
+                if (request.body._tag !== "Uint8Array") throw new Error("Expected JSON body");
+                const payload = JSON.parse(new TextDecoder().decode(request.body.body));
+                return HttpClientResponse.fromWeb(request, await mocks.synthesize(payload));
+              }
+              default:
+                return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+            }
+          }),
+        ),
+      ),
+    ),
+  };
+});
 
-function follow({ suspendCue = false, pendingFirstPlay = false } = {}) {
+let appAtomRegistry: AtomRegistry.AtomRegistry;
+vi.mock("../rpc/atomRegistry", () => ({
+  get appAtomRegistry() {
+    return appAtomRegistry;
+  },
+}));
+
+function follow({
+  suspendCue = false,
+  pendingFirstPlay = false,
+  readAloud = DEFAULT_READ_ALOUD_SETTINGS,
+} = {}) {
   vi.useFakeTimers({
     toFake: ["Date", "setInterval", "clearInterval", "performance", "setTimeout", "clearTimeout"],
     now: 0,
@@ -57,7 +127,11 @@ function follow({ suspendCue = false, pendingFirstPlay = false } = {}) {
   }
   vi.stubGlobal("AudioContext", MockAudioContext);
   class MockAudio extends EventTarget {
+    src = "";
+    playbackRate = 1;
     volume = 1;
+    readonly removeAttribute = vi.fn();
+    readonly load = vi.fn();
     paused = true;
     ended = false;
     readonly pause = vi.fn(() => {
@@ -74,13 +148,18 @@ function follow({ suspendCue = false, pendingFirstPlay = false } = {}) {
     }
   }
   vi.stubGlobal("Audio", MockAudio);
-  mocks.synthesize.mockResolvedValue(new Uint8Array([0]));
+  const prefetch = vi.fn(async (_url: string, _options: RequestInit) => new Response("audio"));
+  vi.stubGlobal("fetch", prefetch);
+  mocks.synthesize.mockImplementation(async () => Response.json({ token: "stream-token" }));
+  mocks.readAloud.mockReturnValue(readAloud);
   const registry = AtomRegistry.make();
+  appAtomRegistry = registry;
   const speaking: boolean[] = [];
   const unsubscribe = registry.subscribe(voiceSpeakingAtom, (value) => speaking.push(value));
   const stop = startVoiceReplies(registry);
   return {
     audio,
+    prefetch,
     cues,
     speaking,
     reply: (ordinal: number, text: string) => {
@@ -126,6 +205,78 @@ afterEach(() => {
 });
 
 describe(startVoiceReplies, () => {
+  it("requests local synthesis with the Read Aloud model and voice", async () => {
+    using voice = follow({
+      readAloud: {
+        ...DEFAULT_READ_ALOUD_SETTINGS,
+        provider: "local",
+        model: "kokoro-82m",
+        voice: "af_bella",
+        language: "en",
+        speed: 1.25,
+      },
+    });
+    voice.reply(1, "First reply.");
+    await flushPlayback();
+    expect(mocks.synthesize).toHaveBeenCalledExactlyOnceWith({
+      text: "First reply.",
+      model: "kokoro-82m",
+      voice: "af_bella",
+      language: "en",
+      speed: 1.25,
+    });
+    expect(voice.audio[0]?.playbackRate).toBe(1.25);
+    expect(mocks.request.mock.calls.flat()).toEqual([
+      "/api/voice/synthesis/local/prepare",
+      "/api/voice/synthesis/local/models",
+      "/api/voice/synthesis/local/stream",
+    ]);
+  });
+
+  it("plays the upstream default when Read Aloud uses a hosted provider", async () => {
+    using voice = follow();
+    mocks.readAloud.mockReturnValue({
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "elevenlabs",
+      model: "eleven_multilingual_v2",
+      voice: "hosted-voice",
+    });
+    voice.reply(1, "First reply.");
+    await flushPlayback();
+    expect(mocks.synthesize).toHaveBeenCalledExactlyOnceWith({
+      text: "First reply.",
+      model: "kokoro-82m",
+      voice: "",
+      language: "auto",
+      speed: 1,
+    });
+    expect(voice.audio[0]?.src).toBe(
+      "https://environment.example.test/api/voice/synthesis/audio?token=stream-token",
+    );
+  });
+
+  it("shows the upstream Settings instruction when synthesis needs a model", async () => {
+    using voice = follow();
+    mocks.synthesize.mockResolvedValueOnce(
+      Response.json(
+        { _tag: "SpeechSynthesisError", provider: "local", reason: "missing-model" },
+        { status: 422 },
+      ),
+    );
+    voice.reply(1, "First reply.");
+    await flushPlayback();
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        description: "Download a local speech model in Settings → Voice.",
+      }),
+    );
+    expect(voice.audio).toHaveLength(0);
+    expect(voice.speaking).toEqual([true, false]);
+    voice.reply(2, "Try again.");
+    await flushPlayback();
+    expect(voice.audio).toHaveLength(1);
+  });
+
   it.each(["paused", "ended"] as const)(
     "skips the fade and cue when tracked audio is %s",
     async (state) => {
@@ -194,7 +345,10 @@ describe(startVoiceReplies, () => {
     expect(voice.speaking).toEqual([true]);
     voice.cues[0]?.source.onended();
     await flushPlayback();
-    expect(mocks.synthesize.mock.calls).toEqual([["First reply."], ["New reply."]]);
+    expect(mocks.synthesize.mock.calls.map(([request]) => request.text)).toEqual([
+      "First reply.",
+      "New reply.",
+    ]);
     expect(voice.audio[1]?.play).toHaveBeenCalledOnce();
     expect(voice.speaking).toEqual([true]);
     voice.audio[1]?.dispatchEvent(new Event("ended"));
@@ -212,13 +366,16 @@ describe(startVoiceReplies, () => {
     expect(voice.cues).toHaveLength(1);
     voice.cues[0]?.source.onended();
     await flushPlayback();
-    expect(mocks.synthesize.mock.calls).toEqual([["First reply."], ["Latest reply."]]);
+    expect(mocks.synthesize.mock.calls.map(([request]) => request.text)).toEqual([
+      "First reply.",
+      "Latest reply.",
+    ]);
     expect(voice.audio).toHaveLength(2);
   });
 
   it("ignores a synthesis error after the reply is superseded", async () => {
     using voice = follow();
-    const pending = Promise.withResolvers<Uint8Array>();
+    const pending = Promise.withResolvers<Response>();
     mocks.synthesize.mockReturnValueOnce(pending.promise);
     voice.reply(1, "First reply.");
     await flushPlayback();
@@ -243,14 +400,37 @@ describe(startVoiceReplies, () => {
     expect(voice.speaking).toEqual([true, false]);
   });
 
+  it("buffers the next stream before its URL can expire and plays it after the first ends", async () => {
+    using voice = follow();
+    voice.reply(1, "First sentence. Second sentence.");
+    await flushPlayback();
+    expect(voice.prefetch).toHaveBeenCalledOnce();
+    expect(voice.audio).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(31_000);
+    voice.audio[0]?.dispatchEvent(new Event("ended"));
+    await flushPlayback();
+    expect(voice.audio).toHaveLength(2);
+    expect(voice.audio[1]?.src).toMatch(/^blob:/);
+    expect(voice.audio[1]?.play).toHaveBeenCalledOnce();
+  });
+
   it("stops playback and drops prefetched audio on thread switch", async () => {
     using voice = follow();
     voice.reply(1, "First sentence. Second sentence.");
     await flushPlayback();
-    expect(mocks.synthesize.mock.calls).toEqual([["First sentence."], ["Second sentence."]]);
+    expect(mocks.synthesize.mock.calls.map(([request]) => request.text)).toEqual([
+      "First sentence.",
+      "Second sentence.",
+    ]);
+    expect(voice.prefetch).toHaveBeenCalledExactlyOnceWith(
+      "https://environment.example.test/api/voice/synthesis/audio?token=stream-token",
+      { signal: expect.any(AbortSignal) },
+    );
     voice.reply(2, "New reply.");
     voice.switchThread();
     expect(voice.audio[0]?.pause).toHaveBeenCalledOnce();
+    expect(voice.audio[0]?.removeAttribute).toHaveBeenCalledWith("src");
+    expect(voice.audio[0]?.load).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(150);
     expect(voice.cues).toHaveLength(0);
     expect(voice.audio).toHaveLength(1);

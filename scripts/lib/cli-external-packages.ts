@@ -11,7 +11,6 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@ff-labs/",
   "transcribe-cpp",
   "@transcribe-cpp/",
-  "sherpa-onnx-",
   "koffi",
   "@koromix/",
   // The local speech worker imports it from disk to encode MP3 off the server's thread.
