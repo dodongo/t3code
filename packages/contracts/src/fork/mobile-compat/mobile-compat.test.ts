@@ -61,6 +61,11 @@ const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
+const optInMemberTypes: Readonly<Record<string, readonly string[]>> = {
+  "index.ServerConfigStreamEvent": ["compactSnapshot"],
+  "subscribeServerConfig stream item": ["compactSnapshot"],
+};
+
 const modules: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   index: contracts,
   relay,
@@ -123,13 +128,13 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
       }
       const oldChildren = before.children ?? [];
       const known = knownAddedLiterals[path] ?? [];
+      const optIn = optInMemberTypes[path] ?? [];
       const newChildren = (after.children ?? []).filter((id) => {
+        if (before.kind !== "Union") return true;
         const node = nodeAt(current.nodes, id);
-        return (
-          before.kind !== "Union" ||
-          node.kind !== "Literal:string" ||
-          !known.includes(node.value ?? "")
-        );
+        if (node.kind === "Literal:string") return !known.includes(node.value ?? "");
+        const tag = node.fields?.type;
+        return tag === undefined || !optIn.includes(nodeAt(current.nodes, tag).value ?? "");
       });
 
       if (oldChildren.length !== newChildren.length) {
