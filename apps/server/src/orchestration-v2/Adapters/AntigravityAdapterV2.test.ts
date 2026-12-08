@@ -363,8 +363,17 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
       });
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: profileDirectory,
+        }),
         mcpServers: [],
-      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        clientCapabilities: {},
+        clientInfo: { name: "test", version: "1.0.0" },
+        protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
+        onTermination: () => Effect.void,
+      });
       const dispatched = yield* Deferred.make<void>();
       const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
         startImmediately: true,
@@ -4144,7 +4153,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
 
 describe("AntigravityAdapterV2 session system prompt", () => {
   it.effect.each(["1.5.1"])(
-    "carries PR linking once per turn on %s, which does not advertise a system prompt append",
+    "carries configured PR linking in the turn prompt on %s without system prompt append",
     (agentVersion) =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -4195,6 +4204,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: workspace,
+          instructions: "<pull_request_linking>Link the pull request.</pull_request_linking>",
         });
         const threadId = ThreadId.make("thread-antigravity-system-prompt");
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
@@ -4264,6 +4274,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
         assert.notInclude(append, "systemPrompt");
         assert.include(sent, "<pull_request_linking>");
+        assert.lengthOf(sent.match(/<pull_request_linking>/g) ?? [], 1);
       }).pipe(Effect.provide(layerSession)),
   );
 
