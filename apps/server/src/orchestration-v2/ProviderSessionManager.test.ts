@@ -5296,7 +5296,6 @@ it.effect(
     }),
 );
 
-<<<<<<< ours
 // regression: #41178 idle release closed the agent scope/descendant tracker and killed dev servers
 it.effect(
   "ProviderSessionManagerV2 defers idle release while an attached thread has a listening agent server, and releases on stop or detach",
@@ -5315,19 +5314,11 @@ it.effect(
           ),
       });
 
-=======
-it.effect(
-  "ProviderSessionManagerV2 does not reuse a live session for a different skill deny list",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
->>>>>>> theirs
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const now = yield* DateTime.now;
-<<<<<<< ours
         const projectId = yield* idAllocator.allocate.project({
           fixtureName: "provider-session-manager-dev-server-pin",
         });
@@ -5338,16 +5329,10 @@ it.effect(
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId,
-=======
-        const threadId = ThreadId.make("thread-session-skill-policy");
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
->>>>>>> theirs
         });
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
-<<<<<<< ours
         yield* Ref.set(listeningThreads, new Set([threadId]));
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
 
@@ -5395,24 +5380,10 @@ it.effect(
         ),
         Effect.scoped,
       );
-=======
-        const openInput = { threadId, providerSessionId, modelSelection, runtimePolicy };
-        yield* manager.open(openInput);
-        const refusal = yield* manager
-          .open({
-            ...openInput,
-            runtimePolicy: { ...runtimePolicy, deniedSkills: ["private:skill"] },
-          })
-          .pipe(Effect.flip);
-        assert.include(String(refusal.cause), "different skill deny list");
-        assert.equal((yield* Ref.get(state)).openCount, 1);
-      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
->>>>>>> theirs
     }),
 );
 
 it.effect(
-<<<<<<< ours
   "ProviderSessionManagerV2 keeps an idle thread loaded in a shared session while it has a listening agent server",
   () =>
     Effect.gen(function* () {
@@ -5553,7 +5524,52 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         assert.isFalse(yield* Queue.take(probes));
         assert.equal(yield* Queue.take(unloads), "unload:native-shared-a");
-=======
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            unloads,
+            portDiscoveryLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 does not reuse a live session for a different skill deny list",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-session-skill-policy");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const openInput = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        yield* manager.open(openInput);
+        const refusal = yield* manager
+          .open({
+            ...openInput,
+            runtimePolicy: { ...runtimePolicy, deniedSkills: ["private:skill"] },
+          })
+          .pipe(Effect.flip);
+        assert.include(String(refusal.cause), "different skill deny list");
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 passes the skill deny list to adapter open and native resume after a restart",
   () =>
     Effect.gen(function* () {
@@ -5599,26 +5615,17 @@ it.effect(
         });
         assert.deepEqual(yield* Ref.get(opened), [deniedSkills, deniedSkills]);
         assert.deepEqual(yield* Ref.get(resumed), deniedSkills);
->>>>>>> theirs
       }).pipe(
         Effect.provide(
           layerTest({
             state,
             idleTimeoutMs: 60_000,
-<<<<<<< ours
-            unloads,
-            portDiscoveryLayer,
-          }),
-        ),
-        Effect.scoped,
-=======
             supportsSkillDenyList: true,
             beforeOpen: (input) =>
               Ref.update(opened, (lists) => [...lists, input.runtimePolicy.deniedSkills]),
             onResumeThread: (input) => Ref.set(resumed, input.runtimePolicy?.deniedSkills),
           }),
         ),
->>>>>>> theirs
       );
     }),
 );

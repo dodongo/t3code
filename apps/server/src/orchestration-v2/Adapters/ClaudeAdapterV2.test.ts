@@ -14,11 +14,8 @@ import type {
   SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
-<<<<<<< ours
   SessionCronSummary,
-=======
   SlashCommand,
->>>>>>> theirs
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
