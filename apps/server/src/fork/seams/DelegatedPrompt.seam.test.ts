@@ -360,6 +360,10 @@ describe("orchestrator MCP toolkit", () => {
             scenario === "fork" ? "Keep this parent turn active" : "Check my build.";
           const deniedQuote =
             scenario === "fork" ? "The parent got this after the fork." : delegatedPrompt;
+          const citationComment = "Yes, that sounds worth moving to.";
+          const citationText = "Move to the new layout.";
+          const citationPrefix = "Assistant introduction. ";
+          const citationSuffix = " Assistant conclusion.";
           if (scenario !== "fork") {
             yield* orchestrator.dispatch({
               type: "thread.create",
@@ -458,7 +462,18 @@ describe("orchestrator MCP toolkit", () => {
               commandId: CommandId.make("quote-fork-start"),
               threadId: callerId,
               messageId: MessageId.make("quote-fork-start-message"),
-              text: "Local fork prompt.",
+              text: serializeAssistantCitation({
+                version: 1,
+                environmentId: EnvironmentId.make("env"),
+                threadId: parentThreadId,
+                messageId: MessageId.make("quote-fork-assistant"),
+                text: citationText,
+                comment: citationComment,
+                prefix: citationPrefix,
+                suffix: citationSuffix,
+                start: citationPrefix.length,
+                end: citationPrefix.length + citationText.length,
+              }),
               attachments: [],
               dispatchMode: { type: "start_immediately" },
               createdBy: "user",
@@ -520,7 +535,7 @@ describe("orchestrator MCP toolkit", () => {
             thread: { ...invocation.thread!, threadId: callerId },
           };
           for (const quote of scenario === "fork"
-            ? [deniedQuote]
+            ? [deniedQuote, citationText, citationPrefix, citationSuffix]
             : [deniedQuote, "This is a later agent message.", parentPrompt]) {
             const denied = yield* invoke(
               "delegate_task",
@@ -534,7 +549,10 @@ describe("orchestrator MCP toolkit", () => {
           }
           const accepted = yield* invoke(
             "delegate_task",
-            { task: "Run checks.", userWords: [userQuote] },
+            {
+              task: "Run checks.",
+              userWords: scenario === "fork" ? [userQuote, citationComment] : [userQuote],
+            },
             scope,
           );
           expect(accepted.isError, JSON.stringify(accepted.content)).not.toBe(true);
@@ -543,7 +561,9 @@ describe("orchestrator MCP toolkit", () => {
             localChild(child.childThreadId),
           );
           const verbatim =
-            scenario === "fork" ? "> Keep this parent turn\n>    active" : `> ${userQuote}`;
+            scenario === "fork"
+              ? `> Keep this parent turn\n>    active\n\n> ${citationComment}`
+              : `> ${userQuote}`;
           expect(projection.messages.find((message) => message.role === "user")?.text).toBe(
             `User's words:\n${verbatim}\n\nTask:\nRun checks.`,
           );
