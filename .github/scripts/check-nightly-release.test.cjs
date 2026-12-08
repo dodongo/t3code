@@ -191,7 +191,6 @@ function updateFeedFixture({ feed, pointer }) {
   return options;
 }
 
-<<<<<<< HEAD
 test("update feed check reads the pointer again after a stray error status", async () => {
   const options = updateFeedFixture({
     feed: atomFeed([NEWEST]),
@@ -203,19 +202,6 @@ test("update feed check reads the pointer again after a stray error status", asy
   assert.deepEqual(options.sleeps, [10_000]);
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-test("update feed check waits for a nightly published moments ago to reach the feed", async () => {
-  const options = updateFeedFixture({
-    feed: [atomFeed([OLDER]), atomFeed([NEWEST, OLDER])],
-    pointer: Response.json({ tag_name: NEWEST }),
-  });
-  const { feedNightly } = await readNightlyUpdateFeed(options);
-  assert.equal(feedNightly, NEWEST);
-  assert.deepEqual(options.sleeps, [30_000]);
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const missing = () => new Response("Not Found", { status: 404 });
 // HTTP 200, then the connection drops before the body arrives.
 const brokenBody = () =>

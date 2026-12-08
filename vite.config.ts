@@ -3,13 +3,8 @@ import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
-<<<<<<< HEAD
-import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import { postPushSeamFiles } from "./scripts/fork-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const prePushExclusions =
   process.env.CHECK_CHANGED_FORK_TEST_LIMIT_MS === undefined
@@ -179,37 +174,6 @@ export default defineConfig({
     ...(isRepoRootTestRun
       ? {
           projects: [
-<<<<<<< HEAD
-            ...TEST_CONFIG_PACKAGES.filter(includesTestProject),
-            ...(includesTestProject("root")
-              ? [
-                  {
-                    extends: true,
-                    test: {
-                      name: "root",
-                      exclude: [
-                        ...TEST_EXCLUDE,
-                        ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
-                        "native/kde-snap-shot/**",
-                      ],
-                    },
-                  },
-                ]
-              : []),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-            ...TEST_CONFIG_PACKAGES,
-            {
-              extends: true,
-              test: {
-                name: "root",
-                exclude: [
-                  ...TEST_EXCLUDE,
-                  ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
-                  "native/kde-snap-shot/**",
-                ],
-              },
-            },
-=======
             ...TEST_CONFIG_PACKAGES.filter(includesTestProject),
             ...(includesTestProject("root")
               ? [
@@ -227,7 +191,6 @@ export default defineConfig({
                   },
                 ]
               : []),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
           ],
         }
       : {}),
