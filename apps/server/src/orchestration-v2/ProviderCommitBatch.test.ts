@@ -95,6 +95,7 @@ it.effect("publishes preceding snapshots before a control", () =>
   }),
 );
 
+<<<<<<< HEAD
 const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
   const log: Array<string> = [];
   let committing = false;
@@ -161,6 +162,32 @@ it.effect("runs a snapshot that does not batch in stream order, outside the shar
   }),
 );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("publishes isolated snapshots without advancing the clock", () =>
+  Effect.gen(function* () {
+    const recorder = yield* recordBatches();
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const pulled = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    yield* recorder
+      .consume(
+        Stream.fromQueue(input).pipe(Stream.tap((raw) => Queue.offer(pulled, raw))),
+        recorder.process,
+        Effect.succeed(false),
+      )
+      .pipe(Effect.forkScoped);
+    for (const raw of [event(1), event(2)]) {
+      yield* Queue.offer(input, raw);
+      yield* Queue.take(pulled);
+      yield* TestClock.adjust(0);
+      const published = yield* Queue.poll(recorder.output);
+      assert.equal(published._tag, "Some");
+      if (published._tag === "Some") assert.deepEqual(published.value, [raw]);
+    }
+  }),
+);
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("bounds transactions by count and bytes, including the final partial group", () =>
   Effect.gen(function* () {
     const workloads = [
@@ -205,7 +232,37 @@ it.effect("bounds transactions by count and bytes, including the final partial g
   }),
 );
 
+<<<<<<< HEAD
 it.effect.each([{ streams: 10, updates: 10 }])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("keeps updates immediate and ordered when batching is disabled", () =>
+  Effect.gen(function* () {
+    const seen: ProviderAdapter.ProviderAdapterV2Event[] = [];
+    const coordinator = yield* ProviderCommitBatch.make(() => Effect.die("must not batch"), false);
+    yield* coordinator.consume(
+      Stream.make(event(1), control, event(2)),
+      (raw) =>
+        Effect.sync(() => {
+          seen.push(raw);
+        }),
+      Effect.succeed(false),
+    );
+    assert.deepEqual(seen, [event(1), control, event(2)]);
+  }),
+);
+
+it.effect.each([
+  { streams: 1, updates: 10 },
+  { streams: 10, updates: 1 },
+  { streams: 10, updates: 10 },
+])(
+=======
+it.effect.each([
+  { streams: 1, updates: 10 },
+  { streams: 10, updates: 1 },
+  { streams: 10, updates: 10 },
+])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "shares bounded transactions across $streams streams with $updates updates each",
   ({ streams, updates }) =>
     Effect.gen(function* () {

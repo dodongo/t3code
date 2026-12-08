@@ -76,6 +76,7 @@ describe("AuthorizedClientsHeaderAction", () => {
     await expect.element(screen.getByRole("group", { name: denial })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Create link" })).toBeDisabled();
   });
+<<<<<<< HEAD
 
   it("creates the link when Enter is pressed in the client label field", async () => {
     setup([]);
@@ -101,4 +102,15 @@ describe("AuthorizedClientsHeaderAction", () => {
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("leaves pairing open on an unmanaged service when the primary is managed", async () => {
+    setup([[localId, remoteClientsOff]]);
+    await using screen = await renderHeader(serviceId);
+
+    await expect.element(screen.getByRole("button", { name: "Create link" })).toBeEnabled();
+    expect(screen.getByRole("group", { name: denial }).query()).toBeNull();
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

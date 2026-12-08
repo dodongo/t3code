@@ -1184,6 +1184,344 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
   }),
 );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("shares checks reads across reference property order", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsChecks]: () =>
+        Effect.sync(() => {
+          reads += 1;
+          return { state: "open", checks: [], observedAt: 1_000 };
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const projectId = ProjectId.make("project-1");
+    const row = atoms.checks({
+      environmentId: TARGET.environmentId,
+      input: { host: "github.com", repository: "acme/web", number: 1, projectId },
+    });
+    const panel = atoms.checks({
+      environmentId: TARGET.environmentId,
+      input: { projectId, host: "github.com", repository: "acme/web", number: 1 },
+    });
+    yield* AtomRegistry.getResult(registry, row);
+    yield* AtomRegistry.getResult(registry, panel);
+    expect(reads).toBe(1);
+  }),
+);
+
+it.effect("keeps live detail reads separate from reads that allow stale data", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    let hostStamp: number | undefined;
+    let hold = false;
+    const readStarted = yield* Latch.make();
+    const releaseRead = yield* Latch.make();
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsDetail]: (input: { allowStale?: boolean }) =>
+        Effect.gen(function* () {
+          reads++;
+          if (hold) {
+            yield* readStarted.open;
+            yield* releaseRead.await;
+          }
+          return {
+            title: input.allowStale === false ? "latest checks" : "cached checks",
+            ...(hostStamp === undefined ? {} : { observedAt: hostStamp }),
+          };
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry, supervisor } = yield* makeTestRuntime(client);
+    const target = {
+      environmentId: TARGET.environmentId,
+      input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
+    };
+    const cached = atoms.detail(target);
+    const live = atoms.detail({ ...target, input: { ...target.input, allowStale: false } });
+    const first = yield* AtomRegistry.getResult(registry, cached);
+    expect(first.title).toBe("cached checks");
+    expect(first.observedAt).toBeUndefined();
+    const reading = atoms.detailReadVersion(target);
+    const firstVersion = registry.get(reading);
+    expect(firstVersion).toBeGreaterThan(0);
+    expect((yield* AtomRegistry.getResult(registry, live)).title).toBe("latest checks");
+    expect(reads).toBe(2);
+    hold = true;
+    registry.refresh(cached);
+    yield* readStarted.await;
+    expect(registry.get(reading)).toBe(firstVersion);
+    yield* releaseRead.open;
+    expect(yield* AtomRegistry.getResult(registry, cached, { suspendOnWaiting: true })).toBe(first);
+    const settledVersion = registry.get(reading);
+    expect(settledVersion).toBeGreaterThan(firstVersion);
+    hold = false;
+
+    yield* SubscriptionRef.update(supervisor.state, (state) => ({
+      ...state,
+      phase: "offline" as const,
+    }));
+    yield* Effect.yieldNow;
+    registry.refresh(cached);
+    const offline = yield* AtomRegistry.getResult(registry, cached, { suspendOnWaiting: true });
+    expect(offline.observedAt).toBeUndefined();
+    expect(registry.get(reading)).toBe(settledVersion);
+    expect(reads).toBe(3);
+
+    yield* SubscriptionRef.update(supervisor.state, (state) => ({
+      ...state,
+      phase: "connected" as const,
+    }));
+    yield* Effect.yieldNow;
+    registry.refresh(cached);
+    const reread = yield* AtomRegistry.getResult(registry, cached, { suspendOnWaiting: true });
+    expect(reread).toBe(first);
+    expect(reread.observedAt).toBeUndefined();
+    expect(registry.get(reading)).toBeGreaterThan(settledVersion);
+
+    hostStamp = 27;
+    registry.refresh(cached);
+    expect(
+      (yield* AtomRegistry.getResult(registry, cached, { suspendOnWaiting: true })).observedAt,
+    ).toBe(hostStamp);
+  }),
+);
+
+it.effect("updates cached labels after successful edits without rereading the host", () =>
+  Effect.gen(function* () {
+    let detailReads = 0;
+    let candidateReads = 0;
+    let refuse = false;
+    let failDetail = false;
+    const existing = { name: "existing", color: "111111" };
+    const addedLabel = { name: "new", color: "abcdef" };
+    const detailRefreshStarted = yield* Latch.make();
+    const releaseDetailRefresh = yield* Latch.make();
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsDetail]: () =>
+        Effect.gen(function* () {
+          detailReads++;
+          if (failDetail) {
+            yield* detailRefreshStarted.open;
+            yield* releaseDetailRefresh.await;
+            return yield* new MutationRefused();
+          }
+          return { title: "keep this title", labels: [existing] };
+        }),
+      [WS_METHODS.pullRequestsLabelCandidates]: () =>
+        Effect.sync(() => {
+          candidateReads++;
+          return {
+            candidates: [
+              { ...existing, description: null, isApplied: true },
+              { ...addedLabel, description: "description", isApplied: false },
+            ],
+            truncated: false,
+          };
+        }),
+      [WS_METHODS.pullRequestsSetLabels]: () =>
+        refuse ? Effect.fail(new MutationRefused()) : Effect.void,
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const target = {
+      environmentId: TARGET.environmentId,
+      input: {
+        projectId: ProjectId.make("project-1"),
+        repository: "acme/web",
+        number: 1,
+        host: "github.example.com",
+      },
+    };
+    const detail = atoms.detail({ ...target, input: { ...target.input, allowStale: false } });
+    const candidates = atoms.labelCandidates(target);
+    registry.mount(detail);
+    const unmountCandidates = registry.mount(candidates);
+    yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true });
+    yield* AtomRegistry.getResult(registry, candidates, { suspendOnWaiting: true });
+
+    const added = yield* Effect.exit(
+      atoms.setLabels.run(registry, {
+        ...target,
+        input: {
+          host: target.input.host,
+          projectId: target.input.projectId,
+          repository: target.input.repository,
+          number: target.input.number,
+          labels: ["new"],
+          applied: true,
+        },
+      }),
+    );
+    expect(Exit.isSuccess(added)).toBe(true);
+    expect(yield* AtomRegistry.getResult(registry, detail)).toEqual({
+      title: "keep this title",
+      labels: [existing, addedLabel],
+    });
+    unmountCandidates();
+    registry.mount(atoms.labelCandidates(target));
+    expect((yield* AtomRegistry.getResult(registry, candidates)).candidates[1]).toEqual({
+      ...addedLabel,
+      description: "description",
+      isApplied: true,
+    });
+
+    for (const name of ["existing", "new"]) {
+      refuse = name === "new";
+      const result = yield* Effect.exit(
+        atoms.setLabels.run(registry, {
+          ...target,
+          input: { ...target.input, labels: [name], applied: false },
+        }),
+      );
+      expect(result._tag).toBe(refuse ? "Failure" : "Success");
+      expect((yield* AtomRegistry.getResult(registry, detail)).labels).toEqual([addedLabel]);
+      expect((yield* AtomRegistry.getResult(registry, candidates)).candidates).toMatchObject([
+        { name: "existing", isApplied: false },
+        { name: "new", isApplied: true },
+      ]);
+    }
+    expect(detailReads).toBe(1);
+    expect(candidateReads).toBe(1);
+
+    failDetail = true;
+    registry.refresh(detail);
+    yield* detailRefreshStarted.await;
+    expect(registry.get(detail).waiting).toBe(true);
+    expect(AsyncResult.getOrThrow(registry.get(detail)).labels).toEqual([addedLabel]);
+    yield* releaseDetailRefresh.open;
+    yield* Effect.exit(AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true }));
+    expect(AsyncResult.isFailure(registry.get(detail))).toBe(true);
+    expect(AsyncResult.getOrThrow(registry.get(detail)).labels).toEqual([addedLabel]);
+    failDetail = false;
+    registry.refresh(detail);
+    expect(
+      (yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true })).labels,
+    ).toEqual([existing]);
+    expect(detailReads).toBe(3);
+  }),
+);
+
+=======
+it.effect("updates cached labels after successful edits without rereading the host", () =>
+  Effect.gen(function* () {
+    let detailReads = 0;
+    let candidateReads = 0;
+    let refuse = false;
+    let failDetail = false;
+    const existing = { name: "existing", color: "111111" };
+    const addedLabel = { name: "new", color: "abcdef" };
+    const detailRefreshStarted = yield* Latch.make();
+    const releaseDetailRefresh = yield* Latch.make();
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsDetail]: () =>
+        Effect.gen(function* () {
+          detailReads++;
+          if (failDetail) {
+            yield* detailRefreshStarted.open;
+            yield* releaseDetailRefresh.await;
+            return yield* new MutationRefused();
+          }
+          return { title: "keep this title", labels: [existing] };
+        }),
+      [WS_METHODS.pullRequestsLabelCandidates]: () =>
+        Effect.sync(() => {
+          candidateReads++;
+          return {
+            candidates: [
+              { ...existing, description: null, isApplied: true },
+              { ...addedLabel, description: "description", isApplied: false },
+            ],
+            truncated: false,
+          };
+        }),
+      [WS_METHODS.pullRequestsSetLabels]: () =>
+        refuse ? Effect.fail(new MutationRefused()) : Effect.void,
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const target = {
+      environmentId: TARGET.environmentId,
+      input: {
+        projectId: ProjectId.make("project-1"),
+        repository: "acme/web",
+        number: 1,
+        host: "github.example.com",
+      },
+    };
+    const detail = atoms.detail({ ...target, input: { ...target.input, allowStale: false } });
+    const candidates = atoms.labelCandidates(target);
+    registry.mount(detail);
+    const unmountCandidates = registry.mount(candidates);
+    yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true });
+    yield* AtomRegistry.getResult(registry, candidates, { suspendOnWaiting: true });
+
+    const added = yield* Effect.exit(
+      atoms.setLabels.run(registry, {
+        ...target,
+        input: {
+          host: target.input.host,
+          projectId: target.input.projectId,
+          repository: target.input.repository,
+          number: target.input.number,
+          labels: ["new"],
+          applied: true,
+        },
+      }),
+    );
+    expect(Exit.isSuccess(added)).toBe(true);
+    expect(yield* AtomRegistry.getResult(registry, detail)).toEqual({
+      title: "keep this title",
+      labels: [existing, addedLabel],
+    });
+    unmountCandidates();
+    registry.mount(atoms.labelCandidates(target));
+    expect((yield* AtomRegistry.getResult(registry, candidates)).candidates[1]).toEqual({
+      ...addedLabel,
+      description: "description",
+      isApplied: true,
+    });
+
+    for (const name of ["existing", "new"]) {
+      refuse = name === "new";
+      const result = yield* Effect.exit(
+        atoms.setLabels.run(registry, {
+          ...target,
+          input: { ...target.input, labels: [name], applied: false },
+        }),
+      );
+      expect(result._tag).toBe(refuse ? "Failure" : "Success");
+      expect((yield* AtomRegistry.getResult(registry, detail)).labels).toEqual([addedLabel]);
+      expect((yield* AtomRegistry.getResult(registry, candidates)).candidates).toMatchObject([
+        { name: "existing", isApplied: false },
+        { name: "new", isApplied: true },
+      ]);
+    }
+    expect(detailReads).toBe(1);
+    expect(candidateReads).toBe(1);
+
+    failDetail = true;
+    registry.refresh(detail);
+    yield* detailRefreshStarted.await;
+    expect(registry.get(detail).waiting).toBe(true);
+    expect(AsyncResult.getOrThrow(registry.get(detail)).labels).toEqual([addedLabel]);
+    yield* releaseDetailRefresh.open;
+    yield* Effect.exit(AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true }));
+    expect(AsyncResult.isFailure(registry.get(detail))).toBe(true);
+    expect(AsyncResult.getOrThrow(registry.get(detail)).labels).toEqual([addedLabel]);
+    failDetail = false;
+    registry.refresh(detail);
+    expect(
+      (yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true })).labels,
+    ).toEqual([existing]);
+    expect(detailReads).toBe(3);
+  }),
+);
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({
     sessionStateAtom: grantedSessions,
@@ -1623,7 +1961,67 @@ it.effect.each(["accepted", "refused"] as const)(
     ),
 );
 
+<<<<<<< HEAD
 it.effect.each(["accepted"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect.each(["loaded", "loading"] as const)(
+  "keeps an accepted label change when a candidates read sent before it answers late (%s)",
+  (shown) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let applied = false;
+        let reads = 0;
+        const readStarted = yield* Deferred.make<void>();
+        const releaseRead = yield* Deferred.make<void>();
+        const client = actionReplyClient({
+          [WS_METHODS.pullRequestsLabelCandidates]: () =>
+            Effect.gen(function* () {
+              reads++;
+              const answer = {
+                candidates: [{ name: "new", color: null, description: null, isApplied: applied }],
+                truncated: false,
+              };
+              if (reads === (shown === "loaded" ? 2 : 1)) {
+                yield* Deferred.succeed(readStarted, undefined);
+                yield* Deferred.await(releaseRead);
+              }
+              return answer;
+            }),
+          [WS_METHODS.pullRequestsSetLabels]: () =>
+            Effect.sync(() => {
+              applied = true;
+            }),
+        });
+        const { atoms, registry } = yield* makeTestRuntime(client);
+        const target = { environmentId: TARGET.environmentId, input: actionReference };
+        const candidates = atoms.labelCandidates(target);
+        registry.mount(candidates);
+        if (shown === "loaded") {
+          yield* Effect.promise(() => executeAtomQuery(registry, candidates));
+          registry.refresh(candidates);
+        }
+        yield* Deferred.await(readStarted);
+
+        yield* Effect.exit(
+          atoms.setLabels.run(registry, {
+            ...target,
+            input: { ...actionReference, labels: ["new"], applied: true },
+          }),
+        );
+        yield* Deferred.succeed(releaseRead, undefined);
+
+        expect(
+          (yield* AtomRegistry.getResult(registry, candidates, { suspendOnWaiting: true }))
+            .candidates[0]?.isApplied,
+        ).toBe(true);
+      }),
+    ),
+);
+
+it.effect.each(["accepted", "refused"] as const)(
+=======
+it.effect.each(["accepted", "refused"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "shows a close in the checks read the panel takes its state from (%s)",
   (outcome) =>
     Effect.scoped(

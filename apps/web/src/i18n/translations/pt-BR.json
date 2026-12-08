@@ -22706,6 +22706,7 @@
       }
     ]
   ],
+<<<<<<< HEAD
   "5ab61492f25b40ff": [
     [
       "status",
@@ -22751,4 +22752,62 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  "f1b18820c0ab93ac": [
+    "+",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " mais em Itens vinculados"
+  ]
+=======
+  "f1b18820c0ab93ac": [
+    "+",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " mais em Itens vinculados"
+  ],
+  "eb0f60ef4f92ab7d": "Instale o {fj} 0.6 ou posterior em {fjUrl} e execute {fjLogin}, ou instale o {tea} 0.16 ou posterior em {teaUrl} e execute {teaLogin} para cada servidor Forgejo ou Gitea.",
+  "d7a4ea6ce5af44e0": "{speaker} · {count} caracteres",
+  "612170d804b03320": "{count, plural, one {{count} registro de uso malformado ou inconsistente foi ignorado; o uso pode estar incompleto.} other {{count} registros de uso malformados ou inconsistentes foram ignorados; o uso pode estar incompleto.}}",
+  "1d384d4fe7888a09": "Sua próxima mensagem inicia uma nova sessão.",
+  "9c421cab815b9905": "{count, plural, one {Mostrar mais {count} imagem anexada} other {Mostrar mais {count} imagens anexadas}}",
+  "f421c24666cd8c71": "Prompt guardado mais antigo descartado",
+  "1123f816ea2a6e3e": "Os guardados comportam {max} prompts; o mais antigo foi removido para abrir espaço.",
+  "5b660a378c56cc91": "{others, plural, =0 {Ele é compartilhado com outras threads em andamento. Pare-as para liberá-lo.} one {Ele é compartilhado com {others} thread em andamento. Pare-a para liberá-lo.} other {Ele é compartilhado com {others} threads em andamento. Pare-as para liberá-lo.}}",
+  "22750cc2c6dc56c4": "O Android SDK está instalado, mas não existe nenhum dispositivo virtual. Crie um em Android Studio → Device Manager.",
+  "41c86e1a0fc8f0d2": "O Android SDK e o Emulator estão disponíveis.",
+  "774654575f014b55": "Salve-o para abrir em um app compatível com este formato.",
+  "853a77d42f86c918": "Checkout feito, mas a thread ficou onde estava",
+  "0746dfa692f895cc": "O checkout está pronto em `{branch}`. Aponte uma thread para ele pelo seletor de branch e pergunte novamente.",
+  "484df18e29b21047": "Contas Google usam sua assinatura; chaves de API e o Agent Platform cobram pelo uso.",
+  "9831e9c703b3bdd0": "{omitted, plural, one {{environment}: mais {count} resultado.} other {{environment}: mais {count} resultados.}}",
+  "6dcbf651d51d4023": "{count, plural, one {{formatted} sessão} other {{formatted} sessões}}",
+  "644eafa9048b62df": "{count, plural, =1 {1ª tentativa} =2 {2ª tentativa} =3 {3ª tentativa} other {{count}ª tentativa}}",
+  "46b14ee7b6dc0de3": "Digitado direto no campo desta página e nunca armazenado. O agente vê apenas o que a página mostra, e senhas aparecem como pontos",
+  "8d9e208aef08827f": "Preencher campo",
+  "f571cb7d488302a6": "Fica fora do chat e nunca é armazenado. O próximo comando deste agente que o ler o recebe uma única vez",
+  "0394a6c75a5f3bc3": "T3 Code {version} available",
+  "b697f342af174c56": "Voice mode could not be saved",
+  "4fc7c275df766fd3": "Voice replies failed",
+  "c566b3a21ce95259": "Two-way voice stopped listening",
+  "b190114a46f77d4a": "Cache",
+  "5199a29ff44135e8": "cache",
+  "9280ed1692f6b9d5": "Cache: {percent}% of this session's prompt tokens",
+  "86c37eb8ef6403c9": "Current session",
+  "7422530513195b63": "Limits overridden until {time}",
+  "17c5a088fb2f4e60": "hr",
+  "83b4cbf26650711a": "Last 60 minutes",
+  "c9f6716dd52cf78d": "{period}: ${cost} of ${limit}",
+  "f5b5f1cb6712a24c": "{period}: ${cost}",
+  "c642e968123262b5": "All sessions on this machine",
+  "ad1a7c1def202126": "Warns at ${limit}",
+  "383a3cd56bba37bd": "Voice: Switch One-Way and Two-Way",
+  "12cf98997b09a8a0": "Voice: Turn Off"
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }

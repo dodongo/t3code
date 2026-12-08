@@ -50,6 +50,12 @@ const modelSelection = {
   model: "gpt-5.4",
 } satisfies ModelSelection;
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const ITEM_ID = TurnItemId.make("turn-item:command");
 
 function applyFrame(
@@ -244,6 +250,62 @@ layer("CommandOutputHub", (it) => {
     }),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("a finished command whose output is one huge line still shows its tail", () =>
+    Effect.gen(function* () {
+      const threadId = yield* seedThread;
+      const line = "x".repeat(TERMINAL_OUTPUT_TAIL_CHARS * 8);
+      yield* writeCommandItem(threadId, {
+        status: "completed",
+        exitCode: 0,
+        output: `${line}\n`,
+      });
+      const frames = yield* subscribeFrames(threadId);
+      const final = yield* takeFrame(frames);
+      assert.equal(final.kind, "replace");
+      assert.isTrue(final.truncated);
+      assert.isTrue(final.text.includes("xxxx"));
+      assert.isAtMost(final.text.length, TERMINAL_OUTPUT_TAIL_CHARS);
+    }),
+  );
+
+  it.effect("an early Claude row's raw Bash result shows as its stdout and stderr", () =>
+    Effect.gen(function* () {
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, {
+        status: "completed",
+        exitCode: 0,
+        output: '{"stdout":"built","stderr":"1 warning","interrupted":false}',
+        driver: CLAUDE_DRIVER,
+        startedAt: DateTime.makeUnsafe("2026-10-03T12:00:00Z"),
+      });
+      const frames = yield* subscribeFrames(threadId);
+      const final = yield* takeFrame(frames);
+      assert.equal(final.text, "built\n1 warning");
+    }),
+  );
+
+=======
+  it.effect("a finished command whose output is one huge line still shows its tail", () =>
+    Effect.gen(function* () {
+      const threadId = yield* seedThread;
+      const line = "x".repeat(TERMINAL_OUTPUT_TAIL_CHARS * 8);
+      yield* writeCommandItem(threadId, {
+        status: "completed",
+        exitCode: 0,
+        output: `${line}\n`,
+      });
+      const frames = yield* subscribeFrames(threadId);
+      const final = yield* takeFrame(frames);
+      assert.equal(final.kind, "replace");
+      assert.isTrue(final.truncated);
+      assert.isTrue(final.text.includes("xxxx"));
+      assert.isAtMost(final.text.length, TERMINAL_OUTPUT_TAIL_CHARS);
+    }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("providers that only report output in item snapshots still stream", () =>
     Effect.gen(function* () {
       const threadId = yield* seedThread;

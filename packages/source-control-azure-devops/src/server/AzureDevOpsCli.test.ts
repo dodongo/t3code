@@ -354,6 +354,7 @@ describe("scopeAzureCliArgs", () => {
     ]);
   });
 
+<<<<<<< HEAD
   it.each([["https://dev.azure.com/acme/_git/My%20Repo", "https://dev.azure.com/acme", "My Repo"]])(
     "reads shorthand %s as a project named after its repository",
     (url, organization, name) => {
@@ -370,6 +371,18 @@ describe("scopeAzureCliArgs", () => {
     },
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("joins names starting with `-` to their options", () => {
+    expect(
+      scopeAzureCliArgs(
+        ["repos", "pr", "list", "--detect", "true"],
+        "https://dev.azure.com/acme/-Project/_git/-Repo",
+      ),
+    ).toEqual(expect.arrayContaining(["--project=-Project", "--repository=-Repo"]));
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps the caller's project and repository", () => {
     for (const selection of [
       ["--project", "Chosen", "--repository", "Chosen"],

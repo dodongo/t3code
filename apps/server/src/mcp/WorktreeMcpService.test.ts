@@ -477,6 +477,7 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
+<<<<<<< HEAD
   it.effect("skips the setup script when the handoff lacks project command permission", () => {
     const harness = makeHarness({
       thread: {
@@ -494,6 +495,57 @@ describe("t3_worktree_handoff", () => {
     });
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("re-checks attachment after creating the worktree and backs out on a race", () => {
+    const harness = makeHarness({ threadAttachedOnRecheck: true });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/raced" }));
+      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "already_in_worktree" });
+      expect(harness.createWorktree).toHaveBeenCalledTimes(1);
+      expect(harness.removeWorktree).toHaveBeenCalledWith({
+        cwd: workspaceRoot,
+        path: "/worktrees/project/feature/raced",
+        force: true,
+      });
+      expect(harness.deleteLocalBranch).toHaveBeenCalledWith({
+        cwd: workspaceRoot,
+        refName: "feature/raced",
+        force: true,
+      });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("removes the created worktree when the recheck read fails", () => {
+    const harness = makeHarness({ threadReadFailsOnRecheck: true });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/recheck-fails" }));
+      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
+      expect(harness.removeWorktree).toHaveBeenCalledWith({
+        cwd: workspaceRoot,
+        path: "/worktrees/project/feature/recheck-fails",
+        force: true,
+      });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("backs out when the thread is archived during worktree creation", () => {
+    const harness = makeHarness({ threadArchivedOnRecheck: true });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/archived-race" }));
+      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "invalid_request" });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+      expect(harness.removeWorktree).toHaveBeenCalledWith({
+        cwd: workspaceRoot,
+        path: "/worktrees/project/feature/archived-race",
+        force: true,
+      });
+    });
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("runs the setup script even when interrupted during the binding dispatch", () =>
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();

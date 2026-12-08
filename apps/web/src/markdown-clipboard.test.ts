@@ -5,7 +5,6 @@ import {
   serializeTableElementForChat,
   serializeTableElementToCsv,
   serializeTableElementToHtml,
-  serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
@@ -167,6 +166,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     vi.unstubAllGlobals();
   });
 
+<<<<<<< HEAD
   it.each([
     ["H1", [new FakeText("one\ntwo")], "# one two", "one two"],
     ["H2", [new FakeText("a"), new FakeElement("BR"), new FakeText("b")], "## a b", "a b"],
@@ -184,6 +184,35 @@ describe("serializeRenderedMarkdownFragment", () => {
     });
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("copies the complete quote, source, and comment instead of the comment-only chip label", () => {
+    const citation = {
+      version: 1 as const,
+      environmentId: EnvironmentId.make("environment-one"),
+      threadId: ThreadId.make("thread-one"),
+      messageId: MessageId.make("assistant-one"),
+      text: "A complete quote, including the part hidden by the chip preview.",
+      comment: "What does this mean?\nPlease expand on the hidden part.",
+      start: 0,
+      end: 66,
+      prefix: "",
+      suffix: "",
+    };
+    const anchor = new FakeElement("A", [], {
+      "data-markdown-copy": serializeAssistantCitation(citation),
+      href: "/environment-one/thread-one#citation",
+    }).append(new FakeText("What does this mean?…"));
+    const chip = new FakeElement("SPAN", [], {
+      "data-markdown-copy": serializeAssistantCitation(citation),
+    }).append(anchor, new FakeElement("BUTTON").append(new FakeText("Edit comment")));
+    const container = new FakeElement("DIV").append(new FakeText("Explain "), chip);
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+    expect(copied).toBe(`Explain ${serializeAssistantCitation(citation)}`);
+    expect(collectAssistantCitations(copied).map((entry) => entry.citation)).toEqual([citation]);
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps a multi-line code selection plain instead of inline-wrapping it", () => {
     const code = new FakeElement("CODE").append(new FakeText("first line\nsecond line"));
     const container = new FakeElement("DIV").append(code);
@@ -203,6 +232,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
 
+<<<<<<< HEAD
   it("escapes literal block starts across containers without escaping real blocks or verbatim spans", () => {
     const el = (tag: string, ...children: Array<FakeElement | string>) =>
       new FakeElement(tag).append(
@@ -302,6 +332,160 @@ describe("serializeRenderedMarkdownFragment", () => {
     },
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each([
+    ["*", "EM", "word"],
+    ["\\", "CODE", "value"],
+  ])("keeps a text edge %j beside %s", (edge, tag, value) => {
+    const container = new FakeElement("DIV").append(
+      new FakeText(edge),
+      new FakeElement(tag).append(new FakeText(value)),
+    );
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(paragraph.children.map(inline)).toEqual([
+      ["text", edge],
+      [tag.toLowerCase(), value],
+    ]);
+  });
+
+  it("copies email links with their address and drops in-app destinations", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("P").append(
+        new FakeText("Write to "),
+        new FakeElement("A", [], { href: "mailto:support@example.com" }).append(
+          new FakeText("support@example.com"),
+        ),
+        new FakeText(", "),
+        new FakeElement("A", [], { href: "mailto:support@example.com?subject=Help" }).append(
+          new FakeText("Support"),
+        ),
+        new FakeText(", "),
+        new FakeElement("A", [], { href: "mailto:support@example.com?subject=Help)" }).append(
+          new FakeText("Support"),
+        ),
+        new FakeText(" or "),
+        new FakeElement("A", [], { href: "/environment-one/thread-one" }).append(
+          new FakeText("the thread"),
+        ),
+        new FakeText("."),
+      ),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+    expect(copied).toBe(
+      "Write to support@example.com, [Support](mailto:support@example.com?subject=Help), [Support](mailto:support@example.com?subject=Help\\)) or the thread.",
+    );
+    expect(
+      elementsOf(readBack(copied))
+        .filter((child) => child.tagName === "a")
+        .map((link) => link.properties.href),
+    ).toEqual([
+      "mailto:support@example.com",
+      "mailto:support@example.com?subject=Help",
+      "mailto:support@example.com?subject=Help)",
+    ]);
+  });
+
+  it.each([
+    ["array[index]", "https://example.com"] as const,
+    ...[
+      "support@example.com?subject=Help",
+      "foo",
+      "support@example.internal1",
+      "support@example.com_",
+      "support@example.com-",
+      "first_last@example.com",
+    ].map((label) => [label, `mailto:${label}`] as const),
+  ])("keeps the link label and destination: %s", (label, href) => {
+    const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
+    const container = new FakeElement("DIV").append(anchor);
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(
+      paragraph.children.map((child) =>
+        child.type === "element"
+          ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
+          : [child.type, textOf(child)],
+      ),
+    ).toEqual([["a", href, label]]);
+  });
+
+  it("copies alert and insight callouts as their Markdown instead of the rendered label", () => {
+    // The shape ChatMarkdown renders for `> [!WARNING]\n> Back up first.`.
+    const callout = new FakeElement("DIV", [], {
+      role: "note",
+      "data-markdown-alert": "warning",
+    }).append(
+      new FakeElement("P", [], {
+        "data-thread-find-ignore": "true",
+        "data-markdown-alert-label": "",
+      }).append(new FakeElement("SVG", [], { "aria-hidden": "true" }), new FakeText("Warning")),
+      new FakeElement("P").append(new FakeText("Back up first.")),
+    );
+    const container = new FakeElement("DIV").append(callout);
+
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "> [!WARNING]\n> Back up first.",
+    );
+    const insight = new FakeElement("DIV", [], {
+      role: "note",
+      "data-markdown-alert": "insight",
+    }).append(
+      new FakeElement("P", [], {
+        "data-thread-find-ignore": "true",
+        "data-markdown-alert-label": "",
+      }).append(new FakeText("Insight")),
+      new FakeElement("P").append(new FakeText("Caches are warm.")),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(insight)))).toBe(
+      `★ Insight ${"─".repeat(37)}\nCaches are warm.\n${"─".repeat(49)}`,
+    );
+  });
+
+  it("preserves explicit ordered-list values and continues from resets when copying", () => {
+    const list = new FakeElement("OL", [], { start: "0" }).append(
+      new FakeElement("LI").append(new FakeText("A")),
+      new FakeElement("LI", [], { value: "5" }).append(new FakeText("B")),
+      new FakeElement("LI").append(new FakeText("C")),
+      new FakeElement("LI", [], { value: "0" }).append(new FakeText("D")),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)))).toBe(
+      "0. A\n5. B\n6. C\n0. D",
+    );
+  });
+
+  it("keeps a bare list item that sits alongside the code block", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("UL").append(new FakeElement("LI")),
+      renderedCodeBlock(["pnpm test"]),
+    );
+
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe("-\n\npnpm test");
+  });
+
+=======
+  it.each([
+    ["array[index]", "https://example.com"] as const,
+    ...[
+      "support@example.com?subject=Help",
+      "foo",
+      "support@example.internal1",
+      "support@example.com_",
+      "support@example.com-",
+      "first_last@example.com",
+    ].map((label) => [label, `mailto:${label}`] as const),
+  ])("keeps the link label and destination: %s", (label, href) => {
+    const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
+    const container = new FakeElement("DIV").append(anchor);
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(
+      paragraph.children.map((child) =>
+        child.type === "element"
+          ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
+          : [child.type, textOf(child)],
+      ),
+    ).toEqual([["a", href, label]]);
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("copies a command and the prose after it as shown, without code fences", () => {
     const container = new FakeElement("DIV").append(
       renderedCodeBlock(["printf 'hello\\n'"]),
@@ -336,6 +520,7 @@ describe("serializeRenderedMarkdownFragment", () => {
       "> Note:\n>\n> import os\n>\n>\n> def main():",
     );
   });
+<<<<<<< HEAD
 });
 
 function renderedFormula(tex: string): FakeElement {
@@ -356,6 +541,112 @@ function renderedTable(...rows: Array<Array<FakeElement | FakeText>>): FakeEleme
   );
 }
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("omits fences when a selection past the last line drags in the whole code block", () => {
+    const container = new FakeElement("DIV").append(
+      renderedCodeBlock(["printf '%s' 'TOKEN' | gh secret set CLOUDFLARE_API_TOKEN"]),
+      new FakeText("\n"),
+      new FakeElement("P").append(new FakeText("")),
+    );
+
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "printf '%s' 'TOKEN' | gh secret set CLOUDFLARE_API_TOKEN",
+    );
+  });
+});
+
+function renderedFormula(tex: string): FakeElement {
+  // MarkdownMath's wrapper; its children stand in for KaTeX's glyphs.
+  return new FakeElement("SPAN", [], {
+    "data-markdown-math": "inline",
+    "data-markdown-copy": `\\(${tex}\\)`,
+  }).append(new FakeText(tex));
+}
+
+function renderedTable(...rows: Array<Array<FakeElement | FakeText>>): FakeElement {
+  const row = (tag: string, cells: Array<FakeElement | FakeText>) =>
+    new FakeElement("TR").append(...cells.map((cell) => new FakeElement(tag).append(cell)));
+  const [head = [], ...body] = rows;
+  return new FakeElement("TABLE").append(
+    new FakeElement("THEAD").append(row("TH", head)),
+    new FakeElement("TBODY").append(...body.map((cells) => row("TD", cells))),
+  );
+}
+
+describe("copying rendered Markdown tables", () => {
+  beforeEach(() => {
+    vi.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps formula pipes as authored while escaping prose pipes", () => {
+    const table = renderedTable(
+      [new FakeText("Formula"), new FakeText("Note")],
+      [renderedFormula("|x|"), new FakeText("*a* | ~~b~~")],
+      [renderedFormula("\\|x\\|"), new FakeElement("CODE").append(new FakeText("\\(c|d\\)"))],
+      [
+        new FakeElement("A", [], { href: "https://example.com/?q=a|b" }).append(
+          new FakeText("norm "),
+          renderedFormula("|y|"),
+        ),
+        new FakeText("e"),
+      ],
+      [
+        new FakeElement("UL").append(
+          new FakeElement("LI").append(renderedFormula("|z|"), new FakeText(" a | b")),
+        ),
+        new FakeElement("BLOCKQUOTE").append(new FakeElement("P").append(new FakeText("c | d"))),
+      ],
+    );
+    const markdown = serializeTableElementToMarkdown(table as unknown as Element);
+
+    const parsed = readBack(markdown, { math: true });
+    expect(parsed.tagName).toBe("table");
+    const rows = elementsOf(parsed).flatMap((section) => elementsOf(section));
+    const cells = rows.map((row) => elementsOf(row));
+    expect(cells.map((row) => row.length)).toEqual([2, 2, 2, 2, 2]);
+    const formulas: string[] = [];
+    const visit = (node: HastElement) => {
+      if (node.tagName === "svg") formulas.push(String(node.properties.ariaLabel));
+      else elementsOf(node).forEach(visit);
+    };
+    visit(parsed);
+    expect(formulas).toEqual(["|x|", "\\|x\\|", "|y|", "|z|"]);
+    expect(textOf(cells[1]![1]!)).toBe("*a* | ~~b~~");
+    expect(textOf(cells[4]![1]!).trim()).toBe("> c | d");
+    expect(inline(cells[2]![1]!.children[0]!)).toEqual(["code", "\\(c|d\\)"]);
+    const link = cells[3]![0]!.children[0]!;
+    expect(link.type === "element" && decodeURI(String(link.properties.href))).toBe(
+      "https://example.com/?q=a|b",
+    );
+  });
+
+  it("copies code and diagrams in cells without markers or unescaped pipes", () => {
+    const code = new FakeElement("PRE").append(
+      new FakeElement("CODE").append(new FakeText("a  b")),
+    );
+    const diagram = new FakeElement("DIV", [], {
+      "data-markdown-mermaid": "",
+      "data-markdown-copy": serializeCodeBlockToMarkdown("A -->|hi| B", "mermaid"),
+    });
+    expect(
+      serializeTableElementToMarkdown(
+        asNode(
+          renderedTable([new FakeText("Command"), new FakeText("Diagram")], [code, diagram]),
+        ) as Element,
+      ),
+    ).toBe("| Command | Diagram |\n| --- | --- |\n| a  b | ```mermaid A -->\\|hi\\| B ``` |");
+  });
+});
+
+=======
+});
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("copying a table as HTML", () => {
   const cell = (
     tag: "TH" | "TD",

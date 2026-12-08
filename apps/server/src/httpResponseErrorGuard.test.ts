@@ -142,9 +142,14 @@ describe("guardHttpResponseWriteErrors", () => {
   });
 });
 
-describe("keepIdleConnections", () => {
+describe.each([
+  [
+    "keepIdleConnections",
+    () => HttpResponseErrorGuard.keepIdleConnections(NodeHttp.createServer()),
+  ],
+])("%s", (_name, createServer) => {
   it("closes a connection whose response finishes after the server stopped listening", async () => {
-    const server = HttpResponseErrorGuard.keepIdleConnections(NodeHttp.createServer());
+    const server = createServer();
     const body = "x".repeat(1_000_000);
     const closed = Promise.withResolvers<void>();
     server.on("request", (_request, response) => {

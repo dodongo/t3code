@@ -470,6 +470,7 @@ describe("cached VCS refs", () => {
       expect(yield* Ref.get(clears)).toBe(5);
       expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(5);
 
+<<<<<<< HEAD
       yield* Effect.exit(
         atoms.pull.run(registry, {
           environmentId: TARGET.environmentId,
@@ -482,6 +483,184 @@ describe("cached VCS refs", () => {
     }),
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+      expect(Exit.isSuccess(checkout)).toBe(true);
+      yield* Deferred.succeed(releaseRefresh, undefined);
+      expect(Exit.isSuccess(yield* Fiber.join(refresh))).toBe(true);
+    }),
+  );
+
+  it.effect("suppresses persisted snapshots after an environment-wide clear fails", () =>
+    Effect.gen(function* () {
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+        Effect.sync(() => registry.dispose()),
+      );
+      const persisted = yield* Ref.make<Option.Option<VcsListRefsResult>>(Option.some(CACHED_REFS));
+      const loads = yield* Ref.make(0);
+      const clearAttempts = yield* Ref.make(0);
+      const cache = cacheWithRefs(Option.none(), {
+        loadVcsRefs: () =>
+          Ref.update(loads, (count) => count + 1).pipe(Effect.andThen(Ref.get(persisted))),
+        saveVcsRefs: (_environmentId, _cwd, refs) => Ref.set(persisted, Option.some(refs)),
+        clearVcsRefs: () =>
+          Ref.updateAndGet(clearAttempts, (count) => count + 1).pipe(
+            Effect.flatMap((attempt) =>
+              attempt === 1
+                ? Effect.fail(
+                    new Persistence.ConnectionPersistenceError({
+                      operation: "clear-vcs-refs",
+                      message: "storage unavailable",
+                    }),
+                  )
+                : Ref.set(persisted, Option.none()),
+            ),
+          ),
+      });
+
+      yield* invalidateCachedVcsRefs(registry, {
+        environmentId: TARGET.environmentId,
+        cwd: "/repo",
+      }).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
+
+      const state = registry.get(vcsRefsCacheStateAtom(TARGET));
+      expect(state).toEqual({
+        revision: 1,
+        persistedCacheReadable: false,
+      });
+
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.none<RpcSession>()),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const refs = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges(
+          { cwd: "/repo", limit: 100 },
+          state.revision,
+          registry,
+          state.persistedCacheReadable,
+        ).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+        ),
+      ).pipe(Stream.runHead, Effect.forkChild({ startImmediately: true }));
+
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(loads)).toBe(0);
+      yield* Fiber.interrupt(refs);
+      expect(registry.get(vcsRefsCacheStateAtom(TARGET))).toEqual(state);
+
+      expect(
+        yield* commitVcsRefsRefresh(registry, cache, {
+          environmentId: TARGET.environmentId,
+          cwd: "/repo",
+          refs: LIVE_REFS,
+          expectedRevision: state.revision,
+          persist: true,
+        }),
+      ).toBe(true);
+      const recoveredState = registry.get(vcsRefsCacheStateAtom(TARGET));
+      expect(recoveredState).toEqual({
+        revision: 1,
+        persistedCacheReadable: true,
+      });
+      expect(yield* Ref.get(clearAttempts)).toBe(2);
+
+      const recoveredRefs = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges(
+          { cwd: "/repo", limit: 100 },
+          recoveredState.revision,
+          registry,
+          recoveredState.persistedCacheReadable,
+        ).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+        ),
+      ).pipe(Stream.runHead);
+
+      expect(Option.getOrThrow(recoveredRefs)).toEqual(LIVE_REFS);
+      expect(yield* Ref.get(loads)).toBe(1);
+    }),
+  );
+
+  it.effect("loads an unfiltered branch list without a connection", () =>
+    Effect.gen(function* () {
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.none<RpcSession>()),
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const refs = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            Persistence.EnvironmentCacheStore,
+            cacheWithRefs(Option.some(CACHED_REFS)),
+          ),
+        ),
+      ).pipe(Stream.runHead);
+
+      expect(Option.getOrThrow(refs)).toEqual(CACHED_REFS);
+    }),
+  );
+
+  it.effect("waits silently for a session while the connection phase is still connected", () =>
+    Effect.gen(function* () {
+      const logs: unknown[] = [];
+      const logger = Logger.make(({ message }) => logs.push(message));
+      const liveSession = yield* SubscriptionRef.make(Option.none<RpcSession>());
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: TARGET,
+        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
+        session: liveSession,
+        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const refs = yield* Stream.unwrap(
+        makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            Persistence.EnvironmentCacheStore,
+            cacheWithRefs(Option.some(CACHED_REFS)),
+          ),
+        ),
+      ).pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      yield* TestClock.adjust("1 minute");
+      expect(logs).toEqual([]);
+
+      const client = {
+        [WS_METHODS.vcsListRefs]: () => Effect.succeed(LIVE_REFS),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(liveSession, Option.some(session(client)));
+      expect(yield* Fiber.join(refs)).toEqual([CACHED_REFS, LIVE_REFS]);
+      expect(logs).toEqual([]);
+    }),
+  );
+
+=======
+      expect(Exit.isSuccess(checkout)).toBe(true);
+      yield* Deferred.succeed(releaseRefresh, undefined);
+      expect(Exit.isSuccess(yield* Fiber.join(refresh))).toBe(true);
+    }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("cancels an in-flight refresh and restarts when the RPC session changes", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();

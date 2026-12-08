@@ -65,6 +65,59 @@ describe("commandProgramName", () => {
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
   });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it.each([
+    [">/tmp/log && npm test", "npm"],
+    ["cd /tmp && 2>& 1 node app.js", "node"],
+    ["cd /tmp && {output}>/tmp/log deno test", "deno"],
+  ])("skips redirections before the next command: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    ["cd /tmp <<-EOF\n\tnot-a-command\n\tEOF\nbun test", "bun"],
+    ["cd /tmp <<A <<B\none\nA\ntwo\nB\ngit status", "git"],
+    ["cd /tmp <<EOF && pnpm test\nnot-a-command\nEOF\nbun test", "pnpm"],
+  ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it("bounds nested shell unwrapping", () => {
+    let command = "git status";
+    for (let depth = 0; depth < 9; depth += 1) {
+      command = `sh -c '${command.replaceAll("'", "'\\''")}'`;
+    }
+    expect(commandProgramName(command)).toBeNull();
+  });
+
+  it("bounds the number of top-level setup segments", () => {
+    const command = [
+      ...Array.from({ length: 2_000 }, (_, index) => `export VALUE_${index}=configured`),
+      "npm test",
+    ].join(";");
+
+    expect(commandProgramName(command)).toBeNull();
+  });
+=======
+
+  it.each([
+    [">/tmp/log && npm test", "npm"],
+    ["cd /tmp && 2>& 1 node app.js", "node"],
+    ["cd /tmp && {output}>/tmp/log deno test", "deno"],
+  ])("skips redirections before the next command: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    ["cd /tmp <<-EOF\n\tnot-a-command\n\tEOF\nbun test", "bun"],
+    ["cd /tmp <<A <<B\none\nA\ntwo\nB\ngit status", "git"],
+    ["cd /tmp <<EOF && pnpm test\nnot-a-command\nEOF\nbun test", "pnpm"],
+  ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("commandDisplayText with shell option terminators", () => {
@@ -95,7 +148,33 @@ describe("commandDisplayText with Windows shell wrappers", () => {
       "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'",
     ],
     ['cmd.exe /c "npm test"', "npm test"],
+<<<<<<< HEAD
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    ['Bash.exe -lc "git status"', "git status"],
+    ['"C:\\Program Files\\Git\\bin\\Bash.exe" -lc "rg foo"', "rg foo"],
+  ])("shows %j as %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("commandDisplayText control characters", () => {
+  it.each([
+    ["printf '\u001b[31mred\u001b[0m'", "printf '␛[31mred␛[0m'"],
+    ["zsh -lc 'printf \"\u001b[1m\"'", 'printf "␛[1m"'],
+    ["printf 'a\\tb'\r\necho done", "printf 'a\\tb'\r\necho done"],
+  ])("shows %j as %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+=======
+    ['Bash.exe -lc "git status"', "git status"],
+    ['"C:\\Program Files\\Git\\bin\\Bash.exe" -lc "rg foo"', "rg foo"],
+  ])("shows %j as %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

@@ -58,7 +58,17 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+<<<<<<< HEAD
   it.each(["Use /review"])("detects the inline slash token in %j", (text) => {
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("does not reopen a menu after /model arguments", () => {
+    expect(detectComposerTrigger("/Model opus", "/Model opus".length)).toBeNull();
+  });
+
+  it.each(["Use /", "Use /review"])("detects the inline slash token in %j", (text) => {
+=======
+  it.each(["Use /", "Use /review"])("detects the inline slash token in %j", (text) => {
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "slash-command",
       query: text.slice(5),
@@ -91,7 +101,26 @@ describe("detectComposerTrigger", () => {
     },
   );
 
+<<<<<<< HEAD
   it.each(["$"])("detects %s skill prefixes and their source range", (prefix) => {
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each([
+    ["@src/(#1", "path", "src/(#1"],
+    ["$review(#1", "skill", "review(#1"],
+  ])("keeps explicit completion for %j", (token, kind, query) => {
+    const text = `Use ${token}`;
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind,
+      query,
+      rangeStart: 4,
+      rangeEnd: text.length,
+    });
+  });
+
+  it.each(["$", "€", "𑿝"])("detects %s skill prefixes and their source range", (prefix) => {
+=======
+  it.each(["$", "€", "𑿝"])("detects %s skill prefixes and their source range", (prefix) => {
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "skill",
@@ -126,12 +155,40 @@ describe("serializeComposerFileLink", () => {
     );
   });
 
+<<<<<<< HEAD
   it.each([["pkg/__init__.py", "__init__.py"]])(
     "renders the mention of %j with its file name as the label",
     (path, basename) => {
       expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
     },
   );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each([
+    ["pkg/__init__.py", "__init__.py"],
+    ["notes/*draft*.md", "*draft*.md"],
+    ["notes/[TODO].md", "[TODO].md"],
+    ["notes/~~draft~~.md", "~~draft~~.md"],
+    ["notes/&#91;TODO&#93;.md", "&#91;TODO&#93;.md"],
+  ])("renders the mention of %j with its file name as the label", (path, basename) => {
+    expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
+  });
+
+  it("preserves paths that legitimately start with an at sign", () => {
+    expect(serializeComposerFileLink("@scope/package.json")).toBe(
+      "[package.json](@scope/package.json)",
+    );
+  });
+=======
+  it.each([
+    ["pkg/__init__.py", "__init__.py"],
+    ["notes/*draft*.md", "*draft*.md"],
+    ["notes/[TODO].md", "[TODO].md"],
+    ["notes/~~draft~~.md", "~~draft~~.md"],
+    ["notes/&#91;TODO&#93;.md", "&#91;TODO&#93;.md"],
+  ])("renders the mention of %j with its file name as the label", (path, basename) => {
+    expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("parseSideChatCommand", () => {

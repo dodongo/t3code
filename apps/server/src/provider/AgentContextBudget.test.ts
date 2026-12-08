@@ -1,3 +1,4 @@
+import * as DeviceClient from "../device/DeviceClient.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -14,7 +15,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
-import { DeviceService } from "../device/DeviceService.ts";
+import { DeviceService } from "@dotfiles/device/DeviceService";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
@@ -68,7 +69,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(AssetSigner)({}),
-  Layer.mock(DeviceService)({}),
+  DeviceClient.layerLocal.pipe(Layer.provideMerge(Layer.mock(DeviceService)({}))),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),
   Layer.mock(GitVcsDriver)({}),
@@ -134,19 +135,24 @@ const claudeSystemAppend = () => {
 
 const codexAdditionalContext = () =>
   Object.values(
-    buildCodexAdditionalContext(
-      { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
-      { browser: true, device: true },
-    ),
+    buildCodexAdditionalContext({
+      model: "gpt-6.1-sol",
+      modelName: "GPT-6.1 Sol",
+      reasoningEffort: "high",
+    }),
   )
     .map((entry) => entry.value)
     .join("");
 
-const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
+const layerAdvertisedTools = Layer.mergeAll(
+  McpHttpServer.layerTools,
+  McpHttpServer.layerForkTools,
+).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(toolHandlerServices),
 );
 
+<<<<<<< HEAD
 // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
 it.effect(
   "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
@@ -162,6 +168,45 @@ it.effect(
         ["send_to_user", { "anthropic/alwaysLoad": true }],
       ]);
     }).pipe(Effect.provide(layerAdvertisedTools)),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+// Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
+it.effect("only request_secret and send_to_user ask Claude Code to load them up front", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const alwaysLoad = mcp.tools
+      .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
+      .map(({ tool }) => [tool.name, tool._meta]);
+    expect(alwaysLoad).toEqual([
+      ["request_secret", { "anthropic/alwaysLoad": true }],
+      ["send_to_user", { "anthropic/alwaysLoad": true }],
+    ]);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
+=======
+it.effect(
+  "advertised tools keep T3 Code's device tools and secure desktop fill but omit direct desktop control",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const names = mcp.tools.map(({ tool }) => tool.name);
+      expect(names.filter((name) => name.startsWith("device_") || name.startsWith("cu_"))).toEqual([
+        "device_list",
+        "device_open",
+        "device_close",
+        "device_screenshot",
+        "cu_request_fill",
+      ]);
+    }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+it.effect("no tool asks Claude Code to load it up front", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const alwaysLoad = mcp.tools
+      .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
+      .map(({ tool }) => [tool.name, tool._meta]);
+    expect(alwaysLoad).toEqual([]);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 );
 
 // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth

@@ -430,6 +430,7 @@ it.effect(
     }),
 );
 
+<<<<<<< HEAD
 // A project can hold dozens of repositories with work in progress that a turn never touches.
 it.effect("copies the baseline of a repository whose uncommitted work a turn left alone", () =>
   Effect.gen(function* () {
@@ -457,6 +458,236 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
           layerNoTrackedFolders,
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("records a repository probe failure as an error checkpoint, not a missing one", () =>
+  Effect.gen(function* () {
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:probe-failure"),
+      threadId: ThreadId.make("thread:probe-failure"),
+      runId: RunId.make("run:probe-failure:1"),
+      nodeId: NodeId.make("node:probe-failure:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:probe-failure"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/bad-config",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () =>
+              Effect.fail(
+                new VcsProcessExitError({
+                  operation: "GitVcsDriver.detectRepository",
+                  command: "git",
+                  cwd: scope.cwd,
+                  exitCode: 128,
+                  detail: "fatal: bad config line 1 in file .git/config",
+                }),
+              ),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    const statuses = yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const baseline = yield* checkpoints.materializeBaselineCheckpoint({
+        scope,
+        ordinalWithinScope: 0,
+        nodeId: scope.nodeId,
+        capturedAt: scope.createdAt,
+      });
+      const turn = yield* checkpoints.capture({
+        scope,
+        ordinalWithinScope: 1,
+        runId: scope.runId!,
+        nodeId: scope.nodeId!,
+        appRunOrdinal: 1,
+        capturedAt: scope.createdAt,
+      });
+      return { baseline: baseline.status, turn: turn.status };
+    }).pipe(Effect.provide(layerTest));
+
+    assert.deepEqual(statuses, { baseline: "error", turn: "error" });
+  }),
+);
+
+it.effect("backs off only baseline retries after repeated workspace capture timeouts", () =>
+  Effect.gen(function* () {
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:slow-capture"),
+      threadId: ThreadId.make("thread:slow-capture"),
+      runId: RunId.make("run:slow-capture:1"),
+      nodeId: NodeId.make("node:slow-capture:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:slow-capture"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/slow",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const timeout = new VcsProcessTimeoutError({
+      operation: "GitVcsDriver.checkpoints.captureCheckpoint",
+      command: "git",
+      cwd: scope.cwd,
+      timeoutMs: 30_000,
+    });
+    let attempts = 0;
+    let healthy = false;
+    let nonTimeoutFailure = false;
+    const failure = new VcsProcessExitError({
+      operation: "test.capture",
+      command: "git",
+      cwd: scope.cwd,
+      exitCode: 128,
+      detail: "capture failed",
+    });
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            captureCheckpoint: () =>
+              Effect.suspend(() => {
+                attempts++;
+                return healthy
+                  ? Effect.succeed(null)
+                  : Effect.fail(nonTimeoutFailure ? failure : timeout);
+              }),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const baseline = { scope, ordinalWithinScope: 0 };
+      const turn = {
+        scope,
+        ordinalWithinScope: 1,
+        runId: scope.runId,
+        nodeId: scope.nodeId,
+        appRunOrdinal: 1,
+        capturedAt: scope.createdAt,
+      };
+      yield* Effect.result(checkpoints.captureBaseline(baseline));
+      assert.strictEqual((yield* checkpoints.capture(turn)).status, "error");
+      assert.strictEqual(attempts, 2);
+
+      const otherThread = { ...scope, id: CheckpointScopeId.make("checkpoint-scope:other") };
+      const skipped = yield* Effect.result(
+        checkpoints.captureBaseline({ scope: otherThread, ordinalWithinScope: 0 }),
+      );
+      assert.strictEqual(attempts, 2, "baseline retried a repeatedly timing-out workspace");
+      assert.strictEqual(skipped._tag, "Success");
+
+      yield* Effect.result(
+        checkpoints.captureBaseline({
+          scope: { ...otherThread, cwd: "/repo/other" },
+          ordinalWithinScope: 0,
+        }),
+      );
+      assert.strictEqual(attempts, 3, "another workspace must still attempt capture");
+
+      const failedTurn = yield* checkpoints.capture(turn);
+      assert.strictEqual(failedTurn.status, "error");
+      assert.strictEqual(attempts, 4, "post-turn capture must not back off");
+
+      yield* checkpoints.captureBaseline(baseline);
+      assert.strictEqual(attempts, 4, "baseline retries must wait for post-turn recovery");
+      healthy = true;
+      assert.strictEqual((yield* checkpoints.capture(turn)).status, "ready");
+      assert.strictEqual(attempts, 5);
+      yield* checkpoints.captureBaseline(baseline);
+      assert.strictEqual(attempts, 6, "a successful post-turn capture must clear backoff");
+
+      healthy = false;
+      yield* Effect.result(checkpoints.captureBaseline(baseline));
+      yield* Effect.result(checkpoints.captureBaseline(baseline));
+      yield* checkpoints.captureBaseline(baseline);
+      assert.strictEqual(attempts, 8);
+      nonTimeoutFailure = true;
+      assert.strictEqual((yield* checkpoints.capture(turn)).status, "error");
+      nonTimeoutFailure = false;
+      yield* Effect.result(checkpoints.captureBaseline(baseline));
+      assert.strictEqual(attempts, 10, "a non-timeout failure must clear backoff");
+      healthy = true;
+      yield* checkpoints.captureBaseline(baseline);
+      healthy = false;
+      yield* Effect.result(checkpoints.captureBaseline(baseline));
+      yield* Effect.result(checkpoints.captureBaseline(baseline));
+      assert.strictEqual(attempts, 13, "a successful baseline must clear the timeout streak");
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
+it.effect("skips post-turn captures that waited out another capture's timeout in the folder", () =>
+  Effect.gen(function* () {
+    const scopeFor = (name: string): OrchestrationV2CheckpointScope => ({
+      id: CheckpointScopeId.make(`checkpoint-scope:shared-folder:${name}`),
+      threadId: ThreadId.make(`thread:shared-folder:${name}`),
+      runId: RunId.make(`run:shared-folder:${name}:1`),
+      nodeId: NodeId.make(`node:shared-folder:${name}:1`),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make(`provider-thread:shared-folder:${name}`),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/shared",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    });
+    const attempts = yield* Ref.make(0);
+    // Outcomes for upcoming attempts; an attempt with none scripted times out.
+    const script = yield* Ref.make<ReadonlyArray<"ready" | "timeout">>([]);
+    const started = yield* Queue.unbounded<void>();
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+=======
+it.effect("skips post-turn captures that waited out another capture's timeout in the folder", () =>
+  Effect.gen(function* () {
+    const scopeFor = (name: string): OrchestrationV2CheckpointScope => ({
+      id: CheckpointScopeId.make(`checkpoint-scope:shared-folder:${name}`),
+      threadId: ThreadId.make(`thread:shared-folder:${name}`),
+      runId: RunId.make(`run:shared-folder:${name}:1`),
+      nodeId: NodeId.make(`node:shared-folder:${name}:1`),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make(`provider-thread:shared-folder:${name}`),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/shared",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    });
+    const attempts = yield* Ref.make(0);
+    // Outcomes for upcoming attempts; an attempt with none scripted times out.
+    const script = yield* Ref.make<ReadonlyArray<"ready" | "timeout">>([]);
+    const started = yield* Queue.unbounded<void>();
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             resolveCleanHead: () => Effect.succeed(null),
             hasCheckpointRef: () => Effect.succeed(true),
             copyCheckpointRefIfUnchanged: ({ fromCheckpointRef, toCheckpointRef, excludePaths }) =>

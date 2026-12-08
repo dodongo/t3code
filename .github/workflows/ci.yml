@@ -108,9 +108,6 @@ jobs:
       - name: Check generated GitHub GraphQL operations
         run: vp run --filter @t3tools/source-control-github generate --check
 
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
-
       - name: Check generated Linear GraphQL operations
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
 
@@ -327,6 +324,11 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
+      # The device contract test reads the upstream commit it was last reviewed against.
+      - name: Fetch the reviewed upstream device commit
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin "$(node -p "require('./scripts/upstream-watch.json').device.reviewed")"
+
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
@@ -342,7 +344,13 @@ jobs:
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
       - name: Test release checks
+<<<<<<< HEAD
         run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
+=======
+        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
       - name: Finish installing browser secret helper build libraries
         timeout-minutes: 5

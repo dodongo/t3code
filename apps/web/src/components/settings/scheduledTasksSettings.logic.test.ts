@@ -12,6 +12,13 @@ import type {
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+import { deriveProviderInstanceEntries } from "../../providerInstances";
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
   matchesScheduledTaskScope,
   scheduleFromDraft,

@@ -1,13 +1,15 @@
+import { guardAgentThreadRun, scheduledRunGuard } from "../../../fork/mcp/agentToolGuards.ts";
 import {
   type CommandId,
   type RuntimeRequestId,
-  ThreadId,
+  type ThreadId,
   type OrchestrationV2ThreadProjection,
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -46,11 +48,15 @@ function queueEntry(
     truncated: characters.length > limit,
   };
 }
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
+
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
+  guard?: "queuePromote",
 ) {
   const { threads, projection } = yield* readThread(threadId);
+  if (guard !== undefined) yield* guardAgentThreadRun(guard, projection.thread);
   const result = yield* threads
     .dispatch(command({ commandId: yield* newCommandId(), threadId: projection.thread.id }))
     .pipe(Effect.mapError(dispatchFailure));
@@ -122,11 +128,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: "The scheduled task was not found.",
         });
       const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId })
+        .runNow({ id: input.taskId }, yield* scheduledRunGuard)
         .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          Effect.mapError((error) =>
+            isMcpFailure(error.cause)
+              ? error.cause
+              : new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -162,6 +169,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
+<<<<<<< HEAD
   t3_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
     McpToolAccess.reads((input) =>
@@ -220,6 +228,66 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }),
     ),
   ),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  t3_thread_transfer: McpToolAccess.either(
+    (input) => input.action === "status",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { projection } = yield* readThread(input.threadId, ["contextTransfers"]);
+        return {
+          transfers: projection.contextTransfers.map(
+            ({ id, sourceThreadId, targetThreadId, status }) => ({
+              id,
+              sourceThreadId,
+              targetThreadId,
+              status,
+            }),
+          ),
+        };
+      }),
+    ),
+    McpToolAccess.writesThreads(
+      (input) => [input.threadId, input.targetThreadId],
+      (input) =>
+        Effect.gen(function* () {
+          const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
+          const { threads, projection } = yield* readThread(input.threadId);
+          const commandId = yield* newCommandId();
+          if (input.action === "merge_back") {
+            const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
+            yield* readThread(targetThreadId);
+            const result = yield* threads
+              .dispatch({
+                type: "thread.merge_back",
+                commandId,
+                sourceThreadId: projection.thread.id,
+                targetThreadId,
+                sourcePoint,
+                createdBy: "agent",
+                creationSource: "mcp",
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence: result.sequence, targetThreadId };
+          }
+          const targetThreadId = ThreadId.make(`${commandId}:fork`);
+          const result = yield* threads
+            .dispatch({
+              type: "thread.fork",
+              commandId,
+              sourceThreadId: projection.thread.id,
+              targetThreadId,
+              sourcePoint,
+              ...(input.title === undefined ? {} : { title: input.title }),
+              createdBy: "agent",
+              creationSource: "mcp",
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence, targetThreadId };
+        }),
+    ),
+  ),
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   t3_thread_configure: McpToolAccess.either(
     (input) => input.modelSelection === undefined,
     McpToolAccess.reads((input) =>
@@ -397,12 +465,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-message.promote-to-steer",
-              queuedRunId: runId,
-              targetRunId,
-            }));
+            return yield* dispatch(
+              input.threadId,
+              (common) => ({
+                ...common,
+                type: "queued-message.promote-to-steer",
+                queuedRunId: runId,
+                targetRunId,
+              }),
+              "queuePromote",
+            );
           }
           default:
             return yield* dispatch(input.threadId, (common) => ({

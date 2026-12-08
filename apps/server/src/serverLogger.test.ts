@@ -174,6 +174,7 @@ describe("ServerLoggerLive", () => {
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 
+<<<<<<< HEAD
     it.effect("prints the pairing URL and opens the browser on the server's own URL", () =>
       Effect.gen(function* () {
         const launched: Array<string> = [];
@@ -201,6 +202,21 @@ describe("ServerLoggerLive", () => {
       }).pipe(Effect.provide(TestConsole.layer)),
     );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    it.effect("keeps the token off the span events the trace file records", () =>
+      Effect.gen(function* () {
+        const { spans } = yield* logInSpanThrough({}, announce);
+
+        const events = JSON.stringify(
+          spans.flatMap((span) => span.events.map(([name, , attributes]) => [name, attributes])),
+        );
+        assert.include(events, "Authentication required");
+        assert.notInclude(events, pairingToken);
+      }).pipe(Effect.provide(TestConsole.layer)),
+    );
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     it.effect("keeps the token out of traces when the browser fails to open", () =>
       Effect.gen(function* () {
         const failingLaunch = maybeOpenBrowser(pairingUrl).pipe(

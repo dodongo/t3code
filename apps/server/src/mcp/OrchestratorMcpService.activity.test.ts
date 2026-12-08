@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "vite-plus/test";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -36,8 +37,14 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import {
+  delegationUserMessage,
+  delegationUserWords,
+  mockDelegationTimeline,
+} from "./OrchestratorMcpService.test-support.ts";
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(NodeServices.layer),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -48,6 +55,12 @@ const parentThreadId = ThreadId.make("thread-mcp-orchestrator-parent");
 const childThreadId = ThreadId.make("thread-mcp-orchestrator-child");
 const activeRunId = RunId.make("run-mcp-active");
 const cancelledRunId = RunId.make("run-mcp-cancelled");
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const childRunId = RunId.make("run-mcp-child");
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const taskId = NodeId.make("node-mcp-task-1");
 const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
 
@@ -810,7 +823,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     visibleTurnItems: [],
     providerTurns: [],
     runtimeRequests: [],
-    messages: [],
+    messages: [delegationUserMessage(parentThreadId)],
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
@@ -853,10 +866,12 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       updatedAt: now,
     }) as unknown as OrchestrationV2ThreadProjection;
 
+  const callerTimeline = mockDelegationTimeline(parentThreadId);
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getMessagesById: callerTimeline.getMessagesById,
           getThreadRecords: (threadId) => {
             if (threadId === parentThreadId) return Effect.succeed(parentProjection);
             if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
@@ -870,13 +885,15 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                   ? parentShell
                   : null,
             ),
-          getTimelinePage: (threadId) =>
-            Effect.succeed({
-              items: foreignProjection(threadId).visibleTurnItems,
-              totalItems: 1,
-              hasMore: false,
-              hasEarlier: false,
-            }),
+          getTimelinePage: (threadId, options) =>
+            threadId === parentThreadId
+              ? callerTimeline.getTimelinePage(threadId, options)
+              : Effect.succeed({
+                  items: foreignProjection(threadId).visibleTurnItems,
+                  totalItems: 1,
+                  hasMore: false,
+                  hasEarlier: false,
+                }),
           getRunCount: (threadId) => Effect.succeed(foreignProjection(threadId).runs.length),
           getProjectThreadRecords: (input) =>
             input.threadId === foreignThreadId && input.projectId === foreignProjectId
@@ -887,8 +904,9 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                     threadId: input.threadId,
                   }),
                 ),
-          sendToThread: () =>
+          sendToThread: ({ threadId }) =>
             Effect.succeed({
+              projection: foreignProjection(threadId),
               run: { id: "run-foreign", status: "queued" },
               delivery: "started",
             } as unknown as ThreadManagementService.ThreadManagementSendResult),
@@ -982,7 +1000,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     });
     expect(backgroundSent.threadId).toBe(foreignThreadId);
     const delegate = yield* service
-      .delegateTask(makeScope(), { task: "requires a run" })
+      .delegateTask(makeScope(), { task: "requires a run", userWords: delegationUserWords })
       .pipe(Effect.flip);
     expect(delegate.code).toBe("parent_not_active");
     const create = yield* service

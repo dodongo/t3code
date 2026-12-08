@@ -1,8 +1,10 @@
 // These guards run on the raw Node HTTP server before Effect handles requests.
 // @effect-diagnostics nodeBuiltinImport:off
-import type * as NodeHttp from "node:http";
+import * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+
+export const createGuardedHttpServer = () => guardHttpResponseWriteErrors(NodeHttp.createServer());
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,
@@ -28,6 +30,10 @@ const HTTP_KEEP_ALIVE_TIMEOUT_MS = 95_000;
 
 export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
+  return endConnectionsAfterClose(server);
+}
+
+function endConnectionsAfterClose<T extends NodeHttp.Server>(server: T): T {
   // `close` drops only the connections idle at that moment. One that finishes
   // its responses later would hold shutdown for the whole keep-alive time.
   // `closeIdleConnections` cannot do this: it destroys a socket whose next

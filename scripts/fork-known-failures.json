@@ -1,0 +1,112 @@
+[
+  {
+    "file": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+    "test": "merges plugin enablement and selects installs in native registry order",
+    "reason": "macOS: the test keeps the /var temp path while the code resolves /private/var Clean v0.1.13 evidence: review-evidence/upstream-ClaudeSkills.test-1.log:29."
+  },
+  {
+    "file": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+    "test": "gives a synced namespace to an installed plugin, then the first synced row",
+    "reason": "macOS: the case-insensitive file system cannot hold both pstack and PSTACK Clean v0.1.13 evidence: review-evidence/upstream-ClaudeSkills.test-1.log:64."
+  },
+  {
+    "file": "apps/server/src/cli/invocation.test.ts",
+    "test": "proves the downloaded executable was started by a global npm launcher",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-invocation.test-1.log:45."
+  },
+  {
+    "file": "apps/server/src/cli/invocation.test.ts",
+    "test": "requires the npm prefix's bin to point to the running package",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-invocation.test-1.log:43."
+  },
+  {
+    "file": "apps/server/src/cli/triage.test.ts",
+    "test": "launches agy with the triage prompt (agent=antigravity, model=test-model)",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:15."
+  },
+  {
+    "file": "apps/server/src/cli/triage.test.ts",
+    "test": "launches agy with the triage prompt (agent=undefined, model=undefined)",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:27."
+  },
+  {
+    "file": "apps/server/src/cli/triage.test.ts",
+    "test": "launches claude with the triage prompt (agent=claude, model=undefined)",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:51."
+  },
+  {
+    "file": "apps/server/src/cli/triage.test.ts",
+    "test": "launches codex with the triage prompt (agent=codex, model=test-model)",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-triage.test-1.log:39."
+  },
+  {
+    "file": "apps/server/src/cloud/pinnedRuntime.test.ts",
+    "test": "removes a runtime only its own entry names when its real directory in a symlinked home …",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-pinnedRuntime.test-1.log:37."
+  },
+  {
+    "file": "apps/server/src/process/SpawnWorker.test.ts",
+    "test": "preserves stdin, large output, env, cwd, literal args and additional descriptors",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-SpawnWorker.test-1.log:18."
+  },
+  {
+    "file": "apps/server/src/project/ProjectSetupScriptRunner.test.ts",
+    "test": "reports a nonzero completion for a syntax error",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-ProjectSetupScriptRunner.test-1.log:32."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "discovers Pi history in its default home and directory overrides",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:53."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "retains Codex reconciliation and partial coverage through persisted restart, append and repair",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:90."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "returns other providers' usage while Muse home discovery is still pending",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:39."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after interrupt and can retry",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:48."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after success and can retry",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:116."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after timeout and can retry",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:82."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+    "test": "runs background Git in its own lane so user commands never queue behind it",
+    "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
+  },
+  {
+    "file": "packages/shared/src/Net.test.ts",
+    "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"0.0.0.0\"",
+    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7465."
+  },
+  {
+    "file": "packages/shared/src/Net.test.ts",
+    "test": "findAvailablePort skips a port a LAN listener holds for wildcard host \"\"",
+    "reason": "The wildcard probe returns the port held by the LAN listener on this macOS host. The v0.1.13 implementation and tests are unchanged. https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/shared/src/Net.test.ts#L113 Clean v0.1.13 evidence: review-evidence/upstream-full-root-1.log:7467."
+  },
+  {
+    "file": "packages/shared/src/Net.test.ts",
+    "test": "findAvailablePort keeps a port that only loopback uses for a specific bind address",
+    "reason": "The LAN listener on this macOS host also holds the preferred port on the host's own IPv4 address, so the probe moves to the next port. The implementation and test are unchanged from upstream. It fails in 3 of 3 runs on fork base 269f35db78."
+  },
+  {
+    "file": "apps/server/src/serverSettings.test.ts",
+    "test": "publishes edits made before the restored settings watch is registered",
+    "reason": "Flaky upstream: the published change still holds the old responseStreamingMode. Run alone 15 times, it failed 6 times on clean v0.1.14 (c0eed7328d) and 4 times on fork dg/custom 5eb7560f43."
+  }
+]

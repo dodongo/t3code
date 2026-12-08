@@ -24,7 +24,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+<<<<<<< HEAD
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+import { workflowWorkspace } from "../fork/agentWorktrees/workflowWorkspace.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -64,6 +69,7 @@ const failed = (reason: string) => (cause: unknown) =>
   });
 
 const make = Effect.gen(function* () {
+  const resolveWorkspace = yield* workflowWorkspace;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
@@ -233,7 +239,7 @@ const make = Effect.gen(function* () {
           modelSelection,
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+          workspaceStrategy: yield* resolveWorkspace(input.launch?.workspace),
           initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
           createdBy: "system",
           creationSource: "server",

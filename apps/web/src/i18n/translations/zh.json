@@ -21159,6 +21159,7 @@
       }
     ]
   ],
+<<<<<<< HEAD
   "5ab61492f25b40ff": [
     [
       "status",
@@ -21201,4 +21202,62 @@
     ]
   ],
   "4ffc7bec32e0b867": ["导航项：已启用 ", ["enabled"], "/", ["total"], " 项"]
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  "f1b18820c0ab93ac": [
+    "在已关联项中查看另外 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 项"
+  ]
+=======
+  "f1b18820c0ab93ac": [
+    "在已关联项中查看另外 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 项"
+  ],
+  "eb0f60ef4f92ab7d": "请从 {fjUrl} 安装 {fj} 0.6 或更高版本并运行 {fjLogin}，或从 {teaUrl} 安装 {tea} 0.16 或更高版本，并为每个 Forgejo 或 Gitea 服务器运行 {teaLogin}。",
+  "d7a4ea6ce5af44e0": "{speaker} · {count} 个字符",
+  "612170d804b03320": "{count, plural, other {已跳过 {count} 条格式错误或不一致的用量记录；用量可能不完整。}}",
+  "1d384d4fe7888a09": "你的下一条消息将以全新上下文开始。",
+  "9c421cab815b9905": "{count, plural, other {再显示 {count} 个图片附件}}",
+  "f421c24666cd8c71": "已丢弃最早的暂存提示词",
+  "1123f816ea2a6e3e": "暂存最多保存 {max} 条提示词；已移除最早的一条以腾出空间。",
+  "5b660a378c56cc91": "{others, plural, =0 {它与其他运行中的会话共享。停止那些会话即可释放它。} other {它与另外 {others} 个运行中的会话共享。停止那些会话即可释放它。}}",
+  "22750cc2c6dc56c4": "已安装 Android SDK，但还没有虚拟设备。请在 Android Studio → Device Manager 中创建一个。",
+  "41c86e1a0fc8f0d2": "可以使用 Android SDK 和模拟器。",
+  "774654575f014b55": "保存后可在支持此格式文件的应用中打开。",
+  "853a77d42f86c918": "已检出，但会话仍在原处",
+  "0746dfa692f895cc": "工作副本已在 `{branch}` 上准备好。请从分支选择器将会话指向它，然后再次提问。",
+  "484df18e29b21047": "Google 账户使用你的订阅；API 密钥和 Agent Platform 按用量计费。",
+  "9831e9c703b3bdd0": "{omitted, plural, other {{environment}：另有 {count} 个结果。}}",
+  "6dcbf651d51d4023": "{count, plural, other {{formatted} 个会话}}",
+  "644eafa9048b62df": "{count, plural, =1 {第 1 次尝试} =2 {第 2 次尝试} =3 {第 3 次尝试} other {第 {count} 次尝试}}",
+  "46b14ee7b6dc0de3": "直接输入到此页面的字段中，绝不存储。代理只能看到页面显示的内容，密码显示为圆点",
+  "8d9e208aef08827f": "填写字段",
+  "f571cb7d488302a6": "不会出现在聊天中，也绝不存储。此代理下一个读取它的命令只能获取一次",
+  "0394a6c75a5f3bc3": "T3 Code {version} available",
+  "b697f342af174c56": "Voice mode could not be saved",
+  "4fc7c275df766fd3": "Voice replies failed",
+  "c566b3a21ce95259": "Two-way voice stopped listening",
+  "b190114a46f77d4a": "Cache",
+  "5199a29ff44135e8": "cache",
+  "9280ed1692f6b9d5": "Cache: {percent}% of this session's prompt tokens",
+  "86c37eb8ef6403c9": "Current session",
+  "7422530513195b63": "Limits overridden until {time}",
+  "17c5a088fb2f4e60": "hr",
+  "83b4cbf26650711a": "Last 60 minutes",
+  "c9f6716dd52cf78d": "{period}: ${cost} of ${limit}",
+  "f5b5f1cb6712a24c": "{period}: ${cost}",
+  "c642e968123262b5": "All sessions on this machine",
+  "ad1a7c1def202126": "Warns at ${limit}",
+  "383a3cd56bba37bd": "Voice: Switch One-Way and Two-Way",
+  "12cf98997b09a8a0": "Voice: Turn Off"
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }

@@ -7,14 +7,13 @@ import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "./secretProviderDefinition
 import * as Settings from "../serverSettings.ts";
 
 export const layer = Layer.unwrap(
-  Effect.gen(function* () {
-    const serverSettings = yield* Settings.ServerSettingsService;
-    return SecretResolverCore.layer({
+  Effect.map(Settings.ServerSettingsService, (settings) =>
+    SecretResolverCore.layer({
       drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
-      secretProviders: serverSettings.getSettings.pipe(
+      secretProviders: settings.getSettings.pipe(
         Effect.map((settings) => settings.secretProviders),
         Effect.orElseSucceed((): ServerSettings["secretProviders"] => ({})),
       ),
-    });
-  }),
+    }),
+  ),
 );

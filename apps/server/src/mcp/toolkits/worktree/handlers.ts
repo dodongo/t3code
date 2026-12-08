@@ -1,3 +1,4 @@
+import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
@@ -43,6 +44,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+      yield* checkAgentWorkspace({ request: "explicit" });
       return yield* service.handoff(scope, input);
     }),
   ),

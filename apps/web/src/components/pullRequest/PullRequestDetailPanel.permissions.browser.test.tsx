@@ -9,11 +9,24 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+<<<<<<< HEAD
 import { page, userEvent } from "vite-plus/test/browser";
 import { ToastProvider } from "~/components/ui/toast";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { page } from "vite-plus/test/browser";
+import appCss from "~/index.css?inline";
+=======
+import { page } from "vite-plus/test/browser";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+<<<<<<< HEAD
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, render } from "../../../test/render";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { act, fakeTimers, render } from "../../../test/render";
+=======
+import { render } from "../../../test/render";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const { command, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(() => ({
   command: vi.fn(),
@@ -81,7 +94,14 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => command) as never,
 }));
+<<<<<<< HEAD
 import { useGuideRunStore } from "./guide/guideRunStore";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
 const detail: PullRequestDetailView = {
@@ -238,6 +258,7 @@ it("keeps a merge and a review on the head the reader was shown until they load 
     expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
   );
 });
+<<<<<<< HEAD
 
 it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
   setup();
@@ -302,3 +323,63 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
     );
   });
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it("reads the first diff page once the pointer rests on the Code tab", async () => {
+  setup();
+  await using screen = await render(panel());
+  using _timers = fakeTimers({ now: 0 });
+  const code = screen.getByRole("button", { name: "Code", exact: true });
+  await expect.element(code).toBeVisible();
+
+  // userEvent advances fake timers while it runs (vitest#11242), blurring the 150 ms boundary.
+  await act(() => code.element().dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+  await act(() => vi.advanceTimersByTime(149));
+  expect(reads.diff).toEqual([]);
+  await act(() => vi.advanceTimersByTime(1));
+  // The page the Code tab reads first, keyed as the tab keys it, so a click paints from it.
+  expect(reads.diff).toContainEqual({
+    environmentId,
+    input: { projectId: detail.projectId, repository: detail.repository, number: detail.number },
+  });
+});
+
+it("keeps a screen reader's place when scrolling the description condenses the header", async () => {
+  setup();
+  shown.detail = {
+    ...detail,
+    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
+  };
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const controller = createWorkspaceFocusController(document);
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+  await using screen = await render(
+    <div {...workspaceAreaProps("pull-requests", 1)} className="flex h-[600px] flex-col">
+      {panel()}
+    </div>,
+  );
+  const openOnHost = screen.getByRole("button", { name: "Open pull request #1 on host" });
+  await expect.element(openOnHost).toBeVisible();
+  const expanded = openOnHost.element() as HTMLButtonElement;
+  expanded.focus();
+  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+  let scroller = screen.getByText("Line 79").element().parentElement;
+  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
+    scroller = scroller.parentElement;
+  }
+  using _timers = fakeTimers();
+  using moves = vi.spyOn(HTMLElement.prototype, "focus");
+  // Browse mode scrolls a heading into view without moving DOM focus.
+  await act(() => {
+    scroller!.scrollTop = scroller!.scrollHeight;
+  });
+  await vi.waitFor(() => expect(expanded.closest("[inert]")).not.toBeNull());
+  await act(() => vi.advanceTimersToNextFrame());
+  // A programmatic focus() pulls the screen reader's browse cursor back to the header.
+  expect(moves).not.toHaveBeenCalled();
+});
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

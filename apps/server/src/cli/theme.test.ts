@@ -79,7 +79,67 @@ describe("t3 theme", () => {
     }),
   );
 
+<<<<<<< HEAD
   it.effect.each([{ extension: "json", relativePath: null }])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("clears the default back to leaving fresh clients alone", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      writeSettings(baseDir, { enableProviderUpdateChecks: false });
+
+      yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]);
+      yield* runCli(["theme", "clear", "--base-dir", baseDir]);
+
+      const settings = readSettings(baseDir);
+      assert.equal(Object.hasOwn(settings, "defaultTheme"), false);
+      assert.equal(settings.enableProviderUpdateChecks, false);
+    }),
+  );
+
+  it.effect("sets the theme of a dev server running in the default home", () =>
+    Effect.gen(function* () {
+      const home = makeBaseDir();
+      const devStateDir = NodePath.join(home, ".t3", "dev");
+      NodeFS.mkdirSync(devStateDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(devStateDir, "server-runtime.json"),
+        `${JSON.stringify({
+          version: 1,
+          pid: process.pid,
+          port: 4888,
+          origin: "http://127.0.0.1:4888",
+          devUrl: "http://127.0.0.1:5999",
+          startedAt: "1970-01-01T00:00:00.000Z",
+        })}\n`,
+      );
+
+      const result = yield* runCli(["theme", "set", "ocean"]).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        Effect.result,
+      );
+
+      assert.equal(
+        NodeFS.existsSync(NodePath.join(home, ".t3", "userdata", "settings.json")),
+        false,
+      );
+      if (result._tag === "Success") {
+        const devSettings = NodePath.join(devStateDir, "settings.json");
+        assert.equal(JSON.parse(NodeFS.readFileSync(devSettings, "utf8")).defaultTheme, "ocean");
+      }
+    }),
+  );
+
+  it.effect.each([
+    { extension: "json", relativePath: null },
+    { extension: "JSON", relativePath: "nightfall.JSON" },
+  ])(
+=======
+  it.effect.each([
+    { extension: "json", relativePath: null },
+    { extension: "JSON", relativePath: "nightfall.JSON" },
+  ])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "publishes a .$extension theme file under its filename and sets it",
     ({ extension, relativePath }) =>
       Effect.gen(function* () {

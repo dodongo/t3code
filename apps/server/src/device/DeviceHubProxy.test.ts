@@ -1,3 +1,4 @@
+import * as DeviceClient from "./DeviceClient.ts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   AuthOrchestrationReadScope,
@@ -11,8 +12,8 @@ import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import type * as DeviceHost from "./DeviceHost.ts";
-import * as DeviceService from "./DeviceService.ts";
+import type * as DeviceHost from "@dotfiles/device/DeviceHost";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
 
 const disposers: Array<() => Promise<void>> = [];
@@ -71,40 +72,44 @@ const fixture = (
         }),
       ),
       Layer.provideMerge(
-        Layer.mock(DeviceService.DeviceService)({
-          currentReadiness: (hostId) =>
-            Effect.succeed({
-              hostId: hostId ?? LOCAL_DEVICE_HOST_ID,
-              nodePath: "node",
-              hub: { origin: "http://hub.test", token: "hub-token" },
-              devices: {
-                list: unexpectedOperation,
-                boot: () => unexpectedOperation,
-                attach: () => unexpectedOperation,
-                shutdown: () => unexpectedOperation,
-                screenshot: () => unexpectedOperation,
-              },
-              run: () => unexpectedOperation,
-              helpers: { serveSimAxSettings: null, serveSimCli: null },
-              ...(upstream ? { upstream } : {}),
+        DeviceClient.layerLocal.pipe(
+          Layer.provideMerge(
+            Layer.mock(DeviceService.DeviceService)({
+              currentReadiness: (hostId) =>
+                Effect.succeed({
+                  hostId: hostId ?? LOCAL_DEVICE_HOST_ID,
+                  nodePath: "node",
+                  hub: { origin: "http://hub.test", token: "hub-token" },
+                  devices: {
+                    list: unexpectedOperation,
+                    boot: () => unexpectedOperation,
+                    attach: () => unexpectedOperation,
+                    shutdown: () => unexpectedOperation,
+                    screenshot: () => unexpectedOperation,
+                  },
+                  run: () => unexpectedOperation,
+                  helpers: { serveSimAxSettings: null, serveSimCli: null },
+                  ...(upstream ? { upstream } : {}),
+                }),
+              screenshot: (input) =>
+                Effect.sync(() => {
+                  screenshots.push(input);
+                  return {
+                    device: {
+                      hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+                      id: input.deviceId,
+                      platform: "ios",
+                      name: "Phone",
+                      version: "27.0",
+                      booted: true,
+                      physical: false,
+                    },
+                    png: new Uint8Array([137, 80, 78, 71]),
+                  };
+                }),
             }),
-          screenshot: (input) =>
-            Effect.sync(() => {
-              screenshots.push(input);
-              return {
-                device: {
-                  hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
-                  id: input.deviceId,
-                  platform: "ios",
-                  name: "Phone",
-                  version: "27.0",
-                  booted: true,
-                  physical: false,
-                },
-                png: new Uint8Array([137, 80, 78, 71]),
-              };
-            }),
-        }),
+          ),
+        ),
       ),
       Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, client)),
       Layer.provideMerge(

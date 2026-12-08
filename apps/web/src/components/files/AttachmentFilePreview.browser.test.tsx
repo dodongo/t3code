@@ -81,9 +81,23 @@ import LargeTextViewer from "./LargeTextViewer";
 import { MermaidFilePreview } from "./MermaidFilePreview";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { decodeImagePreview } from "./decodeImagePreview";
+import type { BinaryWorkerResult } from "./binaryPreviewProtocol";
+=======
+import type { BinaryWorkerResult } from "./binaryPreviewProtocol";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
+<<<<<<< HEAD
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import type { OfficeWorkerResult } from "./officePreviewProtocol";
+import { previewErrorText } from "./previewFailureMessages";
+=======
+import type { OfficeWorkerResult } from "./officePreviewProtocol";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
@@ -146,7 +160,101 @@ describe("bounded binary previews", () => {
     }
   });
 
+<<<<<<< HEAD
   it.each([1280])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("shows 0 bytes for empty archive entries and folders", async () => {
+    const zip = new JSZip();
+    zip.file("empty.txt", "");
+    zip.folder("empty-dir");
+    zip.file("pkg/__init__.py", "");
+    zip.file("readme.txt", "hello");
+    const bytes = await zip.generateAsync({ type: "arraybuffer" });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="sizes.zip" kind="archive" />);
+      const rows = () =>
+        [...screen.container.querySelectorAll("tbody tr")].map((row) =>
+          [...row.querySelectorAll("td")].slice(0, 2).map((cell) => cell.textContent?.trim()),
+        );
+      await vi.waitFor(() => {
+        expect(rows()).toEqual([
+          ["empty-dir", "0 bytes"],
+          ["pkg", "0 bytes"],
+          ["empty.txt", "0 bytes"],
+          ["readme.txt", "1 KB"],
+        ]);
+      }, 10_000);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("uses a PAX size override for the following TAR payload and bounds it", async () => {
+    const archive = (size: string) => {
+      const header = (name: string, size: number, type: string) => {
+        const bytes = new Uint8Array(512);
+        const write = (offset: number, value: string) =>
+          bytes.set(new TextEncoder().encode(value), offset);
+        write(0, name);
+        write(124, size.toString(8).padStart(11, "0") + "\0");
+        bytes.fill(32, 148, 156);
+        write(156, type);
+        write(
+          148,
+          bytes
+            .reduce((sum, byte) => sum + byte, 0)
+            .toString(8)
+            .padStart(6, "0") + "\0 ",
+        );
+        return bytes;
+      };
+      const payload = ` size=${size}\n`;
+      let record = `${payload.length + 1}${payload}`;
+      while (record.length !== Number.parseInt(record, 10)) record = `${record.length}${payload}`;
+      const bytes = new Uint8Array(3072);
+      bytes.set(header("PaxHeader", record.length, "x"));
+      bytes.set(new TextEncoder().encode(record), 512);
+      bytes.set(header("hello.txt", 0, "0"), 1024);
+      bytes.set(new TextEncoder().encode("hello"), 1536);
+      return bytes;
+    };
+    for (const size of ["5", "999999999999999999999"]) {
+      const src = URL.createObjectURL(new Blob([archive(size)]));
+      try {
+        await using screen = await render(<BinaryViewer src={src} name="pax.tar" kind="archive" />);
+        if (size === "5") {
+          await vi.waitFor(
+            () =>
+              expect(screen.container.querySelector("tbody button")?.textContent).toBe("hello.txt"),
+            10_000,
+          );
+          await act(() =>
+            screen.container.querySelector<HTMLButtonElement>("tbody button")!.click(),
+          );
+          await vi.waitFor(
+            () => expect(screen.container.querySelector("pre")?.textContent).toBe("hello"),
+            10_000,
+          );
+        } else {
+          await vi.waitFor(
+            () =>
+              expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
+                "too large or damaged",
+              ),
+            10_000,
+          );
+        }
+      } finally {
+        URL.revokeObjectURL(src);
+      }
+    }
+  });
+
+  it.each([320, 1280])(
+=======
+  it.each([320, 1280])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "shows generated SQLite columns and retains picker focus at %i px",
     async (width) => {
       await page.viewport(width, 800);
@@ -205,6 +313,7 @@ describe("bounded binary previews", () => {
       }
     },
   );
+<<<<<<< HEAD
 
   it("previews a draft SVG from a data URL, like archive images", async () => {
     const file = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'], {
@@ -256,6 +365,193 @@ describe("bounded binary previews", () => {
     );
     expect(arrayBuffer).toHaveBeenCalledTimes(2);
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("reauthorizes a failed image when retry is clicked", async () => {
+    const image =
+      'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>';
+    refresh
+      .mockReset()
+      .mockResolvedValueOnce("data:image/png;base64,broken")
+      .mockResolvedValue(image);
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="photo.png"
+        mimeType="image/png"
+        sizeBytes={100}
+        asset={{ environmentId: EnvironmentId.make("test-environment"), attachmentId: "image" }}
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
+        "Unable to load image.",
+      ),
+    );
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("img")?.getAttribute("src")).toBe(image),
+    );
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a small ZIP64 archive and rejects understated directory counts", async () => {
+    const zip = new JSZip().file("readme.txt", "hello");
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+    const end = bytes.length - 22;
+    const legacy = new DataView(bytes.buffer);
+    const extended = new Uint8Array(bytes.length + 76);
+    extended.set(bytes.subarray(0, end));
+    extended.set(bytes.subarray(end), end + 76);
+    const view = new DataView(extended.buffer);
+    view.setUint32(end, 0x06064b50, true);
+    view.setBigUint64(end + 4, 44n, true);
+    view.setBigUint64(end + 24, 1n, true);
+    view.setBigUint64(end + 32, 1n, true);
+    view.setBigUint64(end + 40, BigInt(legacy.getUint32(end + 12, true)), true);
+    view.setBigUint64(end + 48, BigInt(legacy.getUint32(end + 16, true)), true);
+    view.setUint32(end + 56, 0x07064b50, true);
+    view.setBigUint64(end + 64, BigInt(end), true);
+    view.setUint32(end + 72, 1, true);
+    view.setUint16(end + 76 + 10, 0xffff, true);
+    expect(
+      new TextDecoder().decode((await boundedZip(extended.buffer)).get("readme.txt")?.bytes),
+    ).toBe("hello");
+
+    const redirected = new Uint8Array(extended.length + 56);
+    redirected.set(extended.subarray(0, end + 56));
+    redirected.set(extended.subarray(end + 56), end + 112);
+    const redirect = new DataView(redirected.buffer);
+    redirect.setUint32(end + 56, 0x06064b50, true);
+    redirect.setBigUint64(end + 60, 44n, true);
+    redirect.setBigUint64(end + 104, BigInt(end), true);
+    await expect(boundedZip(redirected.buffer)).rejects.toThrow("Unsupported ZIP64 directory");
+
+    const commented = new Uint8Array(extended.length + 20);
+    commented.set(extended);
+    const comment = new DataView(commented.buffer);
+    comment.setUint16(extended.length - 2, 20, true);
+    comment.setUint32(extended.length, 0x07064b50, true);
+    comment.setBigUint64(extended.length + 8, BigInt(end), true);
+    comment.setUint32(extended.length + 16, 1, true);
+    const load = vi.spyOn(JSZip, "loadAsync");
+    try {
+      await expect(boundedZip(commented.buffer)).rejects.toThrow("Unsupported ZIP64 directory");
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
+
+    const many = new JSZip();
+    for (let i = 0; i < 2049; i++) many.file(`file-${i}`, "");
+    const crowded = await many.generateAsync({ type: "arraybuffer" });
+    new DataView(crowded).setUint16(crowded.byteLength - 12, 1, true);
+    await expect(boundedZip(crowded)).rejects.toThrow("more than 2,048 entries");
+  });
+
+  it("keeps a file and directory with the same basename accessible", async () => {
+    const bytes = await new JSZip()
+      .file("foo.txt", "root file")
+      .file("foo.txt/bar.txt", "child")
+      .generateAsync({ type: "arraybuffer" });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="names.zip" kind="archive" />);
+      await vi.waitFor(
+        () => expect(screen.container.querySelectorAll("tbody button")).toHaveLength(2),
+        10_000,
+      );
+      const buttons = [...screen.container.querySelectorAll<HTMLButtonElement>("tbody button")];
+      expect(buttons.map((button) => button.textContent)).toEqual(["foo.txt", "foo.txt"]);
+      await act(() => buttons[1]!.click());
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("root file"), 10_000);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("keeps WhiteIsZero TIFF brightness and alpha with SubIFDs and type-13 ExifIFD pointers and rejects invalid metadata before decoding", async () => {
+    let bytes = new ArrayBuffer(0);
+    let exifEntry = 0;
+    for (const { pixels, expected } of [
+      { pixels: [0, 255], expected: [255, 255, 255, 255, 0, 0, 0, 255] },
+      { pixels: [0, 255, 255, 0], expected: [255, 255, 255, 255, 0, 0, 0, 0] },
+    ]) {
+      const samples = pixels.length / 2;
+      const start = samples === 2 ? 170 : 158;
+      const exif = start + pixels.length;
+      const tags = [
+        [256, 2],
+        [257, 1],
+        [258, 8],
+        [259, 1],
+        [262, 0],
+        [273, start],
+        [277, samples],
+        [278, 1],
+        [279, pixels.length],
+        [284, 1],
+        [330, 0, 13],
+        ...(samples === 2 ? [[338, 2]] : []),
+        [34665, exif, 13],
+      ];
+      exifEntry = 10 + (tags.length - 1) * 12;
+      bytes = new ArrayBuffer(exif + 8);
+      const view = new DataView(bytes);
+      view.setUint16(0, 0x4949);
+      view.setUint16(2, 42, true);
+      view.setUint32(4, 8, true);
+      view.setUint16(8, tags.length, true);
+      tags.forEach(([tag, value, type = 4], index) => {
+        const offset = 10 + index * 12;
+        view.setUint16(offset, tag!, true);
+        view.setUint16(offset + 2, type, true);
+        view.setUint32(offset + 4, 1, true);
+        view.setUint32(offset + 8, value!, true);
+      });
+      new Uint8Array(bytes, start).set(pixels);
+      const src = URL.createObjectURL(new Blob([bytes]));
+      try {
+        const blob = await decodeImagePreview(src, false, new AbortController().signal);
+        const bitmap = await createImageBitmap(blob);
+        const canvas = new OffscreenCanvas(2, 1);
+        const context = canvas.getContext("2d")!;
+        context.drawImage(bitmap, 0, 0);
+        expect([...context.getImageData(0, 0, 2, 1).data]).toEqual(expected);
+        bitmap.close();
+      } finally {
+        URL.revokeObjectURL(src);
+      }
+    }
+    for (const [mutate, message] of [
+      [
+        (view: DataView) => view.setUint16(exifEntry + 2, 3, true),
+        "Invalid TIFF metadata pointer.",
+      ],
+      [
+        (view: DataView) => view.setUint32(exifEntry + 4, 2, true),
+        "Invalid TIFF metadata pointer.",
+      ],
+      [
+        (view: DataView) => view.setUint32(14, 1_000_000, true),
+        "This TIFF has too much or truncated metadata.",
+      ],
+    ] as const) {
+      const copy = bytes.slice(0);
+      mutate(new DataView(copy));
+      const invalid = URL.createObjectURL(new Blob([copy]));
+      try {
+        await expect(
+          decodeImagePreview(invalid, false, new AbortController().signal),
+        ).rejects.toThrow(message);
+      } finally {
+        URL.revokeObjectURL(invalid);
+      }
+    }
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("large text preview recovery", () => {
@@ -856,6 +1152,7 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   }
 });
 
+<<<<<<< HEAD
 function officeWorkerReply(
   worker: Worker,
   request: OfficeWorkerRequest,
@@ -873,6 +1170,400 @@ function officeWorkerReply(
 }
 
 it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it("unwraps one text attachment without turning off the word wrap setting", async () => {
+  const file = new Blob(["a long line"], { type: "text/plain" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name="notes.txt"
+      mimeType={file.type}
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  await screen.getByRole("button", { name: "Disable word wrap" }).click();
+  await expect.element(screen.getByRole("button", { name: "Enable word wrap" })).toBeVisible();
+  expect(getClientSettings().wordWrap).toBe(true);
+  expect(screen.container.querySelector("pre")?.dataset.wordWrap).toBe("false");
+});
+
+it("mounts a bounded set of saved notebook outputs as the reader scrolls", async () => {
+  const notebook = {
+    nbformat: 4,
+    metadata: {},
+    cells: Array.from({ length: 20 }, (_, cell) => ({
+      cell_type: "code",
+      source: [],
+      metadata: {},
+      outputs: Array.from({ length: 100 }, (_, output) => ({
+        output_type: "display_data",
+        data: { "text/html": `<p>saved ${cell}-${output}</p>` },
+      })),
+    })),
+  };
+  const file = new Blob([JSON.stringify(notebook)]);
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="observations.ipynb"
+        mimeType="application/json"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  // The first outputs wait on the lazy notebook viewer and the conversion worker, not on a frame.
+  await vi.waitFor(
+    () => expect(screen.container.querySelectorAll("iframe").length).toBeGreaterThan(0),
+    { timeout: 10_000 },
+  );
+  expect(screen.container.querySelectorAll("iframe").length).toBeLessThanOrEqual(16);
+  const first = screen.container.querySelector("iframe")!;
+  const firstOutput = first.parentElement!;
+  expect(first.srcdoc).toContain("saved 0-0");
+  await vi.waitFor(() => expect(first.clientHeight).toBeGreaterThan(0));
+  const viewport = screen.container.querySelector<HTMLElement>(".scrollbar-gutter-both")!;
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight;
+  });
+  await vi.waitFor(() => {
+    expect(
+      [...screen.container.querySelectorAll("iframe")].some((frame) =>
+        frame.srcdoc.includes("saved 19-99"),
+      ),
+    ).toBe(true);
+    expect(first.isConnected).toBe(false);
+  });
+  expect(screen.container.querySelectorAll("iframe").length).toBeLessThanOrEqual(16);
+  const reservedHeight = firstOutput.getBoundingClientRect().height;
+  using cleanup = new DisposableStack();
+  const pending = new AbortController();
+  cleanup.defer(() => pending.abort());
+  // Hold the remounted frame in its loading state until it scrolls away again.
+  firstOutput.addEventListener("load", (event) => event.stopPropagation(), {
+    capture: true,
+    signal: pending.signal,
+  });
+  await act(() => {
+    viewport.scrollTop = 0;
+  });
+  await vi.waitFor(() => {
+    expect(firstOutput.querySelector("iframe")?.srcdoc).toContain("saved 0-0");
+    expect(firstOutput.getBoundingClientRect().height).toBe(reservedHeight);
+  });
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight;
+  });
+  await vi.waitFor(() => expect(firstOutput.querySelector("iframe")).toBeNull());
+  expect(firstOutput.getBoundingClientRect().height).toBe(reservedHeight);
+});
+
+it.each([
+  [String.raw`{\rtf1\uc1\u945{\b bold}Hello}`, "αboldHello"],
+  [String.raw`{\rtf1\uc1{\u945}Hello}`, "αHello"],
+  [
+    String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset204 Cyrillic;}{\f1\fcharset0 Latin;}}\f0\'c0{\f1\'c0}\'c1}`,
+    "АÀБ",
+  ],
+  [String.raw`{\rtf1\ansi\deff1{\fonttbl{\f1\fcharset204 Cyrillic;}}\'c0\plain\'c1}`, "АБ"],
+])("retains RTF grouped Unicode and font text in %s", async (source, expected) => {
+  const { openRtf } = await import("./extendedDocumentPreview");
+  const result = openRtf(new TextEncoder().encode(source).buffer);
+  if (result.type !== "document") throw new Error("Expected rich text document");
+  const html = result.pages.map((page) => page.html).join("");
+  expect(new DOMParser().parseFromString(html, "text/html").body.textContent).toBe(expected);
+});
+
+it.each(["odt", "odp"] as const)("preserves rendered %s spaces and tabs", async (kind) => {
+  const archive = new JSZip().file(
+    "content.xml",
+    `<office:document>${kind === "odt" ? "<office:text>" : "<draw:page>"}<text:p>A<text:s text:c="3"/>B<text:tab/>C</text:p>${kind === "odt" ? "</office:text>" : "</draw:page>"}</office:document>`,
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  try {
+    const result = await new Promise<OfficeWorkerResult>((resolve) => {
+      worker.addEventListener(
+        "message",
+        (event: MessageEvent<OfficeWorkerResult>) => resolve(event.data),
+        { once: true },
+      );
+      worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+    });
+    if (result.type !== "document") throw new Error("Expected document");
+    await using screen = await render(
+      <DocumentPages html={result.pages[0]!.html} name="spacing" output />,
+    );
+    await vi.waitFor(() => {
+      const doc = screen.container.querySelector("iframe")?.contentDocument;
+      const spans = doc?.querySelectorAll<HTMLElement>("span[data-odf-whitespace]");
+      expect(doc?.querySelector("p")?.textContent).toBe("A   B\tC");
+      expect(spans).toHaveLength(2);
+      for (const span of spans!) {
+        expect(doc!.defaultView!.getComputedStyle(span).whiteSpace).toBe("pre-wrap");
+        expect(span.getBoundingClientRect().width).toBeGreaterThan(0);
+      }
+      expect(spans![0]!.getBoundingClientRect().width).toBeGreaterThan(10);
+    });
+  } finally {
+    worker.terminate();
+  }
+});
+
+it.each(["rtf", "epub", "ods"] as const)(
+  "preserves %s document text through the worker and attachment viewer",
+  async (kind) => {
+    const archive = new JSZip();
+    if (kind === "epub") {
+      archive.file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      );
+      archive.file(
+        "book.opf",
+        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+      );
+      archive.file(
+        "chapter.xhtml",
+        "<html><head><title>Handbook</title></head><body><p>first<br/>second<br/>third</p><hr/></body></html>",
+      );
+    } else if (kind === "ods") {
+      archive.file(
+        "content.xml",
+        '<office:document><table:table table:name="Forecast"><table:table-row><table:table-cell><text:p>North<office:annotation><text:p>nested note</text:p></office:annotation></text:p><office:annotation><text:p>private note</text:p></office:annotation></table:table-cell><table:table-cell office:value="150"><office:annotation><text:p>revised from 120</text:p></office:annotation></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:document>',
+      );
+    }
+    const file =
+      kind === "rtf"
+        ? new Blob([
+            String.raw`{\rtf1\ansi 10\endash 20 \emdash \bullet \lquote a\rquote \ldblquote b\rdblquote\par Name\cell Value\cell\row 12\cell 34\cell\row{\*\private hidden\endash\cell\row}Unicode:\u8211\endash end}`,
+          ])
+        : await archive.generateAsync({ type: "blob" });
+    const bytes = await file.arrayBuffer();
+    const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    try {
+      const result = await new Promise<OfficeWorkerResult>((resolve) => {
+        worker.addEventListener(
+          "message",
+          (event: MessageEvent<OfficeWorkerResult>) => resolve(event.data),
+          { once: true },
+        );
+        worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+      });
+      if (kind === "ods") {
+        expect(result.type).toBe("ods");
+        if (result.type !== "ods") throw new Error("Expected spreadsheet");
+        expect(result.sheets[0]!.rows).toEqual([["North", "150"]]);
+      } else {
+        expect(result.type).toBe("document");
+        if (result.type !== "document") throw new Error("Expected document");
+        const body = new DOMParser().parseFromString(result.pages[0]!.html, "text/html").body;
+        if (kind === "epub") {
+          expect(body.querySelectorAll("br")).toHaveLength(2);
+          expect(body.querySelectorAll("hr")).toHaveLength(1);
+        } else {
+          expect(body.textContent).toContain("10–20 —•‘a’“b”");
+          expect(body.textContent).toContain("Name\tValue\t12\t34\t");
+          expect(body.textContent).toContain("Unicode:–end");
+          expect(body.textContent).not.toContain("hidden");
+          expect(body.querySelectorAll("br")).toHaveLength(3);
+        }
+      }
+    } finally {
+      worker.terminate();
+    }
+    await using screen = await render(
+      <div style={{ display: "flex", height: 400, width: 600 }}>
+        <AttachmentFilePreview
+          name={`report.${kind}`}
+          mimeType="application/octet-stream"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>,
+    );
+    await vi.waitFor(
+      () => {
+        if (kind === "ods") {
+          expect(screen.container.textContent).toContain("North");
+          expect(screen.container.textContent).toContain("150");
+          expect(screen.container.textContent).not.toContain("private note");
+          expect(screen.container.textContent).toContain("1 row · 2 columns");
+          expect(screen.container.textContent).not.toContain("Limited to 500");
+        } else {
+          const frame = screen.container.querySelector("iframe");
+          expect(frame?.srcdoc).toContain(kind === "rtf" ? "10–20" : "first<br>second<br>third");
+        }
+        // The viewer runs its own conversion worker behind lazy chunks.
+      },
+      { timeout: 10_000 },
+    );
+    expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+
+it.each(["epub", "odt", "ipynb", "html", "encoded-html"] as const)(
+=======
+it("unwraps one text attachment without turning off the word wrap setting", async () => {
+  const previousSettings = getClientSettings();
+  __setClientSettingsForTests({ ...previousSettings, wordWrap: true });
+  try {
+    const file = new Blob(["a long line"], { type: "text/plain" });
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="notes.txt"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />,
+    );
+    await screen.getByRole("button", { name: "Disable word wrap" }).click();
+    await expect.element(screen.getByRole("button", { name: "Enable word wrap" })).toBeVisible();
+    expect(getClientSettings().wordWrap).toBe(true);
+    expect(screen.container.querySelector("pre")?.dataset.wordWrap).toBe("false");
+  } finally {
+    __setClientSettingsForTests(previousSettings);
+  }
+});
+
+it.each(["odt", "odp"] as const)("preserves rendered %s spaces and tabs", async (kind) => {
+  const archive = new JSZip().file(
+    "content.xml",
+    `<office:document>${kind === "odt" ? "<office:text>" : "<draw:page>"}<text:p>A<text:s text:c="3"/>B<text:tab/>C</text:p>${kind === "odt" ? "</office:text>" : "</draw:page>"}</office:document>`,
+  );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  try {
+    const result = await new Promise<OfficeWorkerResult>((resolve) => {
+      worker.addEventListener(
+        "message",
+        (event: MessageEvent<OfficeWorkerResult>) => resolve(event.data),
+        { once: true },
+      );
+      worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+    });
+    if (result.type !== "document") throw new Error("Expected document");
+    await using screen = await render(
+      <DocumentPages html={result.pages[0]!.html} name="spacing" output />,
+    );
+    await vi.waitFor(() => {
+      const doc = screen.container.querySelector("iframe")?.contentDocument;
+      const spans = doc?.querySelectorAll<HTMLElement>("span[data-odf-whitespace]");
+      expect(doc?.querySelector("p")?.textContent).toBe("A   B\tC");
+      expect(spans).toHaveLength(2);
+      for (const span of spans!) {
+        expect(doc!.defaultView!.getComputedStyle(span).whiteSpace).toBe("pre-wrap");
+        expect(span.getBoundingClientRect().width).toBeGreaterThan(0);
+      }
+      expect(spans![0]!.getBoundingClientRect().width).toBeGreaterThan(10);
+    });
+  } finally {
+    worker.terminate();
+  }
+});
+
+it.each(["rtf", "epub", "ods"] as const)(
+  "preserves %s document text through the worker and attachment viewer",
+  async (kind) => {
+    const archive = new JSZip();
+    if (kind === "epub") {
+      archive.file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      );
+      archive.file(
+        "book.opf",
+        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+      );
+      archive.file(
+        "chapter.xhtml",
+        "<html><head><title>Handbook</title></head><body><p>first<br/>second<br/>third</p><hr/></body></html>",
+      );
+    } else if (kind === "ods") {
+      archive.file(
+        "content.xml",
+        '<office:document><table:table table:name="Forecast"><table:table-row><table:table-cell><text:p>North<office:annotation><text:p>nested note</text:p></office:annotation></text:p><office:annotation><text:p>private note</text:p></office:annotation></table:table-cell><table:table-cell office:value="150"><office:annotation><text:p>revised from 120</text:p></office:annotation></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:document>',
+      );
+    }
+    const file =
+      kind === "rtf"
+        ? new Blob([
+            String.raw`{\rtf1\ansi 10\endash 20 \emdash \bullet \lquote a\rquote \ldblquote b\rdblquote\par Name\cell Value\cell\row 12\cell 34\cell\row{\*\private hidden\endash\cell\row}Unicode:\u8211\endash end}`,
+          ])
+        : await archive.generateAsync({ type: "blob" });
+    const bytes = await file.arrayBuffer();
+    const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    try {
+      const result = await new Promise<OfficeWorkerResult>((resolve) => {
+        worker.addEventListener(
+          "message",
+          (event: MessageEvent<OfficeWorkerResult>) => resolve(event.data),
+          { once: true },
+        );
+        worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+      });
+      if (kind === "ods") {
+        expect(result.type).toBe("ods");
+        if (result.type !== "ods") throw new Error("Expected spreadsheet");
+        expect(result.sheets[0]!.rows).toEqual([["North", "150"]]);
+      } else {
+        expect(result.type).toBe("document");
+        if (result.type !== "document") throw new Error("Expected document");
+        const body = new DOMParser().parseFromString(result.pages[0]!.html, "text/html").body;
+        if (kind === "epub") {
+          expect(body.querySelectorAll("br")).toHaveLength(2);
+          expect(body.querySelectorAll("hr")).toHaveLength(1);
+        } else {
+          expect(body.textContent).toContain("10–20 —•‘a’“b”");
+          expect(body.textContent).toContain("Name\tValue\t12\t34\t");
+          expect(body.textContent).toContain("Unicode:–end");
+          expect(body.textContent).not.toContain("hidden");
+          expect(body.querySelectorAll("br")).toHaveLength(3);
+        }
+      }
+    } finally {
+      worker.terminate();
+    }
+    await using screen = await render(
+      <div style={{ display: "flex", height: 400, width: 600 }}>
+        <AttachmentFilePreview
+          name={`report.${kind}`}
+          mimeType="application/octet-stream"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>,
+    );
+    await vi.waitFor(
+      () => {
+        if (kind === "ods") {
+          expect(screen.container.textContent).toContain("North");
+          expect(screen.container.textContent).toContain("150");
+          expect(screen.container.textContent).not.toContain("private note");
+          expect(screen.container.textContent).toContain("1 row · 2 columns");
+          expect(screen.container.textContent).not.toContain("Limited to 500");
+        } else {
+          const frame = screen.container.querySelector("iframe");
+          expect(frame?.srcdoc).toContain(kind === "rtf" ? "10–20" : "first<br>second<br>third");
+        }
+        // The viewer runs its own conversion worker behind lazy chunks.
+      },
+      { timeout: 10_000 },
+    );
+    expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+
+it.each(["epub", "odt", "ipynb", "html", "encoded-html"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "bounds %s image pixels before returning browser markup",
   async (kind) => {
     const isJpeg = kind === "wrapped-jpeg-html";

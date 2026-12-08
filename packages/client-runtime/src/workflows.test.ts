@@ -22,6 +22,14 @@ import {
   workflowRunNow,
   workflowRunRefreshKey,
   workflowRunState,
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  workflowSaidStart,
+  workflowStepReferences,
+  workflowStepTime,
+=======
+  workflowStepTime,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   workflowOneLine,
   workflowTriggerLine,
 } from "./workflows.ts";
@@ -380,6 +388,150 @@ describe("readWorkflowQuestion", () => {
   });
 });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+describe("workflowAnswer", () => {
+  it("reads a person's answer off a question's result", () => {
+    expect(workflowAnswer({ choice: "Ship", reason: " " })).toEqual({
+      choice: "Ship",
+      reason: null,
+      answeredBy: null,
+      answeredBySession: null,
+      answeredAt: null,
+    });
+    expect(
+      workflowAnswer({
+        choice: "Hold",
+        reason: "Too risky",
+        answeredBy: "t3 workflow signal",
+        answeredAt: "2026-11-24T10:00:00.000Z",
+      }),
+    ).toEqual({
+      choice: "Hold",
+      reason: "Too risky",
+      answeredBy: "t3 workflow signal",
+      answeredBySession: null,
+      answeredAt: "2026-11-24T10:00:00.000Z",
+    });
+    expect(workflowAnswer("done")).toBeNull();
+    expect(workflowAnswer(null)).toBeNull();
+  });
+
+  it("calls an answer the viewer's own by its session, never by its name", () => {
+    const own = (result: Record<string, string>, sessionId: string | null | undefined) =>
+      isOwnWorkflowAnswer(workflowAnswer({ choice: "Yes", ...result })!, sessionId);
+    const fromBrowser = { answeredBy: "Chrome on Linux", answeredBySession: "session-a" };
+    expect(own(fromBrowser, "session-a")).toBe(true);
+    // Another browser the server gives the same name.
+    expect(own(fromBrowser, "session-b")).toBe(false);
+    // An agent and the CLI answer as a thread or a tool, which no viewer is.
+    expect(own({ answeredBy: "Fix the login bug" }, "session-a")).toBe(false);
+    expect(own({ answeredBy: "t3 workflow signal" }, "session-a")).toBe(false);
+    // An answer kept before answers recorded a session, and a viewer whose own is not known.
+    expect(own({ answeredBy: "Chrome on Linux" }, "session-a")).toBe(false);
+    expect(own({}, undefined)).toBe(false);
+    expect(own(fromBrowser, null)).toBe(false);
+  });
+});
+
+describe("workflow references", () => {
+  const reference = (fields: Partial<WorkflowRunReference>): WorkflowRunReference => ({
+    kind: "issue",
+    key: "k",
+    address: {},
+    title: "",
+    url: null,
+    state: null,
+    steps: [],
+    origin: "step",
+    ...fields,
+  });
+  const issue = (key: string) =>
+    reference({
+      key,
+      address: { projectId: "p1", tracker: "github", scope: "me/app", key },
+      steps: ["triage"],
+    });
+  const pullRequest = reference({
+    kind: "pullRequest",
+    key: "pr",
+    address: { projectId: "p1", host: "github.com", repository: "me/app", number: 418 },
+    steps: ["fix", "checks"],
+  });
+  const machine = reference({ kind: "machine", address: { id: 1 }, title: "box-1" });
+
+  it("names each by what its kind calls it, and a kind it does not know by its title", () => {
+    expect(
+      [issue("412"), issue("ENG-12"), pullRequest, machine].map(workflowReferenceLabel),
+    ).toEqual(["#412", "ENG-12", "#418", "box-1"]);
+    expect(workflowReferenceLabel(reference({ kind: "machine" }))).toBe("machine");
+  });
+
+  it("opens an issue or pull request only when its address reads as one", () => {
+    expect(workflowReferencePullRequest(pullRequest)?.number).toBe(418);
+    expect(workflowReferenceIssue(pullRequest)).toBeNull();
+    expect(workflowReferenceIssue(reference({ address: { key: 1 } }))).toBeNull();
+    expect(workflowReferenceIssue(machine)).toBeNull();
+  });
+
+  it("opens a thread subject as its thread, and names a web address by its host even where URL.canParse is missing", () => {
+    expect(
+      workflowReferenceThreadId(
+        reference({ kind: "thread", key: "t1", address: { threadId: "t1" } }),
+      ),
+    ).toBe("t1");
+    expect(workflowReferenceThreadId(issue("412"))).toBeNull();
+    const canParse = URL.canParse;
+    Reflect.deleteProperty(URL, "canParse");
+    try {
+      expect(
+        workflowReferenceLabel(
+          reference({ kind: "url", key: "u", url: "https://status.example.com/incidents/9" }),
+        ),
+      ).toBe("status.example.com");
+      expect(workflowReferenceLabel(reference({ kind: "url", url: "not a url" }))).toBe("url");
+    } finally {
+      URL.canParse = canParse;
+    }
+  });
+
+  it("gives a step the things it touched", () => {
+    const all = [issue("412"), pullRequest, machine];
+    expect(workflowStepReferences(all, "checks")).toEqual([pullRequest]);
+    expect(workflowStepReferences(all, "merge")).toEqual([]);
+  });
+});
+
+describe("workflowStepTime", () => {
+  it("keeps one shape down the column", () => {
+    expect(workflowStepTime(9)).toBe("0.1s");
+    expect(workflowStepTime(342)).toBe("0.3s");
+    expect(workflowStepTime(9_700)).toBe("9.7s");
+    expect(workflowStepTime(9_949)).toBe("9.9s");
+    expect(workflowStepTime(9_950)).toBe("10s");
+    expect(workflowStepTime(4_000)).toBe("4s");
+    expect(workflowStepTime(12_400)).toBe("12s");
+    expect(workflowStepTime(59_499)).toBe("59s");
+    expect(workflowStepTime(59_500)).toBe("1m 0s");
+  });
+});
+
+=======
+describe("workflowStepTime", () => {
+  it("keeps one shape down the column", () => {
+    expect(workflowStepTime(9)).toBe("0.1s");
+    expect(workflowStepTime(342)).toBe("0.3s");
+    expect(workflowStepTime(9_700)).toBe("9.7s");
+    expect(workflowStepTime(9_949)).toBe("9.9s");
+    expect(workflowStepTime(9_950)).toBe("10s");
+    expect(workflowStepTime(4_000)).toBe("4s");
+    expect(workflowStepTime(12_400)).toBe("12s");
+    expect(workflowStepTime(59_499)).toBe("59s");
+    expect(workflowStepTime(59_500)).toBe("1m 0s");
+  });
+});
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("workflowOneLine", () => {
   it("reads a reply's first sentence as plain words", () => {
     expect(workflowOneLine("## Done\n\nI added `clamp` next to **sum**. Tests pass.")).toBe(
@@ -402,8 +554,79 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("Fixed **`foo_bar`** and _see `x`_ now.")).toBe(
       "Fixed foo_bar and see x now.",
     );
+<<<<<<< HEAD
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
   });
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  });
+
+  it("keeps underscores inside identifiers, paths and code", () => {
+    expect(workflowOneLine("Set MY_API_KEY in src/__tests__/my_module.test.ts and a__b__c.")).toBe(
+      "Set MY_API_KEY in src/__tests__/my_module.test.ts and a__b__c.",
+    );
+    expect(workflowOneLine("Run `__init__`, ``*glob*`` and `[api](url)` now.")).toBe(
+      "Run __init__, *glob* and [api](url) now.",
+    );
+  });
+
+  it("skips fenced code blocks to read the prose sentence after them", () => {
+    expect(workflowOneLine('```json\n{"ok": true}\n```\nAll good. Next.')).toBe("All good.");
+    expect(workflowOneLine("~~~\nconst x = 1;\n~~~\nDone.")).toBe("Done.");
+    expect(workflowOneLine("````md\n```ts\nconst x = 1;\n```\n````\nDone.")).toBe("Done.");
+    expect(workflowOneLine("```ts\nconst a = 1;\nStill inside an unclosed fence.")).toBe("");
+    expect(workflowOneLine("```foo``` is an inline code span. Next.")).toBe(
+      "foo is an inline code span.",
+    );
+    expect(workflowOneLine("## Report\n\n    ```\n\nDeployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("````\ncode\n    ````\nmore\n````\nDeployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("   ```ts\r\ncode\r\n   ``` \t\r\n   Deployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("## Summary\n\n    - Nested bullet item.")).toBe("Nested bullet item.");
+  });
+});
+
+describe("workflowWithdrawal", () => {
+  it("reads who withdrew a question, and why, off its result", () => {
+    expect(
+      workflowWithdrawal({ withdrawn: { by: "t3 CLI", reason: "settled elsewhere" } }),
+    ).toEqual({ by: "t3 CLI", reason: "settled elsewhere" });
+    expect(workflowWithdrawal({ withdrawn: { by: "run r1", reason: null } })).toEqual({
+      by: "run r1",
+      reason: null,
+    });
+    expect(workflowWithdrawal({ choice: "Ship" })).toBeNull();
+    expect(workflowWithdrawal(null)).toBeNull();
+  });
+});
+=======
+  });
+
+  it("skips fenced code blocks to read the prose sentence after them", () => {
+    expect(workflowOneLine('```json\n{"ok": true}\n```\nAll good. Next.')).toBe("All good.");
+    expect(workflowOneLine("~~~\nconst x = 1;\n~~~\nDone.")).toBe("Done.");
+    expect(workflowOneLine("````md\n```ts\nconst x = 1;\n```\n````\nDone.")).toBe("Done.");
+    expect(workflowOneLine("```ts\nconst a = 1;\nStill inside an unclosed fence.")).toBe("");
+    expect(workflowOneLine("```foo``` is an inline code span. Next.")).toBe(
+      "foo is an inline code span.",
+    );
+    expect(workflowOneLine("## Report\n\n    ```\n\nDeployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("````\ncode\n    ````\nmore\n````\nDeployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("   ```ts\r\ncode\r\n   ``` \t\r\n   Deployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("## Summary\n\n    - Nested bullet item.")).toBe("Nested bullet item.");
+  });
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

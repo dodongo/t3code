@@ -571,6 +571,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
   }),
 );
 
+<<<<<<< HEAD
 it.effect(
   "keeps a repository's cursor when its older slice fails, so the next load retries it",
   () =>
@@ -623,6 +624,118 @@ it.effect(
     }),
 );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("keeps the earlier exclusions when a slice ends on the instant it began on", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [
+                changeRequest(7, "2026-07-02T00:00:00Z"),
+                changeRequest(8, "2026-07-02T00:00:00Z"),
+              ],
+              truncated: true,
+              continues: true,
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({
+      state: "open",
+      cursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|6" },
+    });
+
+    assert.deepStrictEqual(
+      result.entries.map((entry) => entry.number),
+      [7, 8],
+    );
+    assert.deepStrictEqual(result.nextCursors, {
+      "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|3|6,7,8",
+    });
+  }),
+);
+
+it.effect("calls a transient viewer failure a failed operation, not a signed-out CLI", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewer: () =>
+            Effect.fail(
+              new PullRequestProviderError({
+                provider: SourceControlProviderKind.make("github"),
+                operation: "getViewer",
+                reason: "failed",
+                detail: "HTTP 500",
+              }),
+            ),
+        }),
+      ],
+    });
+
+    const error = yield* Effect.flip(service.list({ state: "open" }));
+
+    assert.strictEqual(error._tag, "PullRequestOperationError");
+  }),
+);
+
+it.effect("reports an unusable host over a merely failing one", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({
+          id: "p2",
+          title: "on gitlab",
+          workspaceRoot: "/c",
+          repository: "group/project",
+          provider: SourceControlProviderKind.make("gitlab"),
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewer: () =>
+            Effect.fail(
+              new PullRequestProviderError({
+                provider: SourceControlProviderKind.make("github"),
+                operation: "getViewer",
+                reason: "failed",
+                detail: "HTTP 500",
+              }),
+            ),
+        }),
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          unavailableRequirement: {
+            missing: "Install glab.",
+            unauthenticated: "Run glab auth login.",
+          },
+          getViewer: () =>
+            Effect.fail(unusable(SourceControlProviderKind.make("gitlab"), "missing-tool")),
+        }),
+      ],
+    });
+
+    const error = yield* Effect.flip(service.list({ state: "open" }));
+
+    assert.strictEqual(error._tag, "PullRequestUnavailableError");
+    if (error._tag === "PullRequestUnavailableError") {
+      assert.strictEqual(error.requirement, "Install glab.");
+    }
+    assert.strictEqual(error.message, "Install glab.");
+  }),
+);
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("tells two hosts of one kind apart in the switcher and the filter", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
@@ -1395,7 +1508,243 @@ it.effect("routes Azure reads and writes through the requested organization's ch
   }),
 );
 
+<<<<<<< HEAD
 it.effect.each(["list"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect.each([
+  {
+    host: "ssh.dev.azure.com",
+    repository: "v3/org-b/project/web",
+    remoteUrl: "git@ssh.dev.azure.com:v3/org-b/project/web",
+  },
+  {
+    host: "vs-ssh.visualstudio.com",
+    repository: "v3/org-b/project/web",
+    remoteUrl: "git@vs-ssh.visualstudio.com:v3/org-b/project/web",
+  },
+  {
+    host: "org-b.visualstudio.com",
+    repository: "DefaultCollection/project/_git/web",
+    remoteUrl: "https://org-b.visualstudio.com/DefaultCollection/project/_git/web",
+  },
+])("routes Azure URL reads and writes through a $host checkout", (checkout) =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const target = project({
+      id: "target",
+      title: "target",
+      workspaceRoot: "/target",
+      provider: SourceControlProviderKind.make("azure-devops"),
+      ...checkout,
+    });
+    const service = yield* makeService({
+      projects: [
+        ...["org-a/project/_git/web", "org-b/other-project/_git/web"].map((repository) =>
+          project({
+            id: repository,
+            title: repository,
+            workspaceRoot: `/${repository}`,
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "dev.azure.com",
+            repository,
+          }),
+        ),
+        target,
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(`read ${input.cwd} ${input.repository}`);
+              return changeRequest(7, "2026-07-02T00:00:00Z");
+            }),
+          runAction: (input) =>
+            Effect.sync(() => {
+              seen.push(`write ${input.cwd} ${input.repository}`);
+            }),
+        }),
+      ],
+    });
+    const reference = {
+      projectId: "org-a/project/_git/web" as ProjectId,
+      host: "dev.azure.com",
+      repository: "org-b/project/_git/web",
+      number: 7,
+    };
+    yield* service.summary(reference, { recoverTransientFailure: false });
+    yield* service.runAction({ ...reference, action: "merge" });
+    assert.deepStrictEqual(seen, ["read /target web", "write /target web", "read /target web"]);
+  }),
+);
+
+it.effect.each([
+  { case: "another organization", repository: "org-b/project/_git/web" },
+  { case: "a sibling repository", repository: "org-a/project/_git/web-e2e" },
+])("refuses Azure reads and writes in $case without its checkout", ({ repository }) =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "org-a",
+          title: "org-a",
+          workspaceRoot: "/org-a",
+          repository: "org-a/project/_git/web",
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          getChangeRequestSummary: () => Effect.die("must not read the wrong organization"),
+          runAction: () => Effect.die("must not modify the wrong organization"),
+        }),
+      ],
+    });
+    const reference = {
+      projectId: "org-a" as ProjectId,
+      host: "dev.azure.com",
+      repository,
+      number: 7,
+    };
+    const readError = yield* Effect.flip(
+      service.summary(reference, { recoverTransientFailure: false }),
+    );
+    const writeError = yield* Effect.flip(service.runAction({ ...reference, action: "close" }));
+    for (const error of [readError, writeError]) {
+      expect(error).toMatchObject({
+        _tag: "PullRequestUnavailableError",
+        reason: "repository-without-project",
+        message: `${repository} is not a project in T3 Code. Add it as a project to read its change requests.`,
+      });
+    }
+  }),
+);
+
+// regression: #37633 any checkout on the host routes the read, so name the host, not the repository
+it.effect("names the host when no project has a checkout on it for a host-routed read", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "wrapper", title: "Wrapper", workspaceRoot: "/work" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          getChangeRequestSummary: () => Effect.die("no checkout to read through"),
+        }),
+      ],
+    });
+    const error = yield* Effect.flip(
+      service.summary(
+        {
+          projectId: "wrapper" as ProjectId,
+          host: "gitlab.com",
+          repository: "acme/web",
+          number: 7,
+        },
+        { recoverTransientFailure: false },
+      ),
+    );
+    assert.strictEqual(error._tag, "PullRequestUnavailableError");
+    expect(error.message).not.toContain("acme/web is not a project");
+    expect(error.message).toContain("gitlab.com");
+  }),
+);
+
+it.effect("prefers a matching checkout over a non-repository project's directory", () =>
+  Effect.gen(function* () {
+    const seen: string[] = [];
+    const service = yield* makeService({
+      projects: [
+        project({ id: "inbox", title: "Inbox", workspaceRoot: "/home/alex" }),
+        project({ id: "repo", title: "API", workspaceRoot: "/api", repository: "acme/api" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(input.cwd);
+              return changeRequest(7, "2026-07-02T00:00:00Z");
+            }),
+        }),
+      ],
+    });
+    yield* service.summary(
+      {
+        projectId: "inbox" as ProjectId,
+        host: "github.com",
+        repository: "acme/api",
+        number: 7,
+      },
+      { recoverTransientFailure: false },
+    );
+    assert.deepStrictEqual(seen, ["/api"]);
+  }),
+);
+
+// regression: #17167 refresh linked PRs without a checkout
+it.effect("requires an explicit host for a non-repository project's linked PR", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "inbox", title: "Inbox", workspaceRoot: "/home/alex" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+    });
+    const error = yield* service
+      .summary(
+        {
+          projectId: "inbox" as ProjectId,
+          repository: "acme/api",
+          number: 7,
+        },
+        { recoverTransientFailure: false },
+      )
+      .pipe(Effect.flip);
+    assert.strictEqual(error._tag, "PullRequestUnavailableError");
+  }),
+);
+
+it.effect("refuses a review request this viewer may not make, and says what access it takes", () =>
+  Effect.gen(function* () {
+    let sent = false;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewerPermissions: () =>
+            Effect.succeed({
+              actions: ["ready", "draft", "close", "reopen"],
+              comment: true,
+              resolve: true,
+              verdicts: ["comment", "approve", "request-changes"],
+              requestReviewers: false,
+            }),
+          setReviewerRequest: () => {
+            sent = true;
+            return Effect.void;
+          },
+        }),
+      ],
+    });
+
+    const error = yield* Effect.flip(
+      service.requestReviewers({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        reviewers: [{ id: "octocat", kind: "user" }],
+        requested: true,
+      }),
+    );
+
+    assert.strictEqual(error._tag, "PullRequestOperationError");
+    assert.include(error.message, "You need write access on this repository to ask for a review.");
+    assert.isFalse(sent);
+  }),
+);
+
+it.effect.each(["list", "listStats"] as const)(
+=======
+it.effect.each(["list", "listStats"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "retries a replacement %s read that joins a canceled lookup",
   (operation) =>
     Effect.gen(function* () {

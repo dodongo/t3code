@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { showSecretHandler } from "../../../fork/mcp/showSecretTool.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -147,6 +148,7 @@ const handlers = {
       return yield* service.requestSecret(scope, input);
     }),
   ),
+  show_secret: showSecretHandler,
   create_threads: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

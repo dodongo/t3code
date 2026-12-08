@@ -416,6 +416,49 @@ describe("AcpRuntimeModel", () => {
     ).toBe("unknown");
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("keeps a tracked tool call's paths as sent while its card shows them trimmed", () => {
+    const tracked = trackedToolCall({ locations: [{ path: "/work/target " }] });
+    expect(tracked?.data.locations).toEqual([{ path: "/work/target" }]);
+    expect(changedPathsWith(tracked)).toEqual(["/work/target "]);
+  });
+
+  it("remembers that a tracked tool call's paths were incomplete", () => {
+    const inside = [{ path: "/work/a.ts" }];
+    for (const update of [
+      { locations: [...inside, { path: " " }] },
+      { locations: [...inside, { path: "" }] },
+      { locations: [...inside, { path: 7 }] },
+      { locations: [...inside, {}] },
+      { locations: inside, rawInput: { path: 7 } },
+      { locations: inside, content: [{ type: "diff", changes: [{ operation: "_swap" }] }] },
+      { locations: inside, content: [{ type: "_t3_unknown", originalType: "_patch", raw: {} }] },
+    ]) {
+      const tracked = trackedToolCall(update);
+      // The card still lists the paths it can show.
+      expect(tracked?.data.locations).toEqual(inside);
+      expect(changedPathsWith(tracked)).toBe("unknown");
+      // A request that names complete paths itself does not make the call's own set complete.
+      expect(
+        changedPathsWith(tracked, {
+          ...idOnlyRequest,
+          toolCall: { toolCallId: "tool-1", locations: inside },
+        }),
+      ).toBe("unknown");
+      // Nor does a later update that names only readable paths.
+      expect(changedPathsWith(trackedToolCall(update, { locations: inside }))).toBe("unknown");
+    }
+  });
+
+=======
+  it("keeps a tracked tool call's paths as sent while its card shows them trimmed", () => {
+    const tracked = trackedToolCall({ locations: [{ path: "/work/target " }] });
+    expect(tracked?.data.locations).toEqual([{ path: "/work/target" }]);
+    expect(changedPathsWith(tracked)).toEqual(["/work/target "]);
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps a tracked tool call's earlier paths when a later update replaces or clears them", () => {
     const replaced = trackedToolCall(
       { locations: [{ path: "/elsewhere/a.ts" }] },
@@ -1051,9 +1094,54 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
+<<<<<<< HEAD
   it("unwraps T3 tool_call proxy invocations to the target tool and arguments", () => {
     const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
     expect(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("recovers T3 identity from Hermes editor-renamed MCP tool titles", () => {
+    const identityFor = (title: string) =>
+=======
+  it("recovers non-T3 server and tool identity from Antigravity single-underscore MCP titles", () => {
+    for (const [title, expected] of [
+      ["Run mcp_codemode_codemode", { server: "codemode", tool: "codemode" }],
+      ["Run mcp_codemode_codemode?", { server: "codemode", tool: "codemode" }],
+      [
+        "Running mcp_codemode_codemode_background",
+        { server: "codemode", tool: "codemode_background" },
+      ],
+      ["mcp_codemode_codemode", { server: "codemode", tool: "codemode" }],
+      [
+        "Run mcp_chrome-devtools_navigate_page",
+        { server: "chrome-devtools", tool: "navigate_page" },
+      ],
+    ] as const) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-mcp-1",
+        kind: "other",
+        title,
+        status: "pending",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toEqual(expected);
+    }
+
+    for (const title of ["Run mcp_t3-code_unknown_tool", "Run mcp_t3_code_unknown_tool"]) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-mcp-2",
+        kind: "other",
+        title,
+        status: "pending",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toBeUndefined();
+    }
+  });
+
+  it("unwraps T3 tool_call proxy invocations to the target tool and arguments", () => {
+    const htmlArgs = { title: "Chart", html: "<p>hi</p>", height: 320 };
+    expect(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       extractMcpToolCallIdentity(
         toolCallFromUpdate({
           sessionUpdate: "tool_call",

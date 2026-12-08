@@ -27,7 +27,7 @@ import * as VcsProcess from "../../apps/server/src/vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../../apps/server/src/vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../../apps/server/src/vcs/VcsProjectConfig.ts";
 import * as GitVcsDriver from "../../apps/server/src/vcs/GitVcsDriver.ts";
-import * as ProcessRunner from "../../apps/server/src/processRunner.ts";
+import * as ProcessRunner from "../../packages/shared/src/processRunner.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 
 const { values } = NodeUtil.parseArgs({

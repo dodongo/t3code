@@ -46,6 +46,7 @@ describe("remarkNormalizeListItemIndentation", () => {
 
     expect(html).toContain("<strong>first block</strong>");
     expect(html).toContain('<a href="https://example.com">second block</a>');
+<<<<<<< HEAD
     expect(
       renderMarkdown(
         "-       Read [the guide][guide].\n\n        [guide]: /local\n\n[guide]: /document",
@@ -56,6 +57,22 @@ describe("remarkNormalizeListItemIndentation", () => {
     );
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  });
+
+  it("recursively normalizes lists in recovered tail blocks", () => {
+    const html = renderMarkdown(`-       first block
+
+        -       nested block`);
+
+    expect(html).not.toContain("<pre>");
+    expect(html).toContain("<li>nested block</li>");
+  });
+
+=======
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("preserves fenced code blocks within list items", () => {
     const html = renderMarkdown(`- \`\`\`ts
   const value = 1;

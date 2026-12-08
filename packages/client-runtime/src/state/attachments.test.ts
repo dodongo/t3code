@@ -10,7 +10,17 @@ import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
+<<<<<<< HEAD
 import { runAttachmentUploadCycle } from "./attachments.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import {
+  formatAttachmentSize,
+  runAttachmentUploadCycle,
+  verifyPersistedAttachmentUpload,
+} from "./attachments.ts";
+=======
+import { formatAttachmentSize, runAttachmentUploadCycle } from "./attachments.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;
@@ -108,3 +118,63 @@ describe("runAttachmentUploadCycle", () => {
     }),
   );
 });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+describe("verifyPersistedAttachmentUpload", () => {
+  it.effect("hits the server on every verification instead of reusing a cached failure", () =>
+    Effect.gen(function* () {
+      let lookups = 0;
+      const assetUrlAtom = Atom.make(
+        Effect.promise(() => Promise.resolve()).pipe(
+          Effect.flatMap(() => {
+            lookups += 1;
+            return lookups === 1
+              ? Effect.fail({ _tag: "TransportError" } as const)
+              : Effect.succeed({ url: "/api/assets/pending-1" });
+          }),
+        ),
+      ).pipe(Atom.swr({ staleTime: 60_000 }), Atom.keepAlive);
+      const liveRegistry = AtomRegistry.make();
+
+      const verify = verifyPersistedAttachmentUpload({
+        registry: liveRegistry,
+        createAssetUrl: () => assetUrlAtom,
+        environmentId,
+        attachmentId: "pending-1",
+      });
+
+      expect(yield* verify).toMatchObject({ status: "failed" });
+      expect(yield* verify).toEqual({ status: "verified" });
+      expect(lookups).toBe(2);
+    }),
+  );
+});
+
+describe("formatAttachmentSize", () => {
+  it.each([
+    [0, "0 bytes"],
+    [1, "1 KB"],
+    [1_047_552, "1023 KB"],
+    [1_047_553, "1.0 MB"],
+    [1_048_575, "1.0 MB"],
+    [1_048_576, "1.0 MB"],
+  ])("formats %d bytes as %s", (sizeBytes, label) => {
+    expect(formatAttachmentSize(sizeBytes)).toBe(label);
+  });
+});
+=======
+
+describe("formatAttachmentSize", () => {
+  it.each([
+    [0, "0 bytes"],
+    [1, "1 KB"],
+    [1_047_552, "1023 KB"],
+    [1_047_553, "1.0 MB"],
+    [1_048_575, "1.0 MB"],
+    [1_048_576, "1.0 MB"],
+  ])("formats %d bytes as %s", (sizeBytes, label) => {
+    expect(formatAttachmentSize(sizeBytes)).toBe(label);
+  });
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

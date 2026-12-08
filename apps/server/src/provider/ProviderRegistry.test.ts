@@ -451,6 +451,9 @@ function makeMutableServerSettingsService(
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
+      getSettingsSnapshot: Ref.get(settingsRef).pipe(
+        Effect.map((settings) => ({ settings, problem: Option.none() })),
+      ),
       get streamChanges() {
         return Stream.fromPubSub(changes);
       },

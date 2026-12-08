@@ -29,6 +29,95 @@ function text(markdown: string) {
 }
 
 describe("chat math parsing", () => {
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("keeps original source offsets after a leading byte-order mark", () => {
+    const source = "\uFEFFSee $x$ now";
+    const expected = [{ start: 5, end: 8, source: "$x$" }];
+    expect(markdownMathRanges(source)).toMatchObject(expected);
+    expect(markdownMathRanges(source, parse(source))).toMatchObject(expected);
+  });
+
+  it("keeps GFM autolink destinations intact while restoring literal dollars", () => {
+    const source = "Query www.example.com/?$select=id and $x$.";
+    const link = collect(parse(source)).find((node) => node.type === "link");
+    expect(link).toMatchObject({ url: "http://www.example.com/?$select=id" });
+    expect(formulas(source)).toEqual([["inline", "x"]]);
+  });
+
+  it.each(["&#57344;", "&#xE000;", "&#xe000;"])(
+    "preserves decoded private-use reference %s",
+    (reference) => {
+      const source = `${reference} [${reference}](https://example.com/?q=${reference}) $x$`;
+      const nodes = collect(parse(source));
+      expect(
+        nodes
+          .filter((node) => node.type === "text")
+          .map((node) => node.value)
+          .join(""),
+      ).toBe("\uE000 \uE000 ");
+      expect(nodes.find((node) => node.type === "link")).toMatchObject({
+        url: "https://example.com/?q=\uE000",
+      });
+      expect(formulas(source)).toEqual([["inline", "x"]]);
+    },
+  );
+
+  it.each(["\\(x\\)", "$x$", "$$x$$"])("preserves indented code containing %s", (formula) => {
+    const source = `    ${formula}`;
+    expect(collect(parse(source)).find((node) => node.type === "code")).toMatchObject({
+      value: formula,
+    });
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("parses formulas without reserving private-use characters", () => {
+    const characters = Array.from({ length: 6400 }, (_, index) =>
+      String.fromCharCode(0xe000 + index),
+    ).join("");
+    const source = "$x$ " + characters;
+    expect(formulas(source)).toEqual([["inline", "x"]]);
+    expect(text(source)).toBe(" " + characters);
+  });
+
+  it("only exposes closed explicit math fences to editors and native rendering", () => {
+    expect(markdownMathRanges("```math\nx^2")).toEqual([]);
+    expect(markdownMathRanges("```math\nx^2\n```")[0]?.tex).toBe("x^2");
+    expect(markdownMathRanges("> ```math\n> x^2\n> ```")[0]?.tex).toBe("x^2");
+  });
+=======
+  it.each(["&#57344;", "&#xE000;", "&#xe000;"])(
+    "preserves decoded private-use reference %s",
+    (reference) => {
+      const source = `${reference} [${reference}](https://example.com/?q=${reference}) $x$`;
+      const nodes = collect(parse(source));
+      expect(
+        nodes
+          .filter((node) => node.type === "text")
+          .map((node) => node.value)
+          .join(""),
+      ).toBe("\uE000 \uE000 ");
+      expect(nodes.find((node) => node.type === "link")).toMatchObject({
+        url: "https://example.com/?q=\uE000",
+      });
+      expect(formulas(source)).toEqual([["inline", "x"]]);
+    },
+  );
+
+  it.each(["\\(x\\)", "$x$", "$$x$$"])("preserves indented code containing %s", (formula) => {
+    const source = `    ${formula}`;
+    expect(collect(parse(source)).find((node) => node.type === "code")).toMatchObject({
+      value: formula,
+    });
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("only exposes closed explicit math fences to editors and native rendering", () => {
+    expect(markdownMathRanges("```math\nx^2")).toEqual([]);
+    expect(markdownMathRanges("```math\nx^2\n```")[0]?.tex).toBe("x^2");
+    expect(markdownMathRanges("> ```math\n> x^2\n> ```")[0]?.tex).toBe("x^2");
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("reads the four delimiters models emit", () => {
     expect(formulas("Inline $x^2$ and \\(y_1\\), display $$a+b$$ and \\[c\\].")).toEqual([
       ["inline", "x^2"],
@@ -101,6 +190,69 @@ describe("chat math parsing", () => {
     }
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("starts a formula right after an escaped dollar", () => {
+    expect(formulas("Pay \\$$x$ now.")).toEqual([["inline", "x"]]);
+  });
+
+  it("starts a formula right after an escaped backslash", () => {
+    const markdown = "Path \\\\\\(x^2\\) and \\\\\\[y\\].";
+    expect(formulas(markdown)).toEqual([
+      ["inline", "x^2"],
+      ["display", "y"],
+    ]);
+    expect(text(markdown)).toBe("Path \\ and \\.");
+  });
+
+  it.each([
+    ["$a`$HOME`", "$HOME"],
+    ["\\(a`\\)`", "\\)"],
+    ["\\(a\\alpha`\\)`", "\\)"],
+    ["text \\[a`\\]`", "\\]"],
+  ])("preserves an adjacent code span in %s", (source, code) => {
+    expect(formulas(source)).toEqual([]);
+    expect(collect(parse(source)).find((node) => node.type === "inlineCode")).toMatchObject({
+      value: code,
+    });
+  });
+
+  it.each([1, 2])("respects %i backslashes before a display fence", (count) => {
+    const prefix = "a+" + "\\".repeat(count);
+    for (const opening of ["$$", "$$\n"]) {
+      const source = `${opening}${prefix}$$\nb\n$$`;
+      expect(formulas(source)).toEqual([["display", count % 2 === 1 ? `${prefix}$$\nb` : prefix]]);
+      expect(markdownMathRanges(source)[0]?.source).toBe(
+        count % 2 === 1 ? source : `${opening}${prefix}$$`,
+      );
+    }
+  });
+
+=======
+  it.each([
+    ["$a`$HOME`", "$HOME"],
+    ["\\(a`\\)`", "\\)"],
+    ["\\(a\\alpha`\\)`", "\\)"],
+    ["text \\[a`\\]`", "\\]"],
+  ])("preserves an adjacent code span in %s", (source, code) => {
+    expect(formulas(source)).toEqual([]);
+    expect(collect(parse(source)).find((node) => node.type === "inlineCode")).toMatchObject({
+      value: code,
+    });
+  });
+
+  it.each([1, 2])("respects %i backslashes before a display fence", (count) => {
+    const prefix = "a+" + "\\".repeat(count);
+    for (const opening of ["$$", "$$\n"]) {
+      const source = `${opening}${prefix}$$\nb\n$$`;
+      expect(formulas(source)).toEqual([["display", count % 2 === 1 ? `${prefix}$$\nb` : prefix]]);
+      expect(markdownMathRanges(source)[0]?.source).toBe(
+        count % 2 === 1 ? source : `${opening}${prefix}$$`,
+      );
+    }
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps TeX escapes inside formulas", () => {
     expect(formulas("Cost $a\\$b$ and \\(\\left(x\\right)\\).")).toEqual([
       ["inline", "a\\$b"],
@@ -139,7 +291,126 @@ describe("chat math parsing", () => {
 });
 
 describe("math in GFM tables", () => {
+<<<<<<< HEAD
   it.each(["\\(\\frac{1}{|x|}\\)"])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("renders math in link labels while retaining dollars in their destinations", () => {
+    const row = "| [norm $|x|$](https://example.com/$path) | y$ |";
+    for (const source of [`${row}\n| --- | --- |`, `| First | Second |\n| --- | --- |\n${row}`]) {
+      const tree = parse(source);
+      const table = tree.children[0];
+      expect(table?.type).toBe("table");
+      if (table?.type !== "table") throw new Error("Missing table");
+      expect(table.children.every((entry) => entry.children.length === 2)).toBe(true);
+      expect(markdownMathRanges(source, tree).map((range) => range.tex)).toEqual(["|x|"]);
+      expect(collect(tree).find((node) => node.type === "link")).toMatchObject({
+        url: "https://example.com/$path",
+      });
+    }
+  });
+
+  it.each(["[a](https://example.com/$x)", "`$x`", '<span title="$x">a</span>'])(
+    "preserves table separators after literal dollars in %s",
+    (literal) => {
+      const row = `| ${literal} | y$ |`;
+      for (const source of [`${row}\n| --- | --- |`, `| First | Second |\n| --- | --- |\n${row}`]) {
+        const tree = parse(source);
+        const table = tree.children[0];
+        expect(table?.type).toBe("table");
+        if (table?.type !== "table") throw new Error("Missing table");
+        expect(table.children.every((entry) => entry.children.length === 2)).toBe(true);
+        expect(markdownMathRanges(source, tree)).toEqual([]);
+        if (literal.startsWith("[a](https://example.com/$x)")) {
+          expect(collect(tree).find((node) => node.type === "link")).toMatchObject({
+            url: "https://example.com/$x",
+          });
+        }
+      }
+    },
+  );
+
+  it("retains multiline math after a prose pipe outside tables", () => {
+    const source = "a | b: \\(x\n+y\\)";
+    expect(formulas(source)).toEqual([["inline", "x\n+y"]]);
+    expect(markdownMathRanges(source)).toEqual([
+      expect.objectContaining({ source: "\\(x\n+y\\)", inTable: false }),
+    ]);
+  });
+  it.each(["\\(", "\\["])("keeps table rows intact when %s closes in a later row", (opener) => {
+    const closer = opener === "\\(" ? "\\)" : "\\]";
+    const source = `| Name | Value |\n| --- | --- |\n| first | ${opener}x |\n| second | y${closer} |\n| valid | $|z|$ |`;
+    const tree = parseMarkdownWithMath(source);
+    const table = tree.children[0];
+    expect(table?.type).toBe("table");
+    if (table?.type !== "table") throw new Error("Missing table");
+    expect(table.children.map((row) => row.children.length)).toEqual([2, 2, 2, 2]);
+    expect(
+      collect(tree)
+        .filter((node) => node.type === "text")
+        .map((node) => node.value),
+    ).toEqual([
+      "Name",
+      "Value",
+      "first",
+      opener.slice(1) + "x",
+      "second",
+      "y" + closer.slice(1),
+      "valid",
+    ]);
+    expect(markdownMathRanges(source)).toEqual([
+      expect.objectContaining({ source: "$|z|$", tex: "|z|" }),
+    ]);
+    expect(JSON.stringify(tree)).not.toMatch(/[\uE000-\uF8FF]/);
+  });
+  it.each(["\\(\\frac{1}{|x|}\\)", "$$|x|$$", "$|x|$"])(
+=======
+  it.each(["[a](https://example.com/$x)", "`$x`", '<span title="$x">a</span>'])(
+    "preserves table separators after literal dollars in %s",
+    (literal) => {
+      const row = `| ${literal} | y$ |`;
+      for (const source of [`${row}\n| --- | --- |`, `| First | Second |\n| --- | --- |\n${row}`]) {
+        const tree = parse(source);
+        const table = tree.children[0];
+        expect(table?.type).toBe("table");
+        if (table?.type !== "table") throw new Error("Missing table");
+        expect(table.children.every((entry) => entry.children.length === 2)).toBe(true);
+        expect(markdownMathRanges(source, tree)).toEqual([]);
+        if (literal.startsWith("[a](https://example.com/$x)")) {
+          expect(collect(tree).find((node) => node.type === "link")).toMatchObject({
+            url: "https://example.com/$x",
+          });
+        }
+      }
+    },
+  );
+  it.each(["\\(", "\\["])("keeps table rows intact when %s closes in a later row", (opener) => {
+    const closer = opener === "\\(" ? "\\)" : "\\]";
+    const source = `| Name | Value |\n| --- | --- |\n| first | ${opener}x |\n| second | y${closer} |\n| valid | $|z|$ |`;
+    const tree = parseMarkdownWithMath(source);
+    const table = tree.children[0];
+    expect(table?.type).toBe("table");
+    if (table?.type !== "table") throw new Error("Missing table");
+    expect(table.children.map((row) => row.children.length)).toEqual([2, 2, 2, 2]);
+    expect(
+      collect(tree)
+        .filter((node) => node.type === "text")
+        .map((node) => node.value),
+    ).toEqual([
+      "Name",
+      "Value",
+      "first",
+      opener.slice(1) + "x",
+      "second",
+      "y" + closer.slice(1),
+      "valid",
+    ]);
+    expect(markdownMathRanges(source)).toEqual([
+      expect.objectContaining({ source: "$|z|$", tex: "|z|" }),
+    ]);
+    expect(JSON.stringify(tree)).not.toMatch(/[\uE000-\uF8FF]/);
+  });
+  it.each(["\\(\\frac{1}{|x|}\\)", "$$|x|$$", "$|x|$"])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "keeps pipes inside %s in one cell and preserves source offsets",
     (formula) => {
       const source = `| Name | Value |\n| --- | --- |\n| x | ${formula} |\n\n- [ ] next`;

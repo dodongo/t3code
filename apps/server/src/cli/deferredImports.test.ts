@@ -20,6 +20,18 @@ vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
 });
+vi.mock("@dotfiles/device/DeviceService", () => {
+  hooks.importsAttempted.push("DeviceService");
+  throw new Error("Device service import failed");
+});
+vi.mock("@dotfiles/device/DeviceServer", () => {
+  hooks.importsAttempted.push("deviceServe");
+  throw new Error("Device server import failed");
+});
+vi.mock("../mcp/McpHttpServer.ts", () => {
+  hooks.importsAttempted.push("McpHttpServer");
+  throw new Error("MCP server import failed");
+});
 vi.mock("../orchestration-v2/runtimeLayer.ts", () => {
   hooks.importsAttempted.push("runtimeLayer");
   throw new Error("runtime import failed");
@@ -39,10 +51,263 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
   it.effect("runs commands that do not need them without loading them", () =>
     Effect.gen(function* () {
       hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+      for (const args of [
+        ["--version"],
+        ["--help"],
+        ["project", "--help"],
+        ["thread", "--help"],
+        ["device", "serve", "--help"],
+      ]) {
         yield* runCli(args);
       }
       assert.deepEqual(hooks.importsAttempted, []);
     }),
   );
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it.effect("fails a server start on a broken import before resolving config", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-server-" });
+      const baseDir = NodePath.join(root, "state");
+
+      for (const command of ["serve", "start"]) {
+        const exit = yield* runCli([command, "--base-dir", baseDir]).pipe(Effect.exit);
+        assert.isTrue(Exit.hasDies(exit));
+      }
+
+      assert.isFalse(yield* fs.exists(baseDir));
+    }),
+  );
+
+  it.effect("keeps server state when the offline project runtime fails to import", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-project-" });
+      const baseDir = NodePath.join(root, "state");
+      const runtimeStatePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+      yield* persistServerRuntimeState({
+        path: runtimeStatePath,
+        // An owner id skips the legacy liveness probe, so only the free lock decides.
+        state: {
+          ...(yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: 3_773,
+          })),
+          ownerId: "dead-server",
+        },
+      });
+      const unreachable: typeof globalThis.fetch = () =>
+        Promise.reject(
+          new TypeError("fetch failed", {
+            cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+          }),
+        );
+
+      const exit = yield* runCli(["project", "add", root, "--base-dir", baseDir]).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, unreachable),
+        Effect.exit,
+      );
+
+      assert.isTrue(Exit.hasDies(exit));
+      assert.isTrue(yield* fs.exists(runtimeStatePath));
+    }),
+  );
+
+  it.effect("forwards live project mutations without importing the offline runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-live-project-" });
+      const baseDir = NodePath.join(root, "state");
+      const workspaceRoot = NodePath.join(root, "workspace");
+      yield* fs.makeDirectory(workspaceRoot);
+      yield* persistServerRuntimeState({
+        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+
+      hooks.importsAttempted.length = 0;
+      let mutations = 0;
+      const fetch: typeof globalThis.fetch = async (_input, init) => {
+        const isMutation = init?.method === "POST";
+        if (isMutation) mutations++;
+        return Response.json(
+          isMutation
+            ? {
+                id: "live-project",
+                title: NodePath.basename(workspaceRoot),
+                workspaceRoot,
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                deletedAt: null,
+              }
+            : { projects: [], updatedAt: "2026-01-01T00:00:00.000Z" },
+        );
+      };
+
+      const exit = yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.exit,
+      );
+
+      assert.isTrue(Exit.isSuccess(exit));
+      assert.equal(mutations, 1);
+      assert.deepEqual(hooks.importsAttempted, []);
+    }),
+  );
+
+  it.effect("never starts the history worker after an interrupted import", () =>
+    Effect.gen(function* () {
+      const history = yield* runCli(["__claude-history", "getSessionMessages", "session"]).pipe(
+        Effect.forkChild,
+      );
+      yield* Effect.promise(() => hooks.historyImportStarted.promise);
+      yield* Fiber.interrupt(history);
+      hooks.releaseHistoryImport.resolve();
+      yield* Effect.promise(() => import("../claudeHistoryWorker.ts"));
+      assert.equal(hooks.runClaudeHistoryWorker.mock.calls.length, 0);
+
+      yield* runCli(["__claude-history", "getSessionMessages", "session"]);
+      yield* runCli(["__claude-history", "forkSession", "session", '{"dir":"/repo"}']);
+      assert.deepEqual(hooks.runClaudeHistoryWorker.mock.calls, [
+        ["getSessionMessages", "session", undefined],
+        ["forkSession", "session", '{"dir":"/repo"}'],
+      ]);
+    }),
+  );
+=======
+
+  it.effect("loads the shared device server only when device serve runs", () =>
+    Effect.gen(function* () {
+      hooks.importsAttempted.length = 0;
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const exit = yield* runCli(["device", "serve", "--base-dir", baseDir]).pipe(Effect.exit);
+      assert.isTrue(Exit.hasDies(exit));
+      assert.deepEqual(hooks.importsAttempted, ["deviceServe"]);
+    }),
+  );
+
+  it.effect("fails a server start on a broken import before resolving config", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-server-" });
+      const baseDir = NodePath.join(root, "state");
+
+      for (const command of ["serve", "start"]) {
+        const exit = yield* runCli([command, "--base-dir", baseDir]).pipe(Effect.exit);
+        assert.isTrue(Exit.hasDies(exit));
+      }
+
+      assert.isFalse(yield* fs.exists(baseDir));
+    }),
+  );
+
+  it.effect("keeps server state when the offline project runtime fails to import", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-project-" });
+      const baseDir = NodePath.join(root, "state");
+      const runtimeStatePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+      yield* persistServerRuntimeState({
+        path: runtimeStatePath,
+        // An owner id skips the legacy liveness probe, so only the free lock decides.
+        state: {
+          ...(yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: 3_773,
+          })),
+          ownerId: "dead-server",
+        },
+      });
+      const unreachable: typeof globalThis.fetch = () =>
+        Promise.reject(
+          new TypeError("fetch failed", {
+            cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+          }),
+        );
+
+      const exit = yield* runCli(["project", "add", root, "--base-dir", baseDir]).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, unreachable),
+        Effect.exit,
+      );
+
+      assert.isTrue(Exit.hasDies(exit));
+      assert.isTrue(yield* fs.exists(runtimeStatePath));
+    }),
+  );
+
+  it.effect("forwards live project mutations without importing the offline runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deferred-live-project-" });
+      const baseDir = NodePath.join(root, "state");
+      const workspaceRoot = NodePath.join(root, "workspace");
+      yield* fs.makeDirectory(workspaceRoot);
+      yield* persistServerRuntimeState({
+        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+
+      hooks.importsAttempted.length = 0;
+      let mutations = 0;
+      const fetch: typeof globalThis.fetch = async (_input, init) => {
+        const isMutation = init?.method === "POST";
+        if (isMutation) mutations++;
+        return Response.json(
+          isMutation
+            ? {
+                id: "live-project",
+                title: NodePath.basename(workspaceRoot),
+                workspaceRoot,
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                deletedAt: null,
+              }
+            : { projects: [], updatedAt: "2026-01-01T00:00:00.000Z" },
+        );
+      };
+
+      const exit = yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.exit,
+      );
+
+      assert.isTrue(Exit.isSuccess(exit));
+      assert.equal(mutations, 1);
+      assert.deepEqual(hooks.importsAttempted, []);
+    }),
+  );
+
+  it.effect("never starts the history worker after an interrupted import", () =>
+    Effect.gen(function* () {
+      const history = yield* runCli(["__claude-history", "getSessionMessages", "session"]).pipe(
+        Effect.forkChild,
+      );
+      yield* Effect.promise(() => hooks.historyImportStarted.promise);
+      yield* Fiber.interrupt(history);
+      hooks.releaseHistoryImport.resolve();
+      yield* Effect.promise(() => import("../claudeHistoryWorker.ts"));
+      assert.equal(hooks.runClaudeHistoryWorker.mock.calls.length, 0);
+
+      yield* runCli(["__claude-history", "getSessionMessages", "session"]);
+      yield* runCli(["__claude-history", "forkSession", "session", '{"dir":"/repo"}']);
+      assert.deepEqual(hooks.runClaudeHistoryWorker.mock.calls, [
+        ["getSessionMessages", "session", undefined],
+        ["forkSession", "session", '{"dir":"/repo"}'],
+      ]);
+    }),
+  );
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

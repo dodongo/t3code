@@ -34,6 +34,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import { scheduledWorkspace } from "../fork/agentWorktrees/scheduledWorkspace.ts";
 import * as Effect from "effect/Effect";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -299,6 +300,7 @@ export class ScheduledTaskService extends Context.Service<
     /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
     readonly runNow: (
       input: ScheduledTaskRunNowInput,
+      beforeRun?: (task: ScheduledTask) => Effect.Effect<void, ScheduledTaskError>,
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
@@ -1026,6 +1028,7 @@ export const layer = Layer.effect(
       yield* finished;
     });
 
+<<<<<<< HEAD
     const watchRunOutcome = (
       taskId: ScheduledTaskId,
       startedAtIso: string,
@@ -1040,6 +1043,10 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+    const resolveWorkspace = yield* scheduledWorkspace;
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1048,7 +1055,12 @@ export const layer = Layer.effect(
         readonly prompt: string;
         readonly dispatched: Ref.Ref<boolean>;
       },
+<<<<<<< HEAD
       slot?: DateTime.DateTime,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+      beforeRun?: (task: ScheduledTask) => Effect.Effect<void, ScheduledTaskError>,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1127,6 +1139,7 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        if (beforeRun !== undefined) yield* beforeRun(active);
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1195,6 +1208,7 @@ export const layer = Layer.effect(
         const result =
           active.threadId === null
             ? yield* Effect.exit(
+<<<<<<< HEAD
                 resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
@@ -1215,12 +1229,65 @@ export const layer = Layer.effect(
                       createdBy: active.createdBy,
                       creationSource: active.creationSource,
                     }),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+                threadLaunch
+                  .launch({
+                    commandId,
+                    projectId: active.projectId,
+                    title: active.title,
+                    modelSelection: active.modelSelection,
+                    runtimeMode: active.runtimeMode,
+                    interactionMode: active.interactionMode,
+                    workspaceStrategy: active.workspaceStrategy,
+                    initialMessage: {
+                      messageId,
+                      scheduledTaskId: active.id,
+                      text: prompt,
+                      attachments: [],
+                    },
+                    createdBy: active.createdBy,
+                    creationSource: active.creationSource,
+                  })
+                  .pipe(
+                    Effect.map((launched) => launched.threadId),
+                    Effect.tap((threadId) =>
+                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                    ),
+=======
+                Effect.gen(function* () {
+                  return yield* threadLaunch.launch({
+                    commandId,
+                    projectId: active.projectId,
+                    title: active.title,
+                    modelSelection: active.modelSelection,
+                    runtimeMode: active.runtimeMode,
+                    interactionMode: active.interactionMode,
+                    workspaceStrategy: yield* resolveWorkspace(active),
+                    initialMessage: {
+                      messageId,
+                      scheduledTaskId: active.id,
+                      text: prompt,
+                      attachments: [],
+                    },
+                    createdBy: active.createdBy,
+                    creationSource: active.creationSource,
+                  });
+                }).pipe(
+                  Effect.map((launched) => launched.threadId),
+                  Effect.tap((threadId) =>
+                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                   ),
+<<<<<<< HEAD
                   Effect.map((launched) => launched.threadId),
                   Effect.tap((threadId) =>
                     threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
                   ),
                 ),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+                ),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
               )
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
@@ -1894,14 +1961,14 @@ export const layer = Layer.effect(
 
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
-    )(function* (input: ScheduledTaskRunNowInput) {
+    )(function* (input, beforeRun) {
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual").pipe(
+      return yield* runTask(task, "manual", undefined, beforeRun).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause

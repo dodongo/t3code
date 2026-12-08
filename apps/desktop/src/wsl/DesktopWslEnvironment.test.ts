@@ -12,6 +12,13 @@ import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   buildWslRuntimeInstallScript,

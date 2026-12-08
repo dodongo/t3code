@@ -19,6 +19,7 @@ export interface ProviderMaintenanceCapabilities {
   readonly installPath?: string;
   /** Displayed for manual updates; never executed by T3 Code. */
   readonly manualCommand?: string;
+<<<<<<< HEAD
   /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
@@ -29,6 +30,11 @@ export interface ProviderMaintenanceManagedAction {
   readonly run: (
     onProgress: (message: string) => Effect.Effect<void>,
   ) => Effect.Effect<void, Error>;
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+  /** True when no package manager or installer T3 Code knows claims the executable. */
+  readonly unattributed?: boolean;
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }
 
 export interface ProviderMaintenanceCommandAction {

@@ -1,4 +1,10 @@
+<<<<<<< HEAD
 import { act, render, type Screen } from "../../../test/render";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { act, fakeTimers, render, type Screen } from "../../../test/render";
+=======
+import { render, type Screen } from "../../../test/render";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
@@ -135,12 +141,23 @@ const rule = "Delete old browser artifacts";
 const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule });
 const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
 const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
+<<<<<<< HEAD
 const withSavedAge = (days: number) => {
   state.settings = {
     ...state.settings,
     storageCleanup: { ...state.settings.storageCleanup, browserArtifactsAfterDays: days },
   };
 };
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const failSave = (index: number) => act(() => state.update.mock.calls[index]?.[1]?.onFailed?.());
+const withSavedAge = (days: number) => {
+  state.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, browserArtifactsAfterDays: days },
+  };
+};
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 it("saves a newly enabled retention rule only once its age is committed", async () => {
   setup();
@@ -157,6 +174,7 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
+<<<<<<< HEAD
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
   setup();
   withSavedAge(30);
@@ -215,6 +233,42 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
   expect(state.update).not.toHaveBeenCalled();
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it("discards a retention draft on Escape, on leaving it untouched, or when switched back off", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.fill(daysInput(screen), "30");
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).not.toBeInTheDocument();
+  await expect.element(ruleSwitch(screen)).not.toBeChecked();
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("saves an edited draft when focus leaves its row, not when it reaches the switch", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await userEvent.fill(daysInput(screen), "30");
+  await userEvent.tab();
+  await expect.element(ruleSwitch(screen)).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+  await userEvent.tab();
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+});
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it("saves a stepped first age only once it is committed", async () => {
   setup();
   await using screen = await render(panel());

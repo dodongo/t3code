@@ -494,6 +494,7 @@ describe("ThreadTitleRegenerationService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+<<<<<<< HEAD
   it.effect.each([{ name: "its first message", followUp: true }])(
     "titles a fork with $name from the source history up to the fork point",
     ({ followUp }) =>
@@ -542,6 +543,307 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect.each([
+    { name: "its first message", followUp: true },
+    { name: "no message of its own yet", followUp: false },
+  ])("titles a fork with $name from the source history up to the fork point", ({ followUp }) =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { forkThreadId } = yield* forkSeededSource("thread:title:fork");
+        const requestId = CommandId.make("command:title:fork:request");
+        const messageId = MessageId.make("command:title:fork:request:message");
+        if (followUp) {
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
+            threadId: forkThreadId,
+            messageId,
+            text: "Try SQLite instead",
+            titleSeed: "Try SQLite instead",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        } else {
+          yield* armRegeneration({ command: requestId, threadId: forkThreadId });
+        }
+
+        yield* titleRegeneration.execute({
+          threadId: forkThreadId,
+          requestId,
+          kind: followUp ? { type: "initial", messageId } : { type: "regenerate" },
+        });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.equal(call?.message, followUp ? "Try SQLite instead" : "");
+        assert.equal(call?.forkSource?.title, "Seed title");
+        assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
+        assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");
+        assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
+        assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
+        const fork = yield* threads.getThreadRecords(forkThreadId, []);
+        assert.equal(fork.thread.title, "Generated title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect.each(["plain", "deleted source"] as const)(
+    "refuses to title an empty thread with %s history",
+    (history) =>
+      Effect.gen(function* () {
+        const harness = makeHarness();
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const { forkThreadId } = yield* forkSeededSource("thread:title:empty");
+          const { thread } = yield* threads.getThreadProjection(forkThreadId);
+          const eventSink = yield* EventSink.EventSinkV2;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("empty:lineage"),
+                type: "thread.metadata-updated",
+                threadId: forkThreadId,
+                occurredAt: yield* DateTime.now,
+                payload: {
+                  ...thread,
+                  forkedFrom:
+                    history === "plain"
+                      ? null
+                      : {
+                          type: "run",
+                          threadId: ThreadId.make("absent"),
+                          runId: RunId.make("absent"),
+                        },
+                },
+              },
+            ],
+          });
+          const requestId = yield* armRegeneration({
+            command: "empty:request",
+            threadId: forkThreadId,
+          });
+          yield* titleRegeneration.execute({
+            threadId: forkThreadId,
+            requestId,
+            kind: { type: "regenerate" },
+          });
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
+          const fork = yield* threads.getThreadRecords(forkThreadId, []);
+          assert.deepInclude(fork.thread.lastTitleRegeneration, {
+            requestId,
+            status: "failed",
+            message: "This thread has no messages to title yet.",
+          });
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("keeps the fork point when the source rolls it back after forking", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { sourceThreadId, forkRunId, forkThreadId } = yield* forkSeededSource(
+          "thread:title:rollback",
+          false,
+          false,
+        );
+        yield* TestClock.adjust(1);
+        const source = yield* threads.getThreadRecords(sourceThreadId, ["runs"]);
+        const run = source.runs.find((run) => run.id === forkRunId);
+        assert.isDefined(run);
+        const now = yield* DateTime.now;
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("source:rollback"),
+              type: "run.updated",
+              threadId: sourceThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "rolled_back", completedAt: now },
+            },
+          ],
+        });
+        const requestId = yield* armRegeneration({
+          command: "rollback:request",
+          threadId: forkThreadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId: forkThreadId,
+          requestId,
+          kind: { type: "regenerate" },
+        });
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
+        assert.include(call?.forkSource?.history, "Rolled back attempt");
+        assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
+        const fork = yield* threads.getThreadRecords(forkThreadId, []);
+        assert.equal(fork.thread.title, "Generated title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("does not inherit imported history when the fork point is missing", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { sourceThreadId, forkThreadId } = yield* forkSeededSource("thread:title:invalid");
+        yield* dispatchUserMessage({
+          command: "imported:message",
+          threadId: sourceThreadId,
+          text: "Imported history",
+        });
+        const source = yield* threads.getThreadRecords(sourceThreadId, []);
+        const fork = yield* threads.getThreadRecords(forkThreadId, []);
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("source:imported"),
+              type: "thread.metadata-updated",
+              threadId: sourceThreadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...source.thread, historyOrigin: "v1_import" },
+            },
+            {
+              id: EventId.make("fork:missing-run"),
+              type: "thread.metadata-updated",
+              threadId: forkThreadId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...fork.thread,
+                forkedFrom: {
+                  type: "run",
+                  threadId: sourceThreadId,
+                  runId: RunId.make("absent:run"),
+                },
+              },
+            },
+          ],
+        });
+        const requestId = yield* armRegeneration({
+          command: "invalid:request",
+          threadId: forkThreadId,
+        });
+        yield* titleRegeneration.execute({
+          threadId: forkThreadId,
+          requestId,
+          kind: { type: "regenerate" },
+        });
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
+        const updated = yield* threads.getThreadRecords(forkThreadId, []);
+        assert.deepInclude(updated.thread.lastTitleRegeneration, {
+          requestId,
+          status: "failed",
+          message: "This thread has no messages to title yet.",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("inherits a side chat's own exchange without its parent's history", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { forkThreadId: sideChatId } = yield* forkSeededSource(
+          "thread:title:side-ancestor",
+          true,
+        );
+        const runId = RunId.make("side:run");
+        yield* recordRun({
+          threadId: sideChatId,
+          runId,
+          ordinal: 1,
+          user: "Side topic",
+          assistant: "Side answer",
+        });
+        const threadId = ThreadId.make("side:fork");
+        yield* threads.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("side:fork"),
+          sourceThreadId: sideChatId,
+          targetThreadId: threadId,
+          sourcePoint: { type: "run", runId },
+          title: "Side fork",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const requestId = yield* armRegeneration({ command: "side:request", threadId });
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.equal(call?.forkSource?.title, "Seed title fork");
+        assert.include(call?.forkSource?.history, "Side topic");
+        assert.include(call?.forkSource?.history, "Side answer");
+        assert.notInclude(call?.forkSource?.history, "Move session storage");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+=======
+  it.effect.each([
+    { name: "its first message", followUp: true },
+    { name: "no message of its own yet", followUp: false },
+  ])("titles a fork with $name from the source history up to the fork point", ({ followUp }) =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { forkThreadId } = yield* forkSeededSource("thread:title:fork");
+        const requestId = CommandId.make("command:title:fork:request");
+        const messageId = MessageId.make("command:title:fork:request:message");
+        if (followUp) {
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
+            threadId: forkThreadId,
+            messageId,
+            text: "Try SQLite instead",
+            titleSeed: "Try SQLite instead",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        } else {
+          yield* armRegeneration({ command: requestId, threadId: forkThreadId });
+        }
+
+        yield* titleRegeneration.execute({
+          threadId: forkThreadId,
+          requestId,
+          kind: followUp ? { type: "initial", messageId } : { type: "regenerate" },
+        });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.equal(call?.message, followUp ? "Try SQLite instead" : "");
+        assert.equal(call?.forkSource?.title, "Seed title");
+        assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
+        assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");
+        assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
+        assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
+        const fork = yield* threads.getThreadRecords(forkThreadId, []);
+        assert.equal(fork.thread.title, "Generated title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("clears the marker and keeps the title when generation fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
@@ -582,6 +884,7 @@ describe("ThreadTitleRegenerationService", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+<<<<<<< HEAD
 
   it.effect("retries an initial title after a transient failure", () =>
     Effect.gen(function* () {
@@ -618,4 +921,76 @@ describe("ThreadTitleRegenerationService", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it.effect("cuts a long failure message without splitting an emoji", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: `${"a".repeat(298)}🚀 and the rest of the error`,
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:long-failure:create",
+          thread: "thread:title:long-failure",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:long-failure:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:long-failure:1",
+          threadId,
+        });
+
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.lastTitleRegeneration?.message, `${"a".repeat(298)}…`);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("records an unchanged outcome when the model keeps the current title", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () => Effect.succeed({ title: "Seed title" }),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:unchanged:create",
+          thread: "thread:title:unchanged",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:unchanged:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:unchanged:1",
+          threadId,
+        });
+
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepInclude(projection.thread.lastTitleRegeneration, {
+          requestId,
+          status: "unchanged",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

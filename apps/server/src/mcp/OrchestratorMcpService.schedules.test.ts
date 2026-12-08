@@ -14,6 +14,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Secrets from "../secrets/SecretRequests.ts";
@@ -68,7 +69,7 @@ const fixture = Effect.gen(function* () {
   return { schedules, id: task.id };
 });
 
-const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
+const layer = Schedules.layer.pipe(Layer.provide(ForkHooks.noop), Layer.provideMerge(dependencies));
 
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {

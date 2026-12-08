@@ -32,6 +32,7 @@ describe("composer rich text markdown", () => {
       { text: "code", marks: ["bold", "code"] },
       { text: " c", marks: ["bold"] },
     ]);
+<<<<<<< HEAD
     expect(parseInlineMarkdown("***a** b*")).toEqual([
       { text: "a", marks: ["italic", "bold"] },
       { text: " b", marks: ["italic"] },
@@ -47,6 +48,33 @@ describe("composer rich text markdown", () => {
     ]);
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  });
+
+  it("preserves crossing italic and bold spans", () => {
+    expect(parseInlineMarkdown("*a**b*****c**")).toEqual([
+      { text: "a", marks: ["italic"] },
+      { text: "b", marks: ["italic", "bold"] },
+      { text: "c", marks: ["bold"] },
+    ]);
+  });
+
+  it("keeps repeated and alternate delimiters literal inside an active mark", () => {
+    const repeated = "*".repeat(10_000);
+    expect(parseInlineMarkdown(repeated + "text" + repeated)).toEqual([
+      { text: repeated.slice(2) + "text", marks: ["bold"] },
+      { text: repeated.slice(2), marks: [] },
+    ]);
+    const alternate = "__".repeat(5_000);
+    expect(parseInlineMarkdown("**~~" + alternate + "text" + alternate + "~~**")).toEqual([
+      { text: alternate + "text" + alternate, marks: ["bold", "strike"] },
+    ]);
+  });
+
+=======
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   // regression: #25180 underscores in URLs and paths were read as emphasis
   it("keeps underscores inside URLs, paths, and filenames literal", () => {
     for (const text of [

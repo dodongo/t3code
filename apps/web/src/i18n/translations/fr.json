@@ -22801,6 +22801,7 @@
       }
     ]
   ],
+<<<<<<< HEAD
   "5ab61492f25b40ff": [
     [
       "status",
@@ -22846,4 +22847,62 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  "f1b18820c0ab93ac": [
+    "+",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " de plus dans Éléments associés"
+  ]
+=======
+  "f1b18820c0ab93ac": [
+    "+",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " de plus dans Éléments associés"
+  ],
+  "eb0f60ef4f92ab7d": "Installez {fj} 0.6 ou version ultérieure depuis {fjUrl} et exécutez {fjLogin}, ou installez {tea} 0.16 ou version ultérieure depuis {teaUrl} et exécutez {teaLogin} pour chaque serveur Forgejo ou Gitea.",
+  "d7a4ea6ce5af44e0": "{speaker} · {count} caractères",
+  "612170d804b03320": "{count, plural, one {{count} enregistrement d’utilisation mal formé ou incohérent a été ignoré ; l’utilisation peut être incomplète.} other {{count} enregistrements d’utilisation mal formés ou incohérents ont été ignorés ; l’utilisation peut être incomplète.}}",
+  "1d384d4fe7888a09": "Votre prochain message démarre une nouvelle session.",
+  "9c421cab815b9905": "{count, plural, one {Afficher {count} image jointe de plus} other {Afficher {count} images jointes de plus}}",
+  "f421c24666cd8c71": "Le plus ancien prompt mis de côté a été supprimé",
+  "1123f816ea2a6e3e": "La réserve contient {max} prompts ; le plus ancien a été supprimé pour faire de la place.",
+  "5b660a378c56cc91": "{others, plural, =0 {Il est partagé avec d’autres fils en cours. Arrêtez-les pour le libérer.} one {Il est partagé avec {others} fil en cours. Arrêtez-le pour le libérer.} other {Il est partagé avec {others} fils en cours. Arrêtez-les pour le libérer.}}",
+  "22750cc2c6dc56c4": "Le SDK Android est installé, mais aucun appareil virtuel n’existe. Créez-en un dans Android Studio → Device Manager.",
+  "41c86e1a0fc8f0d2": "Le SDK Android et l’émulateur sont disponibles.",
+  "774654575f014b55": "Enregistrez-le pour l’ouvrir dans une app qui prend en charge ce format de fichier.",
+  "853a77d42f86c918": "Récupérée, mais le fil est resté où il était",
+  "0746dfa692f895cc": "Le checkout est prêt sur `{branch}`. Pointez un fil dessus depuis le sélecteur de branche, puis reposez la question.",
+  "484df18e29b21047": "Les comptes Google utilisent votre abonnement ; les clés d’API et Agent Platform facturent l’utilisation.",
+  "9831e9c703b3bdd0": "{omitted, plural, one {{environment} : {count} autre résultat.} other {{environment} : {count} autres résultats.}}",
+  "6dcbf651d51d4023": "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
+  "644eafa9048b62df": "{count, plural, =1 {1er essai} =2 {2e essai} =3 {3e essai} other {{count}e essai}}",
+  "46b14ee7b6dc0de3": "Saisi directement dans le champ de cette page, jamais enregistré. L'agent ne voit que ce que la page affiche, et les mots de passe apparaissent sous forme de points",
+  "8d9e208aef08827f": "Remplir le champ",
+  "f571cb7d488302a6": "Hors du chat et jamais enregistré. La prochaine commande de cet agent qui le lit le reçoit une seule fois",
+  "0394a6c75a5f3bc3": "T3 Code {version} available",
+  "b697f342af174c56": "Voice mode could not be saved",
+  "4fc7c275df766fd3": "Voice replies failed",
+  "c566b3a21ce95259": "Two-way voice stopped listening",
+  "b190114a46f77d4a": "Cache",
+  "5199a29ff44135e8": "cache",
+  "9280ed1692f6b9d5": "Cache: {percent}% of this session's prompt tokens",
+  "86c37eb8ef6403c9": "Current session",
+  "7422530513195b63": "Limits overridden until {time}",
+  "17c5a088fb2f4e60": "hr",
+  "83b4cbf26650711a": "Last 60 minutes",
+  "c9f6716dd52cf78d": "{period}: ${cost} of ${limit}",
+  "f5b5f1cb6712a24c": "{period}: ${cost}",
+  "c642e968123262b5": "All sessions on this machine",
+  "ad1a7c1def202126": "Warns at ${limit}",
+  "383a3cd56bba37bd": "Voice: Switch One-Way and Two-Way",
+  "12cf98997b09a8a0": "Voice: Turn Off"
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }

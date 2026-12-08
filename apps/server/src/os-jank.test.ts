@@ -6,9 +6,36 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Observe the existing synchronous shell probe without launching the user's login shell.
 import * as NodeChildProcess from "node:child_process";
+<<<<<<< HEAD
 import { assert, vi } from "vite-plus/test";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
+import * as NodePath from "node:path";
+import { assert, it, vi } from "vite-plus/test";
+=======
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fake login shell is a script the real probe spawns.
+import * as NodePath from "node:path";
+import { assert, vi } from "vite-plus/test";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
+<<<<<<< HEAD
 import { fixPath, refreshWindowsPath } from "./os-jank.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import {
+  fixPath,
+  hydratePosixHome,
+  refreshPathFromLoginShell,
+  refreshWindowsPath,
+} from "./os-jank.ts";
+=======
+import { fixPath, refreshPathFromLoginShell, refreshWindowsPath } from "./os-jank.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 vi.mock("node:child_process", { spy: true });
 

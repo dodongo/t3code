@@ -2,8 +2,20 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+<<<<<<< HEAD
 import { describe, expect, it } from "vite-plus/test";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { ProjectReadFileError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
+=======
+import { describe, expect, it } from "vite-plus/test";
+
+import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
   resolveFilePreviewPath,
   shouldShowFileExplorer,
@@ -142,6 +154,7 @@ describe("document preview contents", () => {
     expect(underlines.pages[0]!.html).toBe(
       "<p data-rtf-whitespace><u>single</u> <u>double</u> plain <u>words</u> <u>dotted</u> <u>wave</u> color</p>",
     );
+<<<<<<< HEAD
     const scripts = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\strike old} \strike on\strike0  off \striked1 dbl\striked0  plain x\super 2\nosupersub+H\sub 2\super+\nosupersub O {\sub scoped} \strike\super both\plain  reset}`,
@@ -153,6 +166,151 @@ describe("document preview contents", () => {
     );
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    if (written.type !== "document") throw new Error("Expected document");
+    expect(written.pages.map((page) => page.html)).toEqual([
+      "<p>First<br>Second<br>Third</p>",
+      "<p>Fourth</p>",
+    ]);
+  });
+
+  it("decodes declared rich text code pages for raw bytes and escaped byte runs", () => {
+    const input = new TextEncoder().encode(
+      String.raw`{\rtf1\ansi\ansicpg1251 A \'c0\par\ansicpg932\'82\'a0}`,
+    );
+    input[input.indexOf(65)] = 0xc0;
+    const result = openRtf(input.buffer);
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>А А<br>あ</p>");
+    for (const header of [String.raw`\mac`, String.raw`\mac\ansicpg10000`]) {
+      const mac = openRtf(bytes(String.raw`{\rtf1` + header + String.raw` Caf\'8e Cr\'8fme}`));
+      if (mac.type !== "document") throw new Error("Expected document");
+      expect(mac.pages[0]!.html).toBe("<p>Café Crème</p>");
+    }
+    for (const [rtf, expected] of [
+      [String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "<p>Café</p>"],
+      [String.raw`{\rtf1\ansi\ansicpg866 \'8f\'e0\'a8\'a2\'a5\'e2}`, "<p>Привет</p>"],
+      [
+        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl\f0\froman\fcharset0 Times-Roman;}\f0 \'805 caf\'e9}`,
+        "<p>€5 café</p>",
+      ],
+      [
+        String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fnil\fcharset0 LucidaGrande;}\f0 pridr\'9eana}`,
+        "<p>pridržana</p>",
+      ],
+      [
+        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fnil\fcharset0\cpg1251 Arial;}{\f1\fnil\fcharset204 Arial{\*\fontfile\cpg1252 arial.ttf};}}\f0 \'cf\'f0\'e8\f1\'e2\'e5\'f2}`,
+        "<p>Привет</p>",
+      ],
+      [
+        String.raw`{\rtf1\ansi\ansicpg54936 Quarterly notes: \'d6\'d0\'ce\'c4 \'95\'32\'82\'36 \'82\'35\'8f\'33 \uc2\u20320\'c4\'e3 done\par}`,
+        "<p>Quarterly notes: 中文 𠀀 龦 你 done<br></p>",
+      ],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset0\cpg54936 SimSun;}}\f0 \'d6\'d0\'ce\'c4}`,
+        "<p>中文</p>",
+      ],
+    ] as const) {
+      const decoded = openRtf(bytes(rtf));
+      if (decoded.type !== "document") throw new Error("Expected document");
+      expect(decoded.pages[0]!.html).toBe(expected);
+    }
+    expect(() => openRtf(bytes(String.raw`{\rtf1\ansicpg99999 text}`))).toThrow(
+      expect.objectContaining({ code: "rtf-code-page" }),
+    );
+  });
+
+  it("resolves scoped ODF namespaces and explicit spreadsheet whitespace", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><o:body><o:spreadsheet><t:table t:name="Accounts &amp; names"><t:table-row><t:table-cell><p xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Account<s/>Name<s x:c="3"/>A<tab/>B<line-break/>C &amp; <![CDATA[&amp;]]></p></t:table-cell></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.name).toBe("Accounts & names");
+    expect(result.sheets[0]!.rows[0]).toEqual(["Account Name   A\tB\nC & &amp;"]);
+  });
+
+  it("stops repeated slide images before encoding beyond the output budget", async () => {
+    const pixels = new Uint8Array(4 * 1024 * 1024);
+    pixels.set(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    );
+    const archive = new JSZip()
+      .file(
+        "content.xml",
+        '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink"><o:body>' +
+          '<d:page><d:image l:href="picture.png"/></d:page>'.repeat(500) +
+          "</o:body></o:document-content>",
+      )
+      .file("picture.png", pixels);
+    const image = archive.file("picture.png")!;
+    const read = vi.spyOn(image, "async");
+    await expect(openDocument(archive, "odp")).rejects.toMatchObject({
+      code: "rendered-too-large",
+    });
+    expect(read.mock.calls.filter(([type]) => type === "base64")).toHaveLength(2);
+    expect(read).toHaveBeenCalledTimes(5);
+  });
+
+=======
+    if (written.type !== "document") throw new Error("Expected document");
+    expect(written.pages.map((page) => page.html)).toEqual([
+      "<p>First<br>Second<br>Third</p>",
+      "<p>Fourth</p>",
+    ]);
+  });
+
+  it("decodes declared rich text code pages for raw bytes and escaped byte runs", () => {
+    const input = new TextEncoder().encode(
+      String.raw`{\rtf1\ansi\ansicpg1251 A \'c0\par\ansicpg932\'82\'a0}`,
+    );
+    input[input.indexOf(65)] = 0xc0;
+    const result = openRtf(input.buffer);
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>А А<br>あ</p>");
+    for (const header of [String.raw`\mac`, String.raw`\mac\ansicpg10000`]) {
+      const mac = openRtf(bytes(String.raw`{\rtf1` + header + String.raw` Caf\'8e Cr\'8fme}`));
+      if (mac.type !== "document") throw new Error("Expected document");
+      expect(mac.pages[0]!.html).toBe("<p>Café Crème</p>");
+    }
+    for (const [rtf, expected] of [
+      [String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "<p>Café</p>"],
+      [String.raw`{\rtf1\ansi\ansicpg866 \'8f\'e0\'a8\'a2\'a5\'e2}`, "<p>Привет</p>"],
+      [
+        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl\f0\froman\fcharset0 Times-Roman;}\f0 \'805 caf\'e9}`,
+        "<p>€5 café</p>",
+      ],
+      [
+        String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fnil\fcharset0 LucidaGrande;}\f0 pridr\'9eana}`,
+        "<p>pridržana</p>",
+      ],
+      [
+        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fnil\fcharset0\cpg1251 Arial;}{\f1\fnil\fcharset204 Arial{\*\fontfile\cpg1252 arial.ttf};}}\f0 \'cf\'f0\'e8\f1\'e2\'e5\'f2}`,
+        "<p>Привет</p>",
+      ],
+      [
+        String.raw`{\rtf1\ansi\ansicpg54936 Quarterly notes: \'d6\'d0\'ce\'c4 \'95\'32\'82\'36 \'82\'35\'8f\'33 \uc2\u20320\'c4\'e3 done\par}`,
+        "<p>Quarterly notes: 中文 𠀀 龦 你 done<br></p>",
+      ],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset0\cpg54936 SimSun;}}\f0 \'d6\'d0\'ce\'c4}`,
+        "<p>中文</p>",
+      ],
+    ] as const) {
+      const decoded = openRtf(bytes(rtf));
+      if (decoded.type !== "document") throw new Error("Expected document");
+      expect(decoded.pages[0]!.html).toBe(expected);
+    }
+    expect(() => openRtf(bytes(String.raw`{\rtf1\ansicpg99999 text}`))).toThrow(
+      expect.objectContaining({ code: "rtf-code-page" }),
+    );
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("reads saved notebook cells and preferred outputs without executing code", () => {
     const result = openNotebook(
       bytes(
@@ -411,6 +569,7 @@ describe("document preview contents", () => {
     }
   });
 
+<<<<<<< HEAD
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
       "content.xml",
@@ -423,6 +582,29 @@ describe("document preview contents", () => {
     );
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("keeps OpenDocument image descriptions in image alt text", async () => {
+    const archive = new JSZip()
+      .file(
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">' +
+          '<office:body><office:text><text:p><draw:frame><draw:image l:href="picture.png"/><s:title>Logo</s:title><s:desc>Research &amp; &quot;Design&quot;</s:desc></draw:frame>Visible caption</text:p></office:text></office:body></office:document-content>',
+      )
+      .file(
+        "picture.png",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+        { base64: true },
+      );
+
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toMatch(
+      /^<p><img src="data:image\/png;base64,[^"]+" alt="Logo Research &amp; &quot;Design&quot;">Visible caption<\/p>$/,
+    );
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {
     const metadata = Buffer.alloc(65_537);
     metadata.set([0xff, 0xe2, 0xff, 0xff]);

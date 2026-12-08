@@ -71,6 +71,7 @@ function expectViewMatchesMarkdown(editor: Editor) {
   expect(editor.state.doc.toString()).toBe(rebuilt.toString());
 }
 
+<<<<<<< HEAD
 function press(value: string, spec: string, caret?: number) {
   const editor = createEditor(value);
   if (caret !== undefined) {
@@ -98,6 +99,50 @@ describe("modified Backspace in a list", () => {
   });
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+function press(value: string, spec: string) {
+  const editor = createEditor(value);
+  const event = chord(spec);
+  const before = editor.state.doc;
+  const handled = editor.extensionManager.plugins.some((plugin) =>
+    plugin.props.handleKeyDown?.call(plugin, editor.view, event),
+  );
+  return {
+    handled,
+    changed: !editor.state.doc.eq(before),
+    value: serializeEditorDoc(editor.state.doc).value,
+  };
+}
+
+const BLOCK_CHORDS = [
+  "Mod-Shift-8",
+  "Mod-Shift-7",
+  "Mod-Shift-9",
+  "Mod-Shift-b",
+  "Mod-Alt-c",
+  "Mod-Alt-1",
+  "Mod-Alt-3",
+];
+
+describe("Tiptap's block shortcuts", () => {
+  it.each(BLOCK_CHORDS)("leave a quote's text alone on %s", (spec) => {
+    expect(press("> keep this text", spec).value).toBe("> keep this text");
+  });
+
+  it.each([
+    ["- p\n- a", "Tab"],
+    ["- p\n  - a", "Shift-Tab"],
+    ["- [ ] p\n- [ ] a", "Tab"],
+    ["- [ ] p\n  - [ ] a", "Shift-Tab"],
+  ])("leave the nesting of %j alone on %s", (value, spec) => {
+    const result = press(value, spec);
+    expect(result.changed).toBe(false);
+    expect(result.value).toBe(value);
+  });
+});
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("composer list normalization", () => {
   it.each([
     ["- a\nb\n- c", "- "],
@@ -113,6 +158,7 @@ describe("composer list normalization", () => {
     expectViewMatchesMarkdown(editor);
   });
 
+<<<<<<< HEAD
   it.each(["- ", "4. ", "- [ ] "])("converts %j inserted in front of existing text", (marker) => {
     const editor = createEditor("existing text");
     editor.view.dispatch(editor.state.tr.insertText(marker, 1));
@@ -125,6 +171,59 @@ describe("composer list normalization", () => {
   });
 
   it.each(["a - b", "-x"])("leaves %j as a paragraph", (text) => {
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("keeps a converted line apart from a list with another marker", () => {
+    const editor = createEditor("* a\nb");
+    editor.view.dispatch(
+      editor.state.tr.insertText("- ", editor.state.doc.firstChild!.nodeSize + 1),
+    );
+    expect(editor.state.doc.childCount).toBe(2);
+    expectViewMatchesMarkdown(editor);
+  });
+
+  it.each(["[link](url)", "[ordinary text]", "[x]text"])(
+    "converts a dash before existing bracket-prefixed text %j",
+    (text) => {
+      const editor = createEditor(text);
+      editor.view.dispatch(editor.state.tr.insertText("- ", 1));
+      expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
+      expect(editor.state.doc.firstChild?.firstChild?.textContent).toBe(text);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(`- ${text}`);
+    },
+  );
+
+  it.each(["- ", "* ", "+ ", "3) ", "4. ", "- [ ] ", "- [x] "])(
+    "converts %j inserted in front of existing text",
+    (marker) => {
+      const editor = createEditor("existing text");
+      editor.view.dispatch(editor.state.tr.insertText(marker, 1));
+      const list = editor.state.doc.firstChild!;
+      expect(list.type.name).toBe(
+        marker.includes("[") ? "taskList" : /^\d/.test(marker) ? "orderedList" : "bulletList",
+      );
+      expect(list.firstChild?.textContent).toBe("existing text");
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
+    },
+  );
+
+  it.each(["a - b", "-x", "-"])("leaves %j as a paragraph", (text) => {
+=======
+  it.each(["- ", "* ", "+ ", "3) ", "4. ", "- [ ] ", "- [x] "])(
+    "converts %j inserted in front of existing text",
+    (marker) => {
+      const editor = createEditor("existing text");
+      editor.view.dispatch(editor.state.tr.insertText(marker, 1));
+      const list = editor.state.doc.firstChild!;
+      expect(list.type.name).toBe(
+        marker.includes("[") ? "taskList" : /^\d/.test(marker) ? "orderedList" : "bulletList",
+      );
+      expect(list.firstChild?.textContent).toBe("existing text");
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(`${marker}existing text`);
+    },
+  );
+
+  it.each(["a - b", "-x", "-"])("leaves %j as a paragraph", (text) => {
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const editor = createEditor("");
     editor.view.dispatch(editor.state.tr.insertText(text));
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");

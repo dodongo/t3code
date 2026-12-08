@@ -209,6 +209,64 @@ describe("server browser element refs", () => {
     expect(await page.locator("li").count()).toBe(5);
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("tells a click target that matches nothing from one that never becomes clickable", async () => {
+    await page.setContent(`<button hidden>hidden</button>`);
+    const failure = (selector: string) =>
+      ServerBrowserPage.click(page, { selector, timeoutMs: 500 }).then(
+        () => expect.unreachable(),
+        ServerBrowserPage.toOperationError,
+      );
+
+    const absent = await failure(".definitely-no-such-t3-target");
+    expect(absent.tag).toBe("PreviewAutomationTimeoutError");
+    expect(absent.message).toBe(
+      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
+    );
+    expect(absent.cause).toMatchObject({ name: "TimeoutError" });
+    const hidden = await failure("button");
+    expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
+    expect(hidden.message).toBe(
+      'The click may have happened; check the page before retrying. "button" still matches an element after the timeout. Playwright last saw: element is not visible.',
+    );
+  });
+
+  it("gives a late target only the click's remaining time, not a fresh timeout", async () => {
+    await page.setContent(`<script>
+      setTimeout(() => document.body.insertAdjacentHTML("beforeend",
+        '<button id="save" disabled onclick="document.body.dataset.clicked = 1">Save</button>'), 1000);
+      setTimeout(() => document.querySelector("#save").disabled = false, 2500);
+    </script>`);
+    await expect(
+      ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 2_000 }),
+    ).rejects.toThrow();
+    expect(await page.locator("body").getAttribute("data-clicked")).toBeNull();
+  });
+
+=======
+  it("tells a click target that matches nothing from one that never becomes clickable", async () => {
+    await page.setContent(`<button hidden>hidden</button>`);
+    const failure = (selector: string) =>
+      ServerBrowserPage.click(page, { selector, timeoutMs: 500 }).then(
+        () => expect.unreachable(),
+        ServerBrowserPage.toOperationError,
+      );
+
+    const absent = await failure(".definitely-no-such-t3-target");
+    expect(absent.tag).toBe("PreviewAutomationTimeoutError");
+    expect(absent.message).toBe(
+      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
+    );
+    expect(absent.cause).toMatchObject({ name: "TimeoutError" });
+    const hidden = await failure("button");
+    expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
+    expect(hidden.message).toBe(
+      'The click may have happened; check the page before retrying. "button" still matches an element after the timeout. Playwright last saw: element is not visible.',
+    );
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("does not retarget a removed ref to a replacement node", async () => {
     await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
@@ -298,6 +356,116 @@ describe("server browser element refs", () => {
     expect(await page.locator("#pw").inputValue()).toBe("next");
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("masks dotted values in page text next to punctuation, with odd spaces, and at the cut", async () => {
+    await page.setContent(`
+      <input type="password" aria-label="PIN" value="123">
+      <input type="password" aria-label="Phrase" value="open&nbsp;sesame">
+      <p>PIN: 123. Code (123) id 1234</p>
+      <p>open&nbsp;sesame</p>`);
+    const text = (await takeSnapshot()).visibleText;
+    expect(text).toContain("PIN: ••••••••. Code (••••••••) id 1234");
+    expect(text).not.toMatch(/open|sesame/);
+    await page.setContent(`
+      <p>${"x".repeat(19_995)}long-secret</p>
+      <input type="password" aria-label="Long" value="long-secret">`);
+    const cut = (await takeSnapshot()).visibleText;
+    expect(cut.length).toBe(20_000);
+    expect(cut.slice(-8)).toBe("xxx•••••");
+  });
+
+=======
+  describe("fill with a value the user typed", () => {
+    const LOGIN = "https://login.example.test";
+    const openLogin = async () => {
+      await page.route(`${LOGIN}/**`, (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<form method="post">
+            <input id="email" type="email" aria-label="Email">
+            <input id="pw" type="password" aria-label="Password">
+            <input id="off" type="password" aria-label="Off" disabled>
+          </form>`,
+        }),
+      );
+      await page.goto(`${LOGIN}/signin`);
+    };
+
+    it("checks without typing, then fills a password the snapshot shows only as dots", async () => {
+      await openLogin();
+      const ref = locators(
+        String((await takeSnapshot()).accessibilityTree)
+          .split("\n")
+          .find((line) => line.includes('textbox "Password"')),
+      )[0]!;
+      expect(await ServerBrowserPage.fill(page, { locator: ref, kind: "password" })).toEqual({
+        origin: LOGIN,
+      });
+      expect(await page.locator("#pw").inputValue()).toBe("");
+
+      await ServerBrowserPage.fill(page, {
+        locator: ref,
+        kind: "password",
+        value: " correct horse ",
+        expectedOrigin: LOGIN,
+      });
+      expect(await page.locator("#pw").inputValue()).toBe(" correct horse ");
+      const result = await takeSnapshot();
+      expect(String(result.accessibilityTree)).not.toContain("correct horse");
+      expect(result.visibleText).not.toContain("correct horse");
+    });
+
+    it("refuses a password for a field the page would show in plain text", async () => {
+      await openLogin();
+      await expect(
+        ServerBrowserPage.fill(page, { selector: "#email", kind: "password", value: "pw-value" }),
+      ).rejects.toMatchObject({
+        tag: "PreviewAutomationTargetNotEditableError",
+        message: "The target is not a password field.",
+      });
+      expect(await page.locator("#email").inputValue()).toBe("");
+      await ServerBrowserPage.fill(page, { selector: "#email", kind: "text", value: "a@b.test" });
+      expect(await page.locator("#email").inputValue()).toBe("a@b.test");
+    });
+
+    it("refuses a disabled field and a page on another site, never echoing the value", async () => {
+      await openLogin();
+      const disabled = await ServerBrowserPage.fill(page, {
+        selector: "#off",
+        kind: "password",
+        value: "pw-value",
+      }).catch((error: unknown) => error);
+      expect(disabled).toMatchObject({ tag: "PreviewAutomationTargetNotEditableError" });
+      expect(String((disabled as Error).message)).not.toContain("pw-value");
+
+      const moved = await ServerBrowserPage.fill(page, {
+        selector: "#pw",
+        kind: "password",
+        value: "pw-value",
+        expectedOrigin: "https://elsewhere.example.test",
+      }).catch((error: unknown) => error);
+      expect(moved).toMatchObject({ tag: "PreviewAutomationTargetNotEditableError" });
+      expect(String((moved as Error).message)).not.toContain("pw-value");
+      expect(await page.locator("#pw").inputValue()).toBe("");
+    });
+
+    it("refuses a ref from before the page navigated", async () => {
+      await openLogin();
+      const ref = locators(
+        String((await takeSnapshot()).accessibilityTree)
+          .split("\n")
+          .find((line) => line.includes('textbox "Password"')),
+      )[0]!;
+      await page.goto(`${LOGIN}/again`);
+      await expect(
+        ServerBrowserPage.fill(page, { locator: ref, kind: "password", value: "pw-value" }),
+      ).rejects.toMatchObject({ tag: "PreviewAutomationInvalidSelectorError" });
+      expect(await page.locator("#pw").inputValue()).toBe("");
+    });
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("shows a data: link or blocked data: navigation by media type only", async () => {
     // Chromium keeps raw spaces and quotes in both, so a payload can't be cut at either.
     await page.setContent(`
@@ -379,6 +547,74 @@ describe("server browser element refs", () => {
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
   });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("returns the result of a top-level await expression that reloads the page", async () => {
+    await page.route("http://preview.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Ready</title>" }),
+    );
+    await page.goto("http://preview.test/");
+    const result = await ServerBrowserPage.evaluate(
+      cdp,
+      { expression: "await 0; location.reload(); ({ clicked: true })" },
+      5_000,
+    );
+    expect(result).toEqual({ clicked: true });
+  });
+=======
+
+  it("runScript supports page.route, waitForResponse, and open(url) with automatic cleanup", async () => {
+    const result = await ServerBrowserPage.runScript(
+      page,
+      cdp,
+      {
+        script: `
+          await page.route("http://preview.test/api", (route) =>
+            route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true }) }),
+          );
+          await page.route("http://preview.test/", (route) =>
+            route.fulfill({ contentType: "text/html", body: "<title>Main</title>" }),
+          );
+          await page.goto("http://preview.test/");
+          const [response] = await Promise.all([
+            page.waitForResponse("http://preview.test/api"),
+            page.evaluate(() => fetch("/api").then((r) => r.json())),
+          ]);
+          const data = await response.json();
+          const second = await open("data:text/html,<title>Second</title>");
+          const secondTitle = await second.title();
+          return { mainTitle: await page.title(), data, secondTitle };
+        `,
+      },
+      10_000,
+    );
+    expect(result).toEqual({
+      mainTitle: "Main",
+      data: { ok: true },
+      secondTitle: "Second",
+    });
+    // Temporary open() tab was closed on exit.
+    expect(context.pages()).toHaveLength(1);
+  });
+
+  it("runScript rejects oversized results, syntax errors, and timeouts", async () => {
+    await expect(
+      ServerBrowserPage.runScript(page, cdp, { script: "return 'x'.repeat(70_000);" }, 5_000),
+    ).rejects.toThrow("limit is 64000");
+    await expect(
+      ServerBrowserPage.runScript(page, cdp, { script: "const = ;" }, 5_000),
+    ).rejects.toThrow();
+    await expect(
+      ServerBrowserPage.runScript(
+        page,
+        cdp,
+        { script: "await new Promise((resolve) => setTimeout(resolve, 5_000));" },
+        50,
+      ),
+    ).rejects.toThrow("did not finish within 50ms");
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("server browser snapshot screenshot", () => {

@@ -34,7 +34,7 @@ import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -829,6 +829,7 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
+<<<<<<< HEAD
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const titleFromMessage = (message: string) => {
@@ -837,6 +838,13 @@ const titleFromMessage = (message: string) => {
       .trim()
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+export const titleFromMessage = (message: string) => {
+  const firstLine = message.trim().split("\n")[0]?.trim() ?? "";
+=======
+const titleFromMessage = (message: string) => {
+  const firstLine = message.trim().split("\n")[0]?.trim() ?? "";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   const kept: string[] = [];
   let length = 0;

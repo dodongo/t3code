@@ -146,6 +146,7 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
     assert.deepStrictEqual(allowed, ["fast-forward"]);
   }),
 );
+<<<<<<< HEAD
 
 it.effect("schedules a squash merge for when checks succeed", () =>
   Effect.gen(function* () {
@@ -327,3 +328,31 @@ it.effect("lists organization labels after repository labels, tolerating a perso
     });
   }),
 );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it.effect("does not offer fast-forward when Forgejo omits the setting", () =>
+  Effect.gen(function* () {
+    const provider = yield* fastForwardOnlyProvider([], {});
+    const detail = yield* provider.getChangeRequest(fastForwardOnly);
+    const allowed = provider.capabilities.mergeMethods.filter(
+      (method) => detail.mergeCapabilities[method],
+    );
+    assert.deepStrictEqual(allowed, ["merge", "squash", "rebase"]);
+  }),
+);
+
+it.effect("merges with Forgejo's fast-forward-only style", () =>
+  Effect.gen(function* () {
+    const writes: Array<{ path: string; body: unknown }> = [];
+    const provider = yield* fastForwardOnlyProvider(writes);
+    yield* provider.runAction({ ...fastForwardOnly, action: "merge", mergeMethod: "fast-forward" });
+    assert.deepStrictEqual(writes, [
+      {
+        path: "repos/maria/project/pulls/3/merge",
+        body: { Do: "fast-forward-only", delete_branch_after_merge: false },
+      },
+    ]);
+  }),
+);
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

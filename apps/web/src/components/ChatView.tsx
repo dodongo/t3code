@@ -75,6 +75,7 @@ import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
+  AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
@@ -288,9 +289,17 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
+<<<<<<< HEAD
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { useEnvironmentQueryRefresh } from "../state/query";
+import { revisionedQuery } from "../state/revisionedQuery";
+=======
+import { revisionedQuery } from "../state/revisionedQuery";
+import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -391,6 +400,7 @@ import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
+  deriveSessionCacheHitPercent,
   hasDismissedResumeCompaction,
   latestProviderTurnTokenUsage,
   shouldOfferResumeCompaction,
@@ -419,6 +429,8 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { changeVoiceMode, threadVoiceMode, voiceThreadAtom } from "../speech/voiceReplies";
+import { nextShortcutVoiceMode } from "../speech/voiceReplies.logic";
 import { assetEnvironment } from "../state/assets";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -449,6 +461,7 @@ import {
   makeThreadErrorSetter,
 } from "./ChatView.logic";
 
+const PI_USAGE_GOVERNOR_STATUS_KEY = "usage-governor";
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
@@ -1729,15 +1742,29 @@ export default function ChatView(props: ChatViewProps) {
     isCompacting,
     runlessWorkStartedAt,
   });
+  const canReadUsageBudget = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
+  const usageBudget = useEnvironmentQuery(
+    canReadUsageBudget ? serverEnvironment.usageBudget({ environmentId, input: {} }) : null,
+  ).data;
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
+<<<<<<< HEAD
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
     serverThreadShell,
   );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
+=======
+  const sessionCacheHitPercent = deriveSessionCacheHitPercent(
+    serverProjection?.providerTurns ?? [],
+    activeProviderThread,
+  );
+  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -2853,6 +2880,7 @@ export default function ChatView(props: ChatViewProps) {
     })
       ? activeContextWindow.usedTokens
       : null;
+<<<<<<< HEAD
   const [fullHistoryThreadKeys, setFullHistoryThreadKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -2867,6 +2895,24 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  const [fullHistoryThreadKeys, setFullHistoryThreadKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const keepFullHistory = fullHistoryThreadKeys.has(routeThreadKey);
+  const setKeepFullHistory = (threadKey: string, keep: boolean) => {
+    setFullHistoryThreadKeys((current) => {
+      if (current.has(threadKey) === keep) return current;
+      const next = new Set(current);
+      if (keep) next.add(threadKey);
+      else next.delete(threadKey);
+      return next;
+    });
+  };
+  // While a question or approval owns the composer, its text answers that, not the agent.
+=======
+  // While a question or approval owns the composer, its text answers that, not the agent.
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const freshSessionCommandAvailable =
     freshSessionAvailable &&
     activePendingApproval === null &&
@@ -2878,11 +2924,6 @@ export default function ChatView(props: ChatViewProps) {
     cancelHeldComposerSend(composerDraftTargetKey);
     focusComposerStable();
   });
-  const toggleKeepFullHistory = () => {
-    cancelHeldComposerSend(composerDraftTargetKey);
-    setKeepFullHistory(routeThreadKey, !keepFullHistory);
-  };
-  const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
@@ -2984,7 +3025,9 @@ export default function ChatView(props: ChatViewProps) {
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
-      deriveProviderExtensionStatuses(serverProjection),
+      deriveProviderExtensionStatuses(serverProjection).filter(
+        (status) => usageBudget === null || status.key !== PI_USAGE_GOVERNOR_STATUS_KEY,
+      ),
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
@@ -3123,6 +3166,16 @@ export default function ChatView(props: ChatViewProps) {
       },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
+      },
+      "voice.cycle": ({ event }) => {
+        if (event.repeat) return;
+        const mode = threadVoiceMode(appAtomRegistry.get(voiceThreadAtom), routeThreadRef);
+        void changeVoiceMode(appAtomRegistry, routeThreadRef, nextShortcutVoiceMode(mode));
+      },
+      "voice.off": ({ event }) => {
+        if (appAtomRegistry.get(voiceThreadAtom) === null) return false;
+        if (event.repeat) return;
+        void changeVoiceMode(appAtomRegistry, routeThreadRef, "off");
       },
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
@@ -3338,7 +3391,6 @@ export default function ChatView(props: ChatViewProps) {
     isDraftHeroState,
     panelAnimationsActive,
     panelAnimationDurationMs,
-    keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -3367,7 +3419,6 @@ export default function ChatView(props: ChatViewProps) {
     },
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
-    setKeepFullHistory,
     anchorNewTurn,
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
@@ -4170,8 +4221,9 @@ export default function ChatView(props: ChatViewProps) {
                                     : composerBannerItems
                                 }
                                 resumeCompactionTokens={resumeCompactionTokens}
-                                keepFullHistory={keepFullHistory}
-                                onToggleKeepFullHistory={toggleKeepFullHistoryStable}
+                                contextWindow={activeContextWindow}
+                                sessionCacheHitPercent={sessionCacheHitPercent}
+                                usageBudget={usageBudget}
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={

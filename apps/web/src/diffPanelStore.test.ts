@@ -44,6 +44,23 @@ describe("diffPanelStore", () => {
     });
   });
 
+  it("keeps following the newest turn and moves a vanished pinned turn to the newest", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    store.selectTurn(ref, null);
+    store.reconcileTurnSelection(ref, [RunId.make("second"), RunId.make("first")]);
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
+      kind: "turn",
+      turnId: null,
+    });
+    store.selectTurn(ref, RunId.make("gone"));
+    store.reconcileTurnSelection(ref, [RunId.make("second"), RunId.make("first")]);
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
+      kind: "turn",
+      turnId: "second",
+    });
+  });
+
   it("refreshes a live tool-call target when its source item completes", () => {
     const target = {
       threadId: ThreadId.make("child"),
@@ -131,6 +148,7 @@ describe("diffPanelStore", () => {
     const repository = (threadRef: typeof ref) =>
       selectThreadGitRepositoryPath(useDiffPanelStore.getState(), threadRef);
     const store = useDiffPanelStore.getState();
+<<<<<<< HEAD
     store.selectGitRepository(ref, "/work/api");
     expect(repository(ref)).toBe("/work/api");
     expect(repository(other)).toBeNull();
@@ -145,5 +163,36 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    store.selectTurnRepository(ref, RunId.make("run-1"), "/work/api");
+    store.selectTurn(ref, RunId.make("run-2"));
+    expect(selection()).toMatchObject({ turnId: "run-2", repository: "/work/api" });
+    store.selectTurn(ref, RunId.make("run-2"), "web/src/index.ts");
+    expect(selection()).toEqual({
+      kind: "turn",
+      turnId: "run-2",
+      filePath: "web/src/index.ts",
+      revealRequestId: 2,
+    });
+    store.selectTurnRepository(ref, RunId.make("run-2"), "/work/api");
+    store.selectTurnRepository(ref, RunId.make("run-2"), null);
+    expect(selection()).not.toHaveProperty("repository");
+=======
+    store.selectTurnRepository(ref, null, "/work/api");
+    store.reconcileTurnSelection(ref, [RunId.make("run-2"), RunId.make("run-1")]);
+    expect(selection()).toMatchObject({ turnId: null, repository: "/work/api" });
+    store.selectTurn(ref, RunId.make("run-2"));
+    expect(selection()).toMatchObject({ turnId: "run-2", repository: "/work/api" });
+    store.selectTurn(ref, RunId.make("run-2"), "web/src/index.ts");
+    expect(selection()).toEqual({
+      kind: "turn",
+      turnId: "run-2",
+      filePath: "web/src/index.ts",
+      revealRequestId: 2,
+    });
+    store.selectTurnRepository(ref, RunId.make("run-2"), "/work/api");
+    store.selectTurnRepository(ref, RunId.make("run-2"), null);
+    expect(selection()).not.toHaveProperty("repository");
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   });
 });

@@ -149,7 +149,102 @@ it("continues a live turn whose session the adapter never marked running", () =>
     assert.isUndefined(restartContinuationRun(withSessionStatus(status), now), status);
 });
 
+<<<<<<< HEAD
 it.effect.each(["completed"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("recovers an admitted continuation after another crash before provider start", () =>
+  Effect.gen(function* () {
+    const projection = makeProjection();
+    const starting = {
+      ...projection,
+      runs: [
+        {
+          ...projection.runs[0]!,
+          status: "starting" as const,
+          restartContinuationOfRunId: RunId.make("run:previous-crash"),
+        },
+      ],
+      providerThreads: [{ ...projection.providerThreads[0]!, status: "idle" as const }],
+      providerSessions: [{ ...projection.providerSessions[0]!, status: "stopped" as const }],
+      providerTurns: [],
+    };
+    assert.equal(restartContinuationRun(starting, now)?.id, runId);
+
+    // Marked running, but the provider never accepted its prompt.
+    const running = {
+      ...projection,
+      runs: [
+        { ...projection.runs[0]!, restartContinuationOfRunId: RunId.make("run:previous-crash") },
+      ],
+      providerTurns: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
+    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () => Effect.succeed(running),
+            getThreadRecords: () => Effect.succeed(running),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) =>
+              Effect.sync(() => {
+                commits.push(input);
+                return { committed: true, cancelledEffectCount: 0 } as never;
+              }),
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            get: () => Effect.succeedNone,
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+    yield* recovery.reconcile("startup");
+    assert.deepEqual(
+      commits.flatMap((commit) => commit.effects.map((effect) => effect.request)),
+      [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 1 }],
+    );
+  }),
+);
+
+it("does not continue settled root runs with restart-cancelled background work", () => {
+  const projection = makeProjection();
+  const settled = {
+    ...projection,
+    runs: [
+      {
+        ...projection.runs[0]!,
+        status: "completed" as const,
+        restartCancelledBackgroundWork: [{ kind: "shell" as const, label: "sleep 25" }],
+      },
+    ],
+    providerThreads: [{ ...projection.providerThreads[0]!, status: "idle" as const }],
+    providerSessions: [{ ...projection.providerSessions[0]!, status: "stopped" as const }],
+    providerTurns: [],
+  };
+  for (const projectId of [scratchProjectId, projection.thread.projectId])
+    for (const status of ["completed", "waiting"] as const)
+      assert.isUndefined(
+        restartContinuationRun(
+          {
+            ...settled,
+            thread: { ...settled.thread, projectId },
+            runs: [{ ...settled.runs[0]!, status }],
+          },
+          now,
+        ),
+      );
+});
+
+it.effect.each(["completed", "waiting", "cancelled"] as const)(
+=======
+it.effect.each(["completed", "waiting", "cancelled"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "wakes a %s run whose awaited monitor the restart cancelled, with the note as its prompt",
   (status) =>
     Effect.gen(function* () {
@@ -1022,7 +1117,52 @@ it.effect.each([
     }),
 );
 
+<<<<<<< HEAD
 it.effect.each(["completed"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("does not wake a snoozed or settled thread, but continues once a snooze elapsed", () =>
+  Effect.gen(function* () {
+    const live = makeProjection();
+    for (const held of [
+      { snoozedUntil: DateTime.add(now, { days: 1 }) },
+      { settledOverride: "settled" as const },
+    ]) {
+      const thread = { ...live.thread, ...held };
+      assert.isUndefined(restartContinuationRun({ ...live, thread }, now));
+      assert.deepEqual(yield* continuationTexts({ ...cutMidTurn(), thread }), []);
+    }
+    const thread = { ...live.thread, snoozedUntil: DateTime.subtract(now, { minutes: 1 }) };
+    assert.equal(restartContinuationRun({ ...live, thread }, now)?.id, runId);
+  }),
+);
+
+it.effect("does not continue a run waiting on a secret the restart closed", () =>
+  Effect.gen(function* () {
+    const completedAt = DateTime.makeUnsafe("2026-10-03T10:05:00.000Z");
+    const secret = (secretStatus: string, at: DateTime.Utc | null) =>
+      ({ type: "secret_request", runId, secretStatus, completedAt: at }) as never;
+    assert.isUndefined(
+      restartContinuationRun({ ...makeProjection(), turnItems: [secret("pending", null)] }, now),
+    );
+    const cut = cutMidTurn({ completedAt });
+    assert.deepEqual(
+      yield* continuationTexts({ ...cut, turnItems: [secret("cancelled", completedAt)] }),
+      [],
+    );
+    assert.lengthOf(
+      yield* continuationTexts({
+        ...cut,
+        turnItems: [secret("cancelled", DateTime.subtract(completedAt, { seconds: 1 }))],
+      }),
+      1,
+    );
+  }),
+);
+
+it.effect.each(["completed", "failed", "interrupted"] as const)(
+=======
+it.effect.each(["completed", "failed", "interrupted"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "does not continue when the provider turn %s before the app run settled",
   (status) =>
     Effect.gen(function* () {

@@ -98,6 +98,7 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
       assert.include(handoff.summaryText, "keep the migration lightweight");
     }),
   );
+<<<<<<< HEAD
 
   it.effect("drops older turns once a newer turn is truncated", () =>
     Effect.gen(function* () {
@@ -153,6 +154,70 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       assert.equal(handoff.history?.omittedItems, 0);
     }),
   );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it.effect("preserves role attribution when truncating imported history", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const handoff = yield* service.prepareLegacyImport({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:first-v2"),
+        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        items: [
+          importedItem({
+            role: "user",
+            id: "long",
+            text: `${"x".repeat(35_000)} retained final words`,
+            ordinal: 1,
+          }),
+        ],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+
+      assert.isAtMost(handoff.summaryText.length, 32_000);
+      assert.include(handoff.summaryText, "User:\n... retained final words");
+      assert.notMatch(handoff.summaryText, /\n+x+ retained final words/);
+    }),
+  );
+
+  it.effect("retains the newest oversized import even when it has no whitespace", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const handoff = yield* service.prepareLegacyImport({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:first-v2"),
+        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        items: [
+          importedItem({
+            role: "assistant",
+            id: "older",
+            text: "older message",
+            ordinal: 1,
+          }),
+          importedItem({
+            role: "user",
+            id: "long-single-token",
+            text: `${"🧪".repeat(20_000)}LATEST_SINGLE_TOKEN`,
+            ordinal: 2,
+          }),
+        ],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+
+      assert.include(
+        handoff.history?.omittedItemIds ?? [],
+        TurnItemId.make("turn-item:long-single-token"),
+      );
+      assert.isAtMost(handoff.summaryText.length, 32_000);
+      assert.include(handoff.summaryText, "User:\n... ");
+      assert.include(handoff.summaryText, "LATEST_SINGLE_TOKEN");
+      assert.notInclude(handoff.summaryText, "\ufffd");
+    }),
+  );
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>

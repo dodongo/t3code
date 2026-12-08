@@ -1,9 +1,24 @@
+<<<<<<< HEAD
 import { describe, expect, it } from "vite-plus/test";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { describe, expect, it, vi } from "vite-plus/test";
+=======
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { describe, expect, it } from "vite-plus/test";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
+<<<<<<< HEAD
   buildProjectActionItems,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  newThreadNoProjectIndex,
+  buildNestedSearchItems,
+  resolveCommandPaletteProject,
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   buildThreadActionItems,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
@@ -14,7 +29,42 @@ import {
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
+<<<<<<< HEAD
   it("starts a new session when a shortcut replaces the active mode", () => {
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("opens PR search from another overlay and replaces an earlier search", () => {
+    const first = reduceCommandPaletteUiState(
+      { open: true, mode: "files", openIntent: null, session: 0 },
+      {
+        _tag: "OpenSearch",
+        query: "https://github.com/acme/web/pull/7",
+      },
+    );
+    expect(first).toEqual({
+      open: true,
+      mode: "command",
+      openIntent: { kind: "search", query: "https://github.com/acme/web/pull/7" },
+      session: 1,
+    });
+    const second = reduceCommandPaletteUiState(first, {
+      _tag: "OpenSearch",
+      query: "https://github.com/acme/web/pull/8",
+    });
+    expect(second.openIntent).toEqual({
+      kind: "search",
+      query: "https://github.com/acme/web/pull/8",
+    });
+    // The second intent starts a new session, so the open palette starts over from it.
+    expect(second.session).toBe(2);
+    expect(
+      reduceCommandPaletteUiState(second, { _tag: "SetOpen", open: false }).openIntent,
+    ).toBeNull();
+  });
+
+  it("keeps the session across mode switches so only intents start the palette over", () => {
+=======
+  it("keeps the session across mode switches so only intents start the palette over", () => {
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     let state: CommandPaletteUiState = {
       open: false,
       mode: "command",
@@ -137,7 +187,277 @@ describe("buildThreadActionItems", () => {
     expect(labels("pnpm up")).toEqual(["Threads"]);
   });
 
+<<<<<<< HEAD
   it("hides subagent threads and delegated tasks but keeps forks", () => {
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("runs the command for its whole name over a thread with that title, and lists the open thread last", () => {
+    const threads = [
+      makeThread({ id: ThreadId.make("thread-new"), title: "New thread" }),
+      makeThread({ id: ThreadId.make("thread-open"), title: "New thread layout" }),
+      makeThread({ id: ThreadId.make("thread-other"), title: "New thread button" }),
+    ];
+    const threadSearchItems = buildThreadActionItems({
+      threads,
+      activeThread: threads[1]!,
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [
+        {
+          value: "actions",
+          label: "Actions",
+          items: [
+            {
+              kind: "action",
+              value: "action:new-thread",
+              searchTerms: ["New thread in t3code"],
+              title: "New thread in t3code",
+              icon: null,
+              run: async () => undefined,
+            },
+          ],
+        },
+      ],
+      query: "new thread",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems,
+    });
+    expect(groups.map((group) => group.label)).toEqual(["Actions", "Threads"]);
+    expect(groups[1]?.items.at(-1)?.title).toBe("New thread layout");
+  });
+
+  it("lists a project above threads that only hold its name when the name is typed", () => {
+    const threadSearchItems = buildThreadActionItems({
+      threads: [makeThread({ title: "Lakebed performance gains" })],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const projectSearchItems = [
+      {
+        kind: "action" as const,
+        value: "project:lakebed",
+        searchTerms: ["Lakebed", "/code/lakebed"],
+        title: "Lakebed",
+        icon: null,
+        run: async () => undefined,
+      },
+    ];
+    const labels = (query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [],
+        query,
+        isInSubmenu: false,
+        projectSearchItems,
+        threadSearchItems,
+      }).map((group) => group.label);
+    expect(labels("lakebed")).toEqual(["Projects", "Threads"]);
+    expect(labels("lake")).toEqual(["Threads", "Projects"]);
+  });
+
+  it("keeps a command first over a thread in daily use that matches as well", () => {
+    const now = Date.parse("2026-10-23T00:00:00.000Z");
+    const threadSearchItems = buildThreadActionItems({
+      threads: [
+        makeThread({
+          title: "New onboarding flow",
+          latestUserMessageAt: "2026-10-22T00:00:00.000Z",
+          opens: { openedAt: Date.parse("2026-10-22T00:00:00.000Z"), score: 7, picks: [] },
+        }),
+      ],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [
+        {
+          value: "actions",
+          label: "Actions",
+          items: [
+            {
+              kind: "action",
+              value: "action:new-thread",
+              searchTerms: ["new thread", "chat"],
+              title: "New thread",
+              icon: null,
+              run: async () => undefined,
+            },
+          ],
+        },
+      ],
+      query: "new",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems,
+      now,
+    });
+    expect(groups.map((group) => group.label)).toEqual(["Actions", "Threads"]);
+  });
+
+  it("ranks an order-independent setting title match above a split context match", () => {
+    const settingsSearchItems = [
+      {
+        kind: "action" as const,
+        value: "setting:context-match",
+        searchTerms: ["Pairing settings", "remote backend"],
+        title: "Context match",
+        icon: null,
+        run: async () => undefined,
+      },
+      {
+        kind: "action" as const,
+        value: "setting:remote-pairing",
+        searchTerms: ["Remote pairing", "connections"],
+        title: "Remote pairing",
+        icon: null,
+        run: async () => undefined,
+      },
+    ];
+
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "pairing remote",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      settingsSearchItems,
+      threadSearchItems: [],
+    });
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.value).toBe("settings-search");
+    expect(groups[0]?.items.map((item) => item.value)).toEqual([
+      "setting:remote-pairing",
+      "setting:context-match",
+    ]);
+  });
+
+  it("searches a styled command title by its plain text", () => {
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [
+        {
+          value: "actions",
+          label: "Actions",
+          items: [
+            {
+              kind: "action",
+              value: "action:new-thread",
+              searchTerms: ["new thread", "chat"],
+              // Styled: not a string, so only `searchTitle` holds its words.
+              title: ["New thread in ", "t3code"],
+              searchTitle: "New thread in t3code",
+              icon: null,
+              run: async () => undefined,
+            },
+          ],
+        },
+      ],
+      query: "> new t3code",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+    });
+    expect(groups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
+      "action:new-thread",
+    ]);
+  });
+
+  it("forgives a typo in a setting name when nothing matches exactly", () => {
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "keybindngs",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+      settingsSearchItems: [
+        {
+          kind: "action",
+          value: "setting:keybindings",
+          title: "Keybindings",
+          searchTerms: ["Keybindings", "General", "shortcuts"],
+          icon: null,
+          run: async () => undefined,
+        },
+      ],
+    });
+    expect(groups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
+      "setting:keybindings",
+    ]);
+  });
+
+  it("normalizes case independently of the host locale", () => {
+    const toLocaleLowerCase = String.prototype.toLocaleLowerCase;
+    const localeLowerCase = vi
+      .spyOn(String.prototype, "toLocaleLowerCase")
+      .mockImplementation(function (this: string) {
+        return toLocaleLowerCase.call(this, "tr");
+      });
+    try {
+      const groups = filterCommandPaletteGroups({
+        activeGroups: [],
+        query: "GIT",
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems: [],
+        settingsSearchItems: [
+          {
+            kind: "action",
+            value: "setting:version-control",
+            title: "Version control",
+            searchTerms: ["git"],
+            icon: null,
+            run: async () => undefined,
+          },
+        ],
+      });
+      expect(groups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
+        "setting:version-control",
+      ]);
+    } finally {
+      localeLowerCase.mockRestore();
+    }
+  });
+
+  it("surfaces threads when the query is their ID, without outranking title matches", () => {
+    const idThread = makeThread({
+      id: ThreadId.make("thread-alpha-1234"),
+      title: "Unrelated work",
+      updatedAt: "2026-03-05T00:00:00.000Z",
+    });
+    const titleThread = makeThread({
+      id: ThreadId.make("thread-other-9999"),
+      title: "Fix thread-alpha-1234 flakes",
+      updatedAt: "2026-03-04T00:00:00.000Z",
+    });
+    const items = buildThreadActionItems({
+      threads: [idThread, titleThread],
+      projectByKey: new Map([[`${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`, { title: "T3 Code" }]]),
+      icon: null,
+      runThread: async (_thread) => undefined,
+    });
+
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "  THREAD-ALPHA-1234  ",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      settingsSearchItems: [],
+      threadSearchItems: items,
+    });
+
+    expect(groups.flatMap((group) => group.items)).toEqual([
+      expect.objectContaining({ value: `thread:${LOCAL_ENVIRONMENT_ID}:${titleThread.id}` }),
+      expect.objectContaining({ value: `thread:${LOCAL_ENVIRONMENT_ID}:${idThread.id}` }),
+    ]);
+  });
+
+  it("hides subagent threads and tasks shown under their parent but keeps forks", () => {
+=======
+  it("hides subagent threads and tasks shown under their parent but keeps forks", () => {
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const parentId = ThreadId.make("parent");
     const delegatedId = ThreadId.make("delegated");
     const items = buildThreadActionItems({
@@ -221,6 +541,7 @@ describe("buildThreadActionItems", () => {
       "thread:environment-local:mid-word",
     ]);
   });
+<<<<<<< HEAD
 
   it("excludes orphan remote delegates and departed handoff copies even outside delegatedUnderParent", () => {
     const items = buildThreadActionItems({
@@ -348,6 +669,169 @@ it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
     ]);
   },
 );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("breaks ties between equal matches by latest user message", () => {
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({
+          id: ThreadId.make("prefix-stale"),
+          title: "Auth refactor",
+          updatedAt: "2026-03-20T00:00:00.000Z",
+          latestUserMessageAt: "2025-09-01T00:00:00.000Z",
+        }),
+        makeThread({
+          id: ThreadId.make("word-fresh"),
+          title: "Fix auth refresh",
+          updatedAt: "2026-03-10T00:00:00.000Z",
+          latestUserMessageAt: "2026-03-10T00:00:00.000Z",
+        }),
+      ],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "auth",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: items,
+      now: Date.parse("2026-03-20T00:00:00.000Z"),
+    });
+
+    expect(groups[0]?.items.map((item) => item.value)).toEqual([
+      "thread:environment-local:word-fresh",
+      "thread:environment-local:prefix-stale",
+    ]);
+  });
+});
+
+describe("filterPinnedBrowseEntries", () => {
+  it("matches an existing pinned destination without Windows casing", () => {
+    const windowsEntries = [
+      { name: "Repo", fullPath: "C:\\projects\\Repo" },
+      { name: "work", fullPath: "C:\\projects\\work" },
+    ];
+    expect(
+      filterPinnedBrowseEntries({
+        browseEntries: windowsEntries,
+        filterQuery: "repo",
+        pinnedDirectoryName: "repo",
+        caseSensitive: false,
+      }),
+    ).toEqual({
+      visibleEntries: windowsEntries,
+      exactEntry: windowsEntries[0],
+    });
+    const decomposed = { name: "De\u0301veloppement", fullPath: "/Users/me/De\u0301veloppement" };
+    expect(
+      filterPinnedBrowseEntries({
+        browseEntries: [decomposed],
+        filterQuery: "D\u00e9veloppement",
+        pinnedDirectoryName: "repo",
+        caseSensitive: true,
+      }).exactEntry,
+    ).toBe(decomposed);
+    expect(
+      filterPinnedBrowseEntries({
+        browseEntries: [
+          { name: "\u212B", fullPath: "/home/me/\u212B" },
+          { name: "A\u030A", fullPath: "/home/me/A\u030A" },
+        ],
+        filterQuery: "\u00C5",
+        pinnedDirectoryName: "repo",
+        caseSensitive: true,
+      }).exactEntry,
+    ).toBeNull();
+  });
+});
+
+it.each([
+  "#10839",
+  "10839",
+  "pingdotgg/t3code#10839",
+  "https://github.com/pingdotgg/t3code/pull/10839",
+])("finds linked threads from PR query %s", (query) => {
+  const items = buildThreadActionItems({
+    threads: [
+      makeThread({
+        title: "Implementation",
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 10839,
+            url: "https://github.com/pingdotgg/t3code/pull/10839",
+            source: "manual",
+            linkedAt: "2026-09-08T00:00:00Z",
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      }),
+      makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
+    ],
+    projectByKey: new Map(),
+    icon: null,
+    runThread: async () => undefined,
+  });
+  const groups = filterCommandPaletteGroups({
+    activeGroups: [],
+    query,
+    isInSubmenu: false,
+    projectSearchItems: [],
+    threadSearchItems: items,
+  });
+  expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
+    "Implementation",
+  ]);
+});
+=======
+});
+
+it.each([
+  "#10839",
+  "10839",
+  "pingdotgg/t3code#10839",
+  "https://github.com/pingdotgg/t3code/pull/10839",
+])("finds linked threads from PR query %s", (query) => {
+  const items = buildThreadActionItems({
+    threads: [
+      makeThread({
+        title: "Implementation",
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 10839,
+            url: "https://github.com/pingdotgg/t3code/pull/10839",
+            source: "manual",
+            linkedAt: "2026-09-08T00:00:00Z",
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      }),
+      makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
+    ],
+    projectByKey: new Map(),
+    icon: null,
+    runThread: async () => undefined,
+  });
+  const groups = filterCommandPaletteGroups({
+    activeGroups: [],
+    query,
+    isInSubmenu: false,
+    projectSearchItems: [],
+    threadSearchItems: items,
+  });
+  expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
+    "Implementation",
+  ]);
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 describe("command palette search return", () => {
   const picker = { addonIcon: null, groups: [] };
@@ -371,4 +855,145 @@ describe("command palette search return", () => {
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
   });
+<<<<<<< HEAD
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("cannot return to an old picker after a new search replaces it", () => {
+    let state = reduceCommandPaletteSearchState(createCommandPaletteSearchState("old"), {
+      type: "push",
+      view: picker,
+    });
+    state = reduceCommandPaletteSearchState(state, { type: "reset", query: "fresh" });
+    state = reduceCommandPaletteSearchState(state, { type: "back" });
+    expect(state.query).toBe("fresh");
+    expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("returning from file and content search", () => {
+  const root: CommandPaletteUiState = {
+    open: true,
+    mode: "command",
+    openIntent: null,
+    session: 0,
+  };
+  const query = "https://github.com/acme/web/pull/7";
+  const context = {
+    query,
+    linkedThreadSearch: {
+      kind: "search" as const,
+      query,
+      linkedThreads: {
+        environmentId: EnvironmentId.make("remote"),
+        threads: [
+          {
+            id: ThreadId.make("linked-thread"),
+            projectId: ProjectId.make("project"),
+            title: "Completed work",
+            archivedAt: "2026-09-01T00:00:00.000Z",
+          },
+        ],
+      },
+    },
+  };
+
+  it.each(["files", "content"] as const)(
+    "Escape from %s restores the query and linked-thread results",
+    (mode) => {
+      const child = reduceCommandPaletteUiState(root, { _tag: "OpenChildSearch", mode, context });
+      expect(child.mode).toBe(mode);
+      const returned = reduceCommandPaletteUiState(child, { _tag: "BackToCommand" });
+      expect(returned).toEqual({ ...root, restoredSearch: context });
+      expect(reduceCommandPaletteUiState(returned, { _tag: "BackToCommand" })).toEqual(returned);
+    },
+  );
+
+  it("closing a child search discards its return context before reopening", () => {
+    const child: CommandPaletteUiState = { ...root, mode: "files", parentSearch: context };
+    const closed = reduceCommandPaletteUiState(child, { _tag: "SetOpen", open: false });
+    expect(closed).toEqual({ open: false, mode: "files", openIntent: null, session: 0 });
+    expect(reduceCommandPaletteUiState(closed, { _tag: "BackToCommand" })).toEqual(closed);
+    expect(reduceCommandPaletteUiState(closed, { _tag: "SetOpen", open: true })).toEqual(root);
+  });
+});
+
+it("resolves project metadata and browse roots within the active environment", () => {
+  const local = { title: "Local project", workspaceRoot: "/local/repo" };
+  const remote = { title: "Remote project", workspaceRoot: "/remote/repo" };
+  const projects = new Map([
+    ["local:shared-project", local],
+    ["remote:shared-project", remote],
+  ]);
+  expect(
+    resolveCommandPaletteProject(projects, EnvironmentId.make("local"), PROJECT_ID),
+  ).toBeUndefined();
+  const sharedId = ProjectId.make("shared-project");
+  expect(resolveCommandPaletteProject(projects, EnvironmentId.make("local"), sharedId)).toBe(local);
+  expect(resolveCommandPaletteProject(projects, EnvironmentId.make("remote"), sharedId)).toBe(
+    remote,
+  );
+  expect(resolveCommandPaletteProject(projects, null, sharedId)).toBeUndefined();
+  expect(resolveCommandPaletteProject(projects, EnvironmentId.make("local"), null)).toBeUndefined();
+});
+
+describe("newThreadNoProjectIndex", () => {
+  const entry = (pinned = false, isPreferred = false, isScratch = false) => ({
+    pinned,
+    isPreferred,
+    isScratch,
+  });
+
+  it("goes after the pinned projects and the first unpinned one", () => {
+    expect(newThreadNoProjectIndex([entry(false, true), entry(true), entry(true), entry()])).toBe(
+      3,
+    );
+    expect(newThreadNoProjectIndex([entry(false, true), entry(), entry(false, false, true)])).toBe(
+      1,
+    );
+  });
+
+  it("keeps a pinned or current scratch project in its own place", () => {
+    expect(newThreadNoProjectIndex([entry(false, true, true), entry()])).toBe(0);
+    expect(newThreadNoProjectIndex([entry(true), entry(true, false, true), entry()])).toBe(1);
+  });
+});
+=======
+});
+
+describe("returning from file and content search", () => {
+  const root: CommandPaletteUiState = {
+    open: true,
+    mode: "command",
+    openIntent: null,
+    session: 0,
+  };
+  const query = "https://github.com/acme/web/pull/7";
+  const context = {
+    query,
+    linkedThreadSearch: {
+      kind: "search" as const,
+      query,
+      linkedThreads: {
+        environmentId: EnvironmentId.make("remote"),
+        threads: [
+          {
+            id: ThreadId.make("linked-thread"),
+            projectId: ProjectId.make("project"),
+            title: "Completed work",
+            archivedAt: "2026-09-01T00:00:00.000Z",
+          },
+        ],
+      },
+    },
+  };
+
+  it("closing a child search discards its return context before reopening", () => {
+    const child: CommandPaletteUiState = { ...root, mode: "files", parentSearch: context };
+    const closed = reduceCommandPaletteUiState(child, { _tag: "SetOpen", open: false });
+    expect(closed).toEqual({ open: false, mode: "files", openIntent: null, session: 0 });
+    expect(reduceCommandPaletteUiState(closed, { _tag: "BackToCommand" })).toEqual(closed);
+    expect(reduceCommandPaletteUiState(closed, { _tag: "SetOpen", open: true })).toEqual(root);
+  });
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

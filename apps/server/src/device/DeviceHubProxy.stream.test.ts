@@ -1,3 +1,4 @@
+import * as DeviceClient from "./DeviceClient.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeNet from "node:net";
@@ -16,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as DeviceService from "./DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
 
 it.effect("preserves binary input and admission frames through the real socket proxy", () =>
@@ -65,13 +66,17 @@ it.effect("preserves binary input and admission frames through the real socket p
           } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
         ),
         Layer.provide(
-          Layer.succeed(DeviceService.DeviceService, {
-            currentReadiness: () =>
-              Effect.succeed({
-                hostId: LOCAL_DEVICE_HOST_ID,
-                hub: { origin: `http://127.0.0.1:${address.port}` },
-              }),
-          } as DeviceService.DeviceService["Service"]),
+          DeviceClient.layerLocal.pipe(
+            Layer.provideMerge(
+              Layer.succeed(DeviceService.DeviceService, {
+                currentReadiness: () =>
+                  Effect.succeed({
+                    hostId: LOCAL_DEVICE_HOST_ID,
+                    hub: { origin: `http://127.0.0.1:${address.port}` },
+                  }),
+              } as DeviceService.DeviceService["Service"]),
+            ),
+          ),
         ),
       ),
     );

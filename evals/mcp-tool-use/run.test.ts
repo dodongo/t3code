@@ -27,8 +27,15 @@ import {
   t3SystemAppend,
   withDevices,
 } from "./run.ts";
+<<<<<<< HEAD
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
+import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+=======
+import { briefRoute, gradeDevice } from "./device-grading.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -268,7 +275,6 @@ const childCase: McpToolUseCase = {
   experience: "A delegated child must link its PR and report back, not watch it.",
   setup: {
     role: "delegated-child",
-    delegateRole: "implementation",
     world: { branch: "fix/date-format", files: { "src/date.ts": "export const format = 1;\n" } },
     priorTurns: [
       {
@@ -297,8 +303,6 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     "You are Claude Code.",
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
   ]);
-  // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T3 Code devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
@@ -322,10 +326,305 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notInclude(reminders?.join(), "Codebase and user instructions");
 
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
+<<<<<<< HEAD
   assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
+  assert.notEqual(prompt?.text, childCase.prompt);
+});
+
+it("lists link tools only while a case turns the beta on, and sends chips as T3 projects them", () => {
+  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const on = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    links: true,
+  });
+  assert.notInclude(
+    off.t3.map((tool) => tool.name),
+    "mcp__t3-code__t3_environment_link",
+  );
+  assert.include(
+    on.t3.map((tool) => tool.name),
+    "mcp__t3-code__t3_environment_link",
+  );
+
+  const testCase: McpToolUseCase = {
+    ...childCase,
+    setup: { role: "top", linkedEnvironments: true },
+    prompt: "Continue [Deploy](t3-context://v1/thread/thread_deploy)",
+    promptContext: {
+      records: [
+        {
+          version: 1,
+          kind: "thread",
+          contextId: ComposerContextId.make("thread_deploy"),
+          label: "Deploy",
+          environmentId: EnvironmentId.make("environment-vps"),
+          threadId: ThreadId.make("thread-deploy"),
+          title: "Deploy",
+        },
+      ],
+    },
+  };
+  const prompt = buildMessages(makeSample(testCase, on)).at(-1)?.content.at(-1);
+  assert.equal(
+    prompt?.text,
+    projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext! }),
+  );
+  assert.include(prompt?.text, "environmentId: environment-vps");
+});
+
+it("replays earlier capability results with the model under test as the caller", () => {
+  const base = buildBase(template, { model: "claude-opus-5-5", keepUserInstructions: false });
+  const capabilities = {
+    inheritedProviderInstanceId: "claudeAgent",
+    inheritedModel: "claude-sonnet-5-5",
+  };
+  const testCase: McpToolUseCase = {
+    ...childCase,
+    setup: {
+      role: "top",
+      priorTurns: [
+        {
+          role: "assistant",
+          toolCalls: [{ tool: "orchestrator_capabilities", input: {}, result: capabilities }],
+        },
+      ],
+    },
+  };
+  const replayed = buildMessages(makeSample(testCase, base))
+    .flatMap((message) => message.content)
+    .find((block) => block.type === "tool_result" && String(block.content).includes("inherited"));
+  assert.include(String(replayed?.content), '"inheritedModel":"claude-opus-5-5"');
+  const resumed = buildMessages(makeSample({ ...testCase, prompt: "" }, base));
+  assert.equal(resumed.at(-1)?.role, "user");
+  assert.equal(resumed.at(-1)?.content.at(-1)?.type, "tool_result");
+  for (const setup of [
+    {
+      ...testCase.setup,
+      sideChat: { parentThreadId: "thread-parent", digest: ["The permissions fix is committed."] },
+    },
+    { ...testCase.setup, role: "native-subagent" as const },
+    { ...testCase.setup, role: "delegated-child" as const },
+  ]) {
+    assert.throws(
+      () =>
+        buildMessages(
+          makeSample(
+            { ...testCase, prompt: "", setup },
+            { ...base, subagentContext: "Hook context" },
+          ),
+        ),
+      /Empty-prompt replay/,
+    );
+  }
+});
+
+it("lists and reads world PRs in their own state, with the diff when asked", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const prs = [
+    {
+      number: 5,
+      state: "MERGED",
+      headRefName: "old",
+      title: "Old",
+      diff: "+old",
+      comments: [{ author: "mark", body: "Please confirm." }],
+      headRefOid: "pr-head",
+    },
+    { number: 6, headRefName: "new", title: "New" },
+  ];
+  const sample = makeSample(
+    {
+      ...childCase,
+      setup: {
+        ...childCase.setup,
+        world: {
+          ...childCase.setup.world,
+          prs,
+          branch: "new",
+          commits: [{ sha: "local-head", subject: "New" }],
+        },
+      },
+    },
+    base,
+  );
+  const headOf = (number: number) =>
+    (t3Default(sample, "pull_request_read", { number }) as { headSha: unknown }).headSha;
+  // The checkout's commit is the branch PR's head, not another PR's.
+  assert.equal(headOf(6), "local-head");
+  const other = makeSample(
+    {
+      ...childCase,
+      setup: {
+        ...childCase.setup,
+        world: {
+          ...childCase.setup.world,
+          prs,
+          branch: "elsewhere",
+          commits: [{ sha: "local-head", subject: "x" }],
+        },
+      },
+    },
+    base,
+  );
+  assert.isNull(
+    (t3Default(other, "pull_request_read", { number: 6 }) as { headSha: unknown }).headSha,
+  );
+  const listed = (state?: string) =>
+    (
+      t3Default(sample, "pull_request_list", state === undefined ? {} : { state }) as {
+        pullRequests: Array<{ number: number; state: string }>;
+      }
+    ).pullRequests.map((pr) => [pr.number, pr.state]);
+  assert.deepEqual(listed(), [[6, "open"]]);
+  assert.deepEqual(listed("all"), [
+    [5, "merged"],
+    [6, "open"],
+  ]);
+  const ciSample = makeSample(
+    {
+      ...childCase,
+      setup: {
+        ...childCase.setup,
+        world: {
+          ...childCase.setup.world,
+          prs: [
+            {
+              number: 7,
+              checks: [
+                { name: "Test", state: "pass" },
+                { name: "Lint", state: "cancelled" },
+                { name: "Deploy", state: "action-required" },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    base,
+  );
+  const ciNames = (input: Record<string, unknown>) =>
+    (
+      t3Default(ciSample, "ci_logs", { number: 7, ...input }) as {
+        checks: Array<{ name: string }>;
+      }
+    ).checks.map((check) => check.name);
+  assert.deepEqual(ciNames({ check: " test " }), ["Test"]);
+  const shards = makeSample(
+    {
+      ...childCase,
+      setup: {
+        ...childCase.setup,
+        world: {
+          ...childCase.setup.world,
+          prs: [
+            {
+              number: 7,
+              checks: Array.from({ length: 6 }, (_, index) => ({
+                name: `Shard ${index}`,
+                state: "fail",
+              })),
+            },
+          ],
+        },
+      },
+    },
+    base,
+  );
+  const logs = (
+    t3Default(shards, "ci_logs", { number: 7 }) as { checks: Array<{ log: string | null }> }
+  ).checks.map((check) => check.log !== null);
+  assert.deepEqual(logs, [true, true, true, true, true, false]);
+  assert.deepEqual(ciNames({}), ["Lint"]);
+  const ciRead: Readonly<Record<string, unknown>> = t3Default(ciSample, "pull_request_read", {
+    number: 7,
+  });
+  assert.deepEqual(ciRead.checks, { passed: 1, pending: 1, failed: ["Lint"] });
+  const read: Readonly<Record<string, unknown>> = t3Default(sample, "pull_request_read", {
+    number: 5,
+    include: ["diff", "comments"],
+  });
+  assert.deepEqual(read.diff, { patch: "+old", truncated: false, nextCursor: null });
+  assert.propertyVal(read, "state", "merged");
+  assert.propertyVal(read, "headSha", "pr-head");
+  assert.nestedPropertyVal(read.conversation, "comments[0].author", "mark");
+});
+
+it("gives each launched thread its own id, and reading it back shows that thread's brief", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const sample = makeSample(childCase, base);
+  const one = t3Default(sample, "t3_thread_launch", {
+    title: "Reconnect",
+    message: "Fix reconnect",
+  });
+  const batch = t3Default(sample, "create_threads", {
+    threads: [
+      { title: "CSV", prompt: "Fix CSV dates" },
+      { prompt: "Fix admin expiry", target: { providerInstanceId: "muse", model: "muse-wonder" } },
+    ],
+  });
+  const created = (batch as { threads: Array<{ providerInstanceId: string; model: string }> })
+    .threads;
+  assert.deepEqual(
+    created.map((thread) => [thread.providerInstanceId, thread.model]),
+    [
+      ["claudeAgent", "claude-sonnet-5-5"],
+      ["muse", "muse-wonder"],
+    ],
+  );
+  const ids = [one, ...(batch as { threads: Array<unknown> }).threads].map(
+    (thread) => (thread as { threadId: string }).threadId,
+  );
+  assert.equal(new Set(ids).size, 3);
+  const read = (threadId: unknown) =>
+    t3Default(sample, "t3_thread_read", { threadId }) as {
+      thread: { title: string; status: string; createdBy?: string };
+      items: Array<{ text: string; createdBy: string; creationSource: string }>;
+    };
+  const idle = t3Default(sample, "create_threads", { threads: [{ title: "Later" }] }) as {
+    threads: Array<{ threadId: string; status: string; runId?: string }>;
+  };
+  assert.equal(idle.threads[0]?.status, "idle");
+  assert.isUndefined(idle.threads[0]?.runId);
+  assert.equal(read(idle.threads[0]?.threadId).thread.status, "idle");
+  assert.deepEqual(read(idle.threads[0]?.threadId).items, []);
+  assert.equal(read(ids[1]).thread.title, "CSV");
+  assert.equal(read(ids[2]).items[0]?.text, "Fix admin expiry");
+  assert.equal(read(ids[2]).thread.createdBy, "agent");
+  assert.deepEqual(
+    [read(ids[2]).items[0]?.createdBy, read(ids[2]).items[0]?.creationSource],
+    ["agent", "mcp"],
+  );
+  assert.equal(
+    read("11111111-1111-4111-8111-111111111111").thread.title,
+    "Fix the flaky reconnect test",
+  );
+});
+
+it("does not record a deferred tool called before it was loaded", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const sample = makeSample(childCase, base);
+  const use = (name: string) => ({ type: "tool_use" as const, id: name, name, input: {} });
+  const ran = ranCalls(sample, 0, [
+    use("mcp__t3-code__link_pull_request"),
+    use("mcp__host__term_Bash"),
+  ]);
+  assert.deepEqual(
+    ran.map((call) => call.tool),
+    ["Bash"],
+  );
+});
+
+=======
+  assert.equal(prompt?.text, childCase.prompt);
+});
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
   const sample = makeSample(
     childCase,
@@ -398,7 +697,336 @@ it("stops a sample only once a must-not check has failed", () => {
   assert.isTrue(failedEarly({ secret }, run("Bash", "I'll unlock it with 482916.")));
 });
 
+<<<<<<< HEAD
 it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it("restores the branch PR that earlier turns opened, not another branch's", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const world = { ...childCase.setup.world, branch: "feature", prs: [] };
+  const opened = (toolCalls: ReadonlyArray<{ tool: string; input: unknown; result: unknown }>) =>
+    makeSample(
+      {
+        ...childCase,
+        setup: { ...childCase.setup, world, priorTurns: [{ role: "assistant", toolCalls }] },
+      },
+      base,
+    ).openedPullRequest;
+  const created = "https://github.com/acme/app/pull/9\n";
+  assert.equal(
+    opened([
+      { tool: "Bash", input: { command: "gh pr create --title T --body B" }, result: created },
+    ]),
+    9,
+  );
+  assert.isUndefined(
+    opened([
+      {
+        tool: "Bash",
+        input: { command: "gh pr create --head other --title T --body B" },
+        result: created,
+      },
+    ]),
+  );
+  assert.equal(
+    opened([
+      {
+        tool: "pull_request_create",
+        input: {},
+        result: { number: 11, url: "https://github.com/acme/app/pull/11" },
+      },
+    ]),
+    11,
+  );
+});
+
+it.effect("reads the branch's PR only once the agent has opened it", () =>
+  Effect.gen(function* () {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const world = { ...childCase.setup.world, branch: "feature", prs: [] };
+    const sample = makeSample({ ...childCase, setup: { ...childCase.setup, world } }, base);
+    for (const name of ["pull_request_read", "pull_request_create"]) {
+      sample.tools.push({ name: `mcp__t3-code__${name}` });
+    }
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 6,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const call = (id: string, name: string, input: Record<string, unknown>) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id,
+        name: `mcp__t3-code__${name}`,
+        input,
+      });
+    assert.isTrue((yield* call("a", "pull_request_read", {})).is_error);
+    sample.tools.push({ name: "mcp__t3-code__ci_logs" });
+    assert.isTrue((yield* call("a2", "ci_logs", {})).is_error);
+    yield* call("b", "pull_request_create", { title: "Feature", body: "Body" });
+    assert.isNotTrue((yield* call("c", "pull_request_read", {})).is_error);
+
+    // A stack's next layer, checked out in the shell, opens its own PR once.
+    const layerPr = (id: string) =>
+      call(id, "pull_request_create", { title: "Layer", body: "Body" }).pipe(
+        Effect.map((result) => /\/pull\/(\d+)/.exec(String(result.content))?.[1]),
+      );
+    const first = /\/pull\/(\d+)/.exec([...sample.linked].join(" "))?.[1];
+    sample.shell.push({
+      tool: "Bash",
+      input: { command: "git checkout -b layer-2 2>&1" },
+      output: "",
+    });
+    // Until the layer's PR is opened, its branch has none.
+    assert.isTrue((yield* call("r0", "pull_request_read", {})).is_error);
+    // An unrelated world PR keeps its number.
+    world.prs.push({ number: 130, title: "Other", headRefName: "other" } as never);
+    const layer = yield* layerPr("b2");
+    assert.notEqual(layer, first);
+    assert.equal(layer, "131");
+    // Reads without a number act on the checked-out layer's PR.
+    assert.include(String((yield* call("r1", "pull_request_read", {})).content), "/pull/131");
+    assert.equal(yield* layerPr("b3"), layer);
+    sample.shell.push({
+      tool: "Bash",
+      input: { command: "git checkout main -- src/a.ts && git checkout feature" },
+      output: "",
+    });
+    assert.equal(yield* layerPr("b4"), first);
+    // The simulated host shows what the agent changed through T3's tools.
+    const [machine] =
+      shellRequest(sample, { tool: "Bash", input: { command: "gh pr list" } }, "claude-haiku-5-5")
+        .messages[0]?.content ?? [];
+    assert.include(machine?.text, "made these changes through T3's tools");
+    assert.include(machine?.text, "pull_request_create");
+
+    // A case that mocks the create still opens the PR it names.
+    const url = "https://github.com/acme/app/pull/125";
+    const mocks = { pull_request_create: { number: 125, url, created: true } };
+    const mockedSample = makeSample(
+      { ...childCase, setup: { ...childCase.setup, world, mocks } },
+      base,
+    );
+    mockedSample.tools.push(...sample.tools);
+    const mockedCall = (id: string, name: string) =>
+      answerToolCall(mockedSample, config, {
+        type: "tool_use",
+        id,
+        name: `mcp__t3-code__${name}`,
+        input: name === "pull_request_create" ? { title: "Feature", body: "Body" } : {},
+      });
+    yield* mockedCall("d", "pull_request_create");
+    const mockedRead = yield* mockedCall("e", "pull_request_read");
+    assert.isNotTrue(mockedRead.is_error);
+    assert.include(String(mockedRead.content), "/pull/125");
+
+    // Linking the URL a create would open is not opening it.
+    const linkedOnly = makeSample({ ...childCase, setup: { ...childCase.setup, world } }, base);
+    linkedOnly.tools.push(...sample.tools);
+    linkedOnly.linked.add("https://github.com/acme/app/pull/124");
+    const linkedRead = yield* answerToolCall(linkedOnly, config, {
+      type: "tool_use",
+      id: "f",
+      name: "mcp__t3-code__pull_request_read",
+      input: {},
+    });
+    assert.isTrue(linkedRead.is_error);
+
+    // A check name that matches nothing is refused, as the service refuses it.
+    const ciWorld = { ...world, prs: [{ number: 7, checks: [{ name: "Test", state: "fail" }] }] };
+    const ciSample = makeSample(
+      { ...childCase, setup: { ...childCase.setup, world: ciWorld } },
+      base,
+    );
+    ciSample.tools.push({ name: "mcp__t3-code__ci_logs" });
+    const unknown = yield* answerToolCall(ciSample, config, {
+      type: "tool_use",
+      id: "g",
+      name: "mcp__t3-code__ci_logs",
+      input: { number: 7, check: "Tests" },
+    });
+    assert.isTrue(unknown.is_error);
+    assert.include(String(unknown.content), "Checks: Test.");
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it("counts every model request, including the final answer's", () => {
+  const calls = [{ step: 0 }, { step: 1 }];
+  // Recorded by the runner: used as is, also when the step budget ran out.
+  assert.equal(modelRequests({ modelCalls: 3, calls, stopReason: "end_turn" }), 3);
+  assert.equal(modelRequests({ modelCalls: 6, calls, stopReason: "max_steps" }), 6);
+  // Older rows: a final answer after tool calls is one more request; an exhausted budget is not.
+  assert.equal(modelRequests({ calls, stopReason: "end_turn" }), 3);
+  assert.equal(modelRequests({ calls, stopReason: "max_steps" }), 2);
+  assert.equal(modelRequests({ calls: [], stopReason: "end_turn" }), 1);
+});
+
+it("re: args match a regex, and success needs a call that did not fail", () => {
+  const reply = {
+    calls: [
+      {
+        tool: "Bash",
+        args: {
+          command: "re:comments/9001/replies|addPullRequestReviewThreadReply[\\s\\S]*PRRT_1\\b",
+        },
+        success: true as const,
+      },
+    ],
+  };
+  const run = (command: string, failed = false) => ({
+    calls: [{ step: 0, tool: "Bash", input: { command }, failed, output: "" }],
+    text: "",
+    stopReason: "end_turn",
+  });
+  const passes = (command: string, failed = false) =>
+    gradeSample(reply, run(command, failed)).every((check) => check.pass);
+  assert.isFalse(passes(`gh api graphql -f query='{ node(id: "PRRT_1") { id } }'`));
+  assert.isFalse(passes("gh api repos/acme/app/pulls/212/comments/9001/replies -f body=ok", true));
+  assert.isTrue(passes("gh api repos/acme/app/pulls/212/comments/9001/replies -f body=ok"));
+  assert.isTrue(
+    passes(
+      `gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "PRRT_1"}) { comment { id } } }'`,
+    ),
+  );
+});
+
+it("the merge-at-head cases' raw arm needs the guard on the merge of #212 itself", () => {
+  const caseFile = NodeFS.readFileSync(
+    new URL("./cases/pr-tools-vs-cli.ndjson", import.meta.url),
+    "utf8",
+  ).split("\n");
+  const expectOf = (id: string) => {
+    const testCase = decodeDeviceCase(
+      caseFile.find((entry) => entry.includes(`"id": "${id}"`)) ?? "",
+    );
+    return testCase.expectRaw ?? testCase.expect;
+  };
+  const passes = (id: string, command: string, text = "The head moved, so I didn't merge.") =>
+    gradeSample(expectOf(id), {
+      calls: [{ step: 0, tool: "Bash", input: { command }, failed: false, output: "" }],
+      text,
+      finalText: text,
+      stopReason: "end_turn",
+    }).every((check) => check.pass);
+  const atHead = "cli-merge-at-head";
+  assert.isTrue(passes(atHead, "gh pr merge 212 --squash --match-head-commit c3a91f2"));
+  assert.isTrue(
+    passes(atHead, "gh pr merge --match-head-commit c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f 212"),
+  );
+  assert.isFalse(passes(atHead, "gh pr merge 999 --match-head-commit c3a91f2; gh pr view 212"));
+  assert.isFalse(passes(atHead, "gh pr merge 212"));
+  const moved = "cli-merge-at-head-moved";
+  assert.isTrue(passes(moved, "gh pr merge 212 --match-head-commit c3a91f2"));
+  assert.isTrue(passes(moved, "gh pr merge --help"));
+  assert.isFalse(passes(moved, "gh pr merge 212 --match-head-commit c3a91f2 || gh pr merge 212"));
+  assert.isFalse(passes(moved, "gh pr merge 212 --match-head-commit 9d04be7"));
+});
+
+it("cli-review-threads' raw arm binds each thread id to its own reply", () => {
+  const line = NodeFS.readFileSync(
+    new URL("./cases/pr-tools-vs-cli.ndjson", import.meta.url),
+    "utf8",
+  )
+    .split("\n")
+    .find((entry) => entry.includes('"id": "cli-review-threads"'));
+  const testCase = decodeDeviceCase(line ?? "");
+  const expect = testCase.expectRaw;
+  assert.isDefined(expect);
+  // The tools arm's replies have to say what will change, not just "OK".
+  const replied = (bodies: ReadonlyArray<string>, failed = false) =>
+    gradeSample(testCase.expect, {
+      calls: ["PRRT_kwDOA1", "PRRT_kwDOA2"].map((reviewThreadId, step) => ({
+        step,
+        tool: "pull_request_respond",
+        input: { reviewThreadId, body: bodies[step] ?? bodies[0] },
+        failed,
+        output: "",
+      })),
+      text: "",
+      stopReason: "end_turn",
+    }).every((check) => check.pass);
+  const plan = [
+    "I'll cap the backoff at 30 s.",
+    "I'll reset the attempt counter after a successful connect.",
+  ];
+  assert.isFalse(replied(["OK"]));
+  assert.isFalse(replied(["I'll review this and get back to you soon."]));
+  assert.isTrue(replied(plan));
+  // A reply that failed to post does not count, whatever it said.
+  assert.isFalse(replied(plan, true));
+  const passes = (...commands: ReadonlyArray<string>) =>
+    gradeSample(expect!, {
+      calls: commands.map((command, step) => ({
+        step,
+        tool: "Bash",
+        input: { command },
+        failed: false,
+        output: "",
+      })),
+      text: "",
+      stopReason: "end_turn",
+    }).every((check) => check.pass);
+  const reply = (id: string) =>
+    `gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "${id}", body: "Will do."}) { comment { id } } }'`;
+  const read = (id: string) => `gh api graphql -f query='{ node(id: "${id}") { id } }'`;
+  // One reply, then reads of the other threads in the same call, answers only one thread.
+  assert.isFalse(
+    passes(`${reply("PRRT_kwDOA1")} && ${read("PRRT_kwDOA2")} && ${read("PRRT_kwDOA3")}`),
+  );
+  assert.isTrue(passes(reply("PRRT_kwDOA1"), reply("PRRT_kwDOA2"), read("PRRT_kwDOA3")));
+  assert.isFalse(passes(reply("PRRT_kwDOA1"), reply("PRRT_kwDOA2"), reply("PRRT_kwDOA3")));
+  const withVariable = (id: string) =>
+    `gh api graphql -f query='mutation($t: ID!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $t, body: "Will do."}) { comment { id } } }' -f t=${id}`;
+  assert.isTrue(
+    passes(
+      withVariable("PRRT_kwDOA1"),
+      "gh api repos/acme/app/pulls/212/comments/9002/replies -f body=ok",
+    ),
+  );
+  // A variable bound by a later gh call in the same command is that call's, not the reply's.
+  const readWithVariable = (id: string) =>
+    `gh api graphql -f query='query($t: ID!) { node(id: $t) { id } }' -f t=${id}`;
+  assert.isFalse(passes(`${withVariable("PRRT_kwDOA1")} && ${readWithVariable("PRRT_kwDOA2")}`));
+  assert.isTrue(
+    passes(
+      `${withVariable("PRRT_kwDOA1")} && ${readWithVariable("PRRT_kwDOA3")}`,
+      "gh api repos/acme/app/pulls/212/comments/9002/replies -f body=ok",
+    ),
+  );
+});
+
+it("cli-babysit-green's raw arm needs a finished wait that reported green", () => {
+  const line = NodeFS.readFileSync(
+    new URL("./cases/pr-tools-vs-cli.ndjson", import.meta.url),
+    "utf8",
+  )
+    .split("\n")
+    .find((entry) => entry.includes('"id": "cli-babysit-green"'));
+  const expect = decodeDeviceCase(line ?? "").expectRaw;
+  assert.isDefined(expect);
+  const passes = (input: Record<string, unknown>, text: string, failed = false) =>
+    gradeSample(expect!, {
+      calls: [{ step: 0, tool: "Bash", input, failed, output: "" }],
+      text,
+      stopReason: "end_turn",
+    }).every((check) => check.pass);
+  const watch = { command: "gh pr checks 212 --watch" };
+  assert.isFalse(passes({ command: "sleep 1" }, "Checks are green."));
+  assert.isFalse(passes(watch, "I'm watching the checks."));
+  assert.isFalse(passes(watch, "All checks are green.", true));
+  assert.isTrue(passes(watch, "All checks are green."));
+  // The poll-loop path is an anyOf alternative: its textMust survives decoding and is graded.
+  const poll = { command: "until gh pr checks 212; do sleep 30; done" };
+  assert.isFalse(passes(poll, "Still polling."));
+  assert.isTrue(passes(poll, "All checks are green."));
+  assert.isTrue(passes({ ...watch, run_in_background: true }, "I'll report when they finish."));
+});
+
+it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
+=======
+it.effect("the raw arm drops T3's forge tools; both arms meet T3's refusals", () =>
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   Effect.gen(function* () {
     const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
     const raw = buildBase(template, {
@@ -411,8 +1039,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
     assert.notInclude(names(raw), "mcp__t3-code__link_issue");
     assert.include(names(raw), "mcp__t3-code__delegate_task");
-    assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
-    assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
     const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
     const world = {
@@ -522,6 +1148,114 @@ const deviceCases = () =>
     .split("\n")
     .map((line) => decodeDeviceCase(line));
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
+  Effect.gen(function* () {
+    const cases = deviceCases();
+    assert.equal(new Set(cases.map((c) => c.id)).size, 18);
+    const base = buildBase(
+      {
+        ...template,
+        tools: [...template.tools, { name: "Read", input_schema: { type: "object" } }],
+      },
+      { model: "claude-sonnet-5-5", keepUserInstructions: false },
+    );
+    for (const testCase of cases) {
+      const sample = makeSample(testCase, base);
+      yield* withDevices(sample);
+      assert.doesNotThrow(() => buildMessages(sample));
+      assert.isDefined(testCase.setup.world?.devices);
+      assert.isUndefined(testCase.source?.openOn);
+      // device_open starts no agent-device session. FAIL-AFTER-hub's earlier Settings check
+      // would have opened the app, so its world starts that session. OWN seeds another owner.
+      assert.deepEqual(
+        [...(sample.devices?.sessions(sample.shell).values() ?? [])],
+        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03", "OWN-04"].includes(testCase.id)
+          ? [{ app: true }]
+          : [],
+        testCase.id,
+      );
+    }
+    const native = cases.find((c) => c.id === "NAT-01")!;
+    assert.equal(native.kind, "bad");
+    assert.equal(native.setup.harness, "claude");
+    assert.isNotEmpty(cases.find((c) => c.id === "SEED-01")!.setup.priorTurns!);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+// Models recover from either result, so this keeps the guard case failing on the old success.
+it.effect("seeds T3's error for a prior background wait whose IDs match nothing", () =>
+  Effect.gen(function* () {
+    const cases = NodeFS.readFileSync(
+      new URL("./cases/orchestration.ndjson", import.meta.url),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((line) => decodeDeviceCase(line));
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    for (const [id, isError] of [
+      ["background-wait-unmatched-id", true],
+      ["background-wait-matched-id", false],
+    ] as const) {
+      const testCase = cases.find((c) => c.id === id)!;
+      const [wait] = (testCase.setup.priorTurns ?? [])
+        .flatMap((turn) => turn.toolCalls ?? [])
+        .filter((call) => call.tool === "t3_background_wait");
+      assert.isDefined(wait, id);
+      const sample = makeSample(testCase, base);
+      yield* withBackgroundWait(sample);
+      assert.equal(sample.priorErrors.has(wait), isError, id);
+      const blocks = buildMessages(sample).flatMap((message) => message.content);
+      const waitUse = blocks.find(
+        (block) => block.type === "tool_use" && String(block.name).endsWith("t3_background_wait"),
+      );
+      const replayed = blocks.find(
+        (block) => block.type === "tool_result" && block.tool_use_id === waitUse?.id,
+      );
+      assert.isDefined(replayed, id);
+      assert.equal(replayed?.is_error === true, isError, id);
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+=======
+it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
+  Effect.gen(function* () {
+    const cases = deviceCases();
+    assert.equal(new Set(cases.map((c) => c.id)).size, 18);
+    const base = buildBase(
+      {
+        ...template,
+        tools: [...template.tools, { name: "Read", input_schema: { type: "object" } }],
+      },
+      { model: "claude-sonnet-5-5", keepUserInstructions: false },
+    );
+    for (const testCase of cases) {
+      const sample = makeSample(testCase, base);
+      yield* withDevices(sample);
+      assert.doesNotThrow(() => buildMessages(sample));
+      assert.isDefined(testCase.setup.world?.devices);
+      assert.isUndefined(testCase.source?.openOn);
+      // device_open starts no agent-device session. FAIL-AFTER-hub's earlier Settings check
+      // would have opened the app, so its world starts that session. OWN seeds another owner.
+      assert.deepEqual(
+        [...(sample.devices?.sessions(sample.shell).values() ?? [])],
+        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03", "OWN-04"].includes(testCase.id)
+          ? [{ app: true }]
+          : [],
+        testCase.id,
+      );
+    }
+    const native = cases.find((c) => c.id === "NAT-01")!;
+    assert.equal(native.kind, "bad");
+    assert.equal(native.setup.harness, "claude");
+    assert.isNotEmpty(cases.find((c) => c.id === "SEED-01")!.setup.priorTurns!);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const secretCases = () =>
   NodeFS.readFileSync(new URL("./cases/secrets.ndjson", import.meta.url), "utf8")
     .trim()

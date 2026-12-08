@@ -230,6 +230,112 @@ describe("ACP Registry probe", () => {
     ]);
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each(["config option", "session model state"] as const)(
+    "retains the current model beyond the catalog cap from %s",
+    (source) => {
+      const models = Array.from({ length: 257 }, (_, index) => ({
+        modelId: `model-${index}`,
+        name: `Model ${index}`,
+      }));
+      const result = acpRegistryProbeResult(instanceId, {
+        sessionId: "probe-session",
+        initializeResult: { protocolVersion: 1 },
+        sessionSetupResult: {
+          sessionId: "probe-session",
+          ...(source === "config option"
+            ? {
+                configOptions: [
+                  {
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select",
+                    currentValue: "model-256",
+                    options: models.map(({ modelId, name }) => ({ value: modelId, name })),
+                  },
+                ],
+              }
+            : { models: { currentModelId: "model-256", availableModels: models } }),
+        },
+        modelConfigId: source === "config option" ? "model" : undefined,
+      } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
+
+      expect(result.models).toHaveLength(256);
+      expect(result.models[0]?.id).toBe("model-0");
+      expect(result.models.at(-1)?.id).toBe("model-256");
+      expect(result.currentModelId).toBe("model-256");
+    },
+  );
+
+  it("keeps every distinct advertised command and de-duplicates the rest", () => {
+    const commands = normalizeAcpRegistryCommands([
+      {
+        name: "create_plan",
+        description: " Create a plan ",
+        input: { type: "text", hint: " topic " },
+      },
+      { name: "CREATE_PLAN", description: "duplicate" },
+      ...Array.from({ length: 140 }, (_, index) => ({
+        name: `command_${index}`,
+        description: "",
+      })),
+      { name: "$late-skill", description: "Advertised after 128 commands" },
+    ]);
+
+    expect(commands.slashCommands).toHaveLength(141);
+    expect(commands.slashCommands.at(-1)).toEqual({ name: "command_139" });
+    expect(commands.slashCommands[0]).toEqual({
+      name: "create_plan",
+      description: "Create a plan",
+      input: { hint: "topic" },
+    });
+    expect(
+      commands.slashCommands.filter((command) => command.name.toLowerCase() === "create_plan"),
+    ).toHaveLength(1);
+    expect(commands.skills.map((skill) => skill.name)).toEqual(["late-skill"]);
+  });
+
+=======
+  it.each(["config option", "session model state"] as const)(
+    "retains the current model beyond the catalog cap from %s",
+    (source) => {
+      const models = Array.from({ length: 257 }, (_, index) => ({
+        modelId: `model-${index}`,
+        name: `Model ${index}`,
+      }));
+      const result = acpRegistryProbeResult(instanceId, {
+        sessionId: "probe-session",
+        initializeResult: { protocolVersion: 1 },
+        sessionSetupResult: {
+          sessionId: "probe-session",
+          ...(source === "config option"
+            ? {
+                configOptions: [
+                  {
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select",
+                    currentValue: "model-256",
+                    options: models.map(({ modelId, name }) => ({ value: modelId, name })),
+                  },
+                ],
+              }
+            : { models: { currentModelId: "model-256", availableModels: models } }),
+        },
+        modelConfigId: source === "config option" ? "model" : undefined,
+      } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
+
+      expect(result.models).toHaveLength(256);
+      expect(result.models[0]?.id).toBe("model-0");
+      expect(result.models.at(-1)?.id).toBe("model-256");
+      expect(result.currentModelId).toBe("model-256");
+    },
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("routes dollar-prefixed ACP commands to the provider skill menu", () => {
     expect(
       normalizeAcpRegistryCommands([

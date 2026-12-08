@@ -4,6 +4,16 @@ T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provid
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
+## This fork
+
+This checkout is a personal fork (`dodongo/t3code`, branch `dg/custom`), not upstream.
+
+- Never open pull requests, issues, or comments on upstream `pingdotgg/t3code`. Land fork changes on `dg/custom` only.
+- Keep upstream bug fixes, fork features, and patches that must stay in upstream files in separate changes. Put new server fork behavior under `apps/server/src/fork/` behind `ForkHooks`. Keep upstream call sites small and preserve upstream behavior when the hooks do nothing.
+- Keep the latest stable T3 mobile app working with fork changes. Leave `apps/mobile` identical to upstream. The iOS app in use is the App Store build, so fork changes there never ship.
+- Test a change with `ts-test`, which runs `vp run check:changed origin/dg/custom` and checks only what changed since `dg/custom`. Plain `vp run check:changed` compares against upstream `main` and rechecks every fork change.
+- `check:changed` checks mobile source parity against the upstream merge base. Fork-only changes run fork tests and type checks without upstream tests. Changes to a seam add its focused test to the usual checks for upstream changes.
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.

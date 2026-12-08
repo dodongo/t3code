@@ -54,6 +54,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -284,6 +285,7 @@ function makeHarness(options: HarnessOptions = {}) {
     Layer.provide(
       Layer.mergeAll(
         layerExternalServices,
+        layerRegistry,
         layerLaunchThreads,
         layerReceipts,
         layerOrchestrator,
@@ -412,6 +414,7 @@ it.effect.each(
   ({ target, createdBy }) => {
     const harness = makeHarness();
     const layerScheduledTasks = ScheduledTasks.layer.pipe(
+      Layer.provide(ForkHooks.noop),
       Layer.provide(
         Layer.mergeAll(
           harness.layer,
@@ -474,6 +477,109 @@ it.effect.each(
   },
 );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect(
+  "returns no dispatched thread when sending an automation to a missing thread fails",
+  () => {
+    const harness = makeHarness();
+    const layerScheduledTasks = ScheduledTasks.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          harness.layer,
+          NodeCrypto.layer,
+          Scheduler.layer,
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch(
+        launchInput({ command: "command:missing", thread: "thread:missing" }),
+      );
+      const { task } = yield* tasks.upsert({
+        title: "Daily audit",
+        prompt: "Audit performance and crashes.",
+        enabled: false,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* threads.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:missing:delete"),
+        threadId,
+      });
+      const result = yield* tasks.runNow({ id: task.id });
+      assert.equal(result.task.lastRunStatus, "failed");
+      assert.isNull(result.threadId);
+      assert.equal(result.task.threadId, threadId);
+    }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+  },
+);
+
+=======
+it.effect(
+  "returns no dispatched thread when sending an automation to a missing thread fails",
+  () => {
+    const harness = makeHarness();
+    const layerScheduledTasks = ScheduledTasks.layer.pipe(
+      Layer.provide(ForkHooks.noop),
+      Layer.provide(
+        Layer.mergeAll(
+          harness.layer,
+          NodeCrypto.layer,
+          Scheduler.layer,
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch(
+        launchInput({ command: "command:missing", thread: "thread:missing" }),
+      );
+      const { task } = yield* tasks.upsert({
+        title: "Daily audit",
+        prompt: "Audit performance and crashes.",
+        enabled: false,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* threads.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:missing:delete"),
+        threadId,
+      });
+      const result = yield* tasks.runNow({ id: task.id });
+      assert.equal(result.task.lastRunStatus, "failed");
+      assert.isNull(result.threadId);
+      assert.equal(result.task.threadId, threadId);
+    }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+  },
+);
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("leaves delegated tasks and workflow agent steps out of the top-level list", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {
@@ -520,6 +626,7 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(
+    Layer.provide(ForkHooks.noop),
     Layer.provide(
       Layer.mergeAll(
         harness.layer,
@@ -1058,6 +1165,7 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
           } as never),
   });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(
+    Layer.provide(ForkHooks.noop),
     Layer.provide(
       Layer.mergeAll(
         harness.layer,
@@ -1258,6 +1366,7 @@ it.effect.each([false])(
   },
 );
 
+<<<<<<< HEAD
 it.effect.each([
   {
     name: "an existing worktree",
@@ -1296,6 +1405,40 @@ it.effect.each([
   }).pipe(Effect.provide(harness.layer));
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("runs a Scratch scheduled task saved with a worktree in its own folder", () => {
+  const harness = scratchHarness();
+  return Effect.gen(function* () {
+    const tasks = yield* ScheduledTasks.ScheduledTaskService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const sql = yield* SqlClient.SqlClient;
+    const { task } = yield* tasks.upsert(
+      scheduledTaskInput("scheduled-task:scratch-stored", projectId),
+    );
+    // Tasks saved before Scratch was coerced still hold a worktree strategy.
+    yield* sql`
+      UPDATE scheduled_tasks
+      SET workspace_strategy_json = ${JSON.stringify(worktreeStrategy)}
+      WHERE task_id = ${task.id}
+    `;
+    const ran = yield* tasks.runNow({ id: task.id });
+    assert.equal(ran.task.lastRunStatus, "succeeded");
+    const [thread] = yield* threads.listProjectThreads({ projectId, includeSubagents: false });
+    assert.isDefined(thread);
+    const projection = yield* preparationSettled(thread!.id);
+    assert.equal(projection.runs[0]?.status, "starting");
+    assert.equal(projection.thread.worktreePath, "/scratch/folder-1");
+    assert.deepEqual(projection.runs[0]?.workspacePreparation, {
+      type: "existing_worktree",
+      worktreePath: "/scratch/folder-1",
+    });
+    assert.equal(harness.runSetup.mock.calls[0]?.[0]?.worktreePath, "/scratch/folder-1");
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect.each(["stable", "upstream/release"])(
   "launches from %s with the fetched commit and remote PR base",
   (baseRef) =>
@@ -1386,6 +1529,231 @@ it.effect.each(["stable", "upstream/release"])(
     ),
 );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const withRealGitRepo = <A, E, R>(
+  run: (repo: {
+    readonly directory: string;
+    readonly cwd: string;
+    readonly worktreePath: string;
+    readonly command: (
+      at: string,
+      args: string[],
+    ) => ReturnType<GitVcsDriver.GitVcsDriver["Service"]["execute"]>;
+    readonly harness: (options?: HarnessOptions) => ReturnType<typeof makeHarness>;
+  }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "launch-base-fallback-" });
+    const cwd = `${directory}/repo`;
+    const worktreePath = `${directory}/worktree`;
+    yield* fs.makeDirectory(cwd);
+    const command = (at: string, args: string[]) =>
+      git.execute({ operation: "launch-test", cwd: at, args });
+    yield* command(cwd, ["init", "-b", "beta"]);
+    yield* command(cwd, ["config", "user.name", "Test"]);
+    yield* command(cwd, ["config", "user.email", "test@example.test"]);
+    const harness = (options: HarnessOptions = {}) =>
+      makeHarness({
+        hasCommit: ({ refName }) =>
+          command(cwd, ["rev-parse", "--verify", `${refName}^{commit}`]).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          ),
+        fetchWorktreeBaseCommit: (input) => git.fetchWorktreeBaseCommit({ ...input, cwd }),
+        createWorktree: (input, progress) =>
+          git.createWorktree({ ...input, cwd, path: worktreePath }, progress),
+        ...options,
+        git: {
+          resolveWorktreeBaseRemote: (input) => git.resolveWorktreeBaseRemote({ ...input, cwd }),
+          resolvePrimaryRemoteName: () => git.resolvePrimaryRemoteName(cwd),
+          resolveDefaultBranchName: (_cwd, remoteName) =>
+            git.resolveDefaultBranchName(cwd, remoteName),
+          currentBranch: () =>
+            command(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).pipe(
+              Effect.map((result) => result.stdout.trim() || null),
+              Effect.orElseSucceed(() => null),
+            ),
+          hasRefNamed: () => Effect.succeed(false),
+          ...options.git,
+        },
+      });
+    return yield* run({ directory, cwd, worktreePath, command, harness });
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "launch-base-git-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+
+const launchFromBase = (harness: ReturnType<typeof makeHarness>, baseRef: string) =>
+  Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:base-fallback",
+        thread: "thread:launch:base-fallback",
+        message: "Build the feature",
+        workspace: { type: "worktree", baseRef, branch: "feature", startFromOrigin: true },
+      }),
+    );
+    const projection = yield* preparationSettled(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "starting");
+  }).pipe(Effect.provide(harness.layer));
+
+it.effect("re-bases a stored base that no longer exists on the remote default branch", () =>
+  withRealGitRepo(({ directory, cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+      yield* command(cwd, ["init", "--bare", remote]);
+      yield* command(cwd, ["remote", "add", "origin", remote]);
+      yield* command(cwd, ["push", "-u", "origin", "beta"]);
+      yield* command(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/beta"]);
+      const remoteHead = (yield* command(cwd, ["rev-parse", "beta"])).stdout.trim();
+      yield* command(cwd, ["checkout", "--detach"]);
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "local only"]);
+
+      // Tasks saved before the base followed the default branch still record "main".
+      yield* launchFromBase(harness(), "main");
+      assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), remoteHead);
+    }),
+  ),
+);
+
+it.effect("keeps a `:/` commit-search base instead of re-basing", () =>
+  withRealGitRepo(({ cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "searched base"]);
+      const searchedHead = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "later work"]);
+
+      yield* launchFromBase(harness(), ":/searched");
+      assert.equal(
+        (yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(),
+        searchedHead,
+      );
+    }),
+  ),
+);
+
+it.effect("skips a stale tracking ref when the remote reports the base branch is gone", () =>
+  withRealGitRepo(({ cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "stale point"]);
+      const staleHead = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "current work"]);
+      const betaHead = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      // The deleted remote branch leaves its tracking ref (and origin/HEAD) behind.
+      yield* command(cwd, ["update-ref", "refs/remotes/origin/gone", staleHead]);
+      yield* command(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone"]);
+
+      yield* launchFromBase(
+        harness({
+          // A completed fetch that found no branch, as when the branch was deleted.
+          fetchWorktreeBaseCommit: () => Effect.succeed(null),
+          git: { resolvePrimaryRemoteName: () => Effect.succeed("origin") },
+        }),
+        "main",
+      );
+      assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), betaHead);
+    }),
+  ),
+);
+
+it.effect("fetches the origin base from the remote it already resolved", () => {
+  let fetchInput: Deferred.Deferred<unknown> | null = null;
+  const harness = makeHarness({
+    fetchWorktreeBaseCommit: (input) => Deferred.succeed(fetchInput!, input).pipe(Effect.as(null)),
+  });
+  return Effect.gen(function* () {
+    fetchInput = yield* Deferred.make<unknown>();
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    yield* launches.launch(
+      launchInput({
+        command: "command:launch:resolved-remote",
+        thread: "thread:launch:resolved-remote",
+        workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
+      }),
+    );
+    assert.deepEqual(yield* Deferred.await(fetchInput), {
+      cwd: project.workspaceRoot,
+      refName: "main",
+      remote: { remoteName: "origin", branchName: "main" },
+    });
+  }).pipe(Effect.provide(harness.layer));
+});
+
+=======
+it.effect("delegation pins a canonical skill deny list and nests without weakening it", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const parent = yield* launches.launch(
+      launchInput({
+        command: "command:skill-policy-parent",
+        thread: "thread:skill-policy-parent",
+        message: "Delegate a task",
+      }),
+    );
+    const run = parent.projection.runs[0];
+    assert.isDefined(run);
+    assert.isNotNull(run.rootNodeId);
+    const command = {
+      type: "delegated_task.request",
+      commandId: CommandId.make("command:skill-policy-child"),
+      createdBy: "agent",
+      creationSource: "mcp",
+      parentThreadId: parent.threadId,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId,
+      task: "Delegate within the policy",
+      delegationProfile: "worker",
+      deniedSkills: ["zeta", "private:skill", "zeta"],
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as const;
+    const started = yield* threads.dispatch(command);
+    const child = started.storedEvents.find(({ event }) => event.type === "thread.created")?.event
+      .threadId;
+    assert.isDefined(child);
+    const replay = yield* threads.dispatch({ ...command, deniedSkills: [] });
+    assert.isTrue(replay.replayed);
+    const childProjection = yield* threads.getThreadProjection(child);
+    assert.deepEqual(childProjection.thread.deniedSkills, ["private:skill", "zeta"]);
+    assert.equal(childProjection.thread.delegationProfile, "worker");
+    const childRun = childProjection.runs[0];
+    assert.isDefined(childRun);
+    assert.isNotNull(childRun.rootNodeId);
+    const nested = yield* threads.dispatch({
+      ...command,
+      commandId: CommandId.make("command:skill-policy-nested"),
+      parentThreadId: child,
+      parentRunId: childRun.id,
+      parentNodeId: childRun.rootNodeId,
+      delegationProfile: "reviewer",
+      deniedSkills: ["private:skill", "alpha"],
+    });
+    const nestedId = nested.storedEvents.find(({ event }) => event.type === "thread.created")?.event
+      .threadId;
+    assert.isDefined(nestedId);
+    const nestedProjection = yield* threads.getThreadProjection(nestedId);
+    assert.deepEqual(nestedProjection.thread.deniedSkills, ["alpha", "private:skill", "zeta"]);
+    assert.equal(nestedProjection.thread.delegationProfile, "reviewer");
+    assert.notEqual(
+      nestedProjection.providerThreads[0]?.providerSessionId,
+      childProjection.providerThreads[0]?.providerSessionId,
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("shows the fetch diagnosis when preparing a worktree from origin fails", () => {
   const detail =
     "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";
@@ -1484,8 +1852,61 @@ it.effect("rejects a preparation retry after the project disables its provider",
   }).pipe(Effect.provide(harness.layer));
 });
 
+<<<<<<< HEAD
 it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as const)(
   "holds the queue until retry when workspace preparation %s",
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("does not release a prepared run after the project disables its provider", () => {
+  return Effect.gen(function* () {
+    const setupEntered = yield* Deferred.make<void>();
+    const allowSetup = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      runSetup: () =>
+        Deferred.succeed(setupEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(allowSetup)),
+          Effect.as({ status: "no-script" as const }),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:disable-during-preparation",
+          thread: "thread:launch:disable-during-preparation",
+          message: "Prepare a worktree",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(setupEntered);
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+        },
+      });
+      yield* Deferred.succeed(allowSetup, undefined);
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.runs[0]?.status, "failed");
+      const effects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
+        CommandId.make("command:launch:disable-during-preparation:release"),
+      );
+      assert.isFalse(
+        effects.some(
+          (effect) =>
+            effect.request.type === "provider-turn.start" &&
+            effect.request.runId === launched.projection.runs[0]?.id,
+        ),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
+});
+
+it.effect.each(["fails", "is interrupted"] as const)(
+  "holds a message queued during setup when the workspace preparation %s",
+=======
+it.effect.each(["fails", "is interrupted"] as const)(
+  "holds a message queued during setup when the workspace preparation %s",
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   (ending) =>
     Effect.gen(function* () {
       const fetchEntered = yield* Deferred.make<void>();
@@ -2661,8 +3082,196 @@ it.live(
     ),
 );
 
+<<<<<<< HEAD
 it.effect(
   "a worktree launch runs the project's setup script only with project command permission",
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.live("a repeated launch is prepared for the thread that asked for the accepted one", () =>
+  withLayoutProject(({ ran }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const asker = Effect.fnUntraced(function* (
+        name: string,
+        runtimeMode: "full-access" | "auto",
+      ) {
+        const threadId = ThreadId.make(`thread:asker-${name}`);
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`asker:${name}`),
+          threadId,
+          projectId,
+          title: "Asker",
+          modelSelection,
+          runtimeMode,
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        return threadId;
+      });
+      const below = yield* asker("below", "auto");
+      const above = yield* asker("above", "full-access");
+      const input = launchInput({
+        command: "launch:repeated",
+        thread: "thread:repeated",
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/repeated" },
+      });
+      // The launch as it was accepted, its run still waiting to be prepared: what a
+      // server that stopped before preparing it holds when it starts again.
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        projectId,
+        title: input.title,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature/repeated",
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+        initialMessage: {
+          ...input.initialMessage!,
+          senderThreadId: below,
+          workspaceStrategy: input.workspaceStrategy,
+        },
+      });
+
+      const repeated = yield* launches.launch({
+        ...input,
+        initialMessage: { ...input.initialMessage!, senderThreadId: above },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.isTrue(repeated.resumed);
+
+      const settled = yield* preparationSettled(repeated.threadId);
+      assert.equal(settled.messages[0]?.senderThreadId, below);
+      assert.equal(settled.runs[0]?.status, "failed");
+      assert.isNull(settled.thread.worktreePath);
+      assert.equal(yield* ran, "");
+    }),
+  ),
+);
+
+it.live(
+  "an agent's launch leaves a project's layout command unrun when the thread that asked leaves Full access before the worktree is made",
+  () => {
+    // Runs once the launch is being prepared, before its worktree is made.
+    let whilePreparing: Effect.Effect<void> = Effect.void;
+    return withLayoutProject(
+      ({ ran }) =>
+        Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const askerId = ThreadId.make("thread:asker");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("asker:create"),
+            threadId: askerId,
+            projectId,
+            title: "Asker",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          whilePreparing = threads
+            .dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make("asker:lower"),
+              threadId: askerId,
+              runtimeMode: "auto",
+            })
+            .pipe(Effect.orDie);
+          const input = launchInput({
+            command: "launch:lowered",
+            thread: "thread:lowered",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature/lowered" },
+          });
+          const launched = yield* launches.launch({
+            ...input,
+            initialMessage: { ...input.initialMessage!, senderThreadId: askerId },
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+
+          const settled = yield* preparationSettled(launched.threadId);
+          assert.equal(settled.runs[0]?.status, "failed");
+          assert.isNull(settled.thread.worktreePath);
+          assert.equal(yield* ran, "");
+        }),
+      { hasCommit: () => Effect.suspend(() => whilePreparing).pipe(Effect.as(false)) },
+    );
+  },
+);
+
+it.effect(
+  "an agent's launch leaves the project's setup script unrun when its thread leaves Full access while the worktree is made",
+  () => {
+    let whileCreating: Effect.Effect<void> = Effect.void;
+    const harness = makeHarness({
+      createWorktree: (input) =>
+        Effect.suspend(() => whileCreating).pipe(
+          Effect.as({
+            worktree: {
+              path: "/repo-worktrees/feature",
+              refName: input.newRefName,
+              headSha: "abc",
+            },
+          } as never),
+        ),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const input = launchInput({
+        command: "launch:lowered",
+        thread: "thread:lowered",
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/lowered" },
+      });
+      whileCreating = threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make("launch:lowered:lower"),
+          threadId: input.threadId,
+          runtimeMode: "approval-required",
+        })
+        .pipe(Effect.orDie);
+      const launched = yield* launches.launch({
+        ...input,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+
+      yield* preparationSettled(launched.threadId);
+      assert.equal(
+        (yield* tracker.get(launched.threadId))?.stages.find((stage) => stage.id === "setup-script")
+          ?.status,
+        "skipped",
+      );
+      assert.equal(harness.runSetup.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect(
+  "an agent's launch from a thread below Full access leaves the project's setup script unrun",
+=======
+it.effect(
+  "an agent's launch from a thread below Full access leaves the project's setup script unrun",
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -3005,7 +3614,86 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
   }),
 );
 
+<<<<<<< HEAD
 it.effect.each([0])("releases an async setup before its completion with exit %s", (exitCode) =>
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("reports submodule downloads as their own setup step", () =>
+  Effect.gen(function* () {
+    const progressReady =
+      yield* Deferred.make<
+        NonNullable<
+          NonNullable<
+            Parameters<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>[1]
+          >["progress"]
+        >
+      >();
+    const release = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      createWorktree: (input, options) =>
+        Deferred.succeed(progressReady, options?.progress ?? {}).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as({
+            worktree: {
+              path: "/repo-worktrees/feature",
+              refName: input.newRefName,
+              headSha: "abc",
+            },
+          } as never),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:submodule-progress",
+          thread: "thread:submodule-progress",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const stage = (id: string) =>
+        tracker
+          .get(launched.threadId)
+          .pipe(Effect.map((snapshot) => snapshot?.stages.find((entry) => entry.id === id)));
+      const progress = yield* Deferred.await(progressReady);
+      const line = (text: string) => progress.onSubmoduleLine?.(text) ?? Effect.void;
+
+      yield* progress.onSubmodulesStarted?.() ?? Effect.void;
+      yield* line("Receiving objects:  20% (2/10), 4.00 MiB | 1.50 MiB/s");
+      yield* line("Receiving objects:  30% (3/10), 6.00 MiB | 1.50 MiB/s");
+      assert.equal((yield* stage("checkout"))?.status, "done");
+      assert.deepInclude(yield* stage("submodules"), {
+        status: "running",
+        detail: "Receiving objects: 20% (2/10), 4.00 MiB | 1.50 MiB/s",
+      });
+
+      yield* TestClock.adjust("1 second");
+      yield* line("Receiving objects:  60% (6/10), 12.00 MiB | 1.50 MiB/s");
+      assert.equal(
+        (yield* stage("submodules"))?.detail,
+        "Receiving objects: 60% (6/10), 12.00 MiB | 1.50 MiB/s",
+      );
+
+      yield* line("Submodule path 'vendor/o'hare': checked out 'abc'");
+      yield* progress.onSubmodulesFinished?.({ ok: true, detail: null }) ?? Effect.void;
+      yield* Deferred.succeed(release, undefined);
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase !== "running"),
+        Stream.runHead,
+      );
+      assert.deepInclude(yield* stage("submodules"), {
+        status: "done",
+        detail: "vendor/o'hare",
+      });
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect.each([0, 1])("releases an async setup before its completion with exit %s", (exitCode) =>
+=======
+it.effect.each([0, 1])("releases an async setup before its completion with exit %s", (exitCode) =>
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   Effect.gen(function* () {
     const completion = yield* Deferred.make<{ exitCode: number | null; durationMs: number }>();
     const harness = makeHarness({
@@ -3071,7 +3759,69 @@ it.effect.each([0])("releases an async setup before its completion with exit %s"
   }),
 );
 
+<<<<<<< HEAD
 it.effect.each(["origin/master"])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("shows an async setup as done while the agent still waits for its branch name", () =>
+  Effect.gen(function* () {
+    const branchNameStarted = yield* Deferred.make<void>();
+    const allowBranchName = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      runSetup: () =>
+        Effect.succeed({
+          status: "started" as const,
+          async: true,
+          scriptId: "setup",
+          scriptName: "Setup",
+          scriptCommand: "vp install",
+          terminalId: "setup",
+          cwd: "/repo-worktrees/feature",
+          completion: Effect.succeed({ exitCode: 0, durationMs: 1 }),
+        }),
+      generateBranchName: () =>
+        Deferred.succeed(branchNameStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(allowBranchName)),
+          Effect.as({ branch: "generated-branch" }),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:async-setup-before-name",
+          thread: "thread:async-setup-before-name",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(branchNameStarted);
+      const snapshot = yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter(
+          (current) =>
+            current?.stages.some(
+              (stage) =>
+                (stage.id === "setup-script" &&
+                  (stage.status === "done" || stage.status === "failed")) ||
+                (stage.id === "agent" && stage.status === "done"),
+            ) === true,
+        ),
+        Stream.runHead,
+      );
+      const stages = Option.getOrUndefined(snapshot)?.stages ?? [];
+      const setupStage = stages.find((stage) => stage.id === "setup-script");
+      assert.equal(setupStage?.status, "done");
+      assert.isNotNull(setupStage?.endedAt ?? null);
+      assert.notEqual(stages.find((stage) => stage.id === "agent")?.status, "done");
+      yield* Deferred.succeed(allowBranchName, undefined);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect.each(["origin/master", ":/initial"])(
+=======
+it.effect.each(["origin/master", ":/initial"])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "refuses a worktree in a non-Git project before checking base %s",
   (baseRef) =>
     Effect.gen(function* () {
@@ -3104,6 +3854,7 @@ it.effect.each(["origin/master"])(
     }),
 );
 
+<<<<<<< HEAD
 it.effect("runs a person's worktree request in a plain folder with nothing to check out", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
@@ -3133,6 +3884,34 @@ it.effect("runs a person's worktree request in a plain folder with nothing to ch
   }),
 );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("leaves uncertain Git detection failures to workspace preparation", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness({
+      git: {
+        repositoryRoot: () =>
+          Effect.fail(
+            new GitCommandError({
+              operation: "detect-repository",
+              command: "git",
+              cwd: project.workspaceRoot,
+              detail: "Detection failed.",
+            }),
+          ),
+      },
+      hasCommit: () => Effect.succeed(true),
+    });
+    yield* ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) =>
+        launches.checkWorktreeBase({ projectId, workspaceStrategy: worktreeStrategy }),
+      ),
+      Effect.provide(harness.layer),
+    );
+  }),
+);
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect.each([
   { name: "is missing", baseRef: "t3/renamed", startFromOrigin: false, origin: true },
 ])("refuses a new worktree whose base ref $name", (testCase) =>

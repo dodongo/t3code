@@ -12,8 +12,13 @@ import {
   pullRequestQuickActions,
   filterPullRequestsByInvolvement,
   findProjectForRepository,
+<<<<<<< HEAD
   matchesPullRequestFilters,
   matchesPullRequestQuery,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  findScopedProject,
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestEntryKey,
@@ -92,6 +97,7 @@ describe("visible pull request line-count targets", () => {
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
   });
+<<<<<<< HEAD
 });
 
 describe("matchesPullRequestFilters", () => {
@@ -109,6 +115,80 @@ describe("matchesPullRequestFilters", () => {
       ).toEqual(kept);
     },
   );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("matches diff stats by repository, ignoring case", () => {
+    const own = entry({ additions: 0, deletions: 0, number: 42 });
+    const stat = { environmentId: ENV_1, projectId: "project-1", number: 42, deletions: 2 };
+    const stats = mergePullRequestDiffStats(new Map(), [
+      { ...stat, repository: "other/lib", additions: 120 },
+    ]);
+
+    expect(withDiffStat(own, stats)).toEqual(own);
+    expect(
+      withDiffStat(
+        own,
+        mergePullRequestDiffStats(stats, [
+          { ...stat, repository: "PingDotGG/T3Code", additions: 7 },
+        ]),
+      ),
+    ).toMatchObject({ additions: 7, deletions: 2 });
+  });
+
+  it("keeps every per-environment batch within the stats contract limit", () => {
+    const entries = Array.from({ length: 501 }, (_, index) =>
+      entry({ additions: 0, deletions: 0, number: index + 1 }),
+    );
+    const entriesByKey = new Map(entries.map((item) => [pullRequestEntryKey(item), item]));
+    const batches = pullRequestStatsBatches(
+      entriesByKey,
+      new Set(entries.map(pullRequestEntryKey)),
+    );
+
+    expect(batches.map((batch) => batch.input.refs.length)).toEqual([500, 1]);
+    expect(batches.flatMap((batch) => [...batch.keys])).toEqual(entries.map(pullRequestEntryKey));
+  });
+
+  it("ignores a late refresh after the filter or stats policy changes", () => {
+    const entries = [
+      entry({ additions: 0, deletions: 0, number: 1 }),
+      entry({ additions: 0, deletions: 0, number: 2 }),
+    ];
+    const entriesByKey = new Map(entries.map((item) => [pullRequestEntryKey(item), item]));
+    const visibleKeys = new Set([pullRequestEntryKey(entries[1]!)]);
+    const requestedScope = { key: "open", policy: "visible" } as const;
+    const refresh = (currentScope: { key: string; policy: "visible" | "eager" }) =>
+      pullRequestStatsRefreshBatches({
+        requestedScope,
+        currentScope,
+        entriesByKey,
+        candidateKeys: visibleKeys,
+        statsByRow: new Map(),
+      });
+
+    expect(refresh(requestedScope)?.[0]?.input.refs.map((ref) => ref.number)).toEqual([2]);
+    expect(refresh({ key: "closed", policy: "visible" })).toBeNull();
+    expect(refresh({ key: "open", policy: "eager" })).toBeNull();
+  });
+});
+
+describe("pull request involvement filtering", () => {
+  it("does not treat a matching login on another host as the viewer", () => {
+    const mixed = [
+      entry({ number: 1, author: { login: "Bilal", name: null, avatarUrl: null } }),
+      entry({
+        number: 2,
+        provider: SourceControlProviderKind.make("gitlab"),
+        host: "gitlab.com",
+        author: { login: "Bilal", name: null, avatarUrl: null },
+      }),
+    ];
+    expect(
+      filterPullRequestsByInvolvement(mixed, VIEWERS, "authored").map((item) => item.number),
+    ).toEqual([1]);
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("ranking what a search found", () => {
@@ -285,6 +365,7 @@ describe("merging the environments' own listings", () => {
     ]);
   });
 
+<<<<<<< HEAD
   it.each([false])("merges worktree batches without duplicate rows (reversed: %s)", (reverse) => {
     const older = entry({
       projectId: "worktree-1" as ProjectId,
@@ -325,6 +406,141 @@ describe("merging the environments' own listings", () => {
     expect(samePullRequestListCursors(asked, null)).toBe(false);
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each([false, true])(
+    "merges worktree batches without duplicate rows (reversed: %s)",
+    (reverse) => {
+      const older = entry({
+        projectId: "worktree-1" as ProjectId,
+        number: 4,
+        updatedAt: "2026-07-01T00:00:00Z",
+      });
+      const newer = entry({
+        projectId: "worktree-101" as ProjectId,
+        number: 4,
+        updatedAt: "2026-07-02T00:00:00Z",
+      });
+      const rows = reverse ? [newer, older] : [older, newer];
+      const merged = mergePullRequestLists([
+        ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
+        [ENV_2, answer({ entries: [older] })],
+      ]);
+      expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
+    },
+  );
+
+  it("keeps a pull request two environments read on the first environment that answered", () => {
+    const older = entry({ number: 4, updatedAt: "2026-07-01T00:00:00Z" });
+    const newer = entry({ number: 4, updatedAt: "2026-07-02T00:00:00Z" });
+    const merged = mergePullRequestLists([
+      [ENV_1, answer({ entries: [older] })],
+      [ENV_2, answer({ entries: [newer] })],
+    ]);
+    expect(merged?.entries).toEqual([{ ...older, environmentId: ENV_1 }]);
+  });
+
+  it("keeps Azure pull requests from distinct projects with the same repository name and number", () => {
+    const first = entry({
+      provider: SourceControlProviderKind.make("azure-devops"),
+      host: "dev.azure.com",
+      repository: "web",
+      number: 4,
+      projectId: "azure-first" as ProjectId,
+      url: "https://dev.azure.com/acme/first/_git/web/pullrequest/4",
+    });
+    const second = {
+      ...first,
+      projectId: "azure-second" as ProjectId,
+      url: "https://dev.azure.com/acme/second/_git/web/pullrequest/4",
+    };
+    const merged = mergePullRequestLists([[ENV_1, answer({ entries: [first, second] })]]);
+    expect(merged?.entries).toEqual(
+      [first, second].map((entry) => ({ ...entry, environmentId: ENV_1 })),
+    );
+  });
+
+  // regression: #6490 one environment's error showed on every environment
+  it("keeps project errors scoped to the environment that reported them", () => {
+    const error = {
+      projectId: "project-1" as ProjectId,
+      projectTitle: "Web",
+      message: "Not signed in",
+    } as const;
+    const merged = mergePullRequestLists([
+      [ENV_1, answer({ errors: [error] })],
+      [ENV_2, answer()],
+    ]);
+
+    expect(merged?.errors).toEqual([{ ...error, environmentId: ENV_1 }]);
+  });
+
+  it("counts a listing with no rows as empty even when a project could not be read", () => {
+    const error = {
+      projectId: "project-1" as ProjectId,
+      projectTitle: "Web",
+      message: "acme/web could not be read.",
+    } as const;
+    const data = mergePullRequestLists([[ENV_1, answer({ errors: [error] })]]);
+
+    expect(pullRequestListAnsweredEmpty({ data, isPending: false, error: null })).toBe(true);
+    expect(pullRequestListAnsweredEmpty({ data, isPending: true, error: null })).toBe(false);
+  });
+
+  it("folds a host reached from two environments into one switcher row", () => {
+    const merged = mergePullRequestLists([
+      [ENV_1, answer()],
+      [
+        ENV_2,
+        answer({
+          providers: [
+            {
+              host: "github.com",
+              kind: SourceControlProviderKind.make("github"),
+              searchesOnHost: false,
+              projectCount: 2,
+              configured: false,
+              detail: "Not signed in.",
+            },
+          ],
+        }),
+      ],
+    ]);
+    expect(merged?.providers).toEqual([
+      {
+        host: "github.com",
+        kind: "github",
+        searchesOnHost: false,
+        projectCount: 3,
+        configured: true,
+        detail: null,
+      },
+    ]);
+  });
+
+=======
+  it.each([false, true])(
+    "merges worktree batches without duplicate rows (reversed: %s)",
+    (reverse) => {
+      const older = entry({
+        projectId: "worktree-1" as ProjectId,
+        number: 4,
+        updatedAt: "2026-07-01T00:00:00Z",
+      });
+      const newer = entry({
+        projectId: "worktree-101" as ProjectId,
+        number: 4,
+        updatedAt: "2026-07-02T00:00:00Z",
+      });
+      const rows = reverse ? [newer, older] : [older, newer];
+      const merged = mergePullRequestLists([
+        ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
+        [ENV_2, answer({ entries: [older] })],
+      ]);
+      expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
+    },
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps continuations from every project batch on the same environment", () => {
     const merged = mergePullRequestLists([
       [ENV_1, answer({ truncated: true, nextCursors: { "github.com acme/first": "cursor-1" } })],

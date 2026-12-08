@@ -123,6 +123,7 @@ describe("VS Code theme import", () => {
     expect(hc.appearance).toBe("light");
   });
 
+<<<<<<< HEAD
   it("keeps the theme's syntax colors with TextMate precedence", () => {
     const theme = parseVsCodeThemeFile({
       type: "dark",
@@ -153,6 +154,90 @@ describe("VS Code theme import", () => {
     expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each([
+    ["dark", "#282828"],
+    ["light", "#ffffff"],
+  ] as const)(
+    "keeps a dim status color's hue on a %s canvas instead of replacing it",
+    (type, canvas) => {
+      const theme = parseVsCodeThemeFile({
+        name: "Gruvbox",
+        type,
+        colors: {
+          "editor.background": canvas,
+          "editorError.foreground": "#fb4934",
+          "editorWarning.foreground": "#b57614",
+        },
+      });
+      for (const [role, source] of [
+        ["error", "#fb4934"],
+        ["warning", "#b57614"],
+      ] as const) {
+        const imported = oklchParts(theme.colors[role]);
+        expect(contrastRatio(theme.colors[role], theme.colors.canvas)).toBeGreaterThanOrEqual(4.5);
+        expect(imported.chroma).toBeGreaterThan(0.1);
+        // 8-bit sRGB can only approximate the source hue at the new lightness.
+        expect(
+          Math.abs(imported.hue - oklchParts(toCanonicalThemeColor(source)!).hue),
+        ).toBeLessThan(2);
+      }
+    },
+  );
+
+  it("keeps the derived status color when the file hides its own", () => {
+    const theme = parseVsCodeThemeFile({
+      name: "Hidden squiggles",
+      type: "dark",
+      colors: { "editor.background": "#101010", "editorError.foreground": "#ff000000" },
+    });
+    expect(oklchParts(theme.colors.error).chroma).toBeGreaterThan(0.1);
+  });
+
+  it("stays readable when the file replaces a surface but not its foreground", () => {
+    const theme = parseVsCodeThemeFile({
+      name: "Split",
+      type: "dark",
+      colors: {
+        "editor.background": "#101010",
+        "editor.foreground": "#f5f5f5",
+        "sideBar.background": "#fafafa",
+        "terminal.background": "#fbfbfb",
+      },
+    });
+    expect(asHex(theme.colors.sidebar)).toBe("#fafafa");
+    expect(
+      contrastRatio(theme.colors.sidebarForeground, theme.colors.sidebar),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(theme.colors.terminalForeground, theme.colors.terminalBackground),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("reads wide-gamut color() notation", () => {
+    const theme = parseVsCodeThemeFile({
+      name: "Vibrant",
+      type: "dark",
+      colors: {
+        "editor.background": "color(display-p3 0.039216 0.039216 0.039216)",
+        "editor.foreground": "color(display-p3 0.980392 0.980392 0.980392)",
+        focusBorder: "color(display-p3 0.308664 0.645271 1.000000)",
+        "editor.selectionBackground": "color(display-p3 0.308664 0.645271 1.000000 / 0.300000)",
+      },
+    });
+    expect(asHex(theme.colors.canvas)).toMatch(/^#0[89ab]/);
+    expect(asHex(theme.colors.text)).toMatch(/^#f[a-f0-9]/);
+    const accent = asHex(theme.colors.accent);
+    const [red, green, blue] = [1, 3, 5].map((index) =>
+      Number.parseInt(accent.slice(index, index + 2), 16),
+    ) as [number, number, number];
+    expect(blue).toBeGreaterThan(200);
+    expect(blue).toBeGreaterThan(red);
+    expect(green).toBeGreaterThan(red);
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("pairs light and dark files from one family into dual-mode themes", () => {
     const make = (name: string, type: "light" | "dark") =>
       parseVsCodeThemeFile({

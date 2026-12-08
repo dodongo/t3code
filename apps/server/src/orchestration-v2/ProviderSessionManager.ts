@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import { deviceAccessWithoutProject } from "@dotfiles/device/DeviceServer";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -91,7 +92,12 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+<<<<<<< HEAD
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+import { skillDenyListRefusal } from "./RuntimePolicy.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -356,6 +362,7 @@ interface LiveSessionEntry {
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
+  readonly deniedSkillsKey: string;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly eventSubscribers: Ref.Ref<
@@ -582,6 +589,7 @@ export const layerWithOptions = (
               if (Option.isNone(project))
                 return {
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
+<<<<<<< HEAD
                   device:
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
@@ -591,6 +599,14 @@ export const layerWithOptions = (
                     threadId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                   ),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+                  device:
+                    settings.enableDeviceSupport &&
+                    !deviceOverridden &&
+                    settings.enableAgentDeviceAccess,
+=======
+                  device: deviceAccessWithoutProject(settings),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
@@ -2871,6 +2887,7 @@ export const layerWithOptions = (
         eventSubscribers: Ref.Ref<
           ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
         >,
+        deniedSkillsKey: string,
       ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(eventSubscribers);
@@ -2994,6 +3011,14 @@ export const layerWithOptions = (
               Effect.map(({ loaded }) => loaded),
             ),
           resumeThread: (input) => {
+            if ((input.runtimePolicy?.deniedSkills?.join(",") ?? "") !== deniedSkillsKey) {
+              return Effect.fail(
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: runtime.driver,
+                  detail: "session was started with a different skill deny list",
+                }),
+              );
+            }
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
               return runtime.resumeThread(input);
@@ -3673,6 +3698,7 @@ export const layerWithOptions = (
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              const deniedSkillsKey = input.runtimePolicy.deniedSkills?.join(",") ?? "";
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3680,7 +3706,18 @@ export const layerWithOptions = (
                 expectedDriver: input.expectedDriver,
               };
               if (existing !== undefined) {
+<<<<<<< HEAD
                 yield* checkDriver(target, existing.runtime.driver);
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+                if (existing.deniedSkillsKey !== deniedSkillsKey) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause: "Provider session was started with a different skill deny list.",
+                  });
+                }
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
@@ -3699,8 +3736,40 @@ export const layerWithOptions = (
                 return existing.exposedRuntime;
               }
 
+<<<<<<< HEAD
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+              const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+              );
+=======
+              const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause,
+                    }),
+                ),
+              );
+              const refusal = skillDenyListRefusal(adapter, input.runtimePolicy);
+              if (refusal !== undefined) {
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: refusal,
+                });
+              }
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
@@ -3719,10 +3788,12 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const agentFeedback = yield* agentFeedbackMode;
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
                   adapter.openSession({
+                    agentFeedback,
                     threadId: input.threadId,
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
@@ -3776,9 +3847,10 @@ export const layerWithOptions = (
               const eventSubscribers = yield* Ref.make<
                 ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
               >(new Map());
-              const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
+              const exposedRuntime = decorateRuntime(runtime, eventSubscribers, deniedSkillsKey);
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
+                deniedSkillsKey,
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
                 linkedEnvironmentsByThread: new Map(),

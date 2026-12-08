@@ -1,12 +1,39 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { extractMarkdownLinkHrefs, isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
+<<<<<<< HEAD
   escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  decodeMarkdownLinkEscapes,
+  renderCodexDirectivesForCopy,
+  renderCodexInlineDirectivesAsMarkdown,
+} from "./markdownText";
+import {
+  codexDirectiveSources,
+  markdownReferenceDefinitions,
+  markdownTree,
+  wordsHast,
+  type WordsHastOptions,
+} from "./wordsHast";
+=======
+  renderCodexDirectivesForCopy,
+  renderCodexInlineDirectivesAsMarkdown,
+} from "./markdownText";
+import { markdownReferenceDefinitions, wordsHast, type WordsHastOptions } from "./wordsHast";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -252,6 +279,7 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
+<<<<<<< HEAD
   it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(
     "finds the reference definitions in %j as Words reads them",
     (markdown, definitions) => {
@@ -259,6 +287,113 @@ describe("wordsHast", () => {
     },
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("reads a directive's label as written", () => {
+    expect(
+      codexDirectiveSources(':codex-followup[pick {a} or [b]]{prompt="go"}').map(
+        (directive) => directive.label,
+      ),
+    ).toEqual(["pick {a} or [b]"]);
+  });
+
+  it.each([
+    [
+      ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
+      "try inner then end",
+    ],
+    [
+      '😀 :codex-followup[[see :codex-file-citation[a]{path="a.ts"}][ref]]{prompt="o"} and :codex-followup[again]{prompt="a"} end\n\n[ref]: https://x.dev',
+      '😀 [see :codex-file-citation[a]{path="a.ts"}][ref] and again end\n\n[ref]: https://x.dev',
+    ],
+    [
+      ':codex-followup[    read :codex-file-citation[a]{path="a.ts"} then]{prompt="o"} end',
+      "    read [a.ts](<a.ts>) then end",
+    ],
+    [
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
+      ":codex-followup[read [a.ts](<a.ts>)] end",
+    ],
+  ])("copies nested directives without losing surrounding text: %s", (markdown, expected) => {
+    expect(renderCodexDirectivesForCopy(markdown)).toBe(expected);
+    expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe(expected);
+  });
+
+  it.each([
+    ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+    ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
+    ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
+    ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
+    ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
+    ["<div>\n[a]: https://x.dev\n</div>", []],
+    ["- ```\n  [a]: https://x.dev\n  ```", []],
+    ["text\n[a]: https://x.dev", []],
+    ["[doc]: https://example.com\n\nSee [doc].\n\n```js\nx", ["[doc]: <https://example.com>"]],
+    ["[a]: https://x.dev\n\n<!--\nunclosed", ["[a]: <https://x.dev>"]],
+    ["[not\n```\ndef]: x\n```\n\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+  ])("finds the reference definitions in %j as Words reads them", (markdown, definitions) => {
+    expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
+  });
+
+  it.each([
+    ["https://example.com/?x=1&amp;copy;", "a &amp;copy; &amp;quot; &amp;#65;"],
+    ["https://example.com/?x=1&amp;#65;", "a &amp;amp; b"],
+  ])("preserves the reference destination and title when reserializing %s", (url, title) => {
+    const content = "Read [ref] and ![alt][ref].";
+    const markdown = `${content}\n\n[ref]: ${url} "${title}"`;
+    const definitions = markdownReferenceDefinitions(markdown);
+    expect(wordsHtml(`${content}\n\n${definitions.join("\n")}`)).toBe(wordsHtml(markdown));
+  });
+
+  it("keeps authored SVG and ids out of the math it restores", () => {
+    const html = wordsHtml(
+      '<svg width="99999" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1"/></svg> <svg data-sourcepos="0-3" height="99999"></svg> <span id="t3-math-0">kept</span> $x$',
+      { math: true },
+    );
+    expect(html).not.toContain("99999");
+    expect(html).toContain("kept");
+    expect(html.match(/<svg /g)).toHaveLength(1);
+  });
+
+=======
+  it.each([
+    [
+      ':codex-followup[try :codex-followup[inner]{prompt="i"} then]{prompt="o"} end',
+      "try inner then end",
+    ],
+    [
+      '😀 :codex-followup[[see :codex-file-citation[a]{path="a.ts"}][ref]]{prompt="o"} and :codex-followup[again]{prompt="a"} end\n\n[ref]: https://x.dev',
+      '😀 [see :codex-file-citation[a]{path="a.ts"}][ref] and again end\n\n[ref]: https://x.dev',
+    ],
+    [
+      ':codex-followup[    read :codex-file-citation[a]{path="a.ts"} then]{prompt="o"} end',
+      "    read [a.ts](<a.ts>) then end",
+    ],
+    [
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
+      ":codex-followup[read [a.ts](<a.ts>)] end",
+    ],
+  ])("copies nested directives without losing surrounding text: %s", (markdown, expected) => {
+    expect(renderCodexDirectivesForCopy(markdown)).toBe(expected);
+    expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe(expected);
+  });
+
+  it.each([
+    ["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+    ["\uFEFF[docs]: https://example.com/guide", ["[docs]: <https://example.com/guide>"]],
+    ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
+    ['> [a]:\n> https://x.dev "The\n> guide"', ['[a]: <https://x.dev> "The guide"']],
+    ["- [a]: https://x.dev\n\n[A]: https://second.dev", ["[a]: <https://x.dev>"]],
+    ["<div>\n[a]: https://x.dev\n</div>", []],
+    ["- ```\n  [a]: https://x.dev\n  ```", []],
+    ["text\n[a]: https://x.dev", []],
+    ["[doc]: https://example.com\n\nSee [doc].\n\n```js\nx", ["[doc]: <https://example.com>"]],
+    ["[a]: https://x.dev\n\n<!--\nunclosed", ["[a]: <https://x.dev>"]],
+    ["[not\n```\ndef]: x\n```\n\n[a]: https://x.dev", ["[a]: <https://x.dev>"]],
+  ])("finds the reference definitions in %j as Words reads them", (markdown, definitions) => {
+    expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps only math's own SVG elements and attributes", () => {
     const html = toHtml(
       wordsHast(

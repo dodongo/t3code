@@ -90,6 +90,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
     ]);
   });
 
+<<<<<<< HEAD
   it("strips every image body when viewedImagePath previews Claude's Read result", () => {
     const item = toolItem(
       {
@@ -132,6 +133,55 @@ describe("stripUnservedToolOutputImageBytes", () => {
     },
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("strips only the images past the last one an asset can serve", () => {
+    const images = Array.from({ length: MAX_TOOL_OUTPUT_IMAGES + 2 }, () => ({
+      type: "image",
+      data: PNG_BASE64,
+      mimeType: "image/png",
+    }));
+
+    const output = outputOf(stripUnservedToolOutputImageBytes(toolItem(images)));
+
+    expect(Array.isArray(output) ? output.slice(0, MAX_TOOL_OUTPUT_IMAGES) : null).toEqual(
+      images.slice(0, MAX_TOOL_OUTPUT_IMAGES),
+    );
+    expect(Array.isArray(output) ? output.slice(MAX_TOOL_OUTPUT_IMAGES) : null).toEqual([
+      { type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES },
+      { type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES },
+    ]);
+  });
+
+  it("strips a served-position image larger than an asset may serve", () => {
+    const oversized = "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4);
+    const servable = { type: "image", data: PNG_BASE64, mimeType: "image/png" };
+    const item = toolItem({
+      content: [
+        { type: "image", source: { type: "base64", media_type: "image/png", data: oversized } },
+        servable,
+      ],
+    });
+
+    const output = outputOf(stripUnservedToolOutputImageBytes(item)) as {
+      content: ReadonlyArray<unknown>;
+    };
+
+    expect(output.content).toEqual([
+      {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: "image/png",
+          sizeBytes: ((MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4) / 4) * 3,
+        },
+      },
+      servable,
+    ]);
+    expect(output.content[1]).toBe(servable);
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps image fields whose value is not a base64 body", () => {
     const item = toolItem({
       nested: {

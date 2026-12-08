@@ -47,12 +47,27 @@ describe("importPastedComposerText", () => {
       importAll([]),
     );
     expect(text).toBe(chip("Login"));
+<<<<<<< HEAD
     const withBrackets = clipboard({
       "text/plain": String.raw`[Fix \[login\]](https://app.t3.codes/threads/env-1/thread-1)`,
     });
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  });
+
+  it("keeps the link when the composer cannot take the thread", () => {
+    const pasted = "https://app.t3.codes/threads/env-1/thread-1";
+    expect(importPastedComposerText(clipboard({ "text/plain": pasted }), () => new Map())).toBe(
+      pasted,
+    );
+  });
+
+=======
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("imports CRLF and CR clipboard text with LF line breaks", () => {
     expect(
       importPastedComposerText(clipboard({ "text/plain": "x\r\n\r\ny\rz" }), () => new Map()),

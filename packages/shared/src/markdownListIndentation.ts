@@ -4,7 +4,7 @@ import { keepOrderedListNumbers, keepsOrderedListNumbers } from "./markdownOrder
 interface MarkdownPosition {
   readonly start?: {
     readonly line?: number;
-    readonly offset?: number;
+    readonly offset?: number | undefined;
   };
 }
 
@@ -12,7 +12,7 @@ interface MarkdownAstNode {
   readonly type: string;
   readonly identifier?: unknown;
   readonly value?: unknown;
-  readonly position?: MarkdownPosition;
+  readonly position?: MarkdownPosition | undefined;
   children?: MarkdownAstNode[];
 }
 
@@ -29,9 +29,15 @@ interface RecoveredMarkdown {
   readonly source: string;
 }
 
+<<<<<<< HEAD
 const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix:";
+=======
+export const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix:";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
-function isSameLineOverIndentedCode(
+export function isSameLineOverIndentedCode(
   node: MarkdownAstNode,
   parent: MarkdownAstNode | undefined,
   markdown: string,

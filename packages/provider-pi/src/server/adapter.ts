@@ -8,6 +8,7 @@ import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
   ProviderDriverKind,
+  ProviderSetupError,
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
@@ -49,7 +50,12 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
+import {
+  parsePiCompactCommand,
+  parsePiDiscoveredCommands,
+  type PiCompactCommand,
+} from "./commands.ts";
+import { readPiCommandsForCwd } from "./status.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -67,6 +73,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import {
   findReportedPiModel,
   makePiRpcConnection,
+  piExcludedModelRefusal,
   resolvePiModelSlug,
   piRecordField as recordField,
   piRecordNumber as recordNumber,
@@ -79,7 +86,9 @@ import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
+  type PiSkillLaunchPolicy,
 } from "./mcpInjection.ts";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -92,6 +101,16 @@ const PI_INHERIT_MODEL_SLUG = "default";
 
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
+const isPiCommandsInventory = Schema.is(
+  Schema.Struct({
+    commands: Schema.Array(
+      Schema.Struct({
+        name: Schema.String.check(Schema.isMinLength(1)),
+        source: Schema.Literals(["extension", "prompt", "skill"]),
+      }),
+    ),
+  }),
+);
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
@@ -384,6 +403,12 @@ interface ActivePiTurn {
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
+  turnUsage: {
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    cacheCreationTokens: number;
+  } | null;
   settleProbeGeneration: number;
   /** An extension may start compaction immediately after Pi emits agent_settled. */
   settleWhenIdle: boolean;
@@ -487,6 +512,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
+    supportsSkillDenyList: true,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
       return Effect.succeed(PiProviderCapabilitiesV2);
     }),
@@ -500,6 +526,111 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
+      const deniedNames = new Set(input.runtimePolicy.deniedSkills);
+      const resolvedLaunchArgs = resolvePiLaunchArgs(
+        options.settings.launchArgs,
+        deniedNames.size > 0,
+      );
+      if (!resolvedLaunchArgs.ok) {
+        return yield* protocolError(resolvedLaunchArgs.message);
+      }
+      const hasSessionSkillPolicy = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) => {
+        const names = new Set(policy.deniedSkills);
+        return names.size === deniedNames.size && [...names].every((name) => deniedNames.has(name));
+      };
+      const parseSkillInventory = (data: unknown, operation: "discover" | "verify") => {
+        const detail = `Could not ${operation} Pi skills for the deny list`;
+        if (!isPiCommandsInventory(data)) {
+          return Effect.fail(protocolError(`${detail}: invalid command inventory`));
+        }
+        const { skills } = parsePiDiscoveredCommands(data);
+        if (
+          skills.length !== data.commands.filter((command) => command.source === "skill").length ||
+          skills.some((skill) => !path.isAbsolute(skill.path))
+        ) {
+          return Effect.fail(protocolError(`${detail}: missing skill names or file paths`));
+        }
+        return Effect.succeed({ skills, commands: data.commands });
+      };
+      const verifySkillInventory = Effect.fnUntraced(function* (connection: PiRpcConnection) {
+        if (deniedNames.size === 0) return;
+        const inventory = yield* connection
+          .request({ type: "get_commands" }, PI_REQUEST_TIMEOUT_MS)
+          .pipe(
+            Effect.mapError((cause) =>
+              protocolError(`Could not verify Pi skills for the deny list: ${cause.message}`),
+            ),
+          );
+        const { skills, commands } = yield* parseSkillInventory(inventory, "verify");
+        const denied = skills.find((skill) => deniedNames.has(skill.name));
+        if (denied !== undefined) {
+          const detail = `Pi loaded denied skill '${denied.name}' from '${denied.path}'`;
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: PI_PROVIDER,
+            detail,
+            cause: new ProviderSetupError({
+              instanceId: options.instanceId,
+              operation: "verify_skill_deny_list",
+              detail,
+            }),
+          });
+        }
+        if (
+          !commands.some(
+            (command) =>
+              command.source === "extension" && command.name === PI_T3_SERVICE_TIER_COMMAND,
+          )
+        ) {
+          return yield* protocolError(
+            "Pi did not load the T3 extension required by the skill deny list",
+          );
+        }
+      });
+      let skillPolicy: PiSkillLaunchPolicy | undefined;
+      if (deniedNames.size > 0) {
+        const commands = yield* readPiCommandsForCwd(
+          options.settings,
+          options.environment,
+          cwd,
+          resolvedLaunchArgs.args,
+          PI_REQUEST_TIMEOUT_MS,
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.mapError((cause) =>
+            protocolError(`Could not discover Pi skills for the deny list: ${cause.message}`),
+          ),
+        );
+        const { skills } = yield* parseSkillInventory(commands, "discover");
+        const allowedPaths: string[] = [];
+        const deniedRoots = new Set<string>();
+        const deniedFiles = new Set<string>();
+        for (const skill of skills) {
+          if (!deniedNames.has(skill.name)) {
+            allowedPaths.push(skill.path);
+            continue;
+          }
+          const root = path.dirname(skill.path);
+          const [realRoot, realFile] = yield* Effect.all([
+            fileSystem.realPath(root),
+            fileSystem.realPath(skill.path),
+          ]).pipe(
+            Effect.mapError((cause) =>
+              protocolError(`Could not resolve denied Pi skill '${skill.name}': ${cause.message}`),
+            ),
+          );
+          deniedRoots.add(root);
+          deniedRoots.add(realRoot);
+          deniedFiles.add(realFile);
+        }
+        skillPolicy = {
+          allowedPaths,
+          denied: {
+            deniedNames: [...deniedNames],
+            deniedRoots: [...deniedRoots],
+            deniedFiles: [...deniedFiles],
+          },
+        };
+      }
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
@@ -517,10 +648,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const extensionPath = yield* provideCacheFs(
         materializePiT3McpExtension(host.paths.providerStatusCacheDir),
       );
-      const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
-      if (!resolvedLaunchArgs.ok) {
-        return yield* protocolError(resolvedLaunchArgs.message);
-      }
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -553,6 +680,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            instructions: buildRuntimeInstructions({
+              harness: "Pi",
+              runtimePolicy: input.runtimePolicy,
+              instructions: input.runtimePolicy.instructions,
+            }),
+            skillPolicy,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -574,6 +707,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             cwd,
             env: launch.env,
           });
+          yield* verifySkillInventory(connection);
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
           if (trackAgent !== undefined) {
@@ -598,16 +732,42 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
       let started = yield* startConnection(initialSessionPath).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError(
-          (cause) =>
-            new ProviderAdapter.ProviderAdapterOpenSessionError({
-              driver: PI_PROVIDER,
-              providerSessionId: input.providerSessionId,
-              cause,
-            }),
+        Effect.mapError((cause) =>
+          cause._tag === "ProviderAdapterProtocolError"
+            ? cause
+            : new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver: PI_PROVIDER,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
         ),
       );
       let connection: PiRpcConnection = started.connection;
+      const verifySessionCwd = Effect.fn("PiAdapter.verifySessionCwd")(function* (
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      ) {
+        if (!policy.matchProviderSessionCwd) return;
+        const requested = policy.cwd;
+        const actual = connection.sessionCwd;
+        if (requested === null)
+          return yield* protocolError("Pi has no requested working directory to verify");
+        if (actual === undefined || !path.isAbsolute(actual)) {
+          return yield* protocolError(
+            `Pi did not report a working directory for the requested checkout "${requested}". Check that the configured Pi command loads the T3 Code extension.`,
+          );
+        }
+        const matches =
+          actual === requested ||
+          (yield* Effect.all([fileSystem.realPath(requested), fileSystem.realPath(actual)]).pipe(
+            Effect.map(([requestedPath, actualPath]) => requestedPath === actualPath),
+            Effect.orElseSucceed(() => false),
+          ));
+        if (!matches) {
+          return yield* protocolError(
+            `Pi started in working directory "${actual}" instead of "${requested}". Configure a Pi command that preserves its working directory.`,
+          );
+        }
+      });
       const initialActivationDone = yield* Deferred.make<void>();
       let initialActivationPending = initialSessionPath !== undefined;
       let initialRequestStarted = false;
@@ -2122,6 +2282,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
         const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
+        const status = interrupted ? "interrupted" : failure !== null ? "failed" : "completed";
         yield* emit({
           type: "provider_turn.updated",
           driver: PI_PROVIDER,
@@ -2134,9 +2295,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...(state.providerThread.nativeThreadRef === null
               ? {}
               : { nativeThreadRef: state.providerThread.nativeThreadRef }),
-            status: interrupted ? "interrupted" : failure !== null ? "failed" : "completed",
+            status,
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
+            ...(turn.turnUsage === null
+              ? {}
+              : {
+                  turnTokenUsage: {
+                    usageScope: "main_agent" as const,
+                    usageStatus:
+                      status === "completed" ? ("complete" as const) : ("partial" as const),
+                    hasSubagents: false,
+                    inputTokens: turn.turnUsage.inputTokens,
+                    outputTokens: turn.turnUsage.outputTokens,
+                    cachedInputTokens: turn.turnUsage.cachedInputTokens,
+                    cacheCreationTokens: turn.turnUsage.cacheCreationTokens,
+                  },
+                }),
             ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
         });
@@ -2419,6 +2594,30 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const reportedModelId = recordString(message, "model");
             if (reportedProvider && reportedModelId) {
               turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
+            }
+            const usage = recordField(message, "usage");
+            if (usage !== undefined) {
+              const input = nonNegativeInteger(usage, "input") ?? 0;
+              const cacheRead = nonNegativeInteger(usage, "cacheRead") ?? 0;
+              const cacheWrite = nonNegativeInteger(usage, "cacheWrite") ?? 0;
+              const output = nonNegativeInteger(usage, "output") ?? 0;
+              const promptTokens = input + cacheRead + cacheWrite;
+              if (promptTokens > 0 || output > 0) {
+                turn.turnUsage =
+                  turn.turnUsage === null
+                    ? {
+                        inputTokens: promptTokens,
+                        outputTokens: output,
+                        cachedInputTokens: cacheRead,
+                        cacheCreationTokens: cacheWrite,
+                      }
+                    : {
+                        inputTokens: turn.turnUsage.inputTokens + promptTokens,
+                        outputTokens: turn.turnUsage.outputTokens + output,
+                        cachedInputTokens: turn.turnUsage.cachedInputTokens + cacheRead,
+                        cacheCreationTokens: turn.turnUsage.cacheCreationTokens + cacheWrite,
+                      };
+              }
             }
             if (recordString(message, "stopReason") === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
@@ -2983,6 +3182,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           shortLived: true,
           disableExtensions: true,
           disableTools: true,
+          skillPolicy,
         });
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -3142,6 +3342,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
           publish = true,
         ) {
+          if (!hasSessionSkillPolicy(threadInput.runtimePolicy)) {
+            return yield* protocolError("Pi thread skill deny list does not match this session");
+          }
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -3208,6 +3411,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             stateData = undefined;
           }
           stateData ??= yield* request({ type: "get_state" });
+          yield* verifySessionCwd(threadInput.runtimePolicy);
           if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
@@ -3326,6 +3530,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           appliedThinking = recordString(state, "thinkingLevel") ?? null;
         }
         if (modelSelection.model === PI_INHERIT_MODEL_SLUG) {
+          const refusal =
+            baselineModel === null
+              ? undefined
+              : piExcludedModelRefusal(baselineModel.provider, baselineModel.modelId);
+          if (refusal !== undefined) return yield* protocolError(refusal);
           if (appliedModel !== null && baselineModel !== null) {
             const restoredModel = yield* request({ type: "set_model", ...baselineModel });
             appliedThinking = null;
@@ -3358,6 +3567,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               `Pi model '${modelSelection.model}' must use provider/model format`,
             );
           }
+          const refusal = piExcludedModelRefusal(parsed.provider, parsed.modelId);
+          if (refusal !== undefined) return yield* protocolError(refusal);
           const selectedModel = yield* request({
             type: "set_model",
             provider: parsed.provider,
@@ -3389,6 +3600,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ? null
             : requestedTier;
         if (serviceTier !== null || serviceTierMayBeSet) {
+          yield* verifySkillInventory(connection);
           serviceTierMayBeSet = true;
           const result = yield* request({
             type: "prompt",
@@ -3496,8 +3708,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
+<<<<<<< HEAD
             if (turnInput.runtimePolicy.interactionMode === "plan")
               return yield* protocolError("Pi does not support dedicated Plan mode");
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+            if (!hasSessionSkillPolicy(turnInput.runtimePolicy)) {
+              return yield* protocolError("Pi turn skill deny list does not match this session");
+            }
+            yield* verifySessionCwd(turnInput.runtimePolicy);
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             if (registrationInProgress)
               return yield* protocolError("Cannot start a Pi turn during registration");
             if (rollbackBarrier !== null)
@@ -3586,6 +3806,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
               lastMessageUsage: undefined,
+              turnUsage: null,
               settleProbeGeneration: 0,
               settleWhenIdle: false,
               compactionCancelled: false,
@@ -3598,8 +3819,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             };
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
             while (true) {
+              const turnConnection = connection;
+              yield* verifySkillInventory(turnConnection);
               const pendingAck = yield* Effect.gen(function* () {
                 if (
+                  connection !== turnConnection ||
                   threadState !== state ||
                   registrationInProgress ||
                   state.activeTurn !== null ||
@@ -3712,11 +3936,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     steerInput.message.attachments,
                   )
                 : null;
+            const steerConnection = connection;
+            yield* verifySkillInventory(steerConnection);
             // prompt with steer atomically queues or starts; fire-and-forget under the permit avoids dialog deadlocks.
             // /compact uses its RPC, which aborts the agent first.
             yield* sessionEventPermit.withPermits(1)(
               Effect.gen(function* () {
-                if (threadState?.activeTurn !== turn) {
+                if (connection !== steerConnection || threadState?.activeTurn !== turn) {
                   return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
                 }
                 if (compactCommand !== null) {
@@ -4375,6 +4601,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ),
         forkThread: Effect.fn("PiAdapter.forkThread")(
           function* (forkInput) {
+            if (
+              forkInput.runtimePolicy !== undefined &&
+              !hasSessionSkillPolicy(forkInput.runtimePolicy)
+            ) {
+              return yield* protocolError(
+                "Pi fork target skill deny list does not match this session",
+              );
+            }
             if (threadState?.activeTurn != null) {
               return yield* protocolError("Cannot fork while a Pi turn is active");
             }

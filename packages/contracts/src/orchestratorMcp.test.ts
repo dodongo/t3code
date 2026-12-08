@@ -1,0 +1,105 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+
+import {
+  OrchestratorMcpDelegateTaskInput,
+  OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpThreadWaitResult,
+} from "./orchestratorMcp.ts";
+
+const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
+const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
+const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
+
+describe("orchestrator MCP contracts", () => {
+  it.each([
+    ["missing without a profile", {}],
+    ["missing with a profile", { profile: "worker" }],
+    ["empty without a profile", { userWords: [] }],
+    ["empty with a profile", { profile: "worker", userWords: [] }],
+    ["blank", { userWords: [" \n\t"] }],
+    ["too long", { userWords: ["x".repeat(2_001)] }],
+    ["too many", { userWords: Array.from({ length: 9 }, () => "word") }],
+  ])("rejects delegate_task userWords that are %s", (_reason, input) => {
+    expect(() => decodeDelegateTaskInput({ task: "Inspect.", ...input })).toThrow();
+  });
+
+  it("accepts the maximum quote length and count without rewriting the quotes", () => {
+    const userWords = Array.from({ length: 8 }, () => ` ${"x".repeat(1_998)}\n`);
+    expect(decodeDelegateTaskInput({ task: "Inspect.", userWords }).userWords).toEqual(userWords);
+  });
+
+  it("decodes cross-provider delegated task requests and durable results", () => {
+    const request = decodeDelegateTaskInput({
+      task: "Inspect the workspace and report the result.",
+      userWords: ["Inspect the workspace."],
+      target: {
+        providerInstanceId: "claudeAgent",
+        model: "claude-sonnet-4-6",
+      },
+      cwd: "/work/child",
+      mode: "wait",
+      timeoutMs: 5_000,
+      clientRequestId: "delegate-1",
+      runtimeMode: "inherit",
+      interactionMode: "inherit",
+    });
+    const result = decodeDelegateTaskResult({
+      taskId: "node-task-1",
+      childThreadId: "thread-child-1",
+      childRunId: "run-child-1",
+      childNodeId: "node-task-1",
+      status: "completed",
+      workState: "result_available",
+      hasPendingChildRuns: false,
+      providerInstanceId: "claudeAgent",
+      model: "claude-sonnet-4-6",
+      summary: "Workspace inspected.",
+      resultContextTransferId: "context-transfer-result-1",
+      latestTerminalRunId: "run-child-1",
+      latestTerminalStatus: "completed",
+      latestTerminalSummary: "Workspace inspected.",
+      latestTerminalResultContextTransferId: "context-transfer-result-1",
+      hasPendingQuestion: false,
+      pendingApproval: null,
+      waitTimedOut: false,
+    });
+
+    expect(request.userWords).toEqual(["Inspect the workspace."]);
+    expect(request.target?.providerInstanceId).toBe("claudeAgent");
+    expect(request.cwd).toBe("/work/child");
+    expect(result.status).toBe("completed");
+    expect(result.summary).toBe("Workspace inspected.");
+    expect(result.pendingApproval).toBeNull();
+    const pendingApproval = {
+      requestId: "request-approval-1",
+      kind: "command",
+      runId: "run-child-1",
+    };
+    expect(
+      decodeDelegateTaskResult({
+        ...result,
+        pendingApproval: { ...pendingApproval, input: { command: "private command" } },
+      }).pendingApproval,
+    ).toEqual(pendingApproval);
+    expect(() =>
+      decodeDelegateTaskResult({
+        ...result,
+        pendingApproval: { ...pendingApproval, kind: "user_input" },
+      }),
+    ).toThrow();
+  });
+
+  it("decodes a running-task next written by another version", () => {
+    const next = "Completion wakes this thread, so end your turn. Do not wait on it or poll it.";
+    expect(
+      decodeThreadWaitResult({
+        threadId: "thread-child-1",
+        runId: "run-child-1",
+        status: "running",
+        timedOut: true,
+        next,
+      }).next,
+    ).toBe(next);
+  });
+});

@@ -78,9 +78,9 @@ describe("Antigravity system prompt append", () => {
     };
     // Helpers send no append.
     expect(antigravitySessionMeta(initialize)).toBeUndefined();
-    expect(antigravitySessionMeta(initialize, "<pull_request_linking/>")).toEqual(
+    expect(antigravitySessionMeta(initialize, "<runtime_info/>")).toEqual(
       advertisedAppend
-        ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }
+        ? { antigravity: { systemPrompt: { append: "<runtime_info/>" } } }
         : undefined,
     );
   });

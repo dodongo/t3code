@@ -1,5 +1,20 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+<<<<<<< HEAD
 import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+import heicUrl from "../../test/fixtures/images/photo.heic?url";
+import {
+  compressImageForStash,
+  createComposerImageThumbnail,
+  dataUrlToFile,
+  prepareImageForAttachment,
+  readFileAsDataUrl,
+} from "./imageCompression";
+=======
+
+import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 async function makeImage(
   colorSpace: PredefinedColorSpace,

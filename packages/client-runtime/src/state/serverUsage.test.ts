@@ -324,6 +324,7 @@ it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
     unmount();
   }),
 );
+<<<<<<< HEAD
 
 it.effect(
   "persists settled daily usage summaries, skips provisional RPC when cached, and skips hourly persistence",
@@ -442,3 +443,21 @@ it.effect(
       unmountForced();
     }),
 );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it.effect("reads usage in full when the saved answer cannot be read", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness((_request, input) =>
+      input.provisional === true
+        ? Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "saved scan unreadable" }))
+        : Effect.void,
+    );
+    const summary = harness.summary();
+    const unmount = harness.registry.mount(summary);
+    yield* settledSummary(harness.registry, summary);
+    expect(harness.inputs().map(({ provisional }) => provisional)).toEqual([true, undefined]);
+    unmount();
+  }),
+);
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

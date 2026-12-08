@@ -87,10 +87,59 @@ describe("shareDevServer", () => {
       );
 
       const serveCall = calls.find((args) => args.includes("--bg"));
+<<<<<<< HEAD
       assert.deepEqual(serveCall, ["serve", "--bg", "--https=5788", "http://127.0.0.1:5788"]);
     }),
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+      assert.deepEqual(serveCall, ["serve", "--bg", "--https=5788", "http://localhost:5788"]);
+    }),
+  );
+
+  it.effect("explains a recognized serve failure without quoting stderr", () =>
+    Effect.gen(function* () {
+      const error: DevShareError = yield* shareDevServer({ webPort: 5788 }).pipe(
+        Effect.provide(
+          spawnerLayer({
+            off: { exitCode: 0 },
+            serve: {
+              exitCode: 1,
+              stderr: "permission denied for tskey-auth-secret-token-value",
+            },
+          }),
+        ),
+        Effect.flip,
+      );
+
+      assert.instanceOf(error, DevServeFailedError);
+      assert.equal(error.stage, "serve");
+      assert.include(error.message, "permission denied");
+      assert.include(error.message, "elevated privileges");
+      assert.notInclude(error.message, "tskey-auth-secret-token-value");
+    }),
+  );
+
+  it.effect("refuses to serve when the existing mapping could not be cleared", () =>
+    Effect.gen(function* () {
+      const error: DevShareError = yield* shareDevServer({ webPort: 5788 }).pipe(
+        Effect.provide(spawnerLayer({ off: { exitCode: 1, stderr: "permission denied" } })),
+        Effect.flip,
+      );
+
+      assert.instanceOf(error, DevServeFailedError);
+      assert.equal(error.stage, "clear-existing");
+      assert.include(error.message, "could not clear the existing mapping");
+      assert.include(error.message, "permission denied");
+    }),
+  );
+
+=======
+      assert.deepEqual(serveCall, ["serve", "--bg", "--https=5788", "http://localhost:5788"]);
+    }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("leaves a mapping that another running server holds alone", () =>
     Effect.gen(function* () {
       const calls: Array<ReadonlyArray<string>> = [];

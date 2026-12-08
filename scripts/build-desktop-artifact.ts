@@ -1851,7 +1851,8 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+  const node = yield* HostProcess.ExecutablePath;
+  const vitePlus = yield* path.fromFileUrl(new URL(import.meta.resolve("vite-plus/bin")));
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
       Effect.gen(function* () {
@@ -1870,9 +1871,8 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
         yield* updateReleasePackageVersions(appVersion, { rootDir: repoRoot });
         // The compiler must stop reading the aligned manifests before restoration.
         yield* runCommand(
-          ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          ChildProcess.make(node, [vitePlus, "run", "build:desktop"], {
             cwd: repoRoot,
-            shell: spawnCommand.shell,
             env: { APP_VERSION: appVersion },
             extendEnv: true,
           }),
@@ -2851,6 +2851,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // Disable smart unpack so native packages' JS/metadata stay archived and avoid slowing NSIS with loose files.
     ...(platform === "win"
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
+<<<<<<< HEAD
       : {
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
@@ -2860,6 +2861,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
               : []),
           ],
         }),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+      : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
+=======
+      : {
+          asarUnpack: [
+            "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+            "**/node_modules/sherpa-onnx-*/**/*.{dylib,so,so.*}",
+          ],
+        }),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),

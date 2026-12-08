@@ -86,6 +86,47 @@ describe("agentWorkingDirectories", () => {
       ),
     ).toEqual(["/work/repo-c", "/work/repo-a", "/work/my repo", "/work/repo-b"]);
   });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("skips operands only the shell can resolve and words that are not the command", () => {
+    expect(
+      directories(
+        "cd docs && cd ../other && cd ~/repo && cd $ROOT/x && cd /work/*/src",
+        "abcd /work/a; echo cd /work/b; git -C /work/c status; cd /work/d",
+        `echo "cd /work/g"; echo 'x; cd /work/h' && grep -c "cd /work/i" notes`,
+        "echo bash -c 'cd /work/j'; cd -",
+        `sh "cd /work/l"`,
+        "cat <<EOF > notes\ncd /work/k\nEOF",
+        "cd /work/e\\ f && cd `pwd`/x",
+      ),
+    ).toEqual(["/work/d"]);
+  });
+
+  it("leaves network shares out of the search roots", () => {
+    expect(
+      directories(
+        "cd //files.example/share",
+        String.raw`cd '\\files.example\share'; cd C:\work\repo`,
+      ),
+    ).toEqual([String.raw`C:\work\repo`]);
+  });
+=======
+
+  it("skips operands only the shell can resolve and words that are not the command", () => {
+    expect(
+      directories(
+        "cd docs && cd ../other && cd ~/repo && cd $ROOT/x && cd /work/*/src",
+        "abcd /work/a; echo cd /work/b; git -C /work/c status; cd /work/d",
+        `echo "cd /work/g"; echo 'x; cd /work/h' && grep -c "cd /work/i" notes`,
+        "echo bash -c 'cd /work/j'; cd -",
+        `sh "cd /work/l"`,
+        "cat <<EOF > notes\ncd /work/k\nEOF",
+        "cd /work/e\\ f && cd `pwd`/x",
+      ),
+    ).toEqual(["/work/d"]);
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 // regression: #35337 a bare file name the agent cited from a subfolder of an unregistered checkout

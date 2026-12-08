@@ -1,9 +1,15 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+<<<<<<< HEAD
 import { render, stubGlobal } from "../../../test/render";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { act, render } from "../../../test/render";
+=======
+import { render } from "../../../test/render";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -96,6 +102,7 @@ function setup(
   mocks.rows = rows;
 }
 
+<<<<<<< HEAD
 describe("SidebarUpdatePill update everything", () => {
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
@@ -125,7 +132,97 @@ describe("SidebarUpdatePill update everything", () => {
           providers: [],
         },
       ],
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+function publish(update: DesktopUpdateState | null) {
+  return act(() => {
+    mocks.update = update;
+    mocks.notify();
+  });
+}
+
+const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
+
+describe("SidebarUpdatePill release notes", () => {
+  it("closes when the release notes stop applying", async () => {
+    setup(nightlyUpdate(RELEASE_NOTES));
+    await using _screen = await render(<SidebarUpdatePill />);
+    await userEvent.tab();
+    await vi.waitFor(() => expect(releaseNotes()).not.toBeNull());
+
+    await publish(nightlyUpdate([]));
+    await vi.waitFor(() => expect(releaseNotes()).toBeNull());
+  });
+
+  it("opens when release notes arrive while the trigger has keyboard focus", async () => {
+    setup(nightlyUpdate([]));
+    await using _screen = await render(<SidebarUpdatePill />);
+    await userEvent.tab();
+    expect(releaseNotes()).toBeNull();
+
+    await publish(
+      nightlyUpdate([
+        {
+          version: "0.0.50-nightly.2",
+          items: ["**One-time tasks.** Pick a date."],
+          totalItems: 1,
+          stats: "3 changes from 2 contributors",
+          footer: "Plus 2 more bug fixes.",
+        },
+      ]),
+    );
+    await expect.element(page.getByText("One-time tasks.", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Plus 2 more bug fixes.")).toBeVisible();
+  });
+});
+
+describe("SidebarUpdatePill update everything", () => {
+  it("does not refocus the update button after a pointer cancel", async () => {
+    setup(null, { hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+    const button = screen.getByRole("button", { name: "Update everything" });
+    await userEvent.click(button);
+    const cancel = page.getByRole("button", { name: "Cancel" });
+    await expect.element(cancel).toBeVisible();
+
+    await userEvent.click(cancel);
+    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
+    expect(document.activeElement).not.toBe(button.element());
+  });
+
+  it("returns focus to the update button after Escape", async () => {
+    setup(null, { hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+    const button = screen.getByRole("button", { name: "Update everything" });
+    await userEvent.click(button);
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(document.activeElement).toBe(button.element()));
+  });
+
+  it("exposes the machines as a table with each value in its column", async () => {
+    const label = "DESKTOP-WORKSTATION-UPSTAIRS";
+    setup(null, {
+      hasUpdates: true,
+      rows: [{ environmentId: null, label, app: "this-app", skipped: null, providers: ["Claude"] }],
+=======
+describe("SidebarUpdatePill stable release", () => {
+  it("opens the release page of a stable release a build without updates should rebuild from", async () => {
+    const openExternal = vi.fn(async () => true);
+    window.desktopBridge = { openExternal } as unknown as DesktopBridge;
+    const message =
+      "T3 Code 0.1.11 is out. This build does not update itself: rebase it onto v0.1.11 and rebuild.";
+    setup({
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled",
+      channel: "latest",
+      currentVersion: "0.1.10",
+      availableVersion: "0.1.11",
+      message,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     });
+<<<<<<< HEAD
     await using screen = await render(<SidebarUpdatePill />);
     await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
@@ -134,5 +231,29 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+
+    const table = page.getByRole("table");
+    await expect.element(table.getByRole("columnheader", { name: "Machine" })).toBeVisible();
+    await expect.element(table.getByRole("columnheader", { name: "T3 Code" })).toBeVisible();
+    await expect.element(table.getByRole("columnheader", { name: "Providers" })).toBeVisible();
+    const row = table.getByRole("row", { name: new RegExp(label) });
+    await expect.element(row.getByRole("cell", { name: label, exact: true })).toBeVisible();
+    await expect.element(row.getByRole("cell", { name: "Claude", exact: true })).toBeVisible();
+=======
+    try {
+      await using screen = await render(<SidebarUpdatePill />);
+      await userEvent.click(
+        screen.getByRole("button", { name: `T3 Code 0.1.11 available: ${message}` }),
+      );
+      expect(openExternal).toHaveBeenCalledWith(
+        "https://github.com/pingdotgg/t3code/releases/tag/v0.1.11",
+      );
+    } finally {
+      delete (window as { desktopBridge?: unknown }).desktopBridge;
+    }
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   });
 });

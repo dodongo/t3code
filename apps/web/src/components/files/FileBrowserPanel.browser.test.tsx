@@ -3,7 +3,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+<<<<<<< HEAD
 import { render } from "../../../test/render";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { RightPanelSheet } from "~/components/RightPanelSheet";
+import { dismissContextMenu } from "~/contextMenuFallback";
+import { isMacPlatform } from "~/lib/utils";
+import { act, render } from "../../../test/render";
+=======
+import { dismissContextMenu } from "~/contextMenuFallback";
+import { render } from "../../../test/render";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import FileBrowserPanel from "./FileBrowserPanel";
 
 const entries: readonly ProjectEntry[] = [

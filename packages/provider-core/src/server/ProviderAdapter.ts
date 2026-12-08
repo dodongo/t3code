@@ -7,6 +7,7 @@ import {
   ModelSelection,
   NodeId,
   OrchestrationV2AppThread,
+  OrchestrationV2DeniedSkills,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PendingBackgroundTask,
@@ -66,6 +67,10 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
+  matchProviderSessionCwd: OrchestrationV2AppThread.fields.matchProviderSessionCwd,
+  deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
+  delegationProfile: OrchestrationV2AppThread.fields.delegationProfile,
+  instructions: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /**
@@ -567,6 +572,7 @@ export const ProviderAdapterV2Error = Schema.Union([
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
 export interface ProviderAdapterV2OpenSessionInput {
+  readonly agentFeedback?: AgentFeedbackMode;
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
@@ -916,11 +922,16 @@ export class ProviderAdapterV2 extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+<<<<<<< HEAD
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+    readonly supportsSkillDenyList?: boolean;
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

@@ -176,6 +176,88 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("dedupes roster entries against turn items by native task id", () => {
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: "pt-1" as never,
+          pendingBackgroundTasks: [
+            { taskId: "task-9", description: "Agent review", kind: "background_task" },
+          ],
+        },
+      ],
+      turnItems: [
+        {
+          id: "item-sub" as never,
+          type: "subagent",
+          status: "running",
+          title: "Agent review",
+          nativeItemRef: { nativeId: "task-9" },
+          prompt: "review the plan",
+        },
+      ],
+    });
+    expect(tasks).toEqual([
+      { taskId: "task-9", description: "Agent review", kind: "background_task" },
+    ]);
+  });
+
+=======
+  it("names codemode work by the start of its script, for roster tasks and turn items", () => {
+    const script = `// @options: {"timeout_ms": 60000}\nconst r = await tools.bash({\n  command: "git status",\n});\nreturn r.output;`;
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: "pt-1" as never,
+          pendingBackgroundTasks: [
+            {
+              taskId: "k9pai4iac",
+              nativeItemId: "toolu_1",
+              description: "codemode/codemode",
+              kind: "background_task",
+            },
+          ],
+        },
+      ],
+      turnItems: [
+        {
+          id: "item-claude" as never,
+          type: "dynamic_tool",
+          status: "completed",
+          title: "Codemode",
+          nativeItemRef: { nativeId: "toolu_1" },
+          input: { code: script },
+        },
+        {
+          id: "item-pi" as never,
+          type: "dynamic_tool",
+          status: "running",
+          title: "codemode",
+          nativeItemRef: { nativeId: "call_2" },
+          input: { code: `return "${"x".repeat(200)}";` },
+        },
+      ],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "k9pai4iac",
+        nativeItemId: "toolu_1",
+        description: 'const r = await tools.bash({ command: "git status", }); return r.output;',
+        kind: "background_task",
+      },
+      {
+        taskId: "call_2",
+        description: `return "${"x".repeat(91)}…`,
+        kind: "background_task",
+      },
+    ]);
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("excludes Grok persistent monitors", () => {
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
@@ -375,6 +457,7 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
+<<<<<<< HEAD
     it("keeps watching after a rewind while dropping the rolled-back run's work", () => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-2" as never, ordinal: 2, status: "rolled_back" },
@@ -408,6 +491,24 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    it("keeps a thread that never ran waiting on its watch", () => {
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: null,
+          providerThreads: [],
+          turnItems: [],
+          pullRequests,
+        }).map((task) => task.taskId),
+      ).toEqual([
+        "pull-request-watch:github.com/acme/app#1",
+        "pull-request-watch:github.com/acme/app#4",
+        "pull-request-watch:github.com/acme/app#5",
+      ]);
+    });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     it("stops a watch whose checks all finished from holding the thread, while still listing it", () => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },

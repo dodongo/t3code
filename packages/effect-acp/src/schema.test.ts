@@ -33,6 +33,7 @@ describe("pinned ACP wire schemas", () => {
       expect(Schema.is(request)(titled([{ const: "api" }]))).toBe(false);
     }
   });
+<<<<<<< HEAD
 
   it("accepts any v1 config value tag except a boolean tag on a value id", () => {
     const isSetConfig = Schema.is(V1.SetSessionConfigOptionRequest);
@@ -44,4 +45,17 @@ describe("pinned ACP wire schemas", () => {
     expect(isSetConfig({ ...request, type: "boolean" })).toBe(false);
     expect(isSetConfig({ ...request, type: "boolean", value: true })).toBe(true);
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("keeps v1 command inputs compatible with native agents", () => {
+    const command = { name: "plan", description: "Make a plan", input: { hint: "Task" } };
+    const isAvailableCommand = Schema.is(V1.AvailableCommand);
+
+    expect(isAvailableCommand(command)).toBe(true);
+    const isAvailableCommand2 = Schema.is(V2.AvailableCommand);
+
+    expect(isAvailableCommand2({ ...command, input: { type: "text", hint: "Task" } })).toBe(true);
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

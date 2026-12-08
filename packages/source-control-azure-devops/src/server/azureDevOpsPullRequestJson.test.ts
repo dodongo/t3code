@@ -71,6 +71,71 @@ describe("decodePullRequestListJson", () => {
 
     expect(batch.items[0]?.url).toBe("https://dev.azure.com/acme/platform/_git/web/pullrequest/42");
   });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it.each([
+    ["completed", "merged"],
+    ["something new", "open"],
+  ])("reads the %s status as %s", (status, expected) => {
+    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ status })])));
+
+    expect(batch.items[0]?.state).toBe(expected);
+  });
+
+  it.each([
+    ["succeeded", "mergeable"],
+    ["conflicts", "conflicting"],
+    ["queued", "unknown"],
+  ])("reads the %s merge status as %s", (mergeStatus, expected) => {
+    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ mergeStatus })])));
+
+    expect(batch.items[0]?.mergeability).toBe(expected);
+  });
+
+  it("stands the closing time in for a last-touched time Azure does not keep", () => {
+    const batch = expectSuccess(
+      decodePullRequestListJson(
+        asJson([pullRequest({ status: "completed", closedDate: "2026-07-05T00:00:00Z" })]),
+      ),
+    );
+
+    expect(batch.items[0]).toMatchObject({
+      createdAt: "2026-07-01T00:00:00Z",
+      updatedAt: "2026-07-05T00:00:00Z",
+    });
+  });
+
+  it("skips a malformed row but still counts it, so paging does not stop early", () => {
+    const batch = expectSuccess(
+      decodePullRequestListJson(asJson([{ pullRequestId: "nope" }, pullRequest()])),
+    );
+
+    expect(batch.items).toHaveLength(1);
+    expect(batch.rawCount).toBe(2);
+    expect(batch.rawIndexes).toEqual([1]);
+  });
+=======
+
+  it.each([
+    ["completed", "merged"],
+    ["something new", "open"],
+  ])("reads the %s status as %s", (status, expected) => {
+    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ status })])));
+
+    expect(batch.items[0]?.state).toBe(expected);
+  });
+
+  it.each([
+    ["succeeded", "mergeable"],
+    ["conflicts", "conflicting"],
+    ["queued", "unknown"],
+  ])("reads the %s merge status as %s", (mergeStatus, expected) => {
+    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ mergeStatus })])));
+
+    expect(batch.items[0]?.mergeability).toBe(expected);
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("decodePullRequestJson", () => {
@@ -348,6 +413,54 @@ describe("decodePolicyChecksJson", () => {
     expect(check?.description).not.toBeNull();
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  // A watch waits on every check that asks for action, and nobody has to queue an optional one.
+  it.each([
+    { name: "expired", value: evaluation("queued", { buildId: 21919, isExpired: true }) },
+    {
+      name: "manual-only",
+      value: evaluation("queued", null, { displayName: "Nightly", manualQueueOnly: true }),
+    },
+  ])("skips an optional $name build that nobody queued", ({ value }) => {
+    const check = decodeOne({
+      ...value,
+      configuration: { ...value.configuration, isBlocking: false },
+    });
+    expect(check?.status).toBe("skipped");
+    expect(check?.description).not.toBeNull();
+  });
+
+  it("reports nothing for a build Azure holds back on a draft", () => {
+    expect(decodeOne(evaluation("queued", null), true)).toBeUndefined();
+    expect(decodeOne(evaluation("running", { buildId: 21960 }), true)?.status).toBe("pending");
+  });
+
+  it("keeps a build that is really waiting for an agent as running", () => {
+    expect(decodeOne(evaluation("queued", { buildId: 21960, isExpired: false }))?.status).toBe(
+      "pending",
+    );
+    expect(decodeOne(evaluation("queued", null))?.status).toBe("pending");
+  });
+
+=======
+  // A watch waits on every check that asks for action, and nobody has to queue an optional one.
+  it.each([
+    { name: "expired", value: evaluation("queued", { buildId: 21919, isExpired: true }) },
+    {
+      name: "manual-only",
+      value: evaluation("queued", null, { displayName: "Nightly", manualQueueOnly: true }),
+    },
+  ])("skips an optional $name build that nobody queued", ({ value }) => {
+    const check = decodeOne({
+      ...value,
+      configuration: { ...value.configuration, isBlocking: false },
+    });
+    expect(check?.status).toBe("skipped");
+    expect(check?.description).not.toBeNull();
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.each([
     {
       name: "a review gate, which waits on people",

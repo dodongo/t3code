@@ -1,19 +1,19 @@
-import {
-  ProjectId,
-  type ThreadPullRequestLink,
-  type ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
+import { type ThreadPullRequestLink, type ThreadPullRequestSnapshot } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
+<<<<<<< HEAD
   applyThreadPullRequestLinkUpdate,
   pullRequestListLines,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  legacyThreadPullRequestKey,
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   threadPullRequestSearchTerms,
   resolveThreadCurrentPullRequest,
   resolveThreadPullRequestChains,
   resolveThreadPullRequestBadge,
-  threadPullRequestKeysEqual,
 } from "./threadPullRequests.ts";
 
 // Remove ES2023 array methods to match Hermes on mobile.
@@ -61,6 +61,7 @@ function link(
   };
 }
 
+<<<<<<< HEAD
 describe("applyThreadPullRequestLinkUpdate", () => {
   it("folds a TanStack Source companion link into its pull request", () => {
     const source = (repository: string) =>
@@ -82,6 +83,53 @@ describe("applyThreadPullRequestLinkUpdate", () => {
   });
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+describe("threadPullRequestKeysEqual", () => {
+  it("recovers Forgejo ports from old stored URLs and keeps separate servers distinct", () => {
+    const old = link(1, {
+      host: "forge.example",
+      repository: "team/repo",
+      url: "http://forge.example:3000/team/repo/pulls/1",
+    });
+    expect(threadPullRequestKeysEqual(old, { ...old, host: "forge.example:3000" })).toBe(true);
+    expect(
+      threadPullRequestKeysEqual(old, {
+        host: "forge.example:3000",
+        repository: "team/repo",
+        number: 1,
+      }),
+    ).toBe(true);
+    expect(
+      threadPullRequestKeysEqual(old, {
+        ...old,
+        url: "http://forge.example:4000/team/repo/pulls/1",
+      }),
+    ).toBe(false);
+  });
+
+  it("recovers Azure repository keys from stored URLs", () => {
+    const own = link(7, {
+      host: "dev.azure.com",
+      repository: "org-a/project/_git/web",
+      url: "https://dev.azure.com/org-a/project/_git/web/pullrequest/7",
+    });
+    expect(legacyThreadPullRequestKey({ ...own, repository: "web" })).toEqual({
+      host: "dev.azure.com",
+      repository: "org-a/project/_git/web",
+      number: 7,
+    });
+    expect(
+      threadPullRequestKeysEqual(own, {
+        host: "org-a.visualstudio.com",
+        repository: "DefaultCollection/project/_git/web",
+        number: 7,
+      }),
+    ).toBe(true);
+  });
+});
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("resolveThreadCurrentPullRequest", () => {
   it("prefers the single open link over terminal ones", () => {
     const current = resolveThreadCurrentPullRequest([
@@ -194,6 +242,7 @@ describe("chain selection and badge state", () => {
     });
     expect(resolveThreadPullRequestBadge([link(3, { source: "stack-dismissed" })])).toBeNull();
   });
+<<<<<<< HEAD
 });
 
 describe("threadSearchPullRequests", () => {
@@ -235,6 +284,65 @@ describe("threadSearchPullRequests", () => {
       [7, "Other change"],
     ]);
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("keeps branch matching case-sensitive while ignoring repository case", () => {
+    const bottom = link(1, {
+      repository: "PingDotGG/T3code",
+      snapshot: snapshot({ headBranch: "Base" }),
+    });
+    const top = link(2, { snapshot: snapshot({ headBranch: "top", baseBranch: "base" }) });
+    expect(resolveThreadPullRequestChains([bottom, top])).toHaveLength(2);
+    expect(
+      resolveThreadPullRequestChains([
+        bottom,
+        { ...top, snapshot: snapshot({ headBranch: "top", baseBranch: "Base" }) },
+      ])[0]?.layers,
+    ).toEqual([bottom, { ...top, snapshot: snapshot({ headBranch: "top", baseBranch: "Base" }) }]);
+  });
+
+  it("preserves cyclic links without presenting a guessed stack order", () => {
+    const links = [
+      link(1, { snapshot: snapshot({ headBranch: "a", baseBranch: "b" }) }),
+      link(2, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
+    ];
+    expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual(
+      links.map((entry) => [entry]),
+    );
+    expect(resolveThreadCurrentPullRequest(links)).toMatchObject({
+      kind: "stack",
+      top: { number: 2 },
+    });
+    expect(resolveThreadPullRequestBadge(links)).toEqual({
+      kind: "pull-request",
+      others: 1,
+      state: "open",
+    });
+  });
+
+  it("lists a pull request once when two links share its identity", () => {
+    const links = [
+      link(1, { snapshot: snapshot({ headBranch: "a" }) }),
+      link(1, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
+      link(1, { snapshot: snapshot({ headBranch: "c" }) }),
+    ];
+    expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual([
+      [links[0]],
+    ]);
+  });
+
+  it("does not guess a parent when a head branch was reused", () => {
+    const links = [
+      link(1, { snapshot: snapshot({ state: "merged", headBranch: "reused" }) }),
+      link(2, { snapshot: snapshot({ headBranch: "reused" }) }),
+      link(3, { snapshot: snapshot({ headBranch: "top", baseBranch: "reused" }) }),
+    ];
+    expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual(
+      links.map((entry) => [entry]),
+    );
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("threadPullRequestSearchTerms", () => {
@@ -254,6 +362,7 @@ describe("threadPullRequestSearchTerms", () => {
     expect(terms.join(" ")).not.toContain("56");
   });
 });
+<<<<<<< HEAD
 
 describe("pullRequestListLines and derived caching", () => {
   it("orders chains by latest layer update, preserves ties, and treats invalid timestamps as zero", () => {
@@ -292,3 +401,19 @@ describe("pullRequestListLines and derived caching", () => {
     ]);
   });
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it("searches the legacy projection when old environments decode to an empty links list", () => {
+  const linkedPullRequest = {
+    projectId: ProjectId.make("project"),
+    repository: "pingdotgg/t3code",
+    number: 12,
+    url: "https://github.com/pingdotgg/t3code/pull/12",
+  };
+  expect(threadPullRequestSearchTerms({ pullRequests: [], linkedPullRequest })).toContain("#12");
+  expect(
+    threadPullRequestSearchTerms({ pullRequests: [link(34)], linkedPullRequest }),
+  ).not.toContain("#12");
+});
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

@@ -21685,6 +21685,7 @@
       }
     ]
   ],
+<<<<<<< HEAD
   "5ab61492f25b40ff": [
     [
       "status",
@@ -21727,4 +21728,62 @@
     ]
   ],
   "4ffc7bec32e0b867": ["ナビゲーション項目: ", ["total"], " 個中 ", ["enabled"], " 個がオン"]
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  "f1b18820c0ab93ac": [
+    "他 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件をリンクされた項目で表示"
+  ]
+=======
+  "f1b18820c0ab93ac": [
+    "他 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 件をリンクされた項目で表示"
+  ],
+  "eb0f60ef4f92ab7d": "Forgejo または Gitea のサーバーごとに、{fjUrl} から {fj} 0.6 以降をインストールして {fjLogin} を実行するか、{teaUrl} から {tea} 0.16 以降をインストールして {teaLogin} を実行してください。",
+  "d7a4ea6ce5af44e0": "{speaker} · {count} 文字",
+  "612170d804b03320": "{count, plural, other {不正または不整合な使用量レコード {count} 件をスキップしました。使用量が不完全な可能性があります。}}",
+  "1d384d4fe7888a09": "次のメッセージで新しいセッションが始まります。",
+  "9c421cab815b9905": "{count, plural, other {添付画像をさらに {count} 件表示}}",
+  "f421c24666cd8c71": "最も古い退避したプロンプトを破棄しました",
+  "1123f816ea2a6e3e": "退避できるプロンプトは {max} 件までです。空きを作るため、最も古いものを削除しました。",
+  "5b660a378c56cc91": "{others, plural, =0 {作業中の他のスレッドと共有されています。解放するにはそれらを停止してください。} other {作業中の他の {others} 件のスレッドと共有されています。解放するにはそれらを停止してください。}}",
+  "22750cc2c6dc56c4": "Android SDK はインストールされていますが、仮想デバイスがありません。Android Studio → Device Manager で作成してください。",
+  "41c86e1a0fc8f0d2": "Android SDK とエミュレーターを利用できます。",
+  "774654575f014b55": "この形式のファイルに対応したアプリで開くには、保存してください。",
+  "853a77d42f86c918": "チェックアウトしましたが、スレッドは元のままです",
+  "0746dfa692f895cc": "`{branch}` でチェックアウトの準備ができました。ブランチの選択からスレッドをそこに向けてから、もう一度質問してください。",
+  "484df18e29b21047": "Google アカウントはサブスクリプションを使用します。API キーと Agent Platform は使用量に応じて課金されます。",
+  "9831e9c703b3bdd0": "{omitted, plural, other {{environment}: 他に {count} 件の結果があります。}}",
+  "6dcbf651d51d4023": "{count, plural, other {{formatted} セッション}}",
+  "644eafa9048b62df": "{count, plural, =1 {1 回目の試行} =2 {2 回目の試行} =3 {3 回目の試行} other {{count} 回目の試行}}",
+  "46b14ee7b6dc0de3": "このページの入力欄に直接入力され、保存されることはありません。エージェントに見えるのはページに表示される内容だけで、パスワードは伏せ字で表示されます",
+  "8d9e208aef08827f": "フィールドに入力",
+  "f571cb7d488302a6": "チャットには表示されず、保存もされません。このエージェントが次に実行する、これを読み取るコマンドが一度だけ受け取ります",
+  "0394a6c75a5f3bc3": "T3 Code {version} available",
+  "b697f342af174c56": "Voice mode could not be saved",
+  "4fc7c275df766fd3": "Voice replies failed",
+  "c566b3a21ce95259": "Two-way voice stopped listening",
+  "b190114a46f77d4a": "Cache",
+  "5199a29ff44135e8": "cache",
+  "9280ed1692f6b9d5": "Cache: {percent}% of this session's prompt tokens",
+  "86c37eb8ef6403c9": "Current session",
+  "7422530513195b63": "Limits overridden until {time}",
+  "17c5a088fb2f4e60": "hr",
+  "83b4cbf26650711a": "Last 60 minutes",
+  "c9f6716dd52cf78d": "{period}: ${cost} of ${limit}",
+  "f5b5f1cb6712a24c": "{period}: ${cost}",
+  "c642e968123262b5": "All sessions on this machine",
+  "ad1a7c1def202126": "Warns at ${limit}",
+  "383a3cd56bba37bd": "Voice: Switch One-Way and Two-Way",
+  "12cf98997b09a8a0": "Voice: Turn Off"
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }

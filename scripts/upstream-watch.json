@@ -1,0 +1,24 @@
+{
+  "cu": {
+    "paths": ["apps/server/src/mcp/toolkits/cu"],
+    "reviewed": "bc0f04da94f64b5e487c598761a43b4cf06b2ac9"
+  },
+  "device": {
+    "paths": [
+      "apps/server/src/mcp/toolkits/device",
+      "apps/server/src/device",
+      "packages/contracts/src/device.ts",
+      "packages/contracts/src/orchestratorMcp.ts"
+    ],
+    "reviewed": "bc0f04da94f64b5e487c598761a43b4cf06b2ac9"
+  },
+  "prompts": {
+    "paths": [
+      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+      "packages/provider-core/src/server/orchestrationInstructions.ts",
+      "packages/provider-core/src/server/runtimeInstructions.ts",
+      "packages/provider-cursor/src/server/adapter.ts"
+    ],
+    "reviewed": "bc0f04da94f64b5e487c598761a43b4cf06b2ac9"
+  }
+}

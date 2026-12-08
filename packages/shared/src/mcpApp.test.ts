@@ -4,7 +4,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
+<<<<<<< HEAD
   injectMcpAppDocumentBootstrap,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  MCP_APP_COLOR_SCHEME_PARAM,
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -44,6 +49,7 @@ describe("injectMcpAppCsp", () => {
   });
 });
 
+<<<<<<< HEAD
 describe("injectMcpAppDocumentBootstrap", () => {
   it("stops processing port messages once the document's listeners are cleared", () => {
     const html = injectMcpAppDocumentBootstrap("<p>App</p>", "document-proof");
@@ -98,6 +104,90 @@ describe("injectMcpAppDocumentBootstrap", () => {
   });
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+describe("injectMcpAppThemeBootstrap", () => {
+  it("keeps stored CSP before the bootstrap and vendor scripts after it", () => {
+    const snapshot = injectMcpAppCsp(
+      "<html><head><script>vendor()</script></head></html>",
+      undefined,
+    );
+    const html = injectMcpAppThemeBootstrap(snapshot);
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
+    expect(html.indexOf("window.addEventListener")).toBeLessThan(html.indexOf("vendor()"));
+    expect(html.endsWith(snapshot.slice(snapshot.indexOf("<html>")))).toBe(true);
+  });
+
+  it("applies parent initialize and theme changes while ignoring unrelated or invalid messages", () => {
+    const html = injectMcpAppThemeBootstrap(injectMcpAppCsp("<p>app</p>", undefined));
+    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+    const parent = {};
+    const style = { colorScheme: "normal" };
+    let receive: ((event: { source: object; data: unknown }) => void) | undefined;
+    NodeVM.runInNewContext(script, {
+      window: {
+        parent,
+        addEventListener: (_type: string, callback: typeof receive) => {
+          receive = callback;
+        },
+      },
+      document: { documentElement: { style } },
+    });
+    const send = (data: unknown, source = parent) => receive?.({ source, data });
+    const initialized = { jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "dark" } } };
+    send(initialized, {});
+    expect(style.colorScheme).toBe("normal");
+    send(initialized);
+    expect(style.colorScheme).toBe("dark");
+    for (const data of [
+      null,
+      "bad",
+      {},
+      { ...initialized, jsonrpc: "1.0" },
+      { jsonrpc: "2.0", method: "other", params: { theme: "light" } },
+      {
+        jsonrpc: "2.0",
+        method: "ui/notifications/host-context-changed",
+        params: { theme: "normal" },
+      },
+      { jsonrpc: "2.0", result: { hostContext: { theme: "light" } } },
+    ])
+      send(data);
+    expect(style.colorScheme).toBe("dark");
+    send({
+      jsonrpc: "2.0",
+      method: "ui/notifications/host-context-changed",
+      params: { theme: "light" },
+    });
+    expect(style.colorScheme).toBe("light");
+    send(initialized);
+    expect(style.colorScheme).toBe("dark");
+  });
+
+  it("applies only a valid scheme from the frame URL before any message arrives", () => {
+    const html = injectMcpAppThemeBootstrap("<p>app</p>");
+    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+    const initialScheme = (search: string) => {
+      const head: Array<{ name?: string; content?: string }> = [];
+      NodeVM.runInNewContext(script, {
+        URLSearchParams,
+        location: { search },
+        window: { parent: {}, addEventListener: () => {} },
+        document: {
+          createElement: () => ({}),
+          head: { append: (element: (typeof head)[number]) => head.push(element) },
+        },
+      });
+      return head.find((element) => element.name === "color-scheme")?.content ?? "normal";
+    };
+    expect(initialScheme(`?a=1&${MCP_APP_COLOR_SCHEME_PARAM}=dark`)).toBe("dark");
+    expect(initialScheme(`?${MCP_APP_COLOR_SCHEME_PARAM}=light`)).toBe("light");
+    expect(initialScheme(`?${MCP_APP_COLOR_SCHEME_PARAM}=normal`)).toBe("normal");
+    expect(initialScheme("")).toBe("normal");
+  });
+});
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("readMcpAppCsp", () => {
   it("drops entries that could widen or break the policy", () => {
     expect(

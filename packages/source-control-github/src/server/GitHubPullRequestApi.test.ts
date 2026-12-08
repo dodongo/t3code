@@ -962,6 +962,249 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("reads commit stats alongside later activity pages", () =>
+    Effect.gen(function* () {
+      const laterPageStarted = yield* Deferred.make<void>();
+      const statsStarted = yield* Deferred.make<void>();
+      const activityPage = (head: boolean) => ({
+        data: {
+          repository: {
+            pullRequest: {
+              ...(head
+                ? {
+                    author: null,
+                    commits: {
+                      nodes: [
+                        {
+                          commit: {
+                            id: "node-regular",
+                            oid: "regular",
+                            messageHeadline: "regular",
+                            committedDate: "2026-07-05T00:00:00Z",
+                            parents: { totalCount: 1 },
+                            authors: { nodes: [] },
+                          },
+                        },
+                      ],
+                    },
+                  }
+                : {}),
+              comments: {
+                nodes: [],
+                pageInfo: head ? { hasNextPage: true, endCursor: "c1" } : lastPage,
+              },
+              reviews: { nodes: [], pageInfo: lastPage },
+            },
+          },
+        },
+      });
+      mockedExecute.mockImplementation((call) => {
+        if (matches(call, "PullRequestCommitStats")) {
+          return Deferred.succeed(statsStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(laterPageStarted)),
+            Effect.as(
+              output(
+                encodeJson({
+                  data: {
+                    nodes: [{ __typename: "Commit", oid: "regular", additions: 3, deletions: 1 }],
+                  },
+                }),
+              ),
+            ),
+          );
+        }
+        const head = call.kind === "graphql" && call.variables?.["head"] === true;
+        return head
+          ? Effect.succeed(output(encodeJson(activityPage(true))))
+          : Deferred.succeed(laterPageStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(statsStarted)),
+              Effect.as(output(encodeJson(activityPage(false)))),
+            );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const activity = yield* cli.getPullRequestActivity(pullRequestInput);
+
+      expect(activity.commits[0]).toMatchObject({ additions: 3, deletions: 1 });
+      expect(activity.truncated).toBe(false);
+      expect(mockedExecute).toHaveBeenCalledTimes(3);
+    }),
+  );
+
+  it.effect("reports activity as truncated when comment pages remain past the page cap", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation((call) => {
+        const head = call.kind === "graphql" && call.variables?.["head"] === true;
+        return Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequest: {
+                    ...(head ? { author: null, commits: { nodes: [] } } : {}),
+                    comments: { nodes: [], pageInfo: { hasNextPage: true, endCursor: "c1" } },
+                    ...(head ? { reviews: { nodes: [], pageInfo: lastPage } } : {}),
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const activity = yield* cli.getPullRequestActivity(pullRequestInput);
+
+      expect(activity.truncated).toBe(true);
+    }),
+  );
+
+  it.effect("loads the complete hover card with one GraphQL request", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequest: {
+                    number: 7,
+                    title: "Fast previews",
+                    url: "https://github.example/acme/web/pull/7",
+                    state: "MERGED",
+                    isDraft: false,
+                    createdAt: "2026-07-01T00:00:00Z",
+                    author: {
+                      __typename: "User",
+                      login: "octocat",
+                      name: "Octo Cat",
+                      avatarUrl: "https://github.example/avatar.png",
+                    },
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const preview = yield* cli.getPullRequestPreview({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.example",
+        number: 7,
+      });
+      expect(preview).toEqual({
+        number: 7,
+        title: "Fast previews",
+        url: "https://github.example/acme/web/pull/7",
+        state: "merged",
+        isDraft: false,
+        createdAt: "2026-07-01T00:00:00Z",
+        author: {
+          login: "octocat",
+          name: "Octo Cat",
+          avatarUrl: "https://github.example/avatar.png",
+        },
+      });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(callAt(0)).toMatchObject({ kind: "graphql", host: "github.example" });
+    }),
+  );
+
+  it.effect("coalesces concurrent identity verification for the same host and credential", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation(() =>
+        Effect.yieldNow.pipe(Effect.as(output('{"id":123,"login":"viewer"}'))),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const results = yield* Effect.all(
+        Array.from({ length: 4 }, () =>
+          cli.getRoutingIdentity({ cwd: "/w", host: "github.identity-flight.test" }),
+        ),
+        { concurrency: 4 },
+      );
+      expect(results).toEqual(
+        Array.from({ length: 4 }, () => ({ accountId: "123", viewer: "viewer" })),
+      );
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(pathAt(0)).toBe("user");
+    }),
+  );
+
+=======
+  it.effect("reads commit stats alongside later activity pages", () =>
+    Effect.gen(function* () {
+      const laterPageStarted = yield* Deferred.make<void>();
+      const statsStarted = yield* Deferred.make<void>();
+      const activityPage = (head: boolean) => ({
+        data: {
+          repository: {
+            pullRequest: {
+              ...(head
+                ? {
+                    author: null,
+                    commits: {
+                      nodes: [
+                        {
+                          commit: {
+                            id: "node-regular",
+                            oid: "regular",
+                            messageHeadline: "regular",
+                            committedDate: "2026-07-05T00:00:00Z",
+                            parents: { totalCount: 1 },
+                            authors: { nodes: [] },
+                          },
+                        },
+                      ],
+                    },
+                  }
+                : {}),
+              comments: {
+                nodes: [],
+                pageInfo: head ? { hasNextPage: true, endCursor: "c1" } : lastPage,
+              },
+              reviews: { nodes: [], pageInfo: lastPage },
+            },
+          },
+        },
+      });
+      mockedExecute.mockImplementation((call) => {
+        if (matches(call, "PullRequestCommitStats")) {
+          return Deferred.succeed(statsStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(laterPageStarted)),
+            Effect.as(
+              output(
+                encodeJson({
+                  data: {
+                    nodes: [{ __typename: "Commit", oid: "regular", additions: 3, deletions: 1 }],
+                  },
+                }),
+              ),
+            ),
+          );
+        }
+        const head = call.kind === "graphql" && call.variables?.["head"] === true;
+        return head
+          ? Effect.succeed(output(encodeJson(activityPage(true))))
+          : Deferred.succeed(laterPageStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(statsStarted)),
+              Effect.as(output(encodeJson(activityPage(false)))),
+            );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const activity = yield* cli.getPullRequestActivity(pullRequestInput);
+
+      expect(activity.commits[0]).toMatchObject({ additions: 3, deletions: 1 });
+      expect(activity.truncated).toBe(false);
+      expect(mockedExecute).toHaveBeenCalledTimes(3);
+    }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect(
     "lets another identity reader continue when the first verification is interrupted",
     () =>
@@ -1275,6 +1518,206 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("does not read a refused credential as an unstacked pull request", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiAuthenticationError({
+            host: "github.com",
+            operation: "getPullRequestStack",
+          }),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.getPullRequestStack({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        }),
+      );
+
+      assert.strictEqual(error._tag, "GitHubApiAuthenticationError");
+    }),
+  );
+
+  it.effect("preserves transient stack failures instead of reporting no stack", () =>
+    Effect.gen(function* () {
+      const failure = new GitHubRequestPolicy.GitHubApiResponseError({
+        host: "github.com",
+        operation: "getPullRequestStack",
+        status: 503,
+      });
+      mockedExecute.mockReturnValueOnce(Effect.fail(failure));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const error = yield* Effect.flip(
+        cli.getPullRequestStack({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        }),
+      );
+      assert.strictEqual(error, failure);
+    }),
+  );
+
+  it.effect("reports truncation from the extra row, counted before decoding", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequests(11, 1))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      });
+
+      assert.strictEqual(batch.items.length, 10);
+      assert.isTrue(batch.truncated);
+    }),
+  );
+
+  it.effect("reports truncation when GitHub repeats a cursor before the page is full", () =>
+    Effect.gen(function* () {
+      const repeating = output(
+        encodeJson({
+          data: {
+            search: {
+              pageInfo: { hasNextPage: true, endCursor: "same" },
+              nodes: rows(100, 1),
+            },
+          },
+        }),
+      );
+      mockedExecute.mockReturnValue(Effect.succeed(repeating));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 250,
+      });
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 2);
+      assert.isTrue(batch.truncated);
+    }),
+  );
+
+  /**
+   * Lists a repository GitHub will not return, answering credential lookups in turn (the last
+   * answer repeats; `undefined` is no credential), and returns the error with the tokens sent.
+   */
+  const listUnreadableRepository = (
+    ...lookups: ReadonlyArray<
+      | { readonly token: string; readonly source: GitHubCredentials.GitHubCredentialSource }
+      | undefined
+    >
+  ) => {
+    mockedExecute.mockClear();
+    let lookup = 0;
+    mockedCredential.mockImplementation((host) =>
+      Effect.suspend(() => {
+        const held = lookups[Math.min(lookup++, lookups.length - 1)];
+        return held === undefined
+          ? Effect.fail(
+              new GitHubRequestPolicy.GitHubApiAuthenticationError({
+                host,
+                operation: "credential",
+              }),
+            )
+          : Effect.succeed({
+              token: Redacted.make(held.token),
+              fingerprint: `${host}:${held.token}`,
+              source: held.source,
+            });
+      }),
+    );
+    route(
+      ["PullRequestSearch", { data: { search: { pageInfo: lastPage, nodes: [] } } }],
+      [
+        "PullRequestList",
+        {
+          data: { repository: null },
+          errors: [
+            {
+              type: "NOT_FOUND",
+              path: ["repository"],
+              message: "Could not resolve to a Repository with the name 'acme/private'.",
+            },
+          ],
+        },
+      ],
+    );
+    return GitHubPullRequestProvider.make.pipe(
+      Effect.flatMap((provider) =>
+        Effect.flip(
+          provider.listChangeRequests({
+            cwd: "/w",
+            repository: "acme/private",
+            host: "github.com",
+            state: "open",
+            involvement: "all",
+            viewer: "bilal",
+            limit: 10,
+          }),
+        ),
+      ),
+      Effect.map((error) => ({
+        error,
+        sentWith: mockedExecute.mock.calls.map(([call]) =>
+          call.kind === "graphql" ? call.authorization : undefined,
+        ),
+      })),
+    );
+  };
+
+  it.effect("names the credential GitHub would not return a repository to", () =>
+    Effect.gen(function* () {
+      // The saved token is replaced mid-read; every request still goes out with the one named.
+      const saved = yield* listUnreadableRepository(
+        { token: "first", source: "settings" },
+        { token: "replaced", source: "settings" },
+      );
+      expect(saved.error.accessHint).toContain("saved GitHub token");
+      assert.isAbove(saved.sentWith.length, 1);
+      for (const authorization of saved.sentWith) expect(authorization).toContain("first");
+
+      // The policy hands what the app cannot see to the gh login, which GitHub refuses too.
+      mockedAppToken.mockReturnValue(Effect.succeedSome("app"));
+      const app = { token: "app", source: "app" } as const;
+      const gh = { token: "personal", source: "gh" } as const;
+      const retried = yield* listUnreadableRepository(app, gh);
+      expect(retried.error.accessHint).toContain("gh login");
+      expect(retried.sentWith).toEqual(["Bearer app", "Bearer app", "Bearer personal"]);
+
+      // With no gh login when the app is refused, the app made the last request; a login that
+      // turns up afterwards is not named.
+      const appOnly = yield* listUnreadableRepository(app, undefined, gh);
+      assert.isUndefined(appOnly.error.accessHint);
+      expect(appOnly.sentWith).toEqual(["Bearer app", "Bearer app"]);
+    }),
+  );
+
+=======
+  /**
+   * Lists a repository GitHub will not return, answering credential lookups in turn (the last
+   * answer repeats; `undefined` is no credential), and returns the error with the tokens sent.
+   */
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("carries every repository and every qualifier into one search", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
@@ -2009,7 +2452,62 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+<<<<<<< HEAD
   it.effect.each(["merge"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("merges a stack that is already mergeable instead of arming auto-merge", () =>
+    Effect.gen(function* () {
+      route(
+        [
+          "stacks?pull_request=7",
+          [
+            {
+              number: 3,
+              url: "https://api.github.com/repos/acme/web/stacks/3",
+              base: { ref: "main" },
+              pull_requests: [
+                { number: 7, head: { ref: "two", sha: "bbb" }, state: "open", draft: false },
+              ],
+            },
+          ],
+        ],
+        ["PullRequestNodeId", { data: { repository: { pullRequest: { id: "PR_7" } } } }],
+        [
+          "enablePullRequestAutoMerge(",
+          {
+            data: { enablePullRequestAutoMerge: null },
+            errors: [
+              {
+                type: "UNPROCESSABLE",
+                message:
+                  "Auto-merge is not needed because all requested pull requests are already mergeable",
+              },
+            ],
+          },
+        ],
+        ["merge-async", { status: "merged", details: {} }],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      yield* cli.runPullRequestAction({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        action: "enable-auto-merge",
+        mergeMethod: "squash",
+        stackNumber: 3,
+        expectedStackHeads: [{ number: 7, headSha: "bbb" }],
+      });
+      expect(restCallsTo("merge-async")).toMatchObject([
+        { method: "PUT", body: { merge_method: "squash", sha: "bbb" } },
+      ]);
+    }),
+  );
+
+  it.effect.each(["merge", "enable-auto-merge"] as const)(
+=======
+  it.effect.each(["merge", "enable-auto-merge"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "removes agent credits from the proposed message for %s",
     (action) =>
       Effect.gen(function* () {
@@ -2255,6 +2753,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+<<<<<<< HEAD
   it.effect.each([true])("refuses ambiguous workflow approval (fork: %s)", (isCrossRepository) =>
     Effect.gen(function* () {
       workflowApprovalRoutes(
@@ -2288,6 +2787,258 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("reads workflow runs and their pull request scope concurrently", () =>
+    Effect.gen(function* () {
+      const headsStarted = yield* Deferred.make<void>();
+      const runsStarted = yield* Deferred.make<void>();
+      mockedExecute.mockImplementation((call) =>
+        call.kind === "graphql"
+          ? Deferred.succeed(headsStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(runsStarted)),
+              Effect.as(output(encodeJson(heads([7])))),
+            )
+          : Deferred.succeed(runsStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(headsStarted)),
+              Effect.as(output(encodeJson(workflowRuns([10])))),
+            ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const runs = yield* cli.listWorkflowRunsRequiringApproval({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        headSha: "abc123",
+        headBranch: "feat/page",
+        headRepositoryOwner: "octocat",
+        isCrossRepository: true,
+      });
+
+      expect(runs).toEqual([
+        { pullRequestNumbers: [7], id: 10, name: "build", url: "https://example.com/10" },
+      ]);
+    }),
+  );
+
+  it.effect("lists only the head's workflow runs that have not finished", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation(() =>
+        Effect.succeed(
+          output(
+            encodeJson({
+              workflow_runs: ["queued", "in_progress", "completed", "action_required", null].map(
+                (status, index) => ({ id: index, name: `${status}`, html_url: null, status }),
+              ),
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const runs = yield* cli.listUnfinishedWorkflowRuns({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        headSha: "abc123",
+      });
+
+      expect(restCallsTo("actions/runs?")[0]?.path).toBe(
+        "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
+      );
+      expect(runs).toEqual([
+        { pullRequestNumbers: [], id: 0, name: "queued", url: null },
+        { pullRequestNumbers: [], id: 1, name: "in_progress", url: null },
+      ]);
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "refuses ambiguous workflow approval (fork: %s)",
+    (isCrossRepository) =>
+      Effect.gen(function* () {
+        workflowApprovalRoutes(
+          () => workflowApprovalDetail("abc123", isCrossRepository),
+          heads([7, 8], isCrossRepository),
+          workflowRuns([]),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+        const error = yield* Effect.flip(
+          cli.listWorkflowRunsRequiringApproval({
+            cwd: "/w",
+            repository: "acme/web",
+            host: "github.com",
+            number: 7,
+            headSha: "abc123",
+            headBranch: "feat/page",
+            headRepositoryOwner: isCrossRepository ? "octocat" : "acme",
+            isCrossRepository,
+          }),
+        );
+
+        expect(error).toMatchObject({
+          _tag: "GitHubWorkflowApprovalRefusedError",
+          reason: "head-not-unique",
+          number: 7,
+          observedCount: 2,
+          limit: 1_000,
+        });
+        expect(error.message).toContain("instead of uniquely matching #7");
+      }),
+  );
+
+  it.effect("refuses workflow approval when the head list stops before its end", () =>
+    Effect.gen(function* () {
+      const repeating = heads([7]);
+      repeating.data.repository.pullRequests.pageInfo = {
+        hasNextPage: true,
+        endCursor: "same",
+      } as never;
+      workflowApprovalRoutes(() => workflowApprovalDetail(), repeating, workflowRuns([]));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.listWorkflowRunsRequiringApproval({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+          headSha: "abc123",
+          headBranch: "feat/page",
+          headRepositoryOwner: "octocat",
+          isCrossRepository: true,
+        }),
+      );
+
+      expect(error).toMatchObject({
+        _tag: "GitHubWorkflowApprovalRefusedError",
+        reason: "head-list-truncated",
+      });
+    }),
+  );
+
+  it.effect("refuses workflow approval when GitHub omits the head repository", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                number: 7,
+                title: "Pull request 7",
+                url: "https://github.com/acme/web/pull/7",
+                headRefName: "feat/page",
+                headRefOid: "abc123",
+                isCrossRepository: true,
+                headRepositoryOwner: null,
+                baseRefName: "main",
+                createdAt: "2026-07-01T00:00:00Z",
+                updatedAt: "2026-07-02T00:00:00Z",
+              }),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.runPullRequestAction({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+          action: "approve-workflows",
+        }),
+      );
+
+      expect(error).toMatchObject({
+        _tag: "GitHubWorkflowApprovalHeadUnavailableError",
+        number: 7,
+      });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect("surfaces a workflow run list beyond the safe approval bound", () =>
+    Effect.gen(function* () {
+      let runPages = 0;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "graphql") return Effect.succeed(output(encodeJson(heads([7]))));
+        const page = runPages++;
+        return Effect.succeed(
+          output(
+            encodeJson(
+              workflowRuns(Array.from({ length: 100 }, (_, index) => page * 100 + index + 1)),
+            ),
+          ),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.listWorkflowRunsRequiringApproval({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+          headSha: "abc123",
+          headBranch: "feat/page",
+          headRepositoryOwner: "octocat",
+          isCrossRepository: true,
+        }),
+      );
+
+      expect(error).toMatchObject({
+        _tag: "GitHubWorkflowApprovalRefusedError",
+        reason: "run-list-truncated",
+        number: 7,
+        observedCount: 1_100,
+        limit: 1_000,
+      });
+      expect(error.message).toContain("more than 1000 workflow runs");
+      assert.strictEqual(runPages, 11);
+    }),
+  );
+
+=======
+  it.effect.each([true, false])(
+    "refuses ambiguous workflow approval (fork: %s)",
+    (isCrossRepository) =>
+      Effect.gen(function* () {
+        workflowApprovalRoutes(
+          () => workflowApprovalDetail("abc123", isCrossRepository),
+          heads([7, 8], isCrossRepository),
+          workflowRuns([]),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+        const error = yield* Effect.flip(
+          cli.listWorkflowRunsRequiringApproval({
+            cwd: "/w",
+            repository: "acme/web",
+            host: "github.com",
+            number: 7,
+            headSha: "abc123",
+            headBranch: "feat/page",
+            headRepositoryOwner: isCrossRepository ? "octocat" : "acme",
+            isCrossRepository,
+          }),
+        );
+
+        expect(error).toMatchObject({
+          _tag: "GitHubWorkflowApprovalRefusedError",
+          reason: "head-not-unique",
+          number: 7,
+          observedCount: 2,
+          limit: 1_000,
+        });
+        expect(error.message).toContain("instead of uniquely matching #7");
+      }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("sends a comment body as a variable, never inside the document", () =>
     Effect.gen(function* () {
       route([NODE_ID_QUERY, nodeIdAnswer("PR_7")]);

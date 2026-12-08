@@ -96,7 +96,66 @@ const refusal = new OrchestratorMcpFailure({
   message: "Thread thread-gone was not found.",
 });
 
+<<<<<<< HEAD
 it.effect.each([false])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const senderToolkit = Toolkit.make(
+  Tool.make("sender", {
+    description: "Returns the thread this request is made for.",
+    success: Schema.Struct({ senderThread: Schema.NullOr(OrchestrationV2LinkedSender) }),
+    dependencies: [McpInvocationContext.McpInvocationContext],
+  }),
+);
+
+it.effect("tells the peer which thread a call is made for", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const handlers = McpToolAccess.toLayer(senderToolkit, {
+        sender: McpToolAccess.reads(() =>
+          McpInvocationContext.McpInvocationContext.pipe(
+            Effect.map((scope) => ({ senderThread: scope.client?.senderThread ?? null })),
+          ),
+        ),
+      });
+      const box = descriptorOf("environment-box", "Box");
+      const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(senderToolkit, handlers));
+      const context = yield* Layer.build(
+        layerLinkingEnvironment(descriptorOf("environment-a", "A")),
+      );
+      const links = Context.get(context, PeerLinks.PeerLinks);
+      const client = Context.get(context, PeerMcpClient.PeerMcpClient);
+      yield* linkTo(links, b);
+      // A thread id may hold any character; it arrives as sent.
+      const sender = {
+        environmentId: EnvironmentId.make("environment-a"),
+        threadId: ThreadId.make("import:claude/orc lead"),
+        title: "orc lead / opus → fable",
+      };
+      const call = (input: { readonly sender?: typeof sender }) =>
+        client.call({
+          environmentId: box.environmentId,
+          tool: "sender",
+          arguments: {},
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          ...input,
+          success: Schema.Struct({ senderThread: Schema.NullOr(OrchestrationV2LinkedSender) }),
+        });
+      expect(yield* call({ sender })).toEqual({ senderThread: sender });
+      expect(yield* call({})).toEqual({ senderThread: null });
+      // A long title is cut to whole characters rather than breaking the call.
+      const long = yield* call({ sender: { ...sender, title: "🧵".repeat(5000) } });
+      expect(long.senderThread?.title).toBe("🧵".repeat(200));
+      // A title holding an unpaired surrogate still lets the call through.
+      const broken = yield* call({ sender: { ...sender, title: "Review \ud800" } });
+      expect(broken.senderThread?.title).toBe("Review \ufffd");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([false, true])(
+=======
+it.effect.each([false, true])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "reuses an initialized session before its first call finishes (cancelled: %s)",
   (cancelFirst) =>
     Effect.scoped(

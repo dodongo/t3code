@@ -395,7 +395,7 @@ export default function DiffPanel({
     latestTurn !== undefined &&
     storedDiffSelection.kind !== "turn" &&
     storedDiffSelection.kind !== "tool-call"
-      ? { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }
+      ? { kind: "turn", turnId: null, filePath: null, revealRequestId: 0 }
       : storedDiffSelection;
   const rememberedBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, panelThreadRef),
@@ -428,7 +428,8 @@ export default function DiffPanel({
     );
   }, [storedDiffSelection, orderedTurnDiffSummaries, routeThreadRef]);
 
-  const selectedRunId = diffSelection.kind === "turn" ? diffSelection.turnId : null;
+  const turnSelection = diffSelection.kind === "turn" ? diffSelection : null;
+  const followsLatestTurn = turnSelection?.turnId === null;
   const selectedGitScope =
     diffSelection.kind === "unstaged" || diffSelection.kind === "commit"
       ? diffSelection.kind
@@ -442,9 +443,9 @@ export default function DiffPanel({
   const selectedFileRevealRequestId =
     diffSelection.kind === "turn" ? diffSelection.revealRequestId : 0;
   const selectedTurn =
-    selectedRunId === null
+    turnSelection === null
       ? undefined
-      : (orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId) ??
+      : (orderedTurnDiffSummaries.find((summary) => summary.runId === turnSelection.turnId) ??
         orderedTurnDiffSummaries[0]);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
   const reviewSectionId = toolCallSelection
@@ -570,23 +571,45 @@ export default function DiffPanel({
         : gt`Changes`;
   const selectedTurnLabel = gt`Turn ${{ count: selectedCheckpointTurnCount ?? "?" }}`;
   const selectedScopeLabel = toolCallSelection
+<<<<<<< HEAD
     ? gt`Tool call`
     : selectedRunId === null
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    ? gt("Tool call")
+    : selectedRunId === null
+=======
+    ? gt("Tool call")
+    : turnSelection === null
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
+<<<<<<< HEAD
       : selectedTurn?.runId === latestTurn?.runId
         ? gt`Latest turn`
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+      : selectedTurn?.runId === latestTurn?.runId
+        ? gt("Latest turn")
+=======
+      : followsLatestTurn
+        ? gt("Latest turn")
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
     ? gt`Tool call`
     : selectedTurn
       ? selectedTurnLabel
       : selectedGitScopeLabel;
-  const headerCommitSha = selectedRunId === null ? selectedCommitSha : null;
   // The project's remote is the thread folder's; another repository's commits are not on it.
+<<<<<<< HEAD
   const commitLinkIdentity =
     gitRepository === null && !gitRepositoryResolving ? activeProject?.repositoryIdentity : null;
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  const commitLinkIdentity = gitRepository === null ? activeProject?.repositoryIdentity : null;
+=======
+  const commitLinkIdentity = gitRepository === null ? activeProject?.repositoryIdentity : null;
+  const headerCommitSha = turnSelection === null ? selectedCommitSha : null;
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const selectedCommitUrl =
     headerCommitSha !== null ? projectCommitUrl(commitLinkIdentity, headerCommitSha) : null;
   const openLink = useOpenLink(routeThreadRef);
@@ -1079,7 +1102,7 @@ export default function DiffPanel({
     updateCollapsedDiffFiles((current) => toggleAllDiffFiles(shownFileKeys, current));
   };
 
-  const selectTurn = (runId: RunId) => {
+  const selectTurn = (runId: RunId | null) => {
     if (!routeThreadRef) return;
     useDiffPanelStore.getState().selectTurn(routeThreadRef, runId);
   };
@@ -1100,13 +1123,13 @@ export default function DiffPanel({
     selectBranchBaseRef(null);
     if (selectedGitScope === "unstaged") selectGitScope("unstaged");
   };
-  const selectedTurnValue = selectedTurn ? `turn:${selectedTurn.runId}` : "";
+  const selectedTurnValue = selectedTurn && !followsLatestTurn ? `turn:${selectedTurn.runId}` : "";
   const selectedCommitValue = selectedCommitSha !== null ? `commit:${selectedCommitSha}` : "";
   const selectedScopeValue = toolCallSelection
     ? ""
-    : selectedRunId === null
+    : turnSelection === null
       ? selectedCommitValue || selectedGitScope
-      : selectedTurn?.runId === latestTurn?.runId
+      : followsLatestTurn
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
@@ -1115,7 +1138,7 @@ export default function DiffPanel({
       .getState()
       .selectTurnRepository(
         routeThreadRef,
-        selectedTurn.runId,
+        followsLatestTurn ? null : selectedTurn.runId,
         key === ALL_REPOSITORIES ? null : key,
       );
   };
@@ -1135,7 +1158,7 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
+      selectTurn(null);
     } else {
       const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
       if (turn) selectTurn(turn.runId);
@@ -1720,7 +1743,7 @@ export default function DiffPanel({
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           <T>Turn diffs are unavailable because this project is not a git repository.</T>
         </div>
-      ) : selectedRunId !== null && orderedTurnDiffSummaries.length === 0 ? (
+      ) : turnSelection !== null && orderedTurnDiffSummaries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           <T>No completed turns yet.</T>
         </div>

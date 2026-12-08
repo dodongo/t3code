@@ -45,10 +45,43 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+<<<<<<< HEAD
     // Only the thread's own entry, never the entry before this document.
     expect(go.mock.calls).toEqual([[-1]]);
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("returns to the thread without re-opening the quote source it was opened at", async () => {
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    const returnLocation = async (from: string, control: string) => {
+      await settled(router, router.navigate(assistantCitationNavigation(citation, null)));
+      expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
+      await settled(router, router.navigate({ href: from }));
+      await userEvent.click(screen.getByRole("button", { name: control }));
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+      return router.state.location.href;
+    };
+
+    const closingUsage = await returnLocation("/usage", "Close modal");
+    const sidebarBack = await returnLocation("/pull-requests", "Back to app");
+
+    expect({ closingUsage, sidebarBack }).toEqual({
+      closingUsage: THREAD_PATH,
+      sidebarBack: THREAD_PATH,
+    });
+  });
+
+=======
+    expect(go).not.toHaveBeenCalled();
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("leaves no stop on Settings for history back after it closes", async () => {
     const otherThreadPath = "/environment-one/thread-two";
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });

@@ -17,7 +17,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+<<<<<<< HEAD
 import * as Statement from "effect/sql/Statement";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
@@ -343,6 +350,161 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("skips the empty-response fallback the timeline hides beside an HTML render", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const shownRunId = RunId.make("run:shown");
+      yield* commit([run(threadId, shownRunId, 2)]);
+      yield* putItems([
+        {
+          ...item("render", 0, ""),
+          type: "dynamic_tool",
+          toolName: "html_render",
+          input: {},
+          output: { htmlRender: { attachmentId: "visual", title: "Result", height: 120 } },
+        },
+        item("hidden", 1, ""),
+        { ...item("shown", 2, ""), runId: shownRunId },
+      ]);
+      const result = yield* projection.searchThread({ threadId, query: "empty" });
+      assert.equal(result.totalMatches, 1);
+      assert.equal(result.match?.entryId, "shown");
+      const changed = yield* projection.searchThread({ threadId, query: "response" });
+      assert.equal(changed.totalMatches, 1);
+      assert.equal(changed.match?.entryId, "shown");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("searches displayed skill labels and invalidates parsed text when labels change", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([item("skill", 1, "Use $test-t3-app now")]);
+      const input = {
+        threadId,
+        query: "T3 App Testing",
+        skills: [{ name: "test-t3-app", displayName: "T3 App Testing" }],
+      };
+      assert.equal((yield* projection.searchThread(input)).totalMatches, 1);
+      assert.equal((yield* projection.searchThread({ ...input, skills: [] })).totalMatches, 0);
+      yield* putItems(
+        [item("skill-plan", 2, "# Verify\nUse $test-t3-app now", "proposed_plan")],
+        "plan",
+      );
+      assert.equal((yield* projection.searchThread(input)).totalMatches, 1);
+      assert.equal(
+        (yield* projection.searchThread({ ...input, query: "$test-t3-app" })).totalMatches,
+        1,
+      );
+      assert.equal((yield* projection.searchThread({ ...input, query: "App" })).totalMatches, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("searches only the picture file chips visible in the viewer's theme", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item(
+          "picture",
+          1,
+          '<picture><source media="(prefers-color-scheme: dark)" srcset="/workspace/repo/notes.ts#L42-L64"><img src="/workspace/repo/screenshot.png" alt="notes"></picture>',
+        ),
+        item(
+          "fallback",
+          2,
+          '<picture><source media="(prefers-color-scheme: dark)" srcset="/workspace/repo/dark.png"><img src="/workspace/repo/fallback.ts#L42-L64" alt="notes"></picture>',
+        ),
+      ]);
+      const dark = { threadId, query: "L42–64", theme: "dark" } as const;
+      const light = { ...dark, theme: "light" } as const;
+      const darkResult = yield* projection.searchThread(dark);
+      assert.equal(darkResult.totalMatches, 1);
+      assert.equal(darkResult.match?.entryId, "picture");
+      assert.equal(
+        (yield* projection.searchThread({ ...light, query: "notes.ts" })).totalMatches,
+        0,
+      );
+      const lightResult = yield* projection.searchThread(light);
+      assert.equal(lightResult.totalMatches, 1);
+      assert.equal(lightResult.match?.entryId, "fallback");
+      assert.equal((yield* projection.searchThread(dark)).match?.entryId, "picture");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refreshes file labels when the project cwd changes without a thread event", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const sql = yield* SqlClient.SqlClient;
+      yield* putItems([item("paths", 1, "[local](src/main.ts) [other](/elsewhere/src/main.ts)")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "project:find/src" })).totalMatches,
+        1,
+      );
+      yield* sql`UPDATE projection_projects SET workspace_root = '/elsewhere'
+        WHERE project_id = ${projectId}`;
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "project:find" })).totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "main.ts" })).totalMatches,
+        2,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("never mixes message versions when the searched thread changes during a scan", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const sql = yield* SqlClient.SqlClient;
+      const items = Array.from({ length: 260 }, (_, i) => item(`message:${i}`, i, "needle"));
+      yield* putItems(items);
+      const updated = items.map((item) =>
+        item.type === "assistant_message" ? { ...item, text: "needle needle" } : item,
+      );
+      const [during] = yield* Effect.all(
+        [
+          projection.searchThread({ threadId, query: "needle" }),
+          sql.withTransaction(putItems(updated, "concurrent")),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.include([260, 520], during.totalMatches);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "needle" })).totalMatches,
+        520,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+=======
+  it.effect("skips the empty-response fallback the timeline hides beside an HTML render", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const shownRunId = RunId.make("run:shown");
+      yield* commit([run(threadId, shownRunId, 2)]);
+      yield* putItems([
+        {
+          ...item("render", 0, ""),
+          type: "dynamic_tool",
+          toolName: "html_render",
+          input: {},
+          output: { htmlRender: { attachmentId: "visual", title: "Result", height: 120 } },
+        },
+        item("hidden", 1, ""),
+        { ...item("shown", 2, ""), runId: shownRunId },
+      ]);
+      const result = yield* projection.searchThread({ threadId, query: "empty" });
+      assert.equal(result.totalMatches, 1);
+      assert.equal(result.match?.entryId, "shown");
+      const changed = yield* projection.searchThread({ threadId, query: "response" });
+      assert.equal(changed.totalMatches, 1);
+      assert.equal(changed.match?.entryId, "shown");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("starts at the reading position and wraps when no later match exists", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

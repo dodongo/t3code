@@ -21,6 +21,14 @@ import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 
+// This fork answers these drivers' /compact with vcc, which makes no model call, so compacting a
+// stale thread before the next prompt costs nothing and saves re-reading the uncached history.
+const RESUME_COMPACTION_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "pi",
+  "antigravity",
+]);
+
 // A typed `/compact`, with or without instructions, is already the compaction. Queueing a
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
 export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
@@ -74,6 +82,30 @@ export function latestProviderTurnTokenUsage(
         (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
     )?.sourceTokenUsage ?? null
   );
+}
+
+/**
+ * Cache reads as a share of the active provider thread's prompt tokens; null before any turn reports
+ * them. A turn still running counts its latest request until it reports its whole usage.
+ */
+export function deriveSessionCacheHitPercent(
+  turns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "turnTokenUsage" | "tokenUsage">
+  >,
+  providerThread?: Pick<OrchestrationV2ProviderThread, "id"> | null,
+): number | null {
+  let inputTokens = 0;
+  let cachedInputTokens = 0;
+  for (const { providerThreadId, turnTokenUsage, tokenUsage } of turns) {
+    const usage = turnTokenUsage ?? tokenUsage;
+    if (usage === undefined) continue;
+    if (providerThread != null && providerThreadId !== providerThread.id) continue;
+    if (usage.inputTokens === undefined || usage.inputTokens <= 0) continue;
+    if (usage.cachedInputTokens === undefined) continue;
+    inputTokens += usage.inputTokens;
+    cachedInputTokens += Math.min(usage.cachedInputTokens, usage.inputTokens);
+  }
+  return inputTokens > 0 ? (cachedInputTokens / inputTokens) * 100 : null;
 }
 
 type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compaction" }>;
@@ -264,7 +296,7 @@ export function shouldOfferResumeCompaction(input: {
   readonly now: string;
 }): boolean {
   if (
-    input.provider !== "claudeAgent" ||
+    !RESUME_COMPACTION_DRIVERS.has(input.provider ?? "") ||
     (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
   ) {
     return false;

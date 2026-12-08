@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SchemaAST from "effect/SchemaAST";
@@ -355,6 +356,176 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(afterProviderSave.responseStreamingMode, "paragraph");
       assert.equal(afterProviderSave.providerInstances[instanceId]?.displayName, "Kilo");
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps live settings and suppresses changes until the file is valid again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const settingsLayer = layerServerSettings().pipe(
+        Layer.provide(
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fs,
+            watch: (_path, options) =>
+              Stream.unwrap(
+                Effect.sync(() => {
+                  options?.onReady?.();
+                  return Stream.fromQueue(events);
+                }),
+              ),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(settingsPath, '{"responseStreamingMode":"turn"}');
+        yield* service.start;
+        const getProblem = service.getSettingsSnapshot.pipe(Effect.map(({ problem }) => problem));
+        const initial = yield* service.getSettings;
+        assert.equal(initial.responseStreamingMode, "turn");
+        const changes = yield* service.subscribeChanges;
+        const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+        const edit = (contents: string) =>
+          Effect.gen(function* () {
+            yield* fs.writeFileString(settingsPath, contents);
+            yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+            yield* TestClock.adjust("1 second");
+            yield* service.withSettingsSnapshot(() => Effect.void);
+          });
+        const broken = JSON.stringify({ delegation: { instructions: "x".repeat(3501) } });
+        yield* edit(broken);
+        assert.deepEqual(
+          yield* getProblem,
+          Option.some({
+            path: settingsPath,
+            issues: "delegation.instructions: Instructions exceed 3,500 UTF-8 bytes.",
+            runningOn: "kept-settings",
+          }),
+        );
+        assert.deepEqual(yield* service.getSettings, initial);
+        const error = yield* Effect.flip(
+          service.updateSettings({ responseStreamingMode: "paragraph" }),
+        );
+        assert.equal(error.operation, "read-file");
+        assert.equal(yield* fs.readFileString(settingsPath), broken);
+        assert.deepEqual(yield* service.getSettings, initial);
+        yield* edit('{"responseStreamingMode":"paragraph"}');
+        assert.deepEqual(yield* getProblem, Option.none());
+        assert.equal((yield* service.getSettings).responseStreamingMode, "paragraph");
+        assert.equal(
+          Option.getOrThrow(yield* Fiber.join(firstChange)).responseStreamingMode,
+          "paragraph",
+        );
+      }).pipe(Effect.provide(settingsLayer));
+    }),
+  );
+
+  it.effect("emits defaults once while repeated edits stay invalid", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const settingsLayer = layerServerSettings().pipe(
+        Layer.provide(
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fs,
+            watch: (_path, options) =>
+              Stream.unwrap(
+                Effect.sync(() => {
+                  options?.onReady?.();
+                  return Stream.fromQueue(events);
+                }),
+              ),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(settingsPath, '{"defaultAutoPull": tru');
+        yield* service.start;
+        const changes = yield* service.subscribeChanges;
+        const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+        const edit = (contents: string) =>
+          Effect.gen(function* () {
+            yield* fs.writeFileString(settingsPath, contents);
+            yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+            yield* TestClock.adjust("1 second");
+            yield* service.withSettingsSnapshot(() => Effect.void);
+          });
+        yield* edit('{"usageHistoryRetentionDays": 0}');
+        assert.equal(
+          Option.getOrThrow((yield* service.getSettingsSnapshot).problem).runningOn,
+          "defaults",
+        );
+        yield* edit('{"responseStreamingMode":"paragraph"}');
+        assert.equal(
+          Option.getOrThrow(yield* Fiber.join(firstChange)).responseStreamingMode,
+          "paragraph",
+        );
+      }).pipe(Effect.provide(settingsLayer));
+    }),
+  );
+
+  it.effect.each([
+    { label: "valid", contents: '{"responseStreamingMode":"paragraph"}', readFirst: false },
+    { label: "malformed", contents: '{"defaultAutoPull": tru', readFirst: true },
+  ])(
+    "retries settings.json and publishes a $label edit after start cannot read it",
+    ({ contents, readFirst }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        let unreadable = false;
+        const readFailure = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "readFileString",
+          description: "Forced settings read failure.",
+        });
+        const settingsLayer = layerServerSettings().pipe(
+          Layer.provide(
+            Layer.succeed(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (path, encoding) =>
+                Effect.suspend(() =>
+                  unreadable && path.endsWith("settings.json")
+                    ? Effect.fail(readFailure)
+                    : fs.readFileString(path, encoding),
+                ),
+              watch: (_path, options) =>
+                Stream.unwrap(
+                  Effect.sync(() => {
+                    options?.onReady?.();
+                    return Stream.fromQueue(events);
+                  }),
+                ),
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          yield* fs.writeFileString(settingsPath, '{"defaultRuntimeMode":"full-access"}');
+          assert.equal((yield* service.getSettings).defaultRuntimeMode, "full-access");
+          const changes = yield* service.subscribeChanges;
+          const firstChange = yield* changes.pipe(Stream.runHead, Effect.forkChild);
+          unreadable = true;
+
+          const startError = yield* Effect.flip(service.start);
+          assert.equal(startError.operation, "read-file");
+          assert.equal((yield* Effect.flip(service.getSettings)).operation, "read-file");
+
+          unreadable = false;
+          yield* fs.writeFileString(settingsPath, contents);
+          const current = readFirst ? yield* service.getSettings : undefined;
+          yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+          yield* TestClock.adjust("1 second");
+          const changed = Option.getOrThrow(yield* Fiber.join(firstChange));
+          assert.deepEqual(changed, current ?? (yield* service.getSettings));
+          assert.equal(changed.defaultRuntimeMode, readFirst ? "approval-required" : "full-access");
+        }).pipe(Effect.provide(settingsLayer));
+      }),
   );
 
   it.effect("refuses to save over a settings file it cannot parse", () =>
@@ -1847,9 +2018,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
         )
       `;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        '{"defaultRuntimeMode":"full-access"}',
+      );
+      assert.equal((yield* serverSettings.getSettings).defaultRuntimeMode, "full-access");
+      const changes = yield* serverSettings.subscribeChanges;
       yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
 
-      const settings = yield* serverSettings.getSettings;
+      yield* serverSettings.start;
+      const { settings, problem: fileProblem } = yield* serverSettings.getSettingsSnapshot;
+      const problem = Option.getOrThrow(fileProblem);
+      assert.equal(
+        Option.getOrThrow(yield* Stream.runHead(changes)).defaultRuntimeMode,
+        "approval-required",
+      );
+      assert.equal(problem.path, serverConfig.settingsPath);
+      assert.equal(problem.runningOn, "defaults");
+      assert.isNotEmpty(problem.issues);
       assert.isFalse(settings.projectSettingsFolded);
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
@@ -2451,6 +2637,135 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   },
 );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.live("reloads a symlinked settings file after its target directory is replaced", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+    const active = path.join(dotfiles, "active");
+    const restored = path.join(dotfiles, "restored");
+    yield* fs.makeDirectory(active);
+    yield* fs.makeDirectory(restored);
+    yield* fs.writeFileString(
+      path.join(active, "settings.json"),
+      `{ "responseStreamingMode": "turn" }`,
+    );
+    yield* fs.writeFileString(
+      path.join(restored, "settings.json"),
+      `{ "responseStreamingMode": "turn" }`,
+    );
+    yield* fs.remove(config.settingsPath, { force: true });
+    yield* fs.symlink(path.join(active, "settings.json"), config.settingsPath);
+    yield* service.start;
+    const changes = yield* service.subscribeChanges;
+
+    yield* fs.writeFileString(
+      path.join(restored, "settings.json"),
+      `{ "responseStreamingMode": "turn", "defaultAutoPull": true }`,
+    );
+    yield* fs.rename(active, path.join(dotfiles, "previous"));
+    yield* fs.rename(restored, active);
+
+    const restoredSettings = yield* changes.pipe(
+      Stream.filter((settings) => settings.defaultAutoPull),
+      Stream.runHead,
+    );
+    assert.isTrue(Option.isSome(restoredSettings));
+
+    yield* fs.writeFileString(
+      path.join(active, "settings.json"),
+      `{ "responseStreamingMode": "paragraph" }`,
+    );
+
+    const reloaded = yield* changes.pipe(
+      Stream.filter((settings) => settings.responseStreamingMode === "paragraph"),
+      Stream.runHead,
+    );
+    assert.isTrue(Option.isSome(reloaded));
+  }).pipe(
+    Effect.scoped,
+    // @effect-diagnostics-next-line multipleEffectProvide:off -- the settings layer reads the Node services provided below.
+    Effect.provide(layerServerSettings()),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  ),
+);
+
+it.effect("starts with symlinked settings when the settings directory watch fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let settingsDirectory: string | undefined;
+    const watchFailure = PlatformError.systemError({
+      _tag: "Unknown",
+      module: "FileSystem",
+      method: "watch",
+      description: "No file watches available.",
+    });
+    const failingFileSystem = FileSystem.FileSystem.of({
+      ...fs,
+      watch: (directory, options) =>
+        directory === settingsDirectory ? Stream.fail(watchFailure) : fs.watch(directory, options),
+    });
+    const settingsLayer = layerServerSettings().pipe(
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, failingFileSystem)),
+    );
+
+    yield* Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      settingsDirectory = path.dirname(config.settingsPath);
+      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+      const target = path.join(dotfiles, "settings.json");
+      yield* fs.writeFileString(target, `{ "responseStreamingMode": "paragraph" }`);
+      yield* fs.remove(config.settingsPath, { force: true });
+      yield* fs.symlink(target, config.settingsPath);
+
+      yield* service.start;
+
+      const settings = yield* service.getSettings;
+      assert.equal(settings.responseStreamingMode, "paragraph");
+    }).pipe(Effect.provide(settingsLayer));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+=======
+it.effect.each([true, false])("start announces settings only if changed (changed: %s)", (changed) =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    yield* fs.writeFileString(
+      config.settingsPath,
+      changed ? "invalid JSON" : `{ "responseStreamingMode": "turn" }`,
+    );
+    const before = yield* service.getSettings;
+    const changes = yield* service.subscribeChanges;
+    if (changed) {
+      assert.notEqual(before.responseStreamingMode, "turn");
+      yield* fs.writeFileString(config.settingsPath, `{ "responseStreamingMode": "turn" }`);
+    }
+
+    yield* service.start;
+    const after = yield* service.getSettings;
+    assert.equal(after.responseStreamingMode, "turn");
+
+    const updated = yield* service.updateSettings({ responseStreamingMode: "paragraph" });
+    const firstChange = yield* Stream.runHead(changes);
+    assert.deepEqual(firstChange, Option.some(changed ? after : updated));
+  }).pipe(
+    Effect.provide(
+      layerServerSettings().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("publishes edits made before the restored settings watch is registered", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

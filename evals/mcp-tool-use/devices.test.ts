@@ -91,6 +91,70 @@ it.effect("answers device calls with T3's handlers over the case's world", () =>
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("lists the boot state T3 left a device in", () =>
+  Effect.gen(function* () {
+    const { devices, deviceHosts } = deviceCase({}).setup.world ?? {};
+    const stopped = (devices ?? []).map((device) => ({ ...device, booted: false }));
+    const tools = yield* makeDeviceTools({ devices: stopped, deviceHosts }, base.environment);
+    const before = json((yield* tools.call("device_list", {})).text);
+    assert.isFalse(before.devices.find((d: { id: string }) => d.id === IPHONE).booted);
+    yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE });
+    const after = json((yield* tools.call("device_list", {})).text);
+    assert.isTrue(after.devices.find((d: { id: string }) => d.id === IPHONE).booted);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it("decodes only T3 device errors as injected failures", () => {
+  assert.isDefined(deviceFailure(screenshotFailure));
+  assert.isUndefined(deviceFailure({ error: "Synthetic hub is unavailable", isError: true }));
+  assert.isUndefined(deviceFailure("default"));
+});
+
+it.effect("rebuilds prior device results with T3, whose sessions reach the measured turn", () =>
+  Effect.gen(function* () {
+    const testCase = deviceCase({
+      priorTurns: [
+        { role: "user", text: "Show me Settings on the iPhone on build-mac." },
+        {
+          role: "assistant",
+          toolCalls: [
+            { tool: "device_list", input: {}, result: "default" },
+            { tool: "device_open", input: { hostId: MAC, deviceId: IPHONE }, result: "default" },
+          ],
+        },
+      ],
+      mocks: { device_screenshot: screenshotFailure },
+    });
+    const sample = makeSample(testCase, base);
+    assert.throws(() => buildMessages(sample), /run withDevices/);
+    yield* withDevices(sample);
+    const shown = JSON.stringify(buildMessages(sample));
+    const [launcher = ""] = sample.devices?.launchers ?? [];
+    assert.include(shown, launcher);
+    assert.notInclude(shown, `"content":"default"`);
+    const tools = sample.devices!;
+    assert.isFalse((yield* tools.call("device_screenshot", {})).isError);
+    const mock = deviceFailure(testCase.setup.mocks?.device_screenshot);
+    assert.isTrue((yield* tools.call("device_screenshot", {}, mock)).isError);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+=======
+it.effect("writes the launcher for the case's platform, not the grader's", () =>
+  Effect.gen(function* () {
+    const { devices, deviceHosts } = deviceCase({}).setup.world ?? {};
+    const tools = yield* makeDeviceTools(
+      { devices: devices ?? [], deviceHosts },
+      { ...base.environment, platform: "win32" },
+    );
+    const opened = json((yield* tools.call("device_open", { hostId: MAC, deviceId: IPHONE })).text);
+    assert.match(opened.agentDevice.command, /agent-device\.cmd$/);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("gives a native subagent T3's SubagentStart context instead of T3's append", () =>
   Effect.gen(function* () {
     const subagentContext = yield* Effect.promise(() => t3SubagentContext(model));
@@ -125,7 +189,7 @@ it.effect("gives a native subagent T3's SubagentStart context instead of T3's ap
 it("pins agent-device's help to the version T3 installs", () => {
   const versions = JSON.parse(
     NodeFS.readFileSync(
-      new URL("../../apps/server/src/device/deviceToolVersions.json", import.meta.url),
+      new URL(import.meta.resolve("@dotfiles/device/deviceToolVersions.json")),
       "utf8",
     ),
   );

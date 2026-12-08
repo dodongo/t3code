@@ -22398,6 +22398,7 @@
       }
     ]
   ],
+<<<<<<< HEAD
   "5ab61492f25b40ff": [
     [
       "status",
@@ -22443,4 +22444,62 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  "f1b18820c0ab93ac": [
+    "+",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " more in Linked items"
+  ]
+=======
+  "f1b18820c0ab93ac": [
+    "+",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " more in Linked items"
+  ],
+  "eb0f60ef4f92ab7d": "Install {fj} 0.6 or later from {fjUrl} and run {fjLogin}, or install {tea} 0.16 or later from {teaUrl} and run {teaLogin} for each Forgejo or Gitea server.",
+  "d7a4ea6ce5af44e0": "{speaker} · {count} characters",
+  "612170d804b03320": "{count, plural, one {{count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.} other {{count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.}}",
+  "1d384d4fe7888a09": "Your next message starts a fresh session.",
+  "9c421cab815b9905": "{count, plural, one {Show {count} more image attachments} other {Show {count} more image attachments}}",
+  "f421c24666cd8c71": "Oldest stashed prompt discarded",
+  "1123f816ea2a6e3e": "The stash holds {max} prompts; the oldest was removed to make room.",
+  "5b660a378c56cc91": "{others, plural, =0 {It is shared with other working threads. Stop those to free it.} one {It is shared with {others} working thread. Stop those to free it.} other {It is shared with {others} working threads. Stop those to free it.}}",
+  "22750cc2c6dc56c4": "The Android SDK is installed, but no virtual device exists. Create one in Android Studio → Device Manager.",
+  "41c86e1a0fc8f0d2": "The Android SDK and Emulator are available.",
+  "774654575f014b55": "Save it to open in an app that supports this format files.",
+  "853a77d42f86c918": "Checked out, but the thread stayed where it was",
+  "0746dfa692f895cc": "The checkout is ready on `{branch}`. Point a thread at it from the branch picker, then ask again.",
+  "484df18e29b21047": "Google accounts use your subscription; API keys and Agent Platform bill usage.",
+  "9831e9c703b3bdd0": "{omitted, plural, one {{environment}: {count} more results.} other {{environment}: {count} more results.}}",
+  "6dcbf651d51d4023": "{count, plural, one {{formatted} sessions} other {{formatted} sessions}}",
+  "644eafa9048b62df": "{count, plural, =1 {1st try} =2 {2nd try} =3 {3rd try} other {{count}th try}}",
+  "46b14ee7b6dc0de3": "Typed straight into this page's field, never stored. The agent sees only what the page shows, and passwords show as dots",
+  "8d9e208aef08827f": "Fill field",
+  "f571cb7d488302a6": "Kept out of chat and never stored. The next command this agent runs that reads it gets it once",
+  "0394a6c75a5f3bc3": "T3 Code {version} available",
+  "b697f342af174c56": "Voice mode could not be saved",
+  "4fc7c275df766fd3": "Voice replies failed",
+  "c566b3a21ce95259": "Two-way voice stopped listening",
+  "b190114a46f77d4a": "Cache",
+  "5199a29ff44135e8": "cache",
+  "9280ed1692f6b9d5": "Cache: {percent}% of this session's prompt tokens",
+  "86c37eb8ef6403c9": "Current session",
+  "7422530513195b63": "Limits overridden until {time}",
+  "17c5a088fb2f4e60": "hr",
+  "83b4cbf26650711a": "Last 60 minutes",
+  "c9f6716dd52cf78d": "{period}: ${cost} of ${limit}",
+  "f5b5f1cb6712a24c": "{period}: ${cost}",
+  "c642e968123262b5": "All sessions on this machine",
+  "ad1a7c1def202126": "Warns at ${limit}",
+  "383a3cd56bba37bd": "Voice: Switch One-Way and Two-Way",
+  "12cf98997b09a8a0": "Voice: Turn Off"
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 }

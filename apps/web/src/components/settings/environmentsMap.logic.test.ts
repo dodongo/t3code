@@ -331,6 +331,7 @@ describe("fleetLinkOffer", () => {
     }
     // Its own link is not a way to a new one.
     expect(through([environment("mbp", [full])])).toMatchObject(["pairing-code", {}]);
+<<<<<<< HEAD
     // A link it has gets its code through the other machine, and stays at its own address.
     const own = link("vm", { urls: ["https://vm.lan"] });
     expect(
@@ -340,6 +341,25 @@ describe("fleetLinkOffer", () => {
       ]),
     ).toMatchObject(["through-link", { addresses: ["https://vm.lan"], saved: true }]);
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  });
+
+  it("offers nothing from a machine that cannot link, or to itself or the client", () => {
+    const reason = (source: string, target: string) => {
+      const result = offer(source, target);
+      return result.kind === "unavailable" ? result.reason : result.kind;
+    };
+    expect(reason("cups", "cups")).toBe("same-machine");
+    expect(reason("cups", "client")).toBe("not-an-environment");
+    expect(reason("gpu", "cups")).toBe("not-an-environment");
+    expect(reason("vm", "cups")).toBe("not-an-environment");
+    expect(reason("asleep", "cups")).toBe("source-disconnected");
+    expect(reason("nolabs", "cups")).toBe("source-off");
+    expect(reason("guest", "cups")).toBe("source-forbidden");
+  });
+=======
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("fleetLinkAction", () => {

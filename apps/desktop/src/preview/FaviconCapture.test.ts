@@ -105,6 +105,64 @@ function sourceJpegExifSegment(
   return sourceJpegApp1Segment(exif);
 }
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+function sourceJpegWithApp1Segments(
+  width: number,
+  height: number,
+  segments: ReadonlyArray<Buffer>,
+): Buffer {
+  const frame = sourceJpeg(width, height);
+  return Buffer.concat([frame.subarray(0, 2), ...segments, frame.subarray(2)]);
+}
+
+function sourceJpegExifWithOverlappingSubIfds(pointerCount: number, subIfdEntries: number): Buffer {
+  const rootIfdOffset = 14;
+  const rootEntries = pointerCount + 1;
+  const subIfdOffset = rootIfdOffset + 2 + rootEntries * 12 + 4;
+  const exif = Buffer.alloc(subIfdOffset + pointerCount * 2 + 2 + subIfdEntries * 12);
+  exif.write("Exif\0\0", 0, "binary");
+  exif.write("II", 6, "ascii");
+  exif.writeUInt32LE(8, 10);
+  exif.writeUInt16LE(rootEntries, rootIfdOffset);
+  for (let index = 0; index < pointerCount; index += 1) {
+    const entryOffset = rootIfdOffset + 2 + index * 12;
+    exif.writeUInt16LE(0x8769, entryOffset);
+    exif.writeUInt16LE(4, entryOffset + 2);
+    exif.writeUInt32LE(1, entryOffset + 4);
+    exif.writeUInt32LE(subIfdOffset + index * 2 - 6, entryOffset + 8);
+    exif.writeUInt16LE(subIfdEntries, subIfdOffset + index * 2);
+  }
+  const orientationOffset = rootIfdOffset + 2 + pointerCount * 12;
+  exif.writeUInt16LE(0x0112, orientationOffset);
+  exif.writeUInt16LE(3, orientationOffset + 2);
+  exif.writeUInt32LE(1, orientationOffset + 4);
+  exif.writeUInt16LE(6, orientationOffset + 8);
+  return sourceJpegApp1Segment(exif);
+}
+
+function sourceWebp(width: number, height: number): Buffer {
+  const buffer = Buffer.alloc(30);
+  buffer.write("RIFF", 0, "ascii");
+  buffer.write("WEBP", 8, "ascii");
+  buffer.write("VP8X", 12, "ascii");
+  buffer.writeUIntLE(width - 1, 24, 3);
+  buffer.writeUIntLE(height - 1, 27, 3);
+  return buffer;
+}
+
+=======
+function sourceWebp(width: number, height: number): Buffer {
+  const buffer = Buffer.alloc(30);
+  buffer.write("RIFF", 0, "ascii");
+  buffer.write("WEBP", 8, "ascii");
+  buffer.write("VP8X", 12, "ascii");
+  buffer.writeUIntLE(width - 1, 24, 3);
+  buffer.writeUIntLE(height - 1, 27, 3);
+  return buffer;
+}
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 function sourceIco(embedded: Buffer): Buffer {
   const buffer = Buffer.alloc(22 + embedded.byteLength);
   buffer.writeUInt16LE(1, 2);

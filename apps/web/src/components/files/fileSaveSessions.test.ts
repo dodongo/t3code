@@ -1,5 +1,4 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -112,6 +111,7 @@ describe("file save sessions", () => {
     expect(h.writes().at(-1)).toEqual([target, "Z"]);
   });
 
+<<<<<<< HEAD
   it("shows one failure at a time and reports again once it is dismissed", async () => {
     using h = setup();
     const failure = AsyncResult.failure(Cause.fail("permission denied"));
@@ -136,6 +136,96 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("tells a surface joining a session with an unsaved edit that the file is pending", () => {
+    using h = setup();
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "edit");
+    const joiningListener = vi.fn();
+    h.sessions.acquire(target, joiningListener);
+    expect(joiningListener).toHaveBeenCalledWith("file.txt", true);
+  });
+
+  it("lets go of a released session that cannot write and recovers its draft later", async () => {
+    using h = setup();
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.state.writable = false;
+    h.sessions.change(target, "draft");
+    h.state.unsaved = "draft";
+    release();
+    expect(h.state.onWritable).toEqual([]);
+    h.sessions.change(target, "retired editor contents");
+    h.state.writable = true;
+    h.sessions.acquire(target, h.onPendingChange);
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([[target, "draft"]]);
+  });
+
+  it("recovers a draft that a retired session gave up on when write access dropped", async () => {
+    using h = setup();
+    let finishWrite = () => {};
+    h.persist.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.success(undefined));
+        }),
+    );
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "X");
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.change(target, "Y");
+    release();
+    h.state.writable = false;
+    finishWrite();
+    await vi.runAllTimersAsync();
+    h.state.unsaved = "Y";
+    h.sessions.acquire(target, h.onPendingChange);
+    h.state.writable = true;
+    for (const onWritable of h.state.onWritable) onWritable();
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([
+      [target, "X"],
+      [target, "Y"],
+    ]);
+  });
+
+  it("stops notifying a surface's listener once it releases a shared session", async () => {
+    using h = setup();
+    const retiredListener = vi.fn();
+    const release = h.sessions.acquire(target, retiredListener);
+    h.sessions.acquire(target, h.onPendingChange);
+    release();
+    h.sessions.change(target, "edit");
+    await vi.runAllTimersAsync();
+    expect(retiredListener).not.toHaveBeenCalled();
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+
+  it("requeues a draft whose retired flush failed on the live session", async () => {
+    using h = setup();
+    let failWrite = () => {};
+    h.persist.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          failWrite = () => resolve(AsyncResult.failure(Cause.fail("offline")));
+        }),
+    );
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "draft");
+    h.state.unsaved = "draft";
+    release();
+    h.sessions.acquire(target, h.onPendingChange);
+    failWrite();
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([
+      [target, "draft"],
+      [target, "draft"],
+    ]);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {
     using h = setup();
     h.sessions.acquire(target, h.onPendingChange);

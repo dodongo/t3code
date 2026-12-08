@@ -212,6 +212,7 @@ describe("deriveThreadTurnSubagents", () => {
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["latest"]);
     expect(resolveSubagentPillSegment(turn)?.label).toBe("1 done");
   });
+<<<<<<< HEAD
 });
 
 const stopAgent = {
@@ -301,4 +302,56 @@ describe("resolveSubagentStopTarget", () => {
       }),
     ).toBeNull();
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("counts only terminal agents as done while a held agent remains", () => {
+    const turn = deriveThreadTurnSubagents({
+      runs: [finishedRun],
+      subagents: [
+        subagent({ id: "a", status: "completed" }),
+        subagent({ id: "b", status: "idle" }),
+      ],
+    });
+
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("1 done");
+  });
+
+  it("counts idle as neither working nor done", () => {
+    const turn = deriveThreadTurnSubagents({
+      runs: [activeRun],
+      subagents: [
+        subagent({ id: "a", status: "completed" }),
+        subagent({ id: "b", status: "idle" }),
+        subagent({ id: "c", status: "failed" }),
+      ],
+    });
+
+    expect(turn?.liveCount).toBe(0);
+    expect(turn?.settledCount).toBe(2);
+    expect(turn?.subagents).toHaveLength(3);
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 done");
+  });
+
+  it("keeps settled workflows reachable without counting idle agents as done", () => {
+    const turn = deriveThreadTurnSubagents({
+      runs: [finishedRun, run("run-2", "completed")],
+      subagents: [
+        subagent({ id: "workflow", status: "completed", workflow: { phases: [], agents: [] } }),
+        subagent({
+          id: "idle",
+          runId: RunId.make("run-2"),
+          status: "idle",
+          updatedAt: at("2026-06-20T00:00:09.000Z"),
+        }),
+      ],
+    });
+
+    expect(turn?.subagents.map((entry) => entry.id)).toEqual(["idle", "workflow"]);
+    expect(resolveSubagentPillSegment(turn)).toEqual({
+      label: "1 done",
+      accessibilityLabel: "1 agent done",
+    });
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

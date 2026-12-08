@@ -70,7 +70,26 @@ describe("appendTerminalOutput", () => {
     expect(feed(["abcdefgh\nijk\nlmnop"], 8).text).toBe("jk\nlmnop");
   });
 
+<<<<<<< HEAD
   it.each(["."])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("keeps Unicode tails bounded without shifting saved cursor columns", () => {
+    const source = feed(["界界e\u0301\u001b7ab"], 4);
+    expect(source.text).toBe("e\u0301ab");
+    expect(source.screen.col).toBe(3);
+    expect(source.screen.saved?.col).toBe(1);
+    expect(appendTerminalOutput(source, "\u001b8Z", 4).text).toBe("e\u0301Zb");
+    expect(feed([terminalOutputResumeText(source), "\u001b8Z"], 4).text).toBe("e\u0301Zb");
+    expect(feed(["𐐀a"], 2).text).toBe("a");
+    expect(feed(["e\u0301ab"], 3).text).toBe("ab");
+    const wide = feed(["界".repeat(40_000), "\u001b7"]);
+    expect(feed([terminalOutputResumeText(wide)]).screen.col).toBe(wide.screen.col);
+  });
+
+  it.each([".", "界", "😀", "\u001b[31m界\u001b[0m"])(
+=======
+  it.each([".", "界", "😀", "\u001b[31m界\u001b[0m"])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "stays bounded across many appends of huge output, including one endless line of %s",
     (character) => {
       let state = EMPTY_TERMINAL_OUTPUT;

@@ -74,6 +74,7 @@ it.effect("finds the revert boundary across pages of newest-first turns", () =>
     ),
   ),
 );
+<<<<<<< HEAD
 
 it.effect("reverts from the turn just newer than the kept turn across pages", () =>
   Effect.gen(function* () {
@@ -167,3 +168,24 @@ it.effect("rewinds from the oldest known turn across pages and keeps older turns
     ),
   ),
 );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it.effect("rejects repeated cursors instead of looping or reverting incomplete history", () =>
+  Effect.gen(function* () {
+    const client = yield* CodexClient.CodexAppServerClient;
+    const result = yield* revertCodexThread(client, "thread", 3).pipe(Effect.flip);
+    assert.equal(result.message, "Thread history pagination repeated a cursor.");
+  }).pipe(
+    Effect.provide(
+      CodexReplay.layerReplay({
+        provider: "codex",
+        protocol: "codex.app-server",
+        version: "test",
+        scenario: "revert-loop",
+        entries: [...page(1, null, 3, ["newest"], "again"), ...page(2, "again", 2, [], "again")],
+      }),
+    ),
+  ),
+);
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

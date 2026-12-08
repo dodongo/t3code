@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { PI_T3_SESSION_CWD_STATUS_KEY } from "./mcpExtensionSource.ts";
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
@@ -86,6 +87,27 @@ export function resolvePiModelSlug(
   return { provider: slug.slice(0, separator), modelId: slug.slice(separator + 1) };
 }
 
+/** T3 Code runs Anthropic models only through Claude and Gemini models only through Antigravity. */
+function piModelOwner(provider: string, modelId: string) {
+  const slug = `${provider}/${modelId}`;
+  if (/anthropic|claude/i.test(slug)) return { family: "Anthropic", provider: "Claude" };
+  if (/gemini/i.test(slug)) return { family: "Gemini", provider: "Antigravity" };
+  return undefined;
+}
+
+/** Whether T3 Code runs this model through another provider, never through Pi. */
+export function isPiExcludedModel(provider: string, modelId: string): boolean {
+  return piModelOwner(provider, modelId) !== undefined;
+}
+
+/** Why a Pi model may not run, when T3 Code runs it through another provider. */
+export function piExcludedModelRefusal(provider: string, modelId: string): string | undefined {
+  const owner = piModelOwner(provider, modelId);
+  if (owner === undefined) return undefined;
+  const article = owner.family === "Anthropic" ? "an" : "a";
+  return `Pi's model ${provider}/${modelId} is ${article} ${owner.family} model. T3 Code runs ${owner.family} models only through ${owner.provider}: start the thread with ${owner.provider}, or choose a non-${owner.family} Pi model.`;
+}
+
 export interface PiRpcSpawnOptions {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -99,6 +121,7 @@ export interface PiRpcConnection {
     record: PiRpcRecord,
     timeoutMs?: number,
   ) => Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError>;
+  readonly sessionCwd: string | undefined;
   readonly events: Queue.Queue<PiRpcRecord, PiRpcError>;
   readonly exited: Effect.Effect<number, PiRpcError>;
   readonly terminate: Effect.Effect<void>;
@@ -297,6 +320,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const transportDown = yield* Deferred.make<never, PiRpcError>();
   const exitDeferred = yield* Deferred.make<number, PiRpcError>();
   let nextRequestId = 0;
+  let sessionCwd: string | undefined;
 
   const failTransport = Effect.fn("PiRpc.failTransport")(function* (error: PiRpcError) {
     const claimed = yield* Deferred.fail(transportDown, error);
@@ -330,6 +354,14 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
           }
           return;
         }
+      }
+      if (
+        record["type"] === "extension_ui_request" &&
+        record["method"] === "setStatus" &&
+        record["statusKey"] === PI_T3_SESSION_CWD_STATUS_KEY
+      ) {
+        sessionCwd = piRecordString(record, "statusText");
+        return;
       }
       yield* Queue.offer(events, record);
     });
@@ -446,6 +478,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     record: PiRpcRecord,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
+    if (record["type"] === "new_session" || record["type"] === "switch_session")
+      sessionCwd = undefined;
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
     pendingRequests.set(id, { deferred });
@@ -471,6 +505,9 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   return {
     send,
     request,
+    get sessionCwd() {
+      return sessionCwd;
+    },
     events,
     exited: Deferred.await(exitDeferred),
     terminate: failTransport(

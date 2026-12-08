@@ -14,6 +14,7 @@ import {
   usePromptStashStore,
   writePromptStashStorageForTest,
 } from "../../promptStashStore";
+<<<<<<< HEAD
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
@@ -24,6 +25,18 @@ vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
       ? { status: "missing" as const }
       : { status: "verified" as const },
 }));
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import {
+  addPreparingComposerImages,
+  countPreparingComposerImages,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
+import { BackgroundThreadContext } from "./backgroundThread";
+import { useComposerStash } from "./useComposerStash";
+=======
+import { BackgroundThreadContext } from "./backgroundThread";
+import { useComposerStash } from "./useComposerStash";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 type StashInput = Parameters<typeof useComposerStash>[0];
 
@@ -32,6 +45,7 @@ function Harness({ input }: { input: StashInput }) {
   return null;
 }
 
+<<<<<<< HEAD
 function queuedEditInput(
   target: ReturnType<typeof DraftId.make>,
   promptRef: { current: string },
@@ -76,6 +90,77 @@ function pressStashShortcut() {
 
 it("moves an edited queued message to the stash and ends the edit", async () => {
   const target = DraftId.make("stash-queued-edit");
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it("keeps the draft when stashing while a pasted image is still compressing", async () => {
+  const target = DraftId.make("stash-preparing-image");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  addPreparingComposerImages(target, [
+    {
+      id: "pasted",
+      name: "shot.png",
+      file: new File(["png"], "shot.png", { type: "image/png" }),
+      hidden: false,
+    },
+  ]);
+  using _preparing = {
+    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["pasted"])),
+  };
+  const environmentId = EnvironmentId.make("stash-env");
+  const promptRef = { current: "Describe this screenshot" };
+  const input = {
+    environmentId,
+    composerDraftTarget: target,
+    promptRef,
+    readAttachmentDraft: () => ({ images: [], files: [] }),
+    readTerminalContexts: () => [],
+    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-thread") },
+    projectSelectionRequired: false,
+    pendingUserInputs: [],
+    activePendingProgress: null,
+    prompt: promptRef.current,
+    composerMenuOpen: false,
+    isComposerCollapsedMobile: false,
+    composerPreviewAnnotations: [],
+    composerReviewComments: [],
+    composerThreadContexts: [],
+    attachmentTargetKey: target,
+    isComposerDraftTargetOpen: () => true,
+    composerEditorRef: { current: null },
+    isRevertingCheckpoint: () => false,
+    pendingThreadImportsRef: { current: new Map() },
+    setComposerCursor: vi.fn(),
+    setComposerTrigger: vi.fn(),
+    importContextRecords: () => new Map(),
+    expandMobileComposer: vi.fn(),
+  } satisfies StashInput;
+  await using _screen = await render(<Harness input={input} />);
+
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  await act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
+    );
+  });
+
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(promptRef.current).toBe("Describe this screenshot");
+  expect(countPreparingComposerImages(target)).toBe(1);
+});
+
+it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
+  const target = DraftId.make("stash-side-chat");
+=======
+it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
+  const target = DraftId.make("stash-side-chat");
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
   };

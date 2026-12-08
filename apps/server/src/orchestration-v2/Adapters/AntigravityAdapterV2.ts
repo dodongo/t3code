@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
 } from "@t3tools/contracts";
+import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
@@ -18,10 +19,10 @@ import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  ANTIGRAVITY_PROFILE_THINKING_OPTION,
   antigravityAppendsSystemPrompt,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
@@ -32,13 +33,19 @@ import {
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
+<<<<<<< HEAD
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+=======
+  readAntigravityExecutedModel,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
@@ -175,7 +182,12 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend: buildRuntimeInstructions({
+              harness: "Antigravity",
+              runtimePolicy: input.runtimePolicy,
+              instructions: input.runtimePolicy.instructions,
+              agentFeedback: input.mcpServers.length > 0 ? (input.agentFeedback ?? "off") : "off",
+            }),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -273,13 +285,21 @@ export function makeAntigravityAcpAdapterFlavor(
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
+    promptUserRequestMeta: true,
     capabilities: AntigravityProviderCapabilitiesV2,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
+<<<<<<< HEAD
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
+=======
+    omitAcpMcpFallbackInstructions: true,
+    appendsSystemPrompt: antigravityAppendsSystemPrompt,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
@@ -314,6 +334,7 @@ export function makeAntigravityAcpAdapterFlavor(
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
+    ownedModelOptionIds: [ANTIGRAVITY_PROFILE_THINKING_OPTION],
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
       runtime,
       modelSelection,
@@ -324,6 +345,10 @@ export function makeAntigravityAcpAdapterFlavor(
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
+        profileThinking: getModelSelectionStringOptionValue(
+          modelSelection,
+          ANTIGRAVITY_PROFILE_THINKING_OPTION,
+        ),
         mapError: (cause) => cause,
       });
     }),
@@ -363,9 +388,19 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
+<<<<<<< HEAD
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+          watchPromptOutcome: (sessionId: string) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId),
+          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
+=======
+          watchPromptOutcome: (sessionId, turnStart) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             readAntigravityChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,

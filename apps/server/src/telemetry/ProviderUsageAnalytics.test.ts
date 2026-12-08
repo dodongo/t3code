@@ -219,4 +219,46 @@ describe("provider usage reporting", () => {
     });
     expect(local).not.toHaveProperty("effort");
   });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("maps vendor catalog aliases to their slug and user-configured models to their driver", () => {
+    expect(label("antigravity", "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
+    expect(label("antigravity", "antigravity-default")).toBe("gemini-4-neon");
+    expect(label("pi", "pi-local")).toBe("custom:pi");
+    expect(label("pi", "/Users/jane/models/qwen-coder.gguf")).toBe("custom:pi");
+  });
+
+  it("reports closed service tiers from a tier option or a fast mode toggle", () => {
+    const tier = (option: { id: string; value: string | boolean }) =>
+      providerTurnProperties(
+        {
+          driver: "codex",
+          context: {
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-6-sol",
+              options: [option],
+            },
+          },
+          providerTurn: turn("t", complete(1, 1)),
+        },
+        label,
+      ).serviceTier;
+    expect(tier({ id: "serviceTier", value: "ultrafast" })).toBe("ultrafast");
+    expect(tier({ id: "serviceTier", value: "default" })).toBe("standard");
+    expect(tier({ id: "serviceTier", value: "/home/me/secret" })).toBeUndefined();
+    expect(tier({ id: "fastMode", value: true })).toBe("fast");
+    expect(tier({ id: "fastMode", value: false })).toBe("standard");
+  });
+=======
+
+  it("maps vendor catalog aliases to their slug and user-configured models to their driver", () => {
+    expect(label("antigravity", "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
+    expect(label("antigravity", "antigravity-default")).toBe("gemini-4-neon");
+    expect(label("antigravity", "gemini-4-neon-low")).toBe("gemini-4-neon");
+    expect(label("pi", "pi-local")).toBe("custom:pi");
+    expect(label("pi", "/Users/jane/models/qwen-coder.gguf")).toBe("custom:pi");
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

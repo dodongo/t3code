@@ -76,6 +76,120 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("resolves a specifier that climbs out of the importer's directory", () => {
+    expect(
+      order([file("src/ui/a.ts", ['import { b } from "../lib/b";']), file("src/lib/b.ts")]),
+    ).toEqual(["src/lib/b.ts", "src/ui/a.ts"]);
+  });
+
+  it("resolves a directory specifier to that directory's index file", () => {
+    expect(
+      order([file("src/a.ts", ['import { b } from "./lib";']), file("src/lib/index.ts")]),
+    ).toEqual(["src/lib/index.ts", "src/a.ts"]);
+  });
+
+  it("resolves .mts and .cts modules from NodeNext and extensionless specifiers", () => {
+    expect(order([file("a.mts", ['import { z } from "./z.mjs";']), file("z.mts")])).toEqual([
+      "z.mts",
+      "a.mts",
+    ]);
+    expect(order([file("a.ts", ['import { z } from "./z";']), file("z.cts")])).toEqual([
+      "z.cts",
+      "a.ts",
+    ]);
+  });
+
+  it("falls back to the specifier's last segment when the path does not line up", () => {
+    expect(order([file("src/a.ts", ['import { b } from "~/lib/b";']), file("lib/b.ts")])).toEqual([
+      "lib/b.ts",
+      "src/a.ts",
+    ]);
+  });
+
+  it("falls back to the whole dotted module name, not its first segment", () => {
+    expect(
+      order([file("src/a.ts", ['import { b } from "~/z/b.logic";']), file("z/b.logic.ts")]),
+    ).toEqual(["z/b.logic.ts", "src/a.ts"]);
+    expect(
+      order([
+        file("src/a.ts", ['import { b } from "~/z/b.logic";']),
+        file("z/b.logic.ts"),
+        file("other/b.ts"),
+      ]),
+    ).toEqual(["other/b.ts", "z/b.logic.ts", "src/a.ts"]);
+  });
+
+  it("ignores an ambiguous last segment rather than guessing", () => {
+    expect(
+      order([
+        file("src/a.ts", ['import { b } from "~/somewhere/b";']),
+        file("one/b.ts"),
+        file("two/b.ts"),
+      ]),
+    ).toEqual(["one/b.ts", "src/a.ts", "two/b.ts"]);
+  });
+
+  it("resolves a specifier naming an extension, including the .js beside a .ts", () => {
+    expect(order([file("src/a.ts", ['import { b } from "./b.js";']), file("src/b.ts")])).toEqual([
+      "src/b.ts",
+      "src/a.ts",
+    ]);
+  });
+
+  it("strips a bundler query such as ?worker but keeps a # subpath import", () => {
+    expect(
+      order([file("src/a.js", ['import Worker from "./z.js?worker";']), file("src/z.js")]),
+    ).toEqual(["src/z.js", "src/a.js"]);
+    expect(
+      order([file("a.ts", ['import url from "~/lib/b.logic?url";']), file("lib/b.logic.ts")]),
+    ).toEqual(["lib/b.logic.ts", "a.ts"]);
+    expect(
+      order([file("src/a.ts", ['import { z } from "#internal/z";']), file("src/z.ts")]),
+    ).toEqual(["src/z.ts", "src/a.ts"]);
+  });
+
+  it("reads require and bare imports too", () => {
+    expect(
+      order([
+        file("src/a.ts", ['const b = require("./b");', 'import "./c";']),
+        file("src/b.ts"),
+        file("src/c.ts"),
+      ]),
+    ).toEqual(["src/b.ts", "src/c.ts", "src/a.ts"]);
+  });
+
+  it("falls back to path order inside a cycle", () => {
+    expect(
+      order([
+        file("src/b.ts", ['import { a } from "./a";']),
+        file("src/a.ts", ['import { b } from "./b";']),
+      ]),
+    ).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+
+=======
+  it("resolves a specifier that climbs out of the importer's directory", () => {
+    expect(
+      order([file("src/ui/a.ts", ['import { b } from "../lib/b";']), file("src/lib/b.ts")]),
+    ).toEqual(["src/lib/b.ts", "src/ui/a.ts"]);
+  });
+
+  it("resolves a directory specifier to that directory's index file", () => {
+    expect(
+      order([file("src/a.ts", ['import { b } from "./lib";']), file("src/lib/index.ts")]),
+    ).toEqual(["src/lib/index.ts", "src/a.ts"]);
+  });
+
+  it("resolves a specifier naming an extension, including the .js beside a .ts", () => {
+    expect(order([file("src/a.ts", ['import { b } from "./b.js";']), file("src/b.ts")])).toEqual([
+      "src/b.ts",
+      "src/a.ts",
+    ]);
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("matches naive lexicographical topological ordering across random cyclic and acyclic graphs", () => {
     function naiveOrderByImports(
       paths: ReadonlyArray<string>,

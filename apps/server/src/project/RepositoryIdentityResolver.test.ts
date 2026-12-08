@@ -7,7 +7,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+<<<<<<< HEAD
 import * as ProcessRunner from "../processRunner.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import * as ProcessRunner from "../processRunner.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+=======
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const normalizePathSeparators = (value: string) => value.replaceAll("\\", "/");

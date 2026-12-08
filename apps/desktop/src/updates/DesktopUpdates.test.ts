@@ -60,6 +60,74 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("keeps the disabled reason available after configuration and channel changes", () => {
+    const harness = makeHarness({ env: { T3CODE_DISABLE_AUTO_UPDATE: "true" } });
+    const reason = "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        const configured = yield* updates.getState;
+        assert.equal(configured.message, reason);
+
+        const changed = yield* updates.setChannel("nightly");
+        assert.equal(changed.channel, "nightly");
+        assert.equal(changed.enabled, false);
+        assert.equal(changed.status, "disabled");
+        assert.equal(changed.message, reason);
+        assert.equal(harness.sentStates.at(-1)?.message, reason);
+        assert.equal(harness.checkCount(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+=======
+  it.effect.each([
+    { tag: "v1.3.0", availableVersion: "1.3.0" },
+    { tag: "v1.2.3", availableVersion: null },
+  ])(
+    "a build without a feed reports a newer stable release or that it is up to date: $tag",
+    ({ tag, availableVersion }) => {
+      const harness = makeHarness({
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        latestStableTag: tag,
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.deepEqual(harness.releaseLookups, []);
+
+          yield* TestClock.adjust("15 seconds");
+          const state = yield* updates.getState;
+          assert.deepEqual(harness.releaseLookups, [
+            "https://api.github.com/repos/pingdotgg/t3code/releases/latest",
+          ]);
+          assert.equal(state.enabled, false);
+          assert.equal(state.status, availableVersion === null ? "up-to-date" : "disabled");
+          assert.equal(state.checkedAt === null, availableVersion !== null);
+          assert.equal(state.availableVersion, availableVersion);
+          assert.equal(
+            state.message,
+            availableVersion === null
+              ? "This build is on T3 Code 1.2.3, the latest stable release."
+              : "T3 Code 1.3.0 is out. This build does not update itself: rebase it onto v1.3.0 and rebuild.",
+          );
+          assert.equal(harness.checkCount(), 0);
+
+          yield* TestClock.adjust("4 hours");
+          assert.equal(harness.releaseLookups.length, 2);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("re-checks an offered update without announcing it again", () => {
     const harness = makeHarness();
 

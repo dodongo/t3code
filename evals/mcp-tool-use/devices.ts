@@ -32,18 +32,18 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as DeviceClient from "../../apps/server/src/device/DeviceClient.ts";
+import * as DeviceEnvironment from "../../apps/server/src/device/DeviceEnvironment.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
-import * as AgentDeviceShim from "../../apps/server/src/device/AgentDeviceShim.ts";
-import {
-  agentDeviceConfigPath,
-  agentDeviceSession,
-} from "../../apps/server/src/device/AgentDeviceTarget.ts";
-import type * as DeviceHost from "../../apps/server/src/device/DeviceHost.ts";
-import * as DeviceService from "../../apps/server/src/device/DeviceService.ts";
+import * as AgentDeviceShim from "@dotfiles/device/AgentDeviceShim";
+import * as DeviceHostProcess from "@dotfiles/device/internal/HostProcess";
+import { agentDeviceConfigPath, agentDeviceSession } from "@dotfiles/device/AgentDeviceTarget";
+import type * as DeviceHost from "@dotfiles/device/DeviceHost";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { liveThreadsLayer } from "../../apps/server/src/mcp/McpToolAccess.testkit.ts";
-import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
+import { DeviceToolkit } from "@dotfiles/device/tools";
 import * as ProjectService from "../../apps/server/src/project/ProjectService.ts";
 import { ServerSettingsService } from "../../apps/server/src/serverSettings.ts";
 import { shellInvocations } from "./device-grading.ts";
@@ -773,7 +773,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   const context = yield* Layer.build(
     McpHttpServer.layerDeviceToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provideMerge(devices),
+      Layer.provideMerge(DeviceClient.layerLocal.pipe(Layer.provideMerge(devices))),
+      Layer.provide(DeviceEnvironment.layer),
       Layer.provideMerge(
         Layer.mergeAll(
           liveThreadsLayer,
@@ -829,6 +830,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Effect.provideService(McpSchema.McpRequestContext, request),
       Effect.provideService(HostProcess.ExecutablePath, NODE),
       Effect.provideService(HostProcess.Platform, environment.platform as NodeJS.Platform),
+      Effect.provideService(DeviceHostProcess.ExecutablePath, NODE),
+      Effect.provideService(DeviceHostProcess.Platform, environment.platform as NodeJS.Platform),
       Effect.provideService(Injected, failure),
       // T3 logs each failed screenshot; the result already says so.
       Effect.provideService(References.MinimumLogLevel, "Error"),

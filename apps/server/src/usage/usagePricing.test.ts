@@ -1,4 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+import { cursorRateModel } from "@t3tools/provider-cursor/server/accountUsage";
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
 import {
   cacheSavingsUsd,
@@ -177,6 +184,92 @@ describe("usage pricing", () => {
     ).toBeCloseTo(20_000 * 8e-6 + 280_000 * 8e-7 + 1_000 * 3e-5, 12);
   });
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("bills the long-context tier only above its threshold, filling missing tier fields from base", () => {
+    const table = parseRateTable({
+      "gpt-6-sol": {
+        input_cost_per_token: 2e-6,
+        output_cost_per_token: 1e-5,
+        cache_read_input_token_cost: 2e-7,
+        input_cost_per_token_priority: 4e-6,
+        output_cost_per_token_priority: 2e-5,
+        input_cost_per_token_above_272k_tokens: 4e-6,
+      },
+    });
+    const cost = (prompt: number, speed: UsageSpeed = "standard") =>
+      priceUsage(table, {
+        model: "gpt-6-sol",
+        speed,
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: prompt - 200_000,
+          cachedInputTokens: 200_000,
+          cacheCreationTokens: 0,
+          outputTokens: 1_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd;
+
+    expect(cost(272_000)).toBeCloseTo(72_000 * 2e-6 + 200_000 * 2e-7 + 1_000 * 1e-5, 12);
+    // Output keeps the base rate; cache reads keep the base discount relative to input.
+    expect(cost(272_001)).toBeCloseTo(72_001 * 4e-6 + 200_000 * 4e-7 + 1_000 * 1e-5, 12);
+    // Without a priority long-context rate, priority requests keep the priority rate.
+    expect(cost(272_001, "fast")).toBeCloseTo(72_001 * 4e-6 + 200_000 * 4e-7 + 1_000 * 2e-5, 12);
+  });
+
+  it("keeps the canonical Fable rate separate from DeepInfra in either order", () => {
+    const canonical = ["claude-fable-5", rate(1e-5, 1e-6)] as const;
+    const deepInfra = ["deepinfra/anthropic/claude-fable-5", rate(1e-5)] as const;
+
+    for (const entries of [
+      [canonical, deepInfra],
+      [deepInfra, canonical],
+    ]) {
+      const table = parseRateTable(Object.fromEntries(entries));
+
+      expect(lookupRate(table, "claude-fable-5")?.cacheReadCostPerToken).toBe(1e-6);
+      expect(lookupRate(table, "deepinfra/anthropic/claude-fable-5")?.cacheReadCostPerToken).toBe(
+        1e-5,
+      );
+      expect(lookupRate(table, "other/claude-fable-5")).toBeNull();
+    }
+  });
+
+=======
+  it("bills the long-context tier only above its threshold, filling missing tier fields from base", () => {
+    const table = parseRateTable({
+      "gpt-6-sol": {
+        input_cost_per_token: 2e-6,
+        output_cost_per_token: 1e-5,
+        cache_read_input_token_cost: 2e-7,
+        input_cost_per_token_priority: 4e-6,
+        output_cost_per_token_priority: 2e-5,
+        input_cost_per_token_above_272k_tokens: 4e-6,
+      },
+    });
+    const cost = (prompt: number, speed: UsageSpeed = "standard") =>
+      priceUsage(table, {
+        model: "gpt-6-sol",
+        speed,
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: prompt - 200_000,
+          cachedInputTokens: 200_000,
+          cacheCreationTokens: 0,
+          outputTokens: 1_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd;
+
+    expect(cost(272_000)).toBeCloseTo(72_000 * 2e-6 + 200_000 * 2e-7 + 1_000 * 1e-5, 12);
+    // Output keeps the base rate; cache reads keep the base discount relative to input.
+    expect(cost(272_001)).toBeCloseTo(72_001 * 4e-6 + 200_000 * 4e-7 + 1_000 * 1e-5, 12);
+    // Without a priority long-context rate, priority requests keep the priority rate.
+    expect(cost(272_001, "fast")).toBeCloseTo(72_001 * 4e-6 + 200_000 * 4e-7 + 1_000 * 2e-5, 12);
+  });
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("prices a bracketed context-tier variant at the base model's rate", () => {
     const table = parseRateTable({ "claude-fable-5-1": rate(1e-5, 2.5e-7) });
 

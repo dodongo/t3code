@@ -46,6 +46,21 @@ const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
 const NOW = DateTime.makeUnsafe("2026-09-12T10:00:00.000Z");
 const FUTURE = DateTime.makeUnsafe("2099-01-01T00:00:00.000Z");
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const APPROVAL = {
+  id: RuntimeRequestId.make("approval"),
+  kind: "command" as const,
+  createdAt: NOW,
+};
+const USER_INPUT = {
+  id: RuntimeRequestId.make("input"),
+  kind: "user_input" as const,
+  createdAt: NOW,
+};
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const SNAPSHOT: OrchestrationV2ShellSnapshot = {
   snapshotSequence: 1,
   schemaVersion: 2,
@@ -394,6 +409,7 @@ describe("remote thread lifecycle commands", () => {
       }),
   );
 
+<<<<<<< HEAD
   it.effect.each(["resume"])("shows restored placement after %s", (when) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -423,6 +439,36 @@ describe("remote thread lifecycle commands", () => {
     ),
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("restamps snoozedAt when re-snoozing to the same wake time", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const earlierSnoozedAt = DateTime.makeUnsafe("2000-01-01T00:00:00.000Z");
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, snoozedUntil: FUTURE, snoozedAt: earlierSnoozedAt }],
+      });
+      const result = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.snooze.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, snoozedUntil: DateTime.formatIso(FUTURE) },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const snoozedAt = h.registry.get(h.visibleAtom)?.threads[0]?.snoozedAt;
+      expect(DateTime.toEpochMillis(snoozedAt!)).toBeGreaterThan(
+        DateTime.toEpochMillis(earlierSnoozedAt),
+      );
+      const request = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      expect((yield* Fiber.join(result))._tag).toBe("Success");
+    }),
+  );
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("keeps the preview after acknowledgement until the matching shell update arrives", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

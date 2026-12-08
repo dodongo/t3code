@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as DeviceClient from "../device/DeviceClient.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -16,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
-import * as DeviceService from "../device/DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -146,6 +147,166 @@ describe("question answer paths", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("retries a document while its cancelled extraction is still publishing", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = NodePath.join(config.attachmentsDir, "retried.rtf");
+      NodeFS.writeFileSync(path, String.raw`{\rtf1 Retried}`);
+      const writing = yield* Deferred.make<void>();
+      const writeReleased = yield* Deferred.make<void>();
+      const renaming = yield* Deferred.make<void>();
+      const renameReleased = yield* Deferred.make<void>();
+      let writes = 0;
+      let renames = 0;
+      yield* Effect.gen(function* () {
+        const documents = yield* DocumentText.DocumentText;
+        const cancelled = yield* documents.ensure(path).pipe(Effect.forkChild);
+        yield* Deferred.await(writing);
+        const interrupting = yield* Fiber.interrupt(cancelled).pipe(Effect.forkChild);
+        const retry = yield* documents.ensure(path).pipe(Effect.forkChild);
+        yield* Deferred.await(renaming);
+        yield* Deferred.succeed(writeReleased, undefined);
+        yield* Fiber.join(interrupting);
+        yield* Deferred.succeed(renameReleased, undefined);
+        expect(yield* Fiber.join(retry)).toBe(path + ".txt");
+        expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Retried");
+        expect(
+          NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
+        ).toEqual([]);
+      }).pipe(
+        Effect.provide(Layer.fresh(DocumentText.layer)),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          writeFileString: (file, data) =>
+            Effect.gen(function* () {
+              if (++writes === 1) {
+                yield* Deferred.succeed(writing, undefined);
+                yield* Deferred.await(writeReleased);
+              }
+              return yield* fs.writeFileString(file, data);
+            }),
+          rename: (from, to) =>
+            Effect.gen(function* () {
+              if (++renames === 1) {
+                yield* Deferred.succeed(renaming, undefined);
+                yield* Deferred.await(renameReleased);
+              }
+              return yield* fs.rename(from, to);
+            }),
+        }),
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each(["spawn", "read"])("retries after a transient %s failure expires", (failure) =>
+    Effect.acquireUseRelease(
+      Effect.promise(async () => {
+        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
+        const worker = vi.spyOn(NodeChildProcess, "execFile");
+        worker.mockImplementationOnce(((
+          file: string,
+          args: readonly string[],
+          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
+          callback: (
+            error: NodeChildProcess.ExecFileException | null,
+            stdout: string,
+            stderr: string,
+          ) => void,
+        ) => {
+          if (failure === "spawn") {
+            throw Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
+          }
+          const preload = `import fs from 'node:fs/promises';
+            import { syncBuiltinESMExports } from 'node:module';
+            fs.readFile = async () => { throw Object.assign(new Error('read EAGAIN'), { code: 'EAGAIN' }); };
+            syncBuiltinESMExports();`;
+          return execFile(
+            file,
+            ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, ...args],
+            options,
+            callback,
+          );
+        }) as typeof NodeChildProcess.execFile);
+        return worker;
+      }),
+      (worker) =>
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const path = NodePath.join(config.attachmentsDir, "retry.rtf");
+          NodeFS.writeFileSync(path, String.raw`{\rtf1 Available}`);
+          const documents = yield* DocumentText.DocumentText;
+          expect(yield* documents.ensure(path)).toBeUndefined();
+          expect(yield* documents.ensure(path)).toBeUndefined();
+          expect(worker).toHaveBeenCalledTimes(1);
+          expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+          yield* TestClock.adjust("1 second");
+          expect(yield* documents.ensure(path)).toBe(path + ".txt");
+          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Available");
+          expect(worker).toHaveBeenCalledTimes(2);
+          expect(yield* documents.ensure(path)).toBe(path + ".txt");
+          expect(worker).toHaveBeenCalledTimes(2);
+        }).pipe(Effect.provide(layer)),
+      (worker) => Effect.sync(() => worker.mockRestore()),
+    ),
+  );
+
+=======
+  it.effect.each(["spawn", "read"])("retries after a transient %s failure expires", (failure) =>
+    Effect.acquireUseRelease(
+      Effect.promise(async () => {
+        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
+        const worker = vi.spyOn(NodeChildProcess, "execFile");
+        worker.mockImplementationOnce(((
+          file: string,
+          args: readonly string[],
+          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
+          callback: (
+            error: NodeChildProcess.ExecFileException | null,
+            stdout: string,
+            stderr: string,
+          ) => void,
+        ) => {
+          if (failure === "spawn") {
+            throw Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
+          }
+          const preload = `import fs from 'node:fs/promises';
+            import { syncBuiltinESMExports } from 'node:module';
+            fs.readFile = async () => { throw Object.assign(new Error('read EAGAIN'), { code: 'EAGAIN' }); };
+            syncBuiltinESMExports();`;
+          return execFile(
+            file,
+            ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, ...args],
+            options,
+            callback,
+          );
+        }) as typeof NodeChildProcess.execFile);
+        return worker;
+      }),
+      (worker) =>
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const path = NodePath.join(config.attachmentsDir, "retry.rtf");
+          NodeFS.writeFileSync(path, String.raw`{\rtf1 Available}`);
+          const documents = yield* DocumentText.DocumentText;
+          expect(yield* documents.ensure(path)).toBeUndefined();
+          expect(yield* documents.ensure(path)).toBeUndefined();
+          expect(worker).toHaveBeenCalledTimes(1);
+          expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+          yield* TestClock.adjust("1 second");
+          expect(yield* documents.ensure(path)).toBe(path + ".txt");
+          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Available");
+          expect(worker).toHaveBeenCalledTimes(2);
+          expect(yield* documents.ensure(path)).toBe(path + ".txt");
+          expect(worker).toHaveBeenCalledTimes(2);
+        }).pipe(Effect.provide(layer)),
+      (worker) => Effect.sync(() => worker.mockRestore()),
+    ),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect.each([
     [
       "text symbols",
@@ -175,7 +336,34 @@ describe("question answer paths", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+<<<<<<< HEAD
   it.effect.each([false])("limits the child heap for standalone=%s", (standalone) =>
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("keeps long GB18030 four-byte RTF runs intact up to the output limit", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "gb18030-long.rtf");
+      NodeFS.writeFileSync(
+        path,
+        Buffer.concat([
+          Buffer.from(String.raw`{\rtf1\ansi\ansicpg54936 `, "latin1"),
+          Buffer.from([0xd6, 0xd0]),
+          Buffer.alloc(1_050_000 * 4, Buffer.from([0x81, 0x39, 0xee, 0x39])),
+          Buffer.from("}", "latin1"),
+        ]),
+      );
+      const text = yield* Effect.promise(() => extractDocumentText(path, ".rtf"));
+      expect(text.search(/[^中㐀]/u)).toBe(1_000_000);
+      expect(text.slice(1_000_000)).toBe(
+        "\n\n[Extracted text truncated at document extraction limits.]",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([false, true])("limits the child heap for standalone=%s", (standalone) =>
+=======
+  it.effect.each([false, true])("limits the child heap for standalone=%s", (standalone) =>
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     Effect.acquireUseRelease(
       Effect.promise(async () => {
         const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
@@ -383,7 +571,9 @@ describe("question answer paths", () => {
               Layer.mergeAll(
                 Layer.mock(TerminalManager.TerminalManager)({}),
                 Layer.mock(PreviewManager.PreviewManager)({}),
-                Layer.mock(DeviceService.DeviceService)({}),
+                DeviceClient.layerLocal.pipe(
+                  Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({})),
+                ),
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
               ),
             ),

@@ -8,8 +8,44 @@ const isThreadReadResponse = Schema.is(CodexSchema.V2ThreadReadResponse);
 const isThreadResumeResponse = Schema.is(CodexSchema.V2ThreadResumeResponse);
 const isThreadForkResponse = Schema.is(CodexSchema.V2ThreadForkResponse);
 const isTurnCompletedNotification = Schema.is(CodexSchema.V2TurnCompletedNotification);
+<<<<<<< HEAD
+const decodeThreadResumeResponse = Schema.decodeUnknownSync(CodexSchema.V2ThreadResumeResponse);
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+const isHookStartedNotification = Schema.is(CodexSchema.V2HookStartedNotification);
+const isHookCompletedNotification = Schema.is(CodexSchema.V2HookCompletedNotification);
+const decodeThreadResumeResponse = Schema.decodeUnknownSync(CodexSchema.V2ThreadResumeResponse);
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it("keeps async questions in live notifications and thread history", () => {
+  const item = {
+    type: "agentMessage",
+    id: "question-1",
+    text: "Which package?\n- pnpm\n- npm\n\nWhat should it be named?",
+    phase: "final_answer",
+    delivery: "async",
+    questions: [
+      { title: "Which package manager?", options: ["pnpm", "npm"] },
+      { title: "What should it be named?" },
+    ],
+  } as const;
+  for (const schema of [
+    CodexSchema.ServerNotification__ThreadItem,
+    CodexSchema.V2ItemStartedNotification__ThreadItem,
+    CodexSchema.V2ItemCompletedNotification__ThreadItem,
+    CodexSchema.V2ThreadReadResponse__ThreadItem,
+    CodexSchema.V2ThreadResumeResponse__ThreadItem,
+  ]) {
+    assert.deepEqual(Schema.decodeSync(schema)(item), item);
+  }
+});
+
+=======
 const decodeThreadResumeResponse = Schema.decodeUnknownSync(CodexSchema.V2ThreadResumeResponse);
 
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it("accepts generated images identified by fileId without inline result", () => {
   const item = {
     type: "imageGeneration",
@@ -159,7 +195,34 @@ it("accepts account plan slugs newer than the pinned protocol", () => {
     assert.equal(isGetAccountResponse(accountResponse), true);
   }
 });
+<<<<<<< HEAD
 
 it("accepts a Google Cloud account, which the pinned protocol does not list", () => {
   assert.equal(isGetAccountResponse({ account: { type: "gcp" }, requiresOpenaiAuth: false }), true);
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it("accepts Codex model-request hook runs", () => {
+  for (const eventName of ["preModelRequest", "postModelRequest"]) {
+    const notification = {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      run: {
+        id: `hook-${eventName}`,
+        eventName,
+        executionMode: "sync",
+        handlerType: "command",
+        scope: "turn",
+        sourcePath: "/tmp/project/.codex/hooks.json",
+        startedAt: 1,
+        status: "stopped",
+        displayOrder: 0,
+        entries: [{ kind: "stop", text: "Stop reason supplied by hook" }],
+      },
+    };
+    assert.equal(isHookStartedNotification(notification), true);
+    assert.equal(isHookCompletedNotification(notification), true);
+  }
+});
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

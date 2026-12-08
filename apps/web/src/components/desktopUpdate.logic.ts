@@ -277,11 +277,34 @@ export function getDesktopUpdateDisabledReason(
   );
 }
 
+/** A build that cannot update itself still learns of a newer stable release to rebuild from. */
+export function getDesktopStableReleaseToBuild(
+  state: Pick<DesktopUpdateState, "enabled" | "availableVersion"> | null,
+): string | null {
+  return state !== null && !state.enabled ? state.availableVersion : null;
+}
+
 export function getDesktopUpdateIdleTooltip(
+<<<<<<< HEAD
   state: DesktopUpdateState | null,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
+=======
+  state: Pick<DesktopUpdateState, "enabled" | "status" | "message" | "availableVersion"> | null,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   managedDenial?: string,
   resolve: MessageResolver = m,
 ) {
+  const stableRelease = getDesktopStableReleaseToBuild(state);
+  if (managedDenial === undefined && stableRelease !== null) {
+    return {
+      title: resolve(msg("T3 Code {version} available", { version: stableRelease })),
+      detail: state?.message ?? null,
+    };
+  }
+  if (managedDenial === undefined && state?.enabled === false && state.status === "up-to-date") {
+    return { title: resolve(msg("No updates available")), detail: state.message };
+  }
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
   if (disabledReason) {
     return { title: resolve(msg("Updates unavailable")), detail: disabledReason };

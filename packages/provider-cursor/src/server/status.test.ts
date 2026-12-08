@@ -9,7 +9,23 @@ import { CursorSettings as CursorSettingsSchema } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
 
+<<<<<<< HEAD
 import { buildCursorCapabilitiesFromSdkModel, checkCursorProviderStatus } from "./status.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import {
+  buildCursorCapabilitiesFromSdkModel,
+  buildCursorDiscoveredModelsFromSdk,
+  buildCursorProviderSnapshot,
+  buildInitialCursorProviderSnapshot,
+  checkCursorProviderStatus,
+} from "./status.ts";
+=======
+import {
+  buildCursorCapabilitiesFromSdkModel,
+  buildCursorProviderSnapshot,
+  checkCursorProviderStatus,
+} from "./status.ts";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import { loadCursorSdk } from "./sdk.ts";
 
@@ -92,6 +108,69 @@ const sdkParameterizedModel = {
   ],
 } satisfies SDKModel;
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+describe("buildInitialCursorProviderSnapshot", () => {
+  it.effect.each([true, false])("advertises manual compaction only when enabled (%s)", (enabled) =>
+    Effect.gen(function* () {
+      const provider = yield* buildInitialCursorProviderSnapshot({
+        ...baseCursorSettings,
+        enabled,
+      });
+
+      expect(provider.slashCommands).toEqual(enabled ? [COMPACT_SLASH_COMMAND] : []);
+    }),
+  );
+});
+
+describe("buildCursorProviderSnapshot", () => {
+  it("downgrades ready status to warning when SDK model discovery returns no models", () => {
+    expect(
+      buildCursorProviderSnapshot({
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        cursorSettings: baseCursorSettings,
+        parsed: {
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+        },
+        discoveryWarning: "Cursor SDK model discovery returned no built-in models.",
+      }),
+    ).toMatchObject({
+      status: "warning",
+      message: "Cursor SDK model discovery returned no built-in models.",
+      models: [],
+      slashCommands: [COMPACT_SLASH_COMMAND],
+      supportsConversationRollback: true,
+    });
+  });
+});
+
+=======
+describe("buildCursorProviderSnapshot", () => {
+  it("downgrades ready status to warning when SDK model discovery returns no models", () => {
+    expect(
+      buildCursorProviderSnapshot({
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        cursorSettings: baseCursorSettings,
+        parsed: {
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+        },
+        discoveryWarning: "Cursor SDK model discovery returned no built-in models.",
+      }),
+    ).toMatchObject({
+      status: "warning",
+      message: "Cursor SDK model discovery returned no built-in models.",
+      models: [],
+      slashCommands: [COMPACT_SLASH_COMMAND],
+      supportsConversationRollback: true,
+    });
+  });
+});
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("Cursor SDK model discovery", () => {
   it("maps native SDK parameter ids and default variant values to model capabilities", () => {
     expect(buildCursorCapabilitiesFromSdkModel(sdkParameterizedModel)).toEqual(

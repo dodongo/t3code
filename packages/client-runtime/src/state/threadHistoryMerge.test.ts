@@ -404,6 +404,7 @@ describe("threadHistoryMerge", () => {
       });
     },
   );
+<<<<<<< HEAD
 
   it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set, within per-click bounds", () => {
     const notification = {
@@ -519,4 +520,200 @@ describe("threadHistoryMerge", () => {
       ),
     ).toBeNull();
   });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("keeps a history-page interrupt result visible when its request was retained at cold open", () => {
+    const runId = "run-interrupt-cold" as never;
+    const nodeId = "node-interrupt-cold" as never;
+    const recent = row(5);
+    const requestItem = {
+      id: "item-interrupt-request" as never,
+      type: "run_interrupt_request" as const,
+      threadId: v2ThreadId,
+      runId,
+      nodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      message: "Stopping",
+      startedAt: NOW,
+      completedAt: NOW,
+      updatedAt: NOW,
+    };
+    const resultItem = {
+      id: "item-interrupt-result" as never,
+      type: "run_interrupt_result" as const,
+      threadId: v2ThreadId,
+      runId,
+      nodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed" as const,
+      title: null,
+      message: "Stopped",
+      startedAt: NOW,
+      completedAt: NOW,
+      updatedAt: NOW,
+    };
+    const resultRow = {
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: v2ThreadId,
+      sourceItemId: resultItem.id,
+      item: resultItem,
+    };
+    const coldOpen = {
+      ...v2Projection,
+      runs: [
+        {
+          id: runId,
+          threadId: v2ThreadId,
+          ordinal: 1,
+          providerInstanceId: "codex" as never,
+          modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
+          providerThreadId: null,
+          userMessageId: "message-1" as never,
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "running" as const,
+          requestedAt: NOW,
+          startedAt: NOW,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+      attempts: [
+        {
+          id: "attempt-1" as never,
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: nodeId,
+          providerInstanceId: "codex" as never,
+          providerThreadId: "provider-thread-1" as never,
+          providerTurnId: null,
+          reason: "initial" as const,
+          status: "running" as const,
+          startedAt: NOW,
+          completedAt: null,
+        },
+      ],
+      turnItems: [requestItem, recent.item],
+      visibleTurnItems: [{ ...recent, position: 0 }],
+    };
+
+    const requestMerged = mergeOlderHistoryIntoProjection(coldOpen, [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: v2ThreadId,
+        sourceItemId: requestItem.id,
+        item: requestItem,
+      },
+    ]);
+    expect(requestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
+      "item-interrupt-request",
+      "item-5",
+    ]);
+
+    const rolledBackRequestMerged = mergeOlderHistoryIntoProjection(
+      {
+        ...coldOpen,
+        runs: coldOpen.runs.map((run) => ({
+          ...run,
+          status: "rolled_back" as const,
+          completedAt: NOW,
+        })),
+      },
+      [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: v2ThreadId,
+          sourceItemId: requestItem.id,
+          item: requestItem,
+        },
+      ],
+    );
+    expect(
+      rolledBackRequestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId)),
+    ).toEqual(["item-5"]);
+
+    const merged = mergeOlderHistoryIntoProjection(coldOpen, [resultRow]);
+    expect(merged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
+      "item-interrupt-result",
+      "item-5",
+    ]);
+    expect(merged.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(true);
+    expect(merged.turnItems.some((item) => item.type === "run_interrupt_result")).toBe(true);
+
+    const attemptSuperseded = applyOrchestrationV2ProjectionEvent(
+      merged,
+      {
+        id: "event-attempt-superseded" as never,
+        type: "run-attempt.updated",
+        threadId: v2ThreadId,
+        runId,
+        occurredAt: NOW,
+        payload: {
+          id: "attempt-1" as never,
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: nodeId,
+          providerInstanceId: "codex" as never,
+          providerThreadId: "provider-thread-1" as never,
+          providerTurnId: null,
+          reason: "initial",
+          status: "superseded",
+          startedAt: NOW,
+          completedAt: NOW,
+        },
+      } as never,
+      { partialTimeline: true },
+    );
+
+    expect(attemptSuperseded?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
+      "item-interrupt-result",
+      "item-5",
+    ]);
+
+    const withoutRequest = {
+      ...merged,
+      turnItems: merged.turnItems.filter((item) => item.type !== "run_interrupt_request"),
+    };
+    const hidden = applyOrchestrationV2ProjectionEvent(
+      withoutRequest,
+      {
+        id: "event-attempt-superseded-missing" as never,
+        type: "run-attempt.updated",
+        threadId: v2ThreadId,
+        runId,
+        occurredAt: NOW,
+        payload: {
+          id: "attempt-1" as never,
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: nodeId,
+          providerInstanceId: "codex" as never,
+          providerThreadId: "provider-thread-1" as never,
+          providerTurnId: null,
+          reason: "initial",
+          status: "superseded",
+          startedAt: NOW,
+          completedAt: NOW,
+        },
+      } as never,
+      { partialTimeline: true },
+    );
+    expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
+  });
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

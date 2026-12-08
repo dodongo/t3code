@@ -65,7 +65,41 @@ describe("composer list indentation", () => {
     expect(edit.cursorAfter).toBe(expected.lastIndexOf("child") + 2);
   });
 
+<<<<<<< HEAD
   it.each(["- parent\n- child", "1. parent\n2. child"])(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("continues the numbering of an existing nested sibling", () => {
+    const value = "1. parent\n   1. first\n2. second";
+    const edit = listIndentForTab(value, value.length, value.length)!;
+    expect(applyEdit(value, edit)).toBe("1. parent\n   1. first\n   2. second");
+  });
+
+  it.each([
+    ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n2. c\n3. d"],
+    ["1. a\n2. b\n3) c", "1. a\n   1. b\n3) c"],
+    ["1. a\n2. b\n   - x\n3. c", "1. a\n   1. b\n   - x\n2. c"],
+  ])("renumbers following siblings when indenting %j to %j", (value, expected) => {
+    const cursor = value.indexOf("b");
+    const edit = listIndentForTab(value, cursor, cursor)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.indexOf("b"));
+  });
+
+  it.each(["- parent\n- child", "1. parent\n2. child", "1. a\n2. child\n3. c", "  7. child"])(
+=======
+  it.each([
+    ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n2. c\n3. d"],
+    ["1. a\n2. b\n3) c", "1. a\n   1. b\n3) c"],
+    ["1. a\n2. b\n   - x\n3. c", "1. a\n   1. b\n   - x\n2. c"],
+  ])("renumbers following siblings when indenting %j to %j", (value, expected) => {
+    const cursor = value.indexOf("b");
+    const edit = listIndentForTab(value, cursor, cursor)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.indexOf("b"));
+  });
+
+  it.each(["- parent\n- child", "1. parent\n2. child", "1. a\n2. child\n3. c", "  7. child"])(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "undoes Tab on %j with Shift+Tab and keeps the caret on its text",
     (value) => {
       const cursor = value.lastIndexOf("child") + 2;
@@ -76,6 +110,30 @@ describe("composer list indentation", () => {
       expect(edit.cursorAfter).toBe(cursor);
     },
   );
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it.each([
+    ["1. a\n   1. b\n2. c", "1. a\n2. b\n3. c"],
+    ["- a\n  5. b", "- a\n5. b"],
+  ])("outdents %j to %j and renumbers only within the parent's list", (value, expected) => {
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b"))!;
+    expect(applyEdit(value, edit)).toBe(expected);
+  });
+
+  it("leaves a top-level item alone", () => {
+    expect(listOutdentForTab("- item", 6, 6)).toBeNull();
+  });
+=======
+
+  it.each([
+    ["1. a\n   1. b\n2. c", "1. a\n2. b\n3. c"],
+    ["- a\n  5. b", "- a\n5. b"],
+  ])("outdents %j to %j and renumbers only within the parent's list", (value, expected) => {
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b"))!;
+    expect(applyEdit(value, edit)).toBe(expected);
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("nextOrderedMarkerText", () => {

@@ -108,7 +108,83 @@ function settings(
 }
 
 describe("buildProjectGroups", () => {
+<<<<<<< HEAD
   it.each(["repository"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.each(["repository", "repository_path", "separate"] as const)(
+    "keeps scratch project ownership separate by default in %s mode",
+    (mode) => {
+      const projects = [
+        makeProject("scratch-local", "/local/scratch", {
+          isScratch: true,
+          repositoryIdentity: null,
+        }),
+        makeProject("scratch-remote", "/remote/scratch", {
+          environmentId: EnvironmentId.make("remote"),
+          isScratch: true,
+          repositoryIdentity: null,
+        }),
+      ];
+      const groups = buildProjectGroups({ projects, settings: settings(mode) });
+      expect(groups.map((group) => group.key)).toEqual(projects.map(derivePhysicalProjectKey));
+      expect(groups.map((group) => group.memberProjectRefs)).toEqual(
+        projects.map((project) => [
+          { environmentId: project.environmentId, projectId: project.id },
+        ]),
+      );
+      expect(
+        buildProjectGroups({ projects, settings: settings(mode), groupScratchProjects: true }),
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(["repository", "repository_path", "separate"] as const)(
+    "migrates a pre-config %s scratch selection and retains it after the original host is removed",
+    (mode) => {
+      const local = makeProject("scratch-local", "/local/repo/scratch", {
+        repositoryIdentity: { ...repositoryIdentity, rootPath: "/local/repo" },
+      });
+      const remote = makeProject("scratch-remote", "/remote/scratch", {
+        environmentId: EnvironmentId.make("remote"),
+        repositoryIdentity: null,
+        isScratch: true,
+      });
+      const groupingSettings = settings(mode);
+      const selectedBeforeConfig = deriveLogicalProjectKeyFromSettings(local, groupingSettings);
+      const loaded = [{ ...local, isScratch: true as const }, remote];
+      const migrated = resolveScratchProjectScopeKey(
+        selectedBeforeConfig,
+        loaded,
+        groupingSettings,
+      );
+      const scratchKey = buildProjectGroups({
+        projects: loaded,
+        settings: groupingSettings,
+        groupScratchProjects: true,
+      })[0]!.key;
+      expect(migrated).toBe(scratchKey);
+      expect(resolveScratchProjectScopeKey(migrated, [remote], groupingSettings)).toBe(scratchKey);
+      expect(
+        buildProjectGroups({
+          projects: [remote],
+          settings: groupingSettings,
+          groupScratchProjects: true,
+        })[0]?.memberProjectRefs,
+      ).toEqual([{ environmentId: remote.environmentId, projectId: remote.id }]);
+    },
+  );
+
+  it("retains a repository filter that still belongs to an ordinary project", () => {
+    const scratch = makeProject("scratch", "/scratch", { isScratch: true });
+    const ordinary = makeProject("ordinary", "/ordinary");
+    const key = deriveLogicalProjectKeyFromSettings(ordinary, settings("repository"));
+    expect(resolveScratchProjectScopeKey(key, [scratch, ordinary])).toBe(key);
+  });
+
+  it.each(["repository", "repository_path", "separate"] as const)(
+=======
+  it.each(["repository", "repository_path", "separate"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "coalesces scratch homes in %s mode without merging ordinary same-title projects",
     (mode) => {
       const remoteEnvironmentId = EnvironmentId.make("remote");

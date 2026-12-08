@@ -29,6 +29,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as CheckpointDiffs from "../fork/vcs/checkpointDiffs.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { VcsProcessTimeoutError } from "@t3tools/contracts";
@@ -1408,7 +1409,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         ),
       ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(layerNode));
       const layerCheckpointStore = CheckpointStore.layer.pipe(
-        Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),
+        Layer.provide(
+          VcsDriverRegistry.layer.pipe(
+            Layer.provide(Layer.merge(layerVcsProcess, CheckpointDiffs.layer)),
+          ),
+        ),
         Layer.provide(layerNode),
       );
       const layerCheckpointService = CheckpointService.layer.pipe(
@@ -1713,13 +1718,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           "write-tree",
           "diff-tree",
           "log",
+          "ls-files",
           "commit-tree",
           "update-ref",
         ];
 
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
           files: ["README.md"],
-          commands: [...snapshot, "diff"],
+          commands: [...snapshot, "diff", "diff"],
         });
         // Nothing changed, so there is nothing to diff.
         assert.deepEqual(yield* capture(3, Effect.void), { files: [], commands: snapshot });
@@ -1736,6 +1742,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           committed.commands.toSorted(),
           [
             ...snapshot,
+            "diff",
             "diff",
             "version",
             "rev-list",

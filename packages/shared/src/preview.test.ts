@@ -144,6 +144,7 @@ describe("normalizePreviewUrl", () => {
     expect(normalizePreviewUrl(input)).toBe(expected);
   });
 
+<<<<<<< HEAD
   it.each([["0.0.0.0?debug=1", "http://0.0.0.0/?debug=1"]])(
     "infers http for wildcard address %s",
     (input, expected) => {
@@ -151,6 +152,17 @@ describe("normalizePreviewUrl", () => {
     },
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("tells agents how to open a blank tab and which URLs are accepted", () => {
+    expect(() => normalizePreviewUrl("about:blank")).toThrow(
+      /preview_open, omit url when creating a new tab[^.]*blank tab/i,
+    );
+    expect(() => normalizePreviewUrl("about:blank")).toThrow(/http\(s\)/i);
+    expect(() => normalizePreviewUrl("about:blank")).toThrow(/schemeless host/i);
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("rejects unparseable input without retaining credentials or tokens", () => {
     const rawUrl = "https://user:password@example.com:bad/path?access_token=secret#fragment";
     try {

@@ -13,6 +13,16 @@ vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+const threadA: ScopedThreadRef = {
+  environmentId: EnvironmentId.make("environment"),
+  threadId: ThreadId.make("thread-a"),
+};
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const threadB: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-b"),
@@ -113,3 +123,162 @@ it("reopens after a normal close", async () => {
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it("returns to full density when hidden items make the content fit", async () => {
+  using fixture = setup();
+  await using screen = await render(<Card threadRef={threadB} inline fixture={fixture} rows={6} />);
+  const card = page.getByRole("region", { name: "Thread details" });
+  await expect.element(card).toHaveAttribute("data-density", "compact");
+
+  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} rows={2} />);
+  await expect.element(card).toHaveAttribute("data-density", "full");
+});
+
+it("keeps full density when many automations make the content tall", async () => {
+  using fixture = setup();
+  await using _screen = await render(
+    <Card threadRef={threadB} inline fixture={fixture} rows={2} automationRows={6} />,
+  );
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .toHaveAttribute("data-density", "full");
+});
+
+it("stays full while expanded server rows overflow", async () => {
+  using fixture = setup();
+  await using _screen = await render(
+    <Card threadRef={threadB} inline fixture={fixture} rows={2} serverOverflowRows={4} />,
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .toHaveAttribute("data-density", "full");
+});
+
+it("stays full while expanded issue rows overflow", async () => {
+  using fixture = setup();
+  await using _screen = await render(
+    <Card threadRef={threadB} inline fixture={fixture} rows={2} issueListRows={6} />,
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .toHaveAttribute("data-density", "full");
+});
+
+it("keeps the repository list reachable after Show more expands it", async () => {
+  using fixture = setup();
+  for (let index = 1; index <= 30; index++) {
+    useThreadRepositoryPinsStore
+      .getState()
+      .pin(threadB, { repositoryPath: `/repos/repo-${index}`, name: `repo-${index}` });
+  }
+  await using _screen = await render(
+    <StrictMode>
+      <ChatCanvasContext
+        value={{
+          container,
+          lane: { padding: 48, minChatWidth: 640 },
+          layout: resolveChatCanvasLayout({ container, preview: null }),
+          previewKey: null,
+          registerTimeline: () => {},
+          measureDetailsCard: () => {},
+          detailsCardTopInset: 0,
+          preferredDetailsCard: placement,
+          detailsCardPlacement: placement,
+        }}
+      >
+        <ThreadDetailsCard
+          threadRef={threadB}
+          anchor={fixture.anchor}
+          handle={fixture.handle}
+          contentKey="repositories"
+        >
+          {(density) =>
+            // As ThreadDetailsPanel does, essential density drops the repository section.
+            density === "essential" ? null : (
+              <ThreadRepositorySections
+                environmentId={threadB.environmentId}
+                threadId={threadB.threadId}
+                projectId={ProjectId.make("project")}
+                isServerThread={false}
+                threadCwd="/repos"
+                taskFolder={null}
+                reachesTracked
+                onTaskFolderChange={() => {}}
+                explainsEmpty={false}
+                showActions={false}
+              />
+            )
+          }
+        </ThreadDetailsCard>
+      </ChatCanvasContext>
+    </StrictMode>,
+  );
+  await page.getByRole("button", { name: "Show 26 more" }).click();
+
+  await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .not.toHaveAttribute("data-density", "essential");
+});
+=======
+
+it("keeps the repository list reachable after Show more expands it", async () => {
+  using fixture = setup();
+  for (let index = 1; index <= 30; index++) {
+    useThreadRepositoryPinsStore
+      .getState()
+      .pin(threadB, { repositoryPath: `/repos/repo-${index}`, name: `repo-${index}` });
+  }
+  await using _screen = await render(
+    <StrictMode>
+      <ChatCanvasContext
+        value={{
+          container,
+          lane: { padding: 48, minChatWidth: 640 },
+          layout: resolveChatCanvasLayout({ container, preview: null }),
+          previewKey: null,
+          registerTimeline: () => {},
+          measureDetailsCard: () => {},
+          detailsCardTopInset: 0,
+          preferredDetailsCard: placement,
+          detailsCardPlacement: placement,
+        }}
+      >
+        <ThreadDetailsCard
+          threadRef={threadB}
+          anchor={fixture.anchor}
+          handle={fixture.handle}
+          contentKey="repositories"
+        >
+          {(density) =>
+            // As ThreadDetailsPanel does, essential density drops the repository section.
+            density === "essential" ? null : (
+              <ThreadRepositorySections
+                environmentId={threadB.environmentId}
+                threadId={threadB.threadId}
+                projectId={ProjectId.make("project")}
+                isServerThread={false}
+                threadCwd="/repos"
+                taskFolder={null}
+                reachesTracked
+                onTaskFolderChange={() => {}}
+                explainsEmpty={false}
+                showActions={false}
+              />
+            )
+          }
+        </ThreadDetailsCard>
+      </ChatCanvasContext>
+    </StrictMode>,
+  );
+  await page.getByRole("button", { name: "Show 26 more" }).click();
+
+  await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .not.toHaveAttribute("data-density", "essential");
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

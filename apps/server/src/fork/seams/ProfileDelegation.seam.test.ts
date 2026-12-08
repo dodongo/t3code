@@ -1,0 +1,1972 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { makeAgentWorkspace } from "../../fork/agentWorktrees/policy.ts";
+import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  GitCommandError,
+  MessageId,
+  type OrchestratorMcpDelegateTaskInput,
+  type DelegationSettings,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ServerCommand,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as References from "effect/References";
+import * as Result from "effect/Result";
+import * as Tracer from "effect/Tracer";
+import { ChildProcessSpawner } from "effect/process";
+
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
+import { type McpInvocationScope, threadLinkFor } from "../../mcp/McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
+import {
+  layerOrchestratorService,
+  parentThreadId,
+  childThreadId,
+  taskId,
+  projectId,
+  antigravityInstanceId,
+  scope,
+  providerSnapshot,
+  adapterRegistryLayer,
+  parentProjection,
+  childProjection,
+  driver,
+  instanceId,
+  modelSelection,
+  threadId,
+  client,
+  liveAdapter,
+  delegationUserWords,
+  mockDelegationTimeline,
+} from "../../mcp/OrchestratorMcpService.test-support.ts";
+
+describe("OrchestratorMcpService delegation profiles and workspaces", () => {
+  it.effect("routes profile defaults and three-vendor overrides through the caller's catalog", () =>
+    Effect.gen(function* () {
+      const pi = ProviderInstanceId.make("pi-bedrock");
+      const claude = ProviderInstanceId.make("claude-local");
+      const agy = antigravityInstanceId;
+      const piReviewer = ProviderInstanceId.make("pi-reviewer");
+      const piDisabled = ProviderInstanceId.make("pi-disabled");
+      const missingPi = ProviderInstanceId.make("missing-pi");
+      const piModel = "amazon-bedrock/openai-test:stable";
+      const cwd = "/repo/caller-worktree";
+      const providerByVendor = { openai: pi, anthropic: claude, google: agy };
+      const worker = {
+        model: `openai:${piModel}`,
+        options: { thinking: "high" },
+        checkout: "shared",
+        deniedSkills: [],
+      } as const;
+      const delegation = {
+        providerByVendor,
+        profiles: {
+          worker,
+          restricted: { ...worker, deniedSkills: ["private:skill"] },
+          reviewer: {
+            model: "openai:review-model",
+            providerInstanceId: piReviewer,
+            checkout: "shared",
+            deniedSkills: [],
+          },
+          google: { ...worker, model: "google:gemini-test", deniedSkills: ["private:skill"] },
+        },
+      } satisfies DelegationSettings;
+      const models = (slug: string, id: string, aliases: ReadonlyArray<string> = []) => [
+        {
+          slug,
+          name: slug,
+          aliases,
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                type: "select" as const,
+                role: "reasoning" as const,
+                id,
+                label: "Thinking",
+                options: [
+                  { id: "high", label: "High" },
+                  { id: "low", label: "Low" },
+                ],
+              },
+            ],
+          },
+        },
+      ];
+      const providers = [
+        {
+          ...providerSnapshot({
+            instanceId: pi,
+            driver: ProviderDriverKind.make("pi"),
+            model: "global-model",
+          }),
+          workspaceSnapshots: [
+            {
+              cwd,
+              checkedAt: "2026-09-13T00:00:00.000Z",
+              slashCommands: [],
+              skills: [],
+              models: models(piModel, "thinking", ["openai-alias"]),
+            },
+          ],
+        },
+        {
+          ...providerSnapshot({
+            instanceId: claude,
+            driver: ProviderDriverKind.make("claudeAgent"),
+          }),
+          models: models("claude-test", "effort"),
+        },
+        {
+          ...providerSnapshot({ instanceId: agy, driver: ProviderDriverKind.make("antigravity") }),
+          models: models("gemini-test", "live-thinking"),
+        },
+        {
+          ...providerSnapshot({ instanceId: piReviewer, driver: ProviderDriverKind.make("pi") }),
+          models: models("review-model", "thinking", ["review-alias"]),
+        },
+        providerSnapshot({
+          instanceId: piDisabled,
+          driver: ProviderDriverKind.make("pi"),
+          enabled: false,
+        }),
+      ];
+      const inheritedSelection = {
+        instanceId: pi,
+        model: piModel,
+        options: [{ id: "thinking", value: "low" }],
+      };
+      const caller = { ...scope, thread: { ...scope.thread!, providerInstanceId: pi } };
+      type Delegation = Extract<OrchestrationV2ServerCommand, { type: "delegated_task.request" }>;
+      const dispatched: Delegation[] = [];
+      let callerProfile: string | undefined;
+      const refreshed: ProviderInstanceId[] = [];
+      const task = (command: Delegation) => ({
+        id: taskId,
+        threadId: parentThreadId,
+        origin: "app_owned" as const,
+        childThreadId,
+        driver: providers.find(
+          (provider) => provider.instanceId === command.modelSelection.instanceId,
+        )?.driver,
+        providerInstanceId: command.modelSelection.instanceId,
+        model: command.modelSelection.model,
+        status: "running",
+        result: null,
+      });
+      const settingsLayer = ServerSettings.layerTest({
+        delegation,
+        providerInstances: {
+          [pi]: { driver: "pi", enabled: true },
+          [claude]: { driver: "claudeAgent", enabled: true },
+          [agy]: { driver: "antigravity", enabled: true },
+          [piReviewer]: { driver: "pi", enabled: true },
+          [piDisabled]: { driver: "pi", enabled: false },
+        },
+      });
+      const serviceLayer = layerOrchestratorService.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              ...mockDelegationTimeline(),
+              getThreadRecords: (threadId) =>
+                Effect.sync(() => {
+                  const latest = dispatched.at(-1);
+                  if (threadId === childThreadId)
+                    return {
+                      ...childProjection,
+                      thread: {
+                        ...childProjection.thread,
+                        modelSelection: latest?.modelSelection ?? inheritedSelection,
+                      },
+                    };
+                  const parent = parentProjection(
+                    latest === undefined ? [] : [task(latest)],
+                    inheritedSelection,
+                  );
+                  return {
+                    ...parent,
+                    thread: {
+                      ...parent.thread,
+                      worktreePath: cwd,
+                      runtimeMode: "approval-required",
+                      ...(callerProfile === undefined ? {} : { delegationProfile: callerProfile }),
+                    },
+                    runs: parent.runs.map((run) => ({ ...run, providerInstanceId: pi })),
+                  };
+                }),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  if (command.type !== "delegated_task.request")
+                    throw new Error(`Unexpected command ${command.type}`);
+                  dispatched.push(command);
+                  return {
+                    sequence: 1,
+                    storedEvents: [{ event: { type: "subagent.updated", payload: task(command) } }],
+                  } as never;
+                }),
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(providers),
+              refreshInstance: (id) =>
+                Effect.sync(() => {
+                  refreshed.push(id);
+                  return providers;
+                }),
+              refreshWorkspaceSnapshot: ({ cwd: scanned }) => {
+                assert.equal(scanned, cwd);
+                return Effect.succeed(providers);
+              },
+            }),
+            adapterRegistryLayer([pi, claude, agy, piReviewer]),
+            Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+        Layer.provideMerge(settingsLayer),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const capabilities = yield* service.capabilities(caller, { search: "no-matching-model" });
+        assert.deepEqual(capabilities.providerByVendor, providerByVendor);
+        assert.deepEqual(
+          capabilities.profiles?.map((profile) => [profile.name, profile.canRunChildTask]),
+          [
+            ["google", true],
+            ["restricted", false],
+            ["reviewer", true],
+            ["worker", true],
+          ],
+        );
+        assert.deepEqual(capabilities.profiles?.[0]?.constraints, [
+          "skill limits not applied on Antigravity",
+        ]);
+        assert.equal(capabilities.profiles?.[1]?.deniedSkillCount, 1);
+        assert.notInclude(JSON.stringify(capabilities), "private:skill");
+        assert.isTrue(capabilities.providers.every((provider) => provider.models.length === 0));
+        const selectedProfile = yield* service.capabilities(caller, { profile: "worker" });
+        assert.deepEqual(
+          selectedProfile.profiles?.map(({ name }) => name),
+          ["worker"],
+        );
+
+        const start = (input: Partial<OrchestratorMcpDelegateTaskInput>) =>
+          service.delegateTask(caller, {
+            task: "Review the changes.",
+            userWords: delegationUserWords,
+            profile: "worker",
+            ...input,
+          });
+        for (const { input, instanceId, model, options } of [
+          {
+            input: {},
+            instanceId: pi,
+            model: piModel,
+            options: [{ id: "thinking", value: "high" }],
+          },
+          {
+            input: { target: { model: "openai:openai-alias" } },
+            instanceId: pi,
+            model: "openai-alias",
+            options: [{ id: "thinking", value: "high" }],
+          },
+          {
+            input: { target: { model: "anthropic:claude-test" } },
+            instanceId: claude,
+            model: "claude-test",
+            options: [{ id: "effort", value: "high" }],
+          },
+          {
+            input: { target: { thinking: "low", providerInstanceId: undefined } },
+            instanceId: pi,
+            model: piModel,
+            options: [{ id: "thinking", value: "low" }],
+          },
+          {
+            input: { target: { model: "anthropic:claude-test", thinking: "low" } },
+            instanceId: claude,
+            model: "claude-test",
+            options: [{ id: "effort", value: "low" }],
+          },
+          {
+            input: { profile: "restricted", target: { model: "google:gemini-test" } },
+            instanceId: agy,
+            model: "gemini-test",
+            options: [{ id: "live-thinking", value: "high" }],
+          },
+          {
+            input: { profile: "reviewer", target: { model: "openai:review-alias" } },
+            instanceId: piReviewer,
+            model: "review-alias",
+            options: [],
+          },
+          {
+            input: { profile: "reviewer", target: { model: "anthropic:claude-test" } },
+            instanceId: claude,
+            model: "claude-test",
+            options: [],
+          },
+        ]) {
+          const child = yield* start(input);
+          assert.equal(child.providerInstanceId, instanceId);
+          assert.equal(child.model, model);
+          assert.deepEqual(child.options, options);
+          assert.equal(
+            child.notice,
+            instanceId === agy ? "skill limits not applied on Antigravity" : undefined,
+          );
+        }
+        assert.isTrue(dispatched.every((command) => command.workspaceStrategy === undefined));
+        assert.isUndefined(dispatched.at(-1)?.modelSelection.options);
+
+        for (const input of [
+          { isolation: "shared" },
+          { target: { providerInstanceId: pi } },
+          { target: { driverKind: ProviderDriverKind.make("pi") } },
+          { target: { options: [] } },
+          { target: { projectId } },
+          { target: { environmentId: EnvironmentId.make("remote") } },
+          { profile: "unknown" },
+        ] satisfies ReadonlyArray<Partial<OrchestratorMcpDelegateTaskInput>>) {
+          assert.equal((yield* start(input).pipe(Effect.flip)).code, "invalid_request");
+        }
+        assert.equal(
+          (yield* start({ runtimeMode: "full-access" }).pipe(Effect.flip)).code,
+          "runtime_mode_escalation_denied",
+        );
+        for (const input of [
+          { profile: "restricted" },
+          { profile: "restricted", target: { model: "anthropic:claude-test" } },
+        ]) {
+          yield* start(input);
+          assert.equal(dispatched.at(-1)?.delegationProfile, "restricted");
+          assert.deepEqual(dispatched.at(-1)?.deniedSkills, ["private:skill"]);
+        }
+
+        yield* settings.updateSettings({
+          delegation: { ...delegation, mainProfiles: ["reviewer", "restricted"] },
+        });
+        assert.deepEqual(
+          (yield* service.capabilities(caller, {})).profiles?.map(({ name }) => name),
+          ["restricted", "reviewer"],
+        );
+        yield* service.delegateTask(caller, {
+          task: "Review the changes.",
+          userWords: delegationUserWords,
+        });
+        assert.equal(dispatched.at(-1)?.delegationProfile, "reviewer");
+        const mainWorker = yield* start({}).pipe(Effect.flip);
+        assert.equal(mainWorker.code, "invalid_request");
+        assert.include(mainWorker.message, "reviewer, restricted");
+        callerProfile = "restricted";
+        assert.lengthOf((yield* service.capabilities(caller, {})).profiles ?? [], 4);
+        yield* start({});
+        assert.equal(dispatched.at(-1)?.delegationProfile, "worker");
+
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              restricted: { ...delegation.profiles.restricted!, allowedProfiles: ["worker"] },
+              worker: { ...delegation.profiles.worker!, allowedProfiles: [] },
+            },
+          },
+        });
+        assert.deepEqual(
+          (yield* service.capabilities(caller, {})).profiles?.map(({ name }) => name),
+          ["worker"],
+        );
+        yield* service.delegateTask(caller, {
+          task: "Implement slice.",
+          userWords: delegationUserWords,
+        });
+        assert.equal(dispatched.at(-1)?.delegationProfile, "worker");
+        const disallowedChild = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
+        assert.equal(disallowedChild.code, "invalid_request");
+        assert.include(
+          disallowedChild.message,
+          "restricted delegates only with the profiles worker",
+        );
+
+        callerProfile = "worker";
+        assert.deepEqual((yield* service.capabilities(caller, {})).profiles, []);
+        const cannotDelegate = yield* service
+          .delegateTask(caller, { task: "Subtask.", userWords: delegationUserWords })
+          .pipe(Effect.flip);
+        assert.equal(cannotDelegate.code, "invalid_request");
+        assert.include(cannotDelegate.message, "worker may not delegate tasks");
+
+        callerProfile = undefined;
+        yield* settings.updateSettings({ delegation });
+
+        const wrongModel = yield* start({ target: { model: "openai:review-model" } }).pipe(
+          Effect.flip,
+        );
+        assert.equal(wrongModel.code, "model_unavailable");
+        assert.deepEqual(refreshed, [pi]);
+        const unadvertisedThinking = yield* start({ target: { thinking: "max" } }).pipe(
+          Effect.flip,
+        );
+        assert.equal(unadvertisedThinking.code, "model_unavailable");
+        assert.include(unadvertisedThinking.message, "does not advertise thinking max");
+        assert.deepEqual(refreshed, [pi, pi]);
+
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: {
+              providerInstances: { [pi]: { enabled: false }, [piReviewer]: { enabled: false } },
+            },
+          },
+        });
+        const disabledReviewer = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
+        assert.equal(disabledReviewer.code, "invalid_request");
+        assert.include(disabledReviewer.message, "pi-reviewer is disabled for this project");
+        const disabled = yield* start({}).pipe(Effect.flip);
+        assert.equal(disabled.code, "provider_unavailable");
+        assert.include(disabled.message, "disabled for this project");
+        const disabledProfile = yield* service.capabilities(caller, { profile: "worker" });
+        assert.deepEqual(disabledProfile.profiles?.[0]?.constraints, [disabled.message]);
+
+        yield* settings.updateSettings({
+          delegation: { ...delegation, providerByVendor: { openai: claude } },
+        });
+        const mismatch = yield* start({}).pipe(Effect.flip);
+        assert.equal(mismatch.code, "provider_unavailable");
+        assert.include(mismatch.message, "requires pi");
+        const unmapped = yield* start({ target: { model: "google:gemini-test" } }).pipe(
+          Effect.flip,
+        );
+        assert.equal(unmapped.code, "provider_unavailable");
+        assert.include(unmapped.message, "No provider instance is mapped for google");
+
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            providerByVendor: { openai: ProviderInstanceId.make("missing-pi") },
+          },
+        });
+        const missing = yield* start({}).pipe(Effect.flip);
+        assert.equal(missing.code, "provider_unavailable");
+        assert.include(missing.message, "missing-pi is not registered");
+
+        for (const [providerInstanceId, expectedMessage] of [
+          [missingPi, "missing-pi is not registered"],
+          [piDisabled, "pi-disabled is disabled"],
+          [claude, "requires pi"],
+        ] as const) {
+          yield* settings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: {
+                ...delegation.profiles,
+                reviewer: { ...delegation.profiles.reviewer, providerInstanceId },
+              },
+            },
+          });
+          const invalidReviewer = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
+          assert.equal(invalidReviewer.code, "invalid_request");
+          assert.include(invalidReviewer.message, expectedMessage);
+          const unavailable = yield* service.capabilities(caller, { profile: "reviewer" });
+          assert.deepEqual(unavailable.profiles?.[0], {
+            name: "reviewer",
+            model: "openai:review-model",
+            providerInstanceId,
+            options: {},
+            checkout: "shared",
+            deniedSkillCount: 0,
+            canRunChildTask: false,
+            constraints: [invalidReviewer.message],
+          });
+        }
+        assert.lengthOf(dispatched, 13);
+      }).pipe(Effect.provide(serviceLayer));
+    }),
+  );
+
+  const makeDelegationFixture = Effect.fnUntraced(function* (allowWorkspacePreparation: boolean) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parentCwd = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-delegation-parent-" });
+    const pi = ProviderInstanceId.make("pi");
+    const otherPi = ProviderInstanceId.make("pi_other");
+    const beforeProviderRead = yield* Ref.make(Effect.void);
+    const afterSettingsRead = yield* Ref.make(Effect.void);
+    const piDriver = ProviderDriverKind.make("pi");
+    const antigravity = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+    };
+    const projectId = ProjectId.make("project:mcp-cwd");
+    const adapters = ProviderAdapterRegistry.layerFromAdapters([
+      liveAdapter(),
+      liveAdapter({ instanceId: pi, driver: piDriver }),
+      liveAdapter({ instanceId: otherPi, driver: piDriver }),
+      liveAdapter(antigravity),
+    ]);
+    const database = SqlitePersistence.layerMemory;
+    const orchestrationLayer = ProviderReplayHarness.layerWithRegistry(
+      { name: "mcp-cwd" },
+      adapters,
+      {
+        databaseLayer: database,
+        runEffectWorker: false,
+        workspace: parentCwd,
+        vcsProcessLayer: Layer.mock(VcsProcess.VcsProcess)({
+          run: ({ command, args, cwd }) =>
+            command === "git" &&
+            args.join(" ") === "rev-parse --is-inside-work-tree --show-toplevel --git-common-dir"
+              ? Effect.succeed({
+                  exitCode: ChildProcessSpawner.ExitCode(128),
+                  stdout: "",
+                  stderr: "fatal: not a git repository\n",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                })
+              : Effect.die(`Unexpected checkpoint command in ${cwd}: ${command} ${args.join(" ")}`),
+        }),
+      },
+    );
+    const sharedProfile = {
+      checkout: "shared",
+      model: "openai:gpt-5.4",
+      deniedSkills: [],
+    } as const;
+    const advisor = {
+      ...sharedProfile,
+      persistent: true,
+      model: "openai:gpt-6-sol",
+      options: { thinking: "xhigh" },
+    } as const;
+    const savedSettings = ServerSettings.layerTest({
+      providerInstances: {
+        [pi]: { driver: "pi", enabled: true },
+        [otherPi]: { driver: "pi", enabled: true },
+        [antigravity.instanceId]: { driver: "antigravity", enabled: true },
+      },
+      delegation: {
+        providerByVendor: { openai: pi },
+        profiles: {
+          shared: sharedProfile,
+          worktree: { ...sharedProfile, checkout: "worktree" },
+          advisor,
+          antigravity: {
+            ...advisor,
+            providerInstanceId: antigravity.instanceId,
+            model: "google:gemini-4-neon-high",
+            options: { thinking: "high" },
+          },
+          reviewer: { ...sharedProfile, persistent: true },
+          transient: { ...sharedProfile, persistent: false },
+        },
+      },
+    });
+    const settingsFileProblem = yield* Ref.make<
+      Effect.Success<
+        ServerSettings.ServerSettingsService["Service"]["getSettingsSnapshot"]
+      >["problem"]
+    >(Option.none());
+    const settings = Layer.effect(
+      ServerSettings.ServerSettingsService,
+      ServerSettings.ServerSettingsService.pipe(
+        Effect.map((service) => ({
+          ...service,
+          getSettingsSnapshot: Effect.gen(function* () {
+            const settings = yield* service.getSettings;
+            const problem = yield* Ref.get(settingsFileProblem);
+            yield* Ref.getAndSet(afterSettingsRead, Effect.void).pipe(Effect.flatten);
+            return { settings, problem };
+          }),
+          getSettings: service.getSettings.pipe(
+            Effect.tap(() => Ref.getAndSet(afterSettingsRead, Effect.void).pipe(Effect.flatten)),
+          ),
+        })),
+      ),
+    ).pipe(Layer.provide(savedSettings));
+    const branches = new Map<string, string>();
+    const gitLayer = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      execute: ({ args, cwd, operation }) => {
+        const command = args.join(" ");
+        const branch = branches.get(cwd);
+        const output = (stdout: string) =>
+          Effect.succeed({
+            exitCode: ChildProcessSpawner.ExitCode(0),
+            stdout: stdout + "\n",
+            stderr: "",
+            stdoutTruncated: false,
+            stderrTruncated: false,
+          });
+        if (command === "rev-parse --is-inside-work-tree") {
+          return branch === undefined
+            ? Effect.fail(
+                new GitCommandError({
+                  operation,
+                  command,
+                  cwd,
+                  exitCode: 128,
+                  reason: "not_a_repository",
+                  detail: "fatal: not a git repository",
+                }),
+              )
+            : output("true");
+        }
+        if (branch !== undefined && command === "symbolic-ref --quiet HEAD") {
+          return output("refs/heads/" + branch);
+        }
+        if (branch !== undefined && command === "branch --show-current") return output(branch);
+        return Effect.die(`Unexpected Git command in ${cwd}: ${command}`);
+      },
+    });
+    const serviceLayer = OrchestratorMcpService.layer.pipe(
+      Layer.provideMerge(gitLayer),
+      Layer.provideMerge(
+        ThreadManagementService.layer.pipe(
+          Layer.provideMerge(orchestrationLayer),
+          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
+          Layer.provide(settings),
+        ),
+      ),
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          adapters,
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.succeed(true),
+            prepareRun: () =>
+              allowWorkspacePreparation
+                ? Effect.void
+                : Effect.die("A delegate in an existing folder must skip setup"),
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed(
+              [
+                { instanceId, driver },
+                { instanceId: pi, driver: piDriver },
+                { instanceId: otherPi, driver: piDriver },
+                antigravity,
+              ].map((provider): ServerProvider => ({
+                ...provider,
+                enabled: true,
+                installed: true,
+                version: "test",
+                status: "ready",
+                auth: { status: "authenticated" },
+                checkedAt: "2026-09-13T00:00:00.000Z",
+                models: [
+                  modelSelection.model,
+                  "gpt-6-sol",
+                  "gpt-6-astra",
+                  "gemini-4-neon",
+                  "gemini-4-pro",
+                ].map((slug) => ({
+                  slug,
+                  name: slug,
+                  isCustom: false,
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        type: "select",
+                        id: provider === antigravity ? "thought_level" : "thinking",
+                        label: "Thinking",
+                        role: "reasoning",
+                        options: [
+                          { id: "medium", label: "Medium" },
+                          provider === antigravity
+                            ? { id: "high", label: "High" }
+                            : { id: "xhigh", label: "Extra High" },
+                        ],
+                      },
+                    ],
+                  },
+                })),
+                slashCommands: [],
+                skills: [],
+              })),
+            ).pipe(
+              Effect.tap(() => Ref.getAndSet(beforeProviderRead, Effect.void).pipe(Effect.flatten)),
+            ),
+          }),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ),
+      ),
+    );
+    const context = yield* Layer.build(serviceLayer.pipe(Layer.provideMerge(settings)));
+    return yield* Effect.gen(function* () {
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const orchestration = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const startParent = (parentThreadId: ThreadId) =>
+        Effect.gen(function* () {
+          yield* orchestration.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${parentThreadId}:create`),
+            threadId: parentThreadId,
+            projectId,
+            title: "Parent",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "parent-branch",
+            worktreePath: parentCwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestration.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${parentThreadId}:start`),
+            threadId: parentThreadId,
+            messageId: MessageId.make(`${parentThreadId}:message`),
+            text: delegationUserWords[0],
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const { providerThreads } = yield* orchestration.getThreadProjection(parentThreadId);
+          const providerSessionId = providerThreads[0]?.providerSessionId;
+          assert.isString(providerSessionId);
+          return {
+            ...client,
+            requestNamespace: `provider-session:${parentThreadId}`,
+            client: undefined,
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: providerSessionId!,
+              providerInstanceId: instanceId,
+            },
+          } satisfies McpInvocationScope;
+        });
+      const scope = yield* startParent(threadId);
+      return {
+        git,
+        branches,
+        fs,
+        path,
+        parentCwd,
+        orchestration,
+        worker,
+        service,
+        scope,
+        sessions,
+        sink,
+        executor,
+        startParent,
+        serverSettings,
+        advisor,
+        otherPi,
+        beforeProviderRead,
+        afterSettingsRead,
+        settingsFileProblem,
+      };
+    }).pipe(Effect.provide(context));
+  }, Effect.provide(NodeServices.layer));
+
+  const delegationFixture = makeDelegationFixture(false);
+
+  it.effect(
+    "reports invalid settings when delegation would use startup defaults or a missing profile",
+    () =>
+      Effect.gen(function* () {
+        const { service, scope, settingsFileProblem } = yield* delegationFixture;
+        const path = "/config/settings.json";
+        const issues = "delegation.instructions: Instructions exceed 3,500 UTF-8 bytes.";
+        const check = "Check a fix with `t3 settings check /config/settings.json`.";
+        const capabilities = (profile: string) => service.capabilities(client, { profile });
+        const delegate = (profile: string) =>
+          service.delegateTask(scope, { task: "Review", userWords: delegationUserWords, profile });
+        yield* Ref.set(settingsFileProblem, Option.some({ path, issues, runningOn: "defaults" }));
+        for (const call of [
+          Effect.asVoid(service.capabilities(scope)),
+          Effect.asVoid(delegate("shared")),
+        ]) {
+          const error = yield* Effect.flip(call);
+          assert.equal(
+            error.message,
+            `settings.json at ${path} is invalid, so T3 is running on default settings: ${issues} ${check}`,
+          );
+        }
+        yield* Ref.set(
+          settingsFileProblem,
+          Option.some({ path, issues, runningOn: "kept-settings" }),
+        );
+        for (const call of [
+          Effect.asVoid(capabilities("missing")),
+          Effect.asVoid(delegate("missing")),
+        ]) {
+          const error = yield* Effect.flip(call);
+          assert.equal(
+            error.message,
+            `Unknown delegation profile missing. settings.json at ${path} is invalid, so T3 kept the last valid settings: ${issues} ${check}`,
+          );
+        }
+        const available = yield* capabilities("shared");
+        assert.deepEqual(
+          available.profiles?.map(({ name }) => name),
+          ["shared"],
+        );
+        yield* delegate("shared");
+        yield* Ref.set(settingsFileProblem, Option.none());
+        const error = yield* Effect.flip(capabilities("missing"));
+        assert.equal(error.message, "Unknown delegation profile missing.");
+      }),
+  );
+
+  it.effect(
+    "delegateTask replays an accepted worktree request after worktrees are turned off",
+    () =>
+      Effect.gen(function* () {
+        const { service, scope, serverSettings, orchestration } =
+          yield* makeDelegationFixture(true);
+        const request = {
+          task: "Review the diff",
+          userWords: delegationUserWords,
+          isolation: "worktree",
+          clientRequestId: "retry-worktree",
+        } as const;
+        const first = yield* service.delegateTask(scope, request);
+        const retry = yield* service.delegateTask(scope, request).pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: makeAgentWorkspace(
+              serverSettings.getSettings.pipe(
+                Effect.map((settings) => ({
+                  ...settings,
+                  delegation: { ...settings.delegation, agentWorktrees: false },
+                })),
+              ),
+            ),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+        assert.equal(retry.taskId, first.taskId);
+        assert.equal(retry.childThreadId, first.childThreadId);
+        assert.lengthOf(
+          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+          1,
+        );
+      }),
+  );
+
+  it.effect(
+    "delegateTask replays shared isolation without accepting changes to checkout or profile",
+    () =>
+      Effect.gen(function* () {
+        const { service, scope, orchestration } = yield* delegationFixture;
+        const request = {
+          task: "Review the diff",
+          userWords: delegationUserWords,
+          clientRequestId: "retry-shared",
+        };
+        const first = yield* service.delegateTask(scope, { ...request, isolation: "shared" });
+        if (first.childThreadId === null) return yield* Effect.die("Expected a delegated child.");
+        for (const change of [{ isolation: "worktree" }, { profile: "worktree" }] as const) {
+          const retry = yield* service.delegateTask(scope, { ...request, ...change });
+          assert.equal(retry.taskId, first.taskId);
+          assert.equal(retry.childThreadId, first.childThreadId);
+        }
+        const child = yield* orchestration.getThreadProjection(first.childThreadId);
+        assert.isUndefined(child.thread.delegationProfile);
+        assert.isUndefined(child.runs[0]?.workspacePreparation);
+        assert.lengthOf(
+          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+          1,
+        );
+      }),
+  );
+
+  it.effect.each([{ isolation: "worktree" }, { profile: "worktree" }] as const)(
+    "delegateTask refuses new worktrees for %j",
+    (checkout) =>
+      Effect.gen(function* () {
+        const { service, scope, serverSettings, orchestration, fs, parentCwd } =
+          yield* delegationFixture;
+        const before = yield* fs.readDirectory(parentCwd);
+        const request = { task: "Review the diff", userWords: delegationUserWords, ...checkout };
+        const refused = yield* service.delegateTask(scope, request).pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: makeAgentWorkspace(
+              serverSettings.getSettings.pipe(
+                Effect.map((settings) => ({
+                  ...settings,
+                  delegation: { ...settings.delegation, agentWorktrees: false },
+                })),
+              ),
+            ),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+          Effect.flip,
+        );
+        assert.equal(refused.code, "invalid_request");
+        assert.include(refused.message, "git-repo");
+        if ("profile" in checkout) assert.include(refused.message, "profile 'worktree'");
+        assert.deepEqual(
+          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+          [],
+        );
+        assert.deepEqual(yield* fs.readDirectory(parentCwd), before);
+      }),
+  );
+
+  const checkChildWorkspace = (
+    fixture: Effect.Success<typeof delegationFixture>,
+    childThreadId: ThreadId | null,
+    cwd: string,
+    expectedBranch: string | null,
+  ) =>
+    Effect.gen(function* () {
+      assert.isNotNull(childThreadId);
+      const { thread, runs, providerThreads } = yield* fixture.orchestration.getThreadRecords(
+        childThreadId!,
+        ["runs", "providerThreads"],
+      );
+      assert.equal(thread.worktreePath, cwd);
+      assert.equal(thread.branch, expectedBranch);
+      assert.isUndefined(runs[0]?.workspacePreparation);
+      assert.isNotEmpty(providerThreads);
+      const sessionId = providerThreads[0]!.providerSessionId!;
+      const session = yield* fixture.sessions.get(sessionId);
+      assert.equal(Option.getOrUndefined(session)?.providerSession.cwd, cwd);
+      return {
+        threadId: thread.id,
+        providerSessionId: sessionId,
+        providerInstanceId: thread.modelSelection.instanceId,
+        subagent: true,
+      };
+    });
+
+  it.effect(
+    "delegateTask: cwd starts a child and grandchild in a different checkout without setup or branch changes",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* delegationFixture;
+        const { branches, fs, git, worker, service, scope } = fixture;
+        const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-delegation-child-" });
+        const branch = "t3code/deadbeef";
+        const command = (args: readonly string[]) =>
+          git.execute({ operation: "delegation test", cwd: checkout, args });
+        branches.set(checkout, branch);
+        const local = yield* service.delegateTask(scope, {
+          task: "Use my checkout.",
+          userWords: delegationUserWords,
+          cwd: checkout,
+        });
+        yield* worker.drain();
+        const localScope = yield* checkChildWorkspace(
+          fixture,
+          local.childThreadId,
+          checkout,
+          branch,
+        );
+        assert.notEqual(localScope.providerSessionId, scope.thread.providerSessionId);
+        const nested = yield* service.delegateTask(
+          { ...scope, thread: localScope },
+          { task: "Use the child checkout.", userWords: delegationUserWords },
+        );
+        yield* worker.drain();
+        const nestedScope = yield* checkChildWorkspace(
+          fixture,
+          nested.childThreadId,
+          checkout,
+          branch,
+        );
+        assert.equal(nestedScope.providerSessionId, localScope.providerSessionId);
+        assert.equal((yield* command(["branch", "--show-current"])).stdout.trim(), branch);
+      }),
+  );
+
+  it.effect(
+    "delegateTask: cwd honors the same folder, a profile's scratch folder and the default",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* delegationFixture;
+        const { fs, parentCwd, worker, service, scope } = fixture;
+        const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-delegation-scratch-" });
+        const sameFolder = yield* service.delegateTask(scope, {
+          task: "Use the same folder.",
+          userWords: delegationUserWords,
+          cwd: parentCwd,
+        });
+        const profiled = yield* service.delegateTask(scope, {
+          task: "Use a scratch folder.",
+          userWords: delegationUserWords,
+          profile: "shared",
+          cwd: scratch,
+        });
+        const defaulted = yield* service.delegateTask(scope, {
+          task: "Use the parent folder.",
+          userWords: delegationUserWords,
+          profile: "shared",
+        });
+        yield* worker.drain();
+        const sameFolderScope = yield* checkChildWorkspace(
+          fixture,
+          sameFolder.childThreadId,
+          parentCwd,
+          null,
+        );
+        assert.equal(sameFolderScope.providerSessionId, scope.thread.providerSessionId);
+        yield* checkChildWorkspace(fixture, profiled.childThreadId, scratch, null);
+        yield* checkChildWorkspace(fixture, defaulted.childThreadId, parentCwd, "parent-branch");
+      }),
+  );
+
+  it.effect("fork guards reject persistent reuse and sends before committing", () =>
+    Effect.gen(function* () {
+      const checked = yield* Ref.make<Array<Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]>>(
+        [],
+      );
+      const message = "Agent run refused by the fork.";
+      const { scope, service } = yield* delegationFixture.pipe(
+        Effect.provideService(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
+          beforeAgentRun: (input) =>
+            Ref.update(checked, (prior) => [...prior, input]).pipe(
+              Effect.andThen(Effect.fail(new ForkRefusal({ message }))),
+            ),
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      );
+      const request = {
+        task: "Review this change",
+        userWords: delegationUserWords,
+        profile: "advisor",
+        clientRequestId: "original",
+      };
+      const original = yield* service.delegateTask(scope, request);
+      const targetThreadId = original.childThreadId;
+      if (targetThreadId === null) return yield* Effect.die("Expected a persistent child.");
+      const parentThreadId = scope.thread.threadId;
+      const duplicate = { ...request, clientRequestId: "duplicate" };
+      const send = { threadId: targetThreadId, message: "Follow-up", clientRequestId: "send" };
+      const check = (effect: Effect.Effect<unknown, { readonly message: string }>) =>
+        Effect.match(effect, {
+          onFailure: (error) => assert.equal(error.message, message),
+          onSuccess: () => assert.fail("Expected the fork to refuse the run."),
+        });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        yield* check(service.delegateTask(scope, duplicate));
+        yield* check(service.sendToThread(scope, send));
+      }
+      assert.equal((yield* service.delegateTask(scope, request)).taskId, original.taskId);
+      assert.deepEqual(
+        yield* Ref.get(checked),
+        (["delegateReuse", "send", "delegateReuse", "send"] as const).map((kind) => ({
+          kind,
+          targetThreadId,
+          parentThreadId,
+          profile: "advisor",
+        })),
+      );
+    }),
+  );
+
+  it.effect("delegateTask: keeps one nonarchived persistent child per parent and profile", () =>
+    Effect.gen(function* () {
+      const { orchestration, service, scope, sink, startParent } = yield* delegationFixture;
+      const task = "Review the changes.";
+      const request = { task, userWords: delegationUserWords, profile: "advisor" };
+      const start = (clientRequestId?: string) =>
+        service.delegateTask(scope, { ...request, clientRequestId });
+      const [accepted, replayed] = yield* Effect.all([start("first"), start("first")], {
+        concurrency: 2,
+      });
+      const { taskId, childThreadId, childRunId } = accepted;
+      if (childThreadId === null) return yield* Effect.die("No persistent child was created.");
+      assert.equal(replayed.taskId, taskId);
+      const reuse = (threadId: ThreadId | null) =>
+        `t3_thread_send(${JSON.stringify({ threadId, message: "<follow-up task>", mode: "queue" })})`;
+      const parentThreadId = scope.thread.threadId;
+      const parent = yield* orchestration.getThreadProjection(parentThreadId);
+      assert.deepEqual(
+        parent.subagents.map(({ id }) => id),
+        [taskId],
+      );
+      const child = yield* orchestration.getThreadProjection(childThreadId);
+      const run = child.runs.find(({ id }) => id === childRunId)!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("persistent-child-completed"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+          {
+            id: EventId.make("persistent-task-completed"),
+            type: "subagent.updated",
+            threadId: parentThreadId,
+            nodeId: taskId,
+            occurredAt: now,
+            payload: {
+              ...parent.subagents[0]!,
+              status: "completed",
+              result: "Reviewed.",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      const duplicate = yield* start().pipe(Effect.flip);
+      assert.equal(duplicate.code, "invalid_request");
+      assert.include(duplicate.message, reuse(childThreadId));
+      const retry = yield* start("first");
+      assert.equal(retry.taskId, taskId);
+      assert.equal(retry.status, "completed");
+
+      const reviewer = yield* service.delegateTask(scope, {
+        task,
+        userWords: delegationUserWords,
+        profile: "reviewer",
+      });
+      assert.isNotNull(reviewer.childThreadId);
+      assert.notEqual(reviewer.childThreadId, childThreadId);
+      const otherParent = yield* startParent(ThreadId.make("thread:mcp-persistent-other-parent"));
+      const otherAdvisor = yield* service.delegateTask(otherParent, request);
+      assert.isNotNull(otherAdvisor.childThreadId);
+      assert.notEqual(otherAdvisor.childThreadId, childThreadId);
+
+      yield* orchestration.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("persistent-child-archive"),
+        threadId: childThreadId,
+      });
+      const attempts = yield* Effect.all(
+        [start("replacement-1").pipe(Effect.result), start("replacement-2").pipe(Effect.result)],
+        { concurrency: 2 },
+      );
+      const [replacement] = attempts.filter(Result.isSuccess);
+      const [conflict] = attempts.filter(Result.isFailure);
+      if (replacement === undefined || conflict === undefined) {
+        return yield* Effect.die("Expected one replacement and one conflict.");
+      }
+      assert.isNotNull(replacement.success.childThreadId);
+      assert.notEqual(replacement.success.childThreadId, childThreadId);
+      assert.equal(conflict.failure.code, "invalid_request");
+      assert.include(conflict.failure.message, reuse(replacement.success.childThreadId));
+    }),
+  );
+
+  it.effect(
+    "delegateTask: refreshes a persistent child's saved profile without starting a run",
+    () =>
+      Effect.gen(function* () {
+        const { advisor, orchestration, service, scope, serverSettings } = yield* delegationFixture;
+        const request = {
+          task: "Review the changes.",
+          userWords: delegationUserWords,
+          profile: "advisor",
+        };
+        const first = yield* service.delegateTask(scope, { ...request, clientRequestId: "first" });
+        const { childThreadId } = first;
+        if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+        const before = yield* orchestration.getThreadProjection(childThreadId);
+        assert.equal(before.thread.modelSelection.model, "gpt-6-sol");
+        assert.deepEqual(before.thread.modelSelection.options, [
+          { id: "thinking", value: "xhigh" },
+        ]);
+        const hint = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+        const { delegation } = yield* serverSettings.getSettings;
+        yield* serverSettings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              advisor: { ...advisor, model: "openai:gpt-6-astra", options: { thinking: "medium" } },
+            },
+          },
+        });
+        const replay = yield* service.delegateTask(scope, { ...request, clientRequestId: "first" });
+        assert.equal(replay.taskId, first.taskId);
+        assert.deepEqual(
+          (yield* orchestration.getThreadProjection(childThreadId)).thread,
+          before.thread,
+        );
+
+        const reuse = yield* service
+          .delegateTask(scope, {
+            ...request,
+            target: { model: "openai:gpt-6-sol" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(reuse.code, hint.code);
+        assert.equal(reuse.message, hint.message);
+        const after = yield* orchestration.getThreadProjection(childThreadId);
+        assert.deepEqual(after.thread.modelSelection, {
+          instanceId: before.thread.modelSelection.instanceId,
+          model: "gpt-6-astra",
+          options: [{ id: "thinking", value: "medium" }],
+        });
+        assert.equal(after.thread.runtimeMode, before.thread.runtimeMode);
+        assert.deepEqual(after.runs, before.runs);
+        const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
+        assert.deepEqual(
+          parent.subagents.map(({ id }) => id),
+          [first.taskId],
+        );
+
+        const commands: string[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "orchestrationV2.dispatch.withReceipt")
+              commands.push(options.name);
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const current = yield* service
+          .delegateTask(scope, request)
+          .pipe(Effect.withTracer(tracer), Effect.flip);
+        assert.equal(current.message, hint.message);
+        assert.deepEqual(commands, []);
+      }),
+  );
+
+  it.effect.each(["current", "explicit"] as const)(
+    "sendToThread: names a fresh delegated task from the %s title and replays the send",
+    (scenario) =>
+      Effect.gen(function* () {
+        const refuse = yield* Ref.make(false);
+        const { orchestration, scope, service, settingsFileProblem, sink, worker } =
+          yield* delegationFixture.pipe(
+            Effect.provideService(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
+              beforeAgentRun: () =>
+                Effect.flatMap(Ref.get(refuse), (value) =>
+                  value
+                    ? Effect.fail(new ForkRefusal({ message: "Replay should not call the hook" }))
+                    : Effect.void,
+                ),
+              beforeQueuedDelivery: () => Effect.void,
+              runtimeInstructions: () => Effect.undefined,
+            }),
+          );
+        const delegation = {
+          task: "Initial review",
+          userWords: delegationUserWords,
+          profile: "advisor",
+          clientRequestId: "initial-delegation",
+        };
+        const delegated = yield* service.delegateTask(scope, delegation);
+        const { childThreadId, childRunId, taskId } = delegated;
+        if (childThreadId === null) return yield* Effect.die("Expected a delegated child.");
+        yield* worker.drain();
+        const parentThreadId = scope.thread.threadId;
+        const parent = yield* orchestration.getThreadProjection(parentThreadId);
+        const child = yield* orchestration.getThreadProjection(childThreadId);
+        const task = parent.subagents.find(({ id }) => id === taskId)!;
+        const run = child.runs.find(({ id }) => id === childRunId)!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("send-title-run-completed"),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+            {
+              id: EventId.make("send-title-task-completed"),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: { ...task, status: "completed", result: "Reviewed.", completedAt: now },
+            },
+          ],
+        });
+        const currentTitle = `Review ${"b".repeat(90)}`;
+        yield* orchestration.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("send-title-long-name"),
+          threadId: childThreadId,
+          title: currentTitle,
+        });
+        const expectedTitle = scenario === "explicit" ? "Second review" : currentTitle;
+        const request = {
+          threadId: childThreadId,
+          message: "a".repeat(100),
+          ...(scenario === "explicit" ? { title: expectedTitle } : {}),
+          clientRequestId: "send-title-follow-up",
+        };
+        const commands: string[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "orchestrationV2.dispatch.withReceipt")
+              commands.push(options.name);
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const send = service.sendToThread(scope, request).pipe(Effect.withTracer(tracer));
+        const first = yield* send;
+        assert.equal(first.delivery, "started");
+        assert.isDefined(first.taskId);
+        assert.notEqual(first.taskId, taskId);
+        assert.equal(
+          (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
+          expectedTitle,
+        );
+        assert.equal(first.link, threadLinkFor(scope, childThreadId, expectedTitle));
+        const after = yield* orchestration.getThreadProjection(parentThreadId);
+        assert.equal(after.subagents.find(({ id }) => id === first.taskId)?.title, expectedTitle);
+        assert.equal(
+          after.turnItems.find(({ nodeId }) => nodeId === first.taskId)?.title,
+          expectedTitle,
+        );
+        assert.lengthOf(commands, scenario === "explicit" ? 2 : 1);
+        const manualTitle = "Manually renamed child";
+        yield* orchestration.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("send-title-manual-rename"),
+          threadId: childThreadId,
+          title: manualTitle,
+        });
+        yield* Ref.set(refuse, true);
+        yield* Ref.set(
+          settingsFileProblem,
+          Option.some({
+            path: "/config/settings.json",
+            issues: "Invalid JSON.",
+            runningOn: "defaults",
+          }),
+        );
+        const rejected = yield* Effect.flip(
+          service.sendToThread(scope, { ...request, clientRequestId: "new-send" }),
+        );
+        assert.include(rejected.message, "is running on default settings: Invalid JSON.");
+        const rejectedDelegation = yield* Effect.flip(
+          service.delegateTask(scope, { ...delegation, clientRequestId: "new-delegation" }),
+        );
+        assert.include(rejectedDelegation.message, "is running on default settings: Invalid JSON.");
+        assert.equal((yield* service.delegateTask(scope, delegation)).taskId, delegated.taskId);
+        const replay = yield* send;
+        assert.deepEqual(replay, {
+          ...first,
+          link: threadLinkFor(scope, childThreadId, manualTitle),
+        });
+        assert.equal(
+          (yield* orchestration.getThreadProjection(childThreadId)).thread.title,
+          manualTitle,
+        );
+        assert.lengthOf(commands, scenario === "explicit" ? 4 : 2);
+      }),
+  );
+
+  it.effect.each([
+    "drifted",
+    "undrifted",
+    "option-only drift",
+    "unprofiled",
+    "normalized Antigravity",
+    "Antigravity thinking edit",
+    "Antigravity drift",
+  ] as const)(
+    "sendToThread: keeps the child's model selection and reports profile drift (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { advisor, orchestration, otherPi, scope, serverSettings, service, sink, worker } =
+          yield* delegationFixture;
+        const { childThreadId, childRunId } = yield* service.delegateTask(scope, {
+          task: "Review the changes.",
+          userWords: delegationUserWords,
+          ...(scenario === "unprofiled"
+            ? {}
+            : {
+                profile: scenario.includes("Antigravity") ? "antigravity" : "advisor",
+              }),
+        });
+        if (childThreadId === null) return yield* Effect.die("Expected a delegated child.");
+        yield* worker.drain();
+        const before = yield* orchestration.getThreadProjection(childThreadId);
+        const run = before.runs.find(({ id }) => id === childRunId)!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("profile-send-complete"),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        if (scenario === "normalized Antigravity") {
+          assert.equal(before.thread.modelSelection.model, "gemini-4-neon");
+          assert.deepEqual(before.thread.modelSelection.options, [
+            { id: "thought_level", value: "high" },
+          ]);
+        }
+        if (scenario === "Antigravity thinking edit") {
+          yield* orchestration.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("profile-send-thinking-edit"),
+            threadId: childThreadId,
+            modelSelection: {
+              ...before.thread.modelSelection,
+              options: [{ id: "thought_level", value: "medium" }],
+            },
+          });
+          yield* worker.drain();
+        }
+        if (scenario === "Antigravity drift") {
+          const { delegation } = yield* serverSettings.getSettings;
+          yield* serverSettings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: {
+                ...delegation.profiles,
+                antigravity: {
+                  ...delegation.profiles.antigravity!,
+                  model: "google:gemini-4-pro",
+                },
+              },
+            },
+          });
+        }
+        if (
+          scenario === "drifted" ||
+          scenario === "unprofiled" ||
+          scenario === "option-only drift"
+        ) {
+          const { delegation } = yield* serverSettings.getSettings;
+          yield* serverSettings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: {
+                ...delegation.profiles,
+                advisor: {
+                  ...advisor,
+                  ...(scenario === "option-only drift"
+                    ? {}
+                    : { providerInstanceId: otherPi, model: "openai:gpt-6-astra" }),
+                  options: { thinking: "medium" },
+                },
+              },
+            },
+          });
+        }
+
+        const message = "Review the follow-up.";
+        const saved = (yield* orchestration.getThreadProjection(childThreadId)).thread
+          .modelSelection;
+        const sent = yield* service.sendToThread(scope, { threadId: childThreadId, message });
+        const after = yield* orchestration.getThreadProjection(childThreadId);
+        assert.equal(sent.delivery, "started");
+        assert.deepEqual(after.thread.modelSelection, saved);
+        assert.sameMembers(
+          after.runs.map(({ id }) => id),
+          [childRunId, sent.runId],
+        );
+        assert.deepEqual(after.runs.find(({ id }) => id === sent.runId)?.modelSelection, saved);
+        assert.equal(after.messages.find(({ id }) => id === sent.messageId)?.text, message);
+
+        assert.equal(
+          "profileNotice" in sent ? sent.profileNotice : undefined,
+          scenario === "drifted"
+            ? "This child runs gpt-6-sol (pi); its profile now uses gpt-6-astra (pi_other). Call delegate_task with profile advisor to switch it."
+            : scenario === "Antigravity drift"
+              ? "This child runs gemini-4-neon (antigravity); its profile now uses gemini-4-pro (antigravity). Call delegate_task with profile antigravity to switch it."
+              : undefined,
+        );
+      }),
+  );
+
+  it.effect("delegateTask: refuses a busy persistent provider switch and checks child modes", () =>
+    Effect.gen(function* () {
+      const denyHook = yield* Ref.make(false);
+      const checks = yield* Ref.make(0);
+      const hooks = Layer.succeed(ForkHooks, {
+        agentWorkspace: ForkHooks.keepAgentWorktree,
+        beforeAgentRun: () =>
+          Ref.update(checks, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(denyHook)),
+            Effect.flatMap((deny) =>
+              deny
+                ? Effect.fail(new ForkRefusal({ message: "Unauthorized hook call" }))
+                : Effect.void,
+            ),
+          ),
+        beforeQueuedDelivery: () => Effect.void,
+        runtimeInstructions: () => Effect.undefined,
+      });
+      const { advisor, orchestration, otherPi, service, scope, serverSettings } =
+        yield* delegationFixture.pipe(Effect.provide(hooks));
+      const request = {
+        task: "Review the changes.",
+        userWords: delegationUserWords,
+        profile: "advisor",
+      };
+      const { childThreadId } = yield* service.delegateTask(scope, request);
+      if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+      const before = yield* orchestration.getThreadProjection(childThreadId);
+      const { delegation } = yield* serverSettings.getSettings;
+      yield* serverSettings.updateSettings({
+        delegation: {
+          ...delegation,
+          profiles: {
+            ...delegation.profiles,
+            advisor: { ...advisor, providerInstanceId: otherPi },
+          },
+        },
+      });
+      const busy = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+      assert.equal(busy.code, "orchestration_error");
+      assert.include(busy.message, "has an active turn. Wait for it to finish");
+      assert.notInclude(busy.message, "t3_thread_send");
+
+      yield* orchestration.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("restrict-persistent-parent"),
+        threadId: scope.thread.threadId,
+        runtimeMode: "approval-required",
+      });
+      yield* Ref.set(denyHook, true);
+      const denied = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+      assert.equal(denied.code, "runtime_mode_escalation_denied");
+      assert.equal(yield* Ref.get(checks), 1);
+      assert.notInclude(denied.message, "t3_thread_send");
+      const after = yield* orchestration.getThreadProjection(childThreadId);
+      assert.deepEqual(after.thread, before.thread);
+      assert.deepEqual(after.runs, before.runs);
+    }),
+  );
+
+  it.effect.each(["noop", "refuse"] as const)(
+    "delegateTask: guards replacement when archive wins the child lock (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const checked = yield* Ref.make<
+          Array<Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]>
+        >([]);
+        const message = "The fork refused to replace the reviewer.";
+        const hooks =
+          mode === "noop"
+            ? ForkHooks.noop
+            : Layer.succeed(ForkHooks, {
+                agentWorkspace: ForkHooks.keepAgentWorktree,
+                beforeAgentRun: (input) =>
+                  Effect.gen(function* () {
+                    if (input.kind !== "delegateReplace") return;
+                    yield* Ref.update(checked, (prior) => [...prior, input]);
+                    return yield* new ForkRefusal({ message });
+                  }),
+                beforeQueuedDelivery: () => Effect.void,
+                runtimeInstructions: () => Effect.undefined,
+              });
+        const { advisor, executor, orchestration, scope, serverSettings, service } =
+          yield* delegationFixture.pipe(Effect.provide(hooks));
+        const request = {
+          task: "Review the changes.",
+          userWords: delegationUserWords,
+          profile: "advisor",
+        };
+        const { childThreadId } = yield* service.delegateTask(scope, request);
+        if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+        const before = yield* orchestration.getThreadProjection(childThreadId);
+        const { delegation } = yield* serverSettings.getSettings;
+        yield* serverSettings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              advisor: { ...advisor, model: "openai:gpt-6-astra" },
+            },
+          },
+        });
+        const releaseChild = yield* Deferred.make<void>();
+        const holder = yield* executor
+          .withLock(childThreadId, Deferred.await(releaseChild))
+          .pipe(
+            Effect.provideService(References.PreventSchedulerYield, true),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        const archive = yield* orchestration
+          .dispatch({
+            type: "thread.archive",
+            threadId: childThreadId,
+            commandId: CommandId.make("archive-before-selection-commit"),
+          })
+          .pipe(
+            Effect.provideService(References.PreventSchedulerYield, true),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        const resolved = yield* Deferred.make<void>();
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "OrchestratorV2.refreshPersistentChildSelection") {
+              Deferred.doneUnsafe(resolved, Effect.void);
+            }
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const refresh = yield* service
+          .delegateTask(scope, { ...request, clientRequestId: "replacement-after-archive" })
+          .pipe(Effect.withTracer(tracer), Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(resolved);
+        yield* Deferred.succeed(releaseChild, undefined);
+        yield* Fiber.join(holder);
+        yield* Fiber.join(archive);
+        const result = yield* Fiber.join(refresh).pipe(Effect.result);
+        if (mode === "refuse") {
+          if (Result.isSuccess(result))
+            return yield* Effect.die("A replacement was created after refusal.");
+          assert.equal(result.failure.message, message);
+          assert.deepEqual(yield* Ref.get(checked), [
+            {
+              kind: "delegateReplace",
+              targetThreadId: childThreadId,
+              parentThreadId: scope.thread.threadId,
+              profile: "advisor",
+            },
+          ]);
+          const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
+          assert.deepEqual(
+            parent.subagents.map((task) => task.childThreadId),
+            [childThreadId],
+          );
+          return;
+        }
+        if (Result.isFailure(result)) return yield* result.failure;
+        const replacement = result.success;
+        assert.isNotNull(replacement.childThreadId);
+        assert.notEqual(replacement.childThreadId, childThreadId);
+        const archived = yield* orchestration.getThreadProjection(childThreadId);
+        assert.isNotNull(archived.thread.archivedAt);
+        assert.deepEqual(archived.thread.modelSelection, before.thread.modelSelection);
+      }),
+  );
+
+  it.effect(
+    "delegateTask: retries when persistent settings drift while waiting for the child lock",
+    () =>
+      Effect.gen(function* () {
+        const { advisor, executor, orchestration, scope, serverSettings, service } =
+          yield* delegationFixture;
+        const request = {
+          task: "Review the changes.",
+          userWords: delegationUserWords,
+          profile: "advisor",
+        };
+        const { childThreadId } = yield* service.delegateTask(scope, request);
+        if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+        const before = yield* orchestration.getThreadProjection(childThreadId);
+        const { delegation } = yield* serverSettings.getSettings;
+        for (const thinking of ["medium", "xhigh"] as const) {
+          yield* serverSettings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: { ...delegation.profiles, advisor: { ...advisor, options: { thinking } } },
+            },
+          });
+          const releaseChild = yield* Deferred.make<void>();
+          const holder = yield* executor
+            .withLock(childThreadId, Deferred.await(releaseChild))
+            .pipe(
+              Effect.provideService(References.PreventSchedulerYield, true),
+              Effect.forkChild({ startImmediately: true }),
+            );
+          const resolved = yield* Deferred.make<void>();
+          const tracer = Tracer.make({
+            span(options) {
+              if (options.name === "OrchestratorV2.refreshPersistentChildSelection") {
+                Deferred.doneUnsafe(resolved, Effect.void);
+              }
+              return new Tracer.NativeSpan(options);
+            },
+          });
+          const refresh = yield* service
+            .delegateTask(scope, request)
+            .pipe(
+              Effect.withTracer(tracer),
+              Effect.flip,
+              Effect.forkChild({ startImmediately: true }),
+            );
+          yield* Deferred.await(resolved);
+          yield* serverSettings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: {
+                ...delegation.profiles,
+                advisor: { ...advisor, model: "openai:gpt-6-astra" },
+              },
+            },
+          });
+          yield* Deferred.succeed(releaseChild, undefined);
+          yield* Fiber.join(holder);
+          const stale = yield* Fiber.join(refresh);
+          assert.equal(stale.code, "invalid_request");
+          assert.include(stale.message, "Retry with the current profile");
+          assert.notInclude(stale.message, "t3_thread_send");
+          const after = yield* orchestration.getThreadProjection(childThreadId);
+          assert.deepEqual(after.thread, before.thread);
+        }
+        const retry = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+        assert.include(retry.message, "t3_thread_send");
+        const afterRetry = yield* orchestration.getThreadProjection(childThreadId);
+        assert.equal(afterRetry.thread.modelSelection.model, "gpt-6-astra");
+        assert.deepEqual(afterRetry.runs, before.runs);
+      }),
+  );
+
+  it.effect("delegateTask: an older persistent request cannot overwrite a newer selection", () =>
+    Effect.gen(function* () {
+      const { advisor, afterSettingsRead, orchestration, scope, serverSettings, service } =
+        yield* delegationFixture;
+      const request = {
+        task: "Review the changes.",
+        userWords: delegationUserWords,
+        profile: "advisor",
+      };
+      const { childThreadId } = yield* service.delegateTask(scope, request);
+      if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+      const { delegation } = yield* serverSettings.getSettings;
+      yield* serverSettings.updateSettings({
+        delegation: {
+          ...delegation,
+          profiles: {
+            ...delegation.profiles,
+            advisor: { ...advisor, options: { thinking: "medium" } },
+          },
+        },
+      });
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* Ref.set(
+        afterSettingsRead,
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      );
+      const older = yield* service
+        .delegateTask(scope, request)
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(entered);
+      yield* serverSettings.updateSettings({
+        delegation: {
+          ...delegation,
+          profiles: {
+            ...delegation.profiles,
+            advisor: { ...advisor, model: "openai:gpt-6-astra", options: { thinking: "medium" } },
+          },
+        },
+      });
+      const newer = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+      assert.include(newer.message, "t3_thread_send");
+      const updated = yield* orchestration.getThreadProjection(childThreadId);
+      assert.equal(updated.thread.modelSelection.model, "gpt-6-astra");
+      yield* Deferred.succeed(release, undefined);
+      const stale = yield* Fiber.join(older);
+      assert.equal(stale.message, newer.message);
+      const child = yield* orchestration.getThreadProjection(childThreadId);
+      assert.deepEqual(child.thread.modelSelection, updated.thread.modelSelection);
+    }),
+  );
+
+  it.effect(
+    "delegateTask: does not configure a persistent child after Stop wins during resolution",
+    () =>
+      Effect.gen(function* () {
+        const { advisor, beforeProviderRead, orchestration, scope, serverSettings, service } =
+          yield* delegationFixture;
+        const request = {
+          task: "Review the changes.",
+          userWords: delegationUserWords,
+          profile: "advisor",
+        };
+        const { childThreadId } = yield* service.delegateTask(scope, request);
+        if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+        const before = yield* orchestration.getThreadProjection(childThreadId);
+        const { delegation } = yield* serverSettings.getSettings;
+        yield* serverSettings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              advisor: { ...advisor, model: "openai:gpt-6-astra" },
+            },
+          },
+        });
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Ref.set(
+          beforeProviderRead,
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+        const refresh = yield* service
+          .delegateTask(scope, request)
+          .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(entered);
+        yield* orchestration.dispatch({
+          type: "thread.stop",
+          threadId: scope.thread.threadId,
+          commandId: CommandId.make("stop-before-selection-commit"),
+        });
+        yield* Deferred.succeed(release, undefined);
+        const stopped = yield* Fiber.join(refresh);
+        assert.equal(stopped.code, "parent_not_active");
+        assert.notInclude(stopped.message, "t3_thread_send");
+        const child = yield* orchestration.getThreadProjection(childThreadId);
+        assert.deepEqual(child.thread.modelSelection, before.thread.modelSelection);
+      }),
+  );
+
+  it.effect("delegateTask: cancels a persistent waiter before the first dispatch unlocks", () =>
+    Effect.gen(function* () {
+      const { executor, orchestration, service, scope } = yield* delegationFixture;
+      const parentThreadId = scope.thread.threadId;
+      const releaseDispatch = yield* Deferred.make<void>();
+      const dispatchLock = yield* executor
+        .withLock(parentThreadId, Deferred.await(releaseDispatch))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      let childLookups = 0;
+      let dispatches = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          if (options.name === "ThreadManagementService.listAppOwnedChildThreadIds") childLookups++;
+          if (options.name === "orchestrationV2.threadManagement.ensureCommandTranscripts")
+            dispatches++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const start = (profile: string) =>
+        service
+          .delegateTask(scope, {
+            task: "Review the changes.",
+            userWords: delegationUserWords,
+            profile,
+          })
+          .pipe(
+            Effect.withTracer(tracer),
+            Effect.provideService(References.PreventSchedulerYield, true),
+            Effect.forkChild({ startImmediately: true }),
+          );
+      const first = yield* start("advisor");
+      const holderLookups = childLookups;
+      const waiter = yield* start("reviewer");
+      const waiterLookups = childLookups - holderLookups;
+      yield* Effect.sync(() => waiter.interruptUnsafe());
+      const exitWhileLocked = waiter.pollUnsafe();
+
+      yield* Deferred.succeed(releaseDispatch, undefined);
+      yield* Fiber.join(dispatchLock);
+      const firstTask = yield* Fiber.join(first);
+      yield* Fiber.await(waiter);
+
+      assert.equal(holderLookups, 2);
+      assert.equal(waiterLookups, 1);
+      assert.isTrue(
+        exitWhileLocked !== undefined && Exit.hasInterrupts(exitWhileLocked),
+        "The caller must exit before the holder releases its lock.",
+      );
+      assert.equal(dispatches, 1);
+      const parent = yield* orchestration.getThreadProjection(parentThreadId);
+      assert.deepEqual(
+        parent.subagents.map(({ id }) => id),
+        [firstTask.taskId],
+      );
+    }),
+  );
+
+  it.effect("delegateTask: allows repeated children when persistence is off or omitted", () =>
+    Effect.gen(function* () {
+      const { service, scope } = yield* delegationFixture;
+      for (const profile of ["shared", "transient"]) {
+        const request = { task: "Review the changes.", userWords: delegationUserWords, profile };
+        const first = yield* service.delegateTask(scope, request);
+        const second = yield* service.delegateTask(scope, request);
+        assert.isNotNull(first.childThreadId);
+        assert.isNotNull(second.childThreadId);
+        assert.notEqual(second.childThreadId, first.childThreadId);
+      }
+    }),
+  );
+
+  it.effect("delegateTask: cwd rejects invalid folders and incompatible options", () =>
+    Effect.gen(function* () {
+      const { fs, path, parentCwd, service, scope } = yield* delegationFixture;
+      const file = path.join(parentCwd, "file");
+      yield* fs.writeFileString(file, "not a directory");
+      const invalidRequests = [
+        [{ cwd: parentCwd, isolation: "worktree" as const }, /cwd.*isolation.*worktree/],
+        [{ cwd: parentCwd, profile: "worktree" }, /cwd.*worktree.*profile/],
+        [
+          { cwd: parentCwd, target: { environmentId: scope.environmentId } },
+          /cwd.*target\.environmentId/,
+        ],
+        [{ cwd: "relative" }, /cwd.*absolute/],
+        [{ cwd: path.join(parentCwd, "missing") }, /cwd.*does not exist/],
+        [{ cwd: file }, /cwd.*not a directory/],
+      ] as const;
+      for (const [input, message] of invalidRequests) {
+        const error = yield* service
+          .delegateTask(scope, {
+            task: "Invalid delegate.",
+            userWords: delegationUserWords,
+            ...input,
+          })
+          .pipe(Effect.flip);
+        assert.equal(error.code, "invalid_request");
+        assert.match(error.message, message);
+      }
+    }),
+  );
+});

@@ -3,6 +3,12 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
   getDesktopUpdateButtonTooltip,
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  getDesktopUpdateReleaseHistoryUrl,
+=======
+  getDesktopUpdateIdleTooltip,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   getDesktopUpdateActionError,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
@@ -89,4 +95,89 @@ describe("desktop update button state", () => {
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
   });
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+  it("hides the install action while checking for a newer release", () => {
+    const state: DesktopUpdateState = {
+      ...baseState,
+      status: "checking",
+      availableVersion: "1.1.0",
+      downloadedVersion: "1.1.0",
+      downloadPercent: 100,
+    };
+    expect(resolveDesktopUpdateButtonAction(state)).toBe("none");
+  });
+});
+
+describe("desktop update UI helpers", () => {
+  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
+    "falls back to upstream for an invalid configured repository: %s",
+    (repository) => {
+      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
+        "https://github.com/pingdotgg/t3code/releases",
+      );
+      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
+        "https://github.com/pingdotgg/t3code/releases/tag/v1.2.3",
+      );
+    },
+  );
+});
+
+describe("canCheckForUpdate", () => {
+  it("returns true once an update has been downloaded so newer releases can be found", () => {
+    expect(
+      canCheckForUpdate({
+        ...baseState,
+        status: "downloaded",
+        availableVersion: "1.1.0",
+        downloadedVersion: "1.1.0",
+      }),
+    ).toBe(true);
+  });
+=======
+});
+
+describe("getDesktopUpdateIdleTooltip", () => {
+  const selfUpdateOff: DesktopUpdateState = {
+    ...baseState,
+    enabled: false,
+    status: "disabled",
+    availableVersion: "1.1.0",
+    message:
+      "T3 Code 1.1.0 is out. This build does not update itself: rebase it onto v1.1.0 and rebuild.",
+  };
+
+  it("names the stable release a build without updates should rebuild from", () => {
+    expect(resolveDesktopUpdateButtonAction(selfUpdateOff)).toBe("none");
+    expect(getDesktopUpdateIdleTooltip(selfUpdateOff)).toEqual({
+      title: "T3 Code 1.1.0 available",
+      detail: selfUpdateOff.message,
+    });
+  });
+
+  it("says a build without updates is on the latest stable release", () => {
+    const current: DesktopUpdateState = {
+      ...selfUpdateOff,
+      status: "up-to-date",
+      availableVersion: null,
+      message: "This build is on T3 Code 1.0.0, the latest stable release.",
+    };
+    expect(getDesktopUpdateIdleTooltip(current)).toEqual({
+      title: "No updates available",
+      detail: current.message,
+    });
+    expect(getDesktopUpdateIdleTooltip(current, "Updates are managed.")).toEqual({
+      title: "Updates unavailable",
+      detail: "Updates are managed.",
+    });
+  });
+
+  it("gives an administrator's denial precedence over the stable release", () => {
+    expect(getDesktopUpdateIdleTooltip(selfUpdateOff, "Updates are managed.")).toEqual({
+      title: "Updates unavailable",
+      detail: "Updates are managed.",
+    });
+  });
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

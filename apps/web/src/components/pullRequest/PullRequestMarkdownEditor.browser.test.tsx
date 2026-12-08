@@ -48,6 +48,13 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
     isPending: false,
   }),
 }));
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+import { RightPanelSheet } from "../RightPanelSheet";
+=======
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 
 const secondary = EnvironmentId.make("secondary");

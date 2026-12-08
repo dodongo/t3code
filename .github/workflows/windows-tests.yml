@@ -46,6 +46,11 @@ jobs:
           cache: false
           run-install: false
 
+      # The device contract test reads the upstream commit it was last reviewed against.
+      - name: Fetch the reviewed upstream device commit
+        shell: bash
+        run: git fetch --no-tags --depth=1 origin "$(node -p "require('./scripts/upstream-watch.json').device.reviewed")"
+
       - name: Resolve package cache path
         id: package_cache_path
         shell: pwsh

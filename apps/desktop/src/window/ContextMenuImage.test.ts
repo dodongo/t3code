@@ -93,6 +93,7 @@ it.each([["WebP", "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vz0AAA="
   },
 );
 
+<<<<<<< HEAD
 it.each(["file:///private/image.png", "https://user:pass@example.com/image.png"])(
   "rejects unsupported or credential-bearing URLs: %s",
   async (srcURL) => {
@@ -101,6 +102,49 @@ it.each(["file:///private/image.png", "https://user:pass@example.com/image.png"]
     expect(native.write).not.toHaveBeenCalled();
   },
 );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it("preserves the clipboard if the source frame closes during Chromium decoding", async () => {
+  native.image.isEmpty.mockReturnValue(true);
+  contents.executeJavaScriptInIsolatedWorld.mockImplementation(() => {
+    frame.isDestroyed.mockReturnValue(true);
+    return Promise.resolve(Uint8Array.from(sourcePng).buffer);
+  });
+  await copyImage();
+  expect(native.write).not.toHaveBeenCalled();
+});
+
+it("copies a GIF larger than the favicon pixel limit", async () => {
+  const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=", "base64");
+  gif.writeUInt16LE(2048, 6);
+  gif.writeUInt16LE(1024, 8);
+  native.fetch.mockResolvedValue(new Response(Uint8Array.from(gif)));
+  native.image.isEmpty.mockReturnValue(true);
+  contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
+  await copyImage();
+  const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
+  expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
+});
+
+it.each([
+  "file:///private/image.png",
+  "blob:https://example.com/image",
+  "https://user:pass@example.com/image.png",
+])("rejects unsupported or credential-bearing URLs: %s", async (srcURL) => {
+  await expect(copyImage({ srcURL })).rejects.toThrow("Unsupported image URL");
+  expect(native.fetch).not.toHaveBeenCalled();
+  expect(native.write).not.toHaveBeenCalled();
+});
+=======
+it.each([
+  "file:///private/image.png",
+  "blob:https://example.com/image",
+  "https://user:pass@example.com/image.png",
+])("rejects unsupported or credential-bearing URLs: %s", async (srcURL) => {
+  await expect(copyImage({ srcURL })).rejects.toThrow("Unsupported image URL");
+  expect(native.fetch).not.toHaveBeenCalled();
+  expect(native.write).not.toHaveBeenCalled();
+});
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 it("cancels responses whose declared size exceeds the limit", async () => {
   const cancel = vi.fn();

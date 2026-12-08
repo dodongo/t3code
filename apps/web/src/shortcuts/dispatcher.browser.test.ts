@@ -87,6 +87,7 @@ describe("command dispatcher", () => {
     expect(lower).toHaveBeenCalledOnce();
   });
 
+<<<<<<< HEAD
   it.each([{ key: "k", isComposing: true, keyCode: 75 }])(
     "leaves a composing keydown to the IME: %o",
     (composition) => {
@@ -107,6 +108,38 @@ describe("command dispatcher", () => {
     },
   );
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("lets a scope claim raw keys before command lookup", () => {
+    const onEscape = vi.fn((event: KeyboardEvent) => (event.key === "Escape" ? undefined : false));
+    const command = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(registerCommands({ "chat.new": command }, { keybindings, onKeyDown: onEscape }));
+
+    press("Escape");
+    press("k");
+
+    expect(onEscape).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenCalledOnce();
+  });
+
+  it("tells observers whether a scope consumed the key, after the scopes ran", () => {
+    const calls: Array<string> = [];
+    using stack = new DisposableStack();
+    stack.defer(
+      registerCommands({}, { observe: (_event, consumed) => calls.push(`observe:${consumed}`) }),
+    );
+    stack.defer(
+      registerCommands({ "chat.new": () => void calls.push("command") }, { keybindings }),
+    );
+
+    press("k");
+    press("x");
+
+    expect(calls).toEqual(["command", "observe:true", "observe:false"]);
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("consumes a command chord pressed inside a confirmation without running its handler", () => {
     const command = vi.fn();
     const dialog = document.createElement("div");

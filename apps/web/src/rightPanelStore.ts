@@ -1630,11 +1630,17 @@ export function selectThreadRightPanelState(
   return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
 }
 
+<<<<<<< HEAD
 export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
   return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
 }
 
 function selectThreadPanelVisibility(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+export function selectThreadPanelVisibility(
+=======
+function selectThreadPanelVisibility(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,
 ): ThreadPanelVisibility {

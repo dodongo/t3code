@@ -1,3 +1,4 @@
+import { sweepForkReportSequences } from "./runForkMigrations.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -132,7 +133,9 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     );
   }, Layer.unwrap);
 
-export const layerFromPath = makeLayerFromPath(() => layerSetup);
+export const layerFromPath = makeLayerFromPath(() =>
+  makeLayerSetup(runMigrations().pipe(Effect.andThen(sweepForkReportSequences()))),
+);
 
 export const layerMemory = Layer.provideMerge(
   layerSetup,

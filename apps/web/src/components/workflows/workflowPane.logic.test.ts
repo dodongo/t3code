@@ -4,6 +4,13 @@ import {
   activeWorkflowPaneTab,
   closeWorkflowPaneTab,
   openWorkflowPaneTab,
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  readWorkflowPane,
+  toggleWorkflowPaneTab,
+=======
+  readWorkflowPane,
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   type WorkflowPaneState,
 } from "./workflowPane.logic";
 

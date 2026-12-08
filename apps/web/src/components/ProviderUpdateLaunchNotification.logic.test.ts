@@ -2,11 +2,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 
 import {
+<<<<<<< HEAD
   canOneClickUpdateProviderCandidate,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  canOneClickUpdateProviderCandidate,
+  getProviderUpdateRunToastView,
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
-  type ProviderUpdateCandidate,
 } from "./ProviderUpdateLaunchNotification.logic";
 
 const checkedAt = "2026-04-23T10:00:00.000Z";
@@ -57,11 +62,8 @@ function provider(input: {
   return result;
 }
 
-function updateCandidate(input: Parameters<typeof provider>[0]): ProviderUpdateCandidate {
-  return provider(input) as ProviderUpdateCandidate;
-}
-
 describe("provider update launch notification logic", () => {
+<<<<<<< HEAD
   it("offers one-click updates for a managed runtime that has no update command", () => {
     const candidate = updateCandidate({
       driver: driver("antigravity"),
@@ -81,6 +83,166 @@ describe("provider update launch notification logic", () => {
     expect(isProviderSettingsUpdateCandidate(manual)).toBe(false);
   });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it("disables one-click updates when provider instances disagree on the update command", () => {
+    const candidate = updateCandidate({
+      driver: driver("claudeAgent"),
+      instanceId: instanceId("claude_personal"),
+      latestVersion: "2.1.123",
+    });
+
+    expect(
+      canOneClickUpdateProviderCandidate(candidate, [
+        candidate,
+        provider({
+          driver: driver("claudeAgent"),
+          instanceId: instanceId("claude_work"),
+          latestVersion: "2.1.123",
+          canUpdate: true,
+          updateCommand: "bun add -g @anthropic-ai/claude-code@latest",
+        }),
+      ]),
+    ).toBe(false);
+  });
+
+  it("keeps one-click updates enabled when sibling instances are already current", () => {
+    const candidate = updateCandidate({
+      driver: driver("claudeAgent"),
+      instanceId: instanceId("claude_personal"),
+      latestVersion: "2.1.123",
+      updateCommand: "npm install -g @anthropic-ai/claude-code@latest",
+    });
+
+    expect(
+      hasOneClickUpdateProviderCandidate(candidate, [
+        candidate,
+        provider({
+          driver: driver("claudeAgent"),
+          instanceId: instanceId("claude_work"),
+          version: "2.1.123",
+          latestVersion: "2.1.123",
+          advisoryStatus: "current",
+          canUpdate: false,
+          updateCommand: null,
+        }),
+      ]),
+    ).toBe(true);
+    expect(
+      canOneClickUpdateProviderCandidate(candidate, [
+        candidate,
+        provider({
+          driver: driver("claudeAgent"),
+          instanceId: instanceId("claude_work"),
+          version: "2.1.123",
+          latestVersion: "2.1.123",
+          advisoryStatus: "current",
+          canUpdate: false,
+          updateCommand: null,
+        }),
+      ]),
+    ).toBe(true);
+  });
+
+  it("keeps the inline update action available while a provider update is already running", () => {
+    const candidate = updateCandidate({
+      driver: driver("codex"),
+      updateState: {
+        status: "running",
+        startedAt: checkedAt,
+        finishedAt: null,
+        message: "Updating provider.",
+        output: null,
+      },
+    });
+
+    expect(hasOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(true);
+    expect(canOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(false);
+  });
+
+  it("shows the active sidebar pill for an update on a non-default instance", () => {
+    const view = getProviderUpdateSidebarPillView([
+      provider({ driver: driver("claudeAgent") }),
+      provider({
+        driver: driver("claudeAgent"),
+        instanceId: instanceId("claude_work"),
+        updateState: {
+          status: "running",
+          startedAt: checkedAt,
+          finishedAt: null,
+          message: "Updating provider.",
+          output: null,
+        },
+      }),
+    ]);
+
+    expect(view).toMatchObject({
+      key: "loading:claudeAgent:running",
+      tone: "loading",
+      title: "Updating Claude",
+      description: "Claude update in progress.",
+    });
+  });
+
+  it("shows the latest terminal sidebar pill across instances of a driver", () => {
+    const view = getProviderUpdateSidebarPillView(
+      [
+        provider({
+          driver: driver("claudeAgent"),
+          updateState: {
+            status: "failed",
+            startedAt: checkedAt,
+            finishedAt: checkedAt,
+            message: "Update command exited with code 1.",
+            output: null,
+          },
+        }),
+        provider({
+          driver: driver("claudeAgent"),
+          instanceId: instanceId("claude_work"),
+          version: "1.1.0",
+          latestVersion: "1.1.0",
+          advisoryStatus: "current",
+          updateState: {
+            status: "succeeded",
+            startedAt: laterCheckedAt,
+            finishedAt: laterCheckedAt,
+            message: "Provider updated.",
+            output: null,
+          },
+        }),
+      ],
+      { visibleAfterIso: sessionStartedAt },
+    );
+
+    expect(view).toMatchObject({
+      key: "succeeded:claudeAgent:2026-04-23T10:01:00.000Z:Provider updated.",
+      tone: "success",
+      title: "Claude updated: v1.1.0",
+    });
+  });
+
+  it("does not show sidebar terminal states from before the current app session", () => {
+    expect(
+      getProviderUpdateSidebarPillView(
+        [
+          provider({
+            driver: driver("codex"),
+            updateState: {
+              status: "failed",
+              startedAt: checkedAt,
+              finishedAt: checkedAt,
+              message: "command failed",
+              output: "stderr",
+            },
+          }),
+        ],
+        { visibleAfterIso: "2026-04-23T10:00:01.000Z" },
+      ),
+    ).toBeNull();
+  });
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("shows a newer success before falling back to an older failure", () => {
     const providers = [
       provider({

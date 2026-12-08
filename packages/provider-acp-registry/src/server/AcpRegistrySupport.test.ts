@@ -730,25 +730,23 @@ describe("AcpRegistrySupport", () => {
     },
   );
 
-  it.effect("installs a tar archive with a root entry and a listing larger than 1 MiB", () => {
+  it.effect("installs tar with a root entry and a listing over the command cap", () => {
     const downloadUrl = "https://registry.test/agent.tar.gz";
     const agent = makeAgent({
       binary: { "linux-x86_64": { archive: downloadUrl, cmd: "./agent" } },
     });
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-root-entry-" });
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-root-entry-",
+      });
       const source = `${cacheDir}/source`;
       yield* fileSystem.makeDirectory(source);
       yield* fileSystem.writeFileString(`${source}/agent`, "#!/bin/sh\necho managed\n");
-      // 5,000 long names list past the generic 1 MiB command output cap.
-      const entries = `${source}/entries`;
-      yield* fileSystem.makeDirectory(entries);
-      yield* Effect.forEach(
-        Array.from({ length: 5_000 }, (_, index) => index),
-        (index) => fileSystem.writeFileString(`${entries}/${index}-${"e".repeat(240)}`, ""),
-        { concurrency: 16 },
-      );
+      const maxCommandOutputBytes = 16;
+      const directory = "directory-listed-in-the-archive";
+      yield* fileSystem.makeDirectory(`${source}/${directory}`);
+      expect(directory.length).toBeGreaterThan(maxCommandOutputBytes);
       const archivePath = `${cacheDir}/agent.tar.gz`;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const tar = yield* spawner.spawn(
@@ -760,6 +758,7 @@ describe("AcpRegistrySupport", () => {
         cacheDir,
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
+        maxCommandOutputBytes,
       }).pipe(
         Effect.provideService(
           HttpClient.HttpClient,
@@ -1232,6 +1231,171 @@ describe("AcpRegistrySupport", () => {
     },
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("keeps managed package installs when removing the same agent's binaries", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-uninstall-packages-",
+      });
+      const versionRoot = `${cacheDir}/tools/example-agent/1.2.3`;
+      yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64`, { recursive: true });
+      yield* fileSystem.writeFileString(`${versionRoot}/linux-x86_64/agent`, "binary");
+      yield* fileSystem.makeDirectory(`${versionRoot}/npm/bin`, { recursive: true });
+      yield* fileSystem.writeFileString(`${versionRoot}/npm/bin/agent`, "package command");
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      expect(yield* resolver.uninstallManagedBinary({ agentId: "example-agent" })).toEqual({
+        agentId: "example-agent",
+        removed: true,
+      });
+      expect(yield* fileSystem.exists(`${versionRoot}/linux-x86_64`)).toBe(false);
+      expect(yield* fileSystem.readFileString(`${versionRoot}/npm/bin/agent`)).toBe(
+        "package command",
+      );
+      expect(yield* resolver.uninstallManagedBinary({ agentId: "example-agent" })).toEqual({
+        agentId: "example-agent",
+        removed: false,
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerResolver(() => Effect.die("unexpected HTTP request"))),
+    ),
+  );
+
+  it.effect("keeps a binary prepared by another client while an uninstall is waiting", () => {
+    const agent = makeAgent({
+      binary: {
+        "linux-x86_64": {
+          archive: archiveUrl,
+          cmd: "./bin/example-agent",
+        },
+      },
+    });
+    const binaryBytes = new TextEncoder().encode("#!/bin/sh\necho example\n");
+    return Effect.gen(function* () {
+      const downloadStarted = yield* Deferred.make<void>();
+      const releaseDownload = yield* Deferred.make<void>();
+      return yield* Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-registry-uninstall-race-",
+        });
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+        });
+
+        const prepareFiber = yield* resolver
+          .prepare({ agentId: agent.id })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(downloadStarted);
+        const uninstallFiber = yield* resolver
+          .uninstallManagedBinary({ agentId: agent.id })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        expect(uninstallFiber.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(releaseDownload, undefined);
+
+        expect(yield* Fiber.join(prepareFiber)).toMatchObject({ prepared: true });
+        expect(yield* Fiber.join(uninstallFiber)).toEqual({
+          agentId: agent.id,
+          removed: false,
+        });
+        const agentRoot = `${cacheDir}/tools/${agent.id}`;
+        expect(yield* fileSystem.exists(agentRoot)).toBe(true);
+
+        const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
+        const instanceId = ProviderInstanceId.make("registry-reference");
+        yield* hostSettings.set({
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              displayName: "Registry reference",
+              enabled: true,
+              config: { agentId: agent.id },
+            },
+          },
+        });
+        expect(yield* resolver.uninstallManagedBinary({ agentId: agent.id })).toEqual({
+          agentId: agent.id,
+          removed: false,
+        });
+        yield* hostSettings.set(DEFAULT_SERVER_SETTINGS);
+        expect(yield* resolver.uninstallManagedBinary({ agentId: agent.id })).toEqual({
+          agentId: agent.id,
+          removed: true,
+        });
+        expect(yield* resolver.uninstallManagedBinary({ agentId: agent.id })).toEqual({
+          agentId: agent.id,
+          removed: false,
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerResolver((request) => {
+            if (request.url === registryUrl) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent))),
+              );
+            }
+            return Deferred.succeed(downloadStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseDownload)),
+              Effect.as(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(binaryBytes.buffer as ArrayBuffer),
+                ),
+              ),
+            );
+          }),
+        ),
+      );
+    });
+  });
+
+=======
+  it.effect("keeps managed package installs when removing the same agent's binaries", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-uninstall-packages-",
+      });
+      const versionRoot = `${cacheDir}/tools/example-agent/1.2.3`;
+      yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64`, { recursive: true });
+      yield* fileSystem.writeFileString(`${versionRoot}/linux-x86_64/agent`, "binary");
+      yield* fileSystem.makeDirectory(`${versionRoot}/npm/bin`, { recursive: true });
+      yield* fileSystem.writeFileString(`${versionRoot}/npm/bin/agent`, "package command");
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      });
+      expect(yield* resolver.uninstallManagedBinary({ agentId: "example-agent" })).toEqual({
+        agentId: "example-agent",
+        removed: true,
+      });
+      expect(yield* fileSystem.exists(`${versionRoot}/linux-x86_64`)).toBe(false);
+      expect(yield* fileSystem.readFileString(`${versionRoot}/npm/bin/agent`)).toBe(
+        "package command",
+      );
+      expect(yield* resolver.uninstallManagedBinary({ agentId: "example-agent" })).toEqual({
+        agentId: "example-agent",
+        removed: false,
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerResolver(() => Effect.die("unexpected HTTP request"))),
+    ),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("resolves an installed agent while another agent's download is still running", () => {
     const slowArchiveUrl = "https://registry.test/slow-agent.bin";
     const agent = makeAgent({

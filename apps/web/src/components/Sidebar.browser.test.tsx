@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -14,11 +15,25 @@ import {
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import * as shelfHooks from "../state/olderSettledShelf";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import appCss from "../index.css?inline";
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import * as shelfHooks from "../state/olderSettledShelf";
+import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
+=======
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+<<<<<<< HEAD
   IssueTrackerKind,
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  type LocalApi,
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -39,6 +54,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+<<<<<<< HEAD
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
@@ -50,11 +66,23 @@ import {
 import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+=======
+import { useProjects, useQuietThreadShells } from "../state/entities";
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+<<<<<<< HEAD
 import { useThreadSelectionStore } from "../threadSelectionStore";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { readLocalApi } from "../localApi";
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
-import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -161,6 +189,7 @@ describe("sidebar numbered jumps", () => {
     const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
     stack.defer(() => useComposerDraftStore.setState(initial, true));
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -192,7 +221,7 @@ describe("sidebar numbered jumps", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const draftRow = screen.getByTestId("sidebar-draft-row");
+    const draftRow = screen.getByRole("button", { name: "Unsent prompt, Unsent draft, web" });
     await expect.element(draftRow).toBeInTheDocument();
     await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
     await userEvent.keyboard("{Control>}");
@@ -271,33 +300,29 @@ describe("sidebar render isolation", () => {
 
     using _timers = fakeTimers();
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    const sendModifier = (type: "keydown" | "keyup") =>
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent(type, {
+          key: modifier,
+          bubbles: true,
+          metaKey: type === "keydown" && modifier === "Meta",
+          ctrlKey: type === "keydown" && modifier === "Control",
+        }),
+      );
     const beforeShortcut = rowRenders();
-    await userEvent.keyboard(`{${modifier}>}`);
+    await act(() => sendModifier("keydown"));
     await act(() => useTerminalUiStateStore.getState().setTerminalOpen(routeThreadRef, true));
     await act(() => terminalInput.focus());
-    await userEvent.keyboard(`{/${modifier}}`);
+    expect(document.activeElement).toBe(terminalInput);
+    await act(() => sendModifier("keyup"));
     await act(() => terminalInput.blur());
     expect(
       rowRenders() - beforeShortcut,
       "thread rows re-rendered while opening the terminal with a quick Mod shortcut",
     ).toBe(0);
-
-    const jumpLabelsSince = (start: number) =>
-      vi
-        .mocked(SortableThreadRow)
-        .mock.calls.slice(start)
-        .map(([props]) => props.jumpLabel)
-        .filter((label) => label !== null);
-    const beforeHold = rowRenders();
-    await userEvent.keyboard(`{${modifier}>}`);
-    await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
-    expect(jumpLabelsSince(beforeHold), "holding Mod showed no jump hints").toHaveLength(2);
-    const beforeRelease = rowRenders();
-    await userEvent.keyboard(`{/${modifier}}`);
-    expect(rowRenders()).toBeGreaterThan(beforeRelease);
-    expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
 
+<<<<<<< HEAD
   it("only re-renders affected thread rows when switching threads", async () => {
     // Keep visibility subscriptions fixed while counting route-driven renders.
     using _observer = stubGlobal("IntersectionObserver", undefined);
@@ -406,6 +431,62 @@ describe("sidebar render isolation", () => {
   });
 });
 
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+describe("sidebar thread rename", () => {
+  // regression: #35151 an untouched rename wrote back the title it opened with over a newer one
+  it.each(["{Enter}", "{Tab}"])(
+    "ending an untouched rename with %s keeps a title that arrived while it was open",
+    async (finish) => {
+      const activeProject = project("active");
+      const routeThreadRef: ScopedThreadRef = {
+        environmentId: activeProject.environmentId,
+        threadId: ThreadId.make("thread-0"),
+      };
+      const shellTitled = (title: string) => ({ ...threadShell(activeProject.id, 0), title });
+      const updateMetadata = vi.fn().mockResolvedValue({ _tag: "Success" });
+      vi.mocked(useOrchestrationCommand).mockReturnValue(updateMetadata);
+      vi.mocked(readEnvironmentScope).mockReturnValue(true);
+      vi.mocked(useEnvironmentScope).mockReturnValue(true);
+      vi.mocked(useProjects).mockReturnValue([activeProject]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([shellTitled("Fix the login redirect")]);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({
+        kind: "server",
+        threadRef: routeThreadRef,
+      });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: {
+          environmentId: activeProject.environmentId,
+          projectId: activeProject.id,
+        },
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef,
+      });
+      const tree = () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      );
+      await using screen = await render(tree());
+      await userEvent.dblClick(screen.getByText("Fix the login redirect").first());
+      const input = screen.getByRole("textbox", { name: "Thread title" });
+      await expect.element(input).toHaveValue("Fix the login redirect");
+
+      vi.mocked(useQuietThreadShells).mockReturnValue([shellTitled("Generated title")]);
+      await screen.rerender(tree());
+      await userEvent.keyboard(finish);
+
+      await expect.element(input).not.toBeInTheDocument();
+      expect(updateMetadata).not.toHaveBeenCalled();
+    },
+  );
+});
+
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("sidebar thread click", () => {
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
   it("opens another thread when the click arrives with a double-click count", async () => {
@@ -456,6 +537,7 @@ describe("sidebar thread click", () => {
     );
   });
 });
+<<<<<<< HEAD
 
 describe("sidebar settled pagination", () => {
   it("retries a failed page without revealing another one", async () => {
@@ -947,3 +1029,140 @@ describe("sidebar thread card layout", () => {
     }
   });
 });
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+describe("sidebar thread menu", () => {
+  it("tells the menu whether the keyboard opened it", async () => {
+    const activeProject = project("active");
+    const thread = threadShell(activeProject.id, 0);
+    const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
+    const show = vi.fn().mockResolvedValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = screen.getByText("Thread 0").first();
+    await expect.element(row).toBeInTheDocument();
+    row.element().closest<HTMLElement>("[data-sidebar-row]")!.focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    expect(show.mock.lastCall?.[2]).toBe("keyboard");
+    await userEvent.click(row, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    expect(show.mock.lastCall?.[2]).toBe("mouse");
+  });
+});
+
+describe("sidebar settled pagination", () => {
+  it("keeps the viewport in place when showing more settled threads", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const focusController = createWorkspaceFocusController(document);
+    stack.defer(() => focusController.dispose());
+    let loading = false;
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+      ...originalShelf(input),
+      loading,
+      retry: () => {
+        loading = true;
+      },
+    }));
+    const activeProject = project("active");
+    const threads = Array.from({ length: 70 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`settled-${index}`),
+        title: `Settled thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    threads.unshift(threadShell(activeProject.id, 100));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: activeProject.environmentId, threadId: threads[0]!.id },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: { environmentId: activeProject.environmentId, threadId: threads[0]!.id },
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider
+        {...workspaceAreaProps("sidebar", 0, "Threads")}
+        style={{ height: 400, minHeight: 400 }}
+      >
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const more = screen.getByRole("button", { name: "Show 25 more", exact: true });
+    await expect.element(more).toBeInTheDocument();
+    const moreButton = more.element() as HTMLButtonElement;
+    const viewport = moreButton.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.style.height = "300px";
+    viewport.style.maxHeight = "300px";
+    moreButton.scrollIntoView({ block: "nearest" });
+    const before = viewport.scrollTop;
+    expect(before).toBeGreaterThan(0);
+    moreButton.focus({ preventScroll: true });
+    await act(() => moreButton.click());
+    await expect
+      .element(screen.getByRole("button", { name: "Loading", exact: true }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Loading", exact: true }))
+      .toHaveFocus();
+    expect(viewport.scrollTop).toBe(before);
+    const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
+    await act(() => moreButton.click());
+    expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

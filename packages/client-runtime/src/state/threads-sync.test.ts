@@ -54,7 +54,12 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
+<<<<<<< HEAD
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
+=======
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -617,6 +622,121 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+  it.effect("does not let a delayed cache read replace an initialized successor", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      const loading = yield* Deferred.make<void>();
+      const response = yield* Deferred.make<Option.Option<OrchestrationV2ThreadDetailSnapshot>>();
+      const oldFiber = yield* makeHarness({
+        resumeCache,
+        loadCached: Deferred.succeed(loading, undefined).pipe(
+          Effect.andThen(Deferred.await(response)),
+        ),
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(loading);
+      const successor = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+      yield* awaitThreadState(successor.observed, (value) => value.status === "live");
+      yield* Deferred.succeed(
+        response,
+        Option.some({
+          snapshotSequence: 3,
+          projection: {
+            ...BASE_PROJECTION,
+            thread: { ...BASE_PROJECTION.thread, title: "Old disk data" },
+          },
+        }),
+      );
+      const old = yield* Fiber.join(oldFiber);
+      yield* awaitThreadState(old.observed, (value) => value.status === "live");
+
+      expect(resumeCache.snapshot?.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      expect(Option.getOrThrow(resumeCache.snapshot!.state.data).thread.title).toBe(
+        BASE_PROJECTION.thread.title,
+      );
+    }),
+  );
+
+  it.effect("does not let an old deletion remove its successor's persisted cache", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      const old = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+      yield* awaitThreadState(old.observed, (value) => value.status === "live");
+      const successor = yield* makeHarness({ resumeCache });
+      yield* Queue.offer(successor.inputs, titleUpdated("Successor title", 9));
+      yield* awaitThreadState(
+        successor.observed,
+        (value) => Option.getOrNull(value.data)?.thread.title === "Successor title",
+      );
+      const update = deleted();
+      if (update.kind !== "event") return yield* Effect.die("Expected an event");
+      yield* Queue.offer(old.inputs, { ...update, sequence: 8 });
+      yield* awaitThreadState(old.observed, (value) => value.status === "deleted");
+
+      expect(resumeCache.snapshot?.sequence).toBe(9);
+      expect(yield* Ref.get(old.removedThreads)).toEqual([]);
+    }),
+  );
+
+  it.effect("retains a deletion instead of restoring the old disk snapshot", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const first = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+          const update = deleted();
+          if (update.kind !== "event") return yield* Effect.die("Expected an event");
+          yield* Queue.offer(first.inputs, { ...update, sequence: 8 });
+          yield* awaitThreadState(first.observed, (value) => value.status === "deleted");
+        }),
+      );
+      const resumed = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+      const state = yield* awaitThreadState(
+        resumed.observed,
+        (value) => value.status === "deleted",
+      );
+      expect(Option.isNone(state.data)).toBe(true);
+      expect(yield* Ref.get(resumed.loaderCalls)).toBe(0);
+    }),
+  );
+
+=======
+  it.effect("retains a deletion instead of restoring the old disk snapshot", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const first = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+          const update = deleted();
+          if (update.kind !== "event") return yield* Effect.die("Expected an event");
+          yield* Queue.offer(first.inputs, { ...update, sequence: 8 });
+          yield* awaitThreadState(first.observed, (value) => value.status === "deleted");
+        }),
+      );
+      const resumed = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+      const state = yield* awaitThreadState(
+        resumed.observed,
+        (value) => value.status === "deleted",
+      );
+      expect(Option.isNone(state.data)).toBe(true);
+      expect(yield* Ref.get(resumed.loaderCalls)).toBe(0);
+    }),
+  );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("asks the server again after an HTTP miss, since the thread may not exist yet", () =>
     Effect.gen(function* () {
       const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
@@ -1077,6 +1197,170 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+    it.effect.each(["deferred", "complete"] as const)(
+      "settles a replaced work request when the new snapshot is %s",
+      (mode) =>
+        Effect.gen(function* () {
+          const anchor = {
+            ...command("anchor", "completed"),
+            deferredWork: { cursor: "before", itemCount: 80, lastOrdinal: 80 },
+          };
+          const asked = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const harness = yield* makeHarness({
+            cached: cachedItem(anchor),
+            historyHttpClient: HttpClient.make((request) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(asked, undefined);
+                yield* Deferred.await(release);
+                return historyPage(request, [], null);
+              }),
+            ),
+          });
+          const loading = yield* harness.loadWork(anchor.id).pipe(Effect.forkChild);
+          yield* Deferred.await(asked);
+          const replacement =
+            mode === "deferred"
+              ? { ...anchor, deferredWork: { ...anchor.deferredWork, cursor: "after" } }
+              : command("anchor", "completed");
+          yield* Queue.offer(
+            harness.inputs,
+            snapshot(
+              {
+                ...BASE_PROJECTION,
+                thread: { ...BASE_PROJECTION.thread, title: "Replacement" },
+                turnItems: [replacement],
+                visibleTurnItems: [localRow(replacement, 0)],
+              },
+              CACHED_SNAPSHOT_SEQUENCE + 1,
+            ),
+          );
+          yield* awaitThreadState(
+            harness.observed,
+            (value) => Option.getOrNull(value.data)?.thread.title === "Replacement",
+          );
+          yield* Deferred.succeed(release, undefined);
+          expect((yield* Fiber.join(loading))._tag).toBe(mode === "deferred" ? "error" : "noop");
+        }),
+    );
+
+    it.effect("does not mark replacement history loading when a queued request becomes stale", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(historyPage(request, [], null)),
+          ),
+        });
+        const held = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const replacement = yield* SubscriptionRef.updateEffect(harness.threadState, (latest) =>
+          Deferred.succeed(held, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ ...latest, history: { ...latest.history, historyCursor: "replacement" } }),
+          ),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(held);
+        const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher();
+        const loading = yield* harness.loadEarlier().pipe(
+          Effect.forkChild({ startImmediately: true }),
+          Effect.provideService(Scheduler.Scheduler, {
+            executionMode: "sync",
+            shouldYield: () => false,
+            makeDispatcher: () => dispatcher,
+          }),
+        );
+        dispatcher.flush();
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(replacement);
+        dispatcher.flush();
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "noop" });
+        expect((yield* SubscriptionRef.get(harness.threadState)).history).toMatchObject({
+          historyCursor: "replacement",
+          loading: false,
+        });
+      }),
+    );
+
+    it.effect("loads targeted messages without fetching unrelated deferred work", () =>
+      Effect.gen(function* () {
+        const anchor = {
+          ...command("anchor", "completed"),
+          deferredWork: { cursor: "work", itemCount: 80, lastOrdinal: 80 },
+        };
+        const message = {
+          ...command("older-message", "completed"),
+          type: "assistant_message" as const,
+          messageId: MessageId.make("older-message"),
+          text: "Older response",
+          streaming: false,
+        };
+        const views: Array<string | null> = [];
+        const harness = yield* makeHarness({
+          cached: cachedItem(anchor),
+          cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request, url) => {
+            views.push(url.searchParams.get("view"));
+            return Effect.succeed(
+              url.searchParams.get("view") === "work"
+                ? HttpClientResponse.fromWeb(request, new Response("Unavailable", { status: 503 }))
+                : historyPage(request, [localRow(message, 0)], null),
+            );
+          }),
+        });
+        expect(yield* harness.loadEarlier(message.messageId)).toEqual({ _tag: "loaded" });
+        const state = yield* SubscriptionRef.get(harness.threadState);
+        expect(
+          Option.getOrThrow(state.data).visibleTurnItems.some(
+            (row) => row.sourceItemId === message.id,
+          ),
+        ).toBe(true);
+        expect(views).toEqual(["conversation", null]);
+      }),
+    );
+
+=======
+    it.effect("loads targeted messages without fetching unrelated deferred work", () =>
+      Effect.gen(function* () {
+        const anchor = {
+          ...command("anchor", "completed"),
+          deferredWork: { cursor: "work", itemCount: 80, lastOrdinal: 80 },
+        };
+        const message = {
+          ...command("older-message", "completed"),
+          type: "assistant_message" as const,
+          messageId: MessageId.make("older-message"),
+          text: "Older response",
+          streaming: false,
+        };
+        const views: Array<string | null> = [];
+        const harness = yield* makeHarness({
+          cached: cachedItem(anchor),
+          cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request, url) => {
+            views.push(url.searchParams.get("view"));
+            return Effect.succeed(
+              url.searchParams.get("view") === "work"
+                ? HttpClientResponse.fromWeb(request, new Response("Unavailable", { status: 503 }))
+                : historyPage(request, [localRow(message, 0)], null),
+            );
+          }),
+        });
+        expect(yield* harness.loadEarlier(message.messageId)).toEqual({ _tag: "loaded" });
+        const state = yield* SubscriptionRef.get(harness.threadState);
+        expect(
+          Option.getOrThrow(state.data).visibleTurnItems.some(
+            (row) => row.sourceItemId === message.id,
+          ),
+        ).toBe(true);
+        expect(views).toEqual(["conversation", null]);
+      }),
+    );
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     // A fork's parent row keeps its own source; the child's Stop must not touch it.
     const inheritedRow = {
       position: 0,

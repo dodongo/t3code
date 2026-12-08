@@ -1,3 +1,4 @@
+import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -177,6 +178,7 @@ it.effect.each(deliveries)(
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
+              contextLimits: Effect.never,
               stopTask: () => Effect.void,
               interrupt: Effect.die("automatic delivery must never interrupt"),
               close: Effect.void,
@@ -332,6 +334,7 @@ it.effect.each(deliveries)(
           }).pipe(
             Effect.provide(
               ScheduledTaskService.layer.pipe(
+                Layer.provide(ForkHooks.noop),
                 Layer.provide(ThreadManagementService.layer),
                 Layer.provide(ServerSettings.layerTest()),
                 Layer.provide(
@@ -491,6 +494,395 @@ it.effect.each(deliveries)(
     ),
 );
 
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect("applies an effort change to the running Claude query without waiting for a turn", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("claude-live-effort");
+    const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+    const flagSettings: unknown[] = [];
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: modelSelection.instanceId,
+      settings,
+      environment: {},
+      attachmentsDir: cwd,
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner: {
+        allocateSessionId: Effect.succeed(sessionId),
+        open: () =>
+          Effect.succeed({
+            messages: Stream.fromQueue(sdkMessages),
+            offer: () => Effect.void,
+            setModel: () => Effect.void,
+            applyFlagSettings: (flags) =>
+              Effect.sync(() => {
+                flagSettings.push(flags);
+              }),
+            setPermissionMode: () => Effect.void,
+            renameSession: () => Effect.void,
+            backgroundTasks: () => Effect.succeed(false),
+            mcpServerStatus: Effect.succeed([]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+            listPermissionRules: Effect.die("unexpected permission rules read"),
+            stopTask: () => Effect.void,
+            interrupt: Effect.die("an effort change must not interrupt the turn"),
+            close: Effect.void,
+          }),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:live-effort");
+      const high = { ...modelSelection, options: [{ id: "effort", value: "high" }] };
+      const running = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:live-effort"),
+        title: "Live effort",
+        modelSelection: high,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("first"),
+        threadId,
+        messageId: MessageId.make("first"),
+        text: "Keep working.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      assert.deepEqual(flagSettings, []);
+
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("medium"),
+        threadId,
+        modelSelection: { ...modelSelection, options: [{ id: "effort", value: "medium" }] },
+      });
+      yield* worker.drain();
+
+      assert.deepEqual(flagSettings, [{ effortLevel: "medium", fastMode: null, ultracode: null }]);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "claude-live-effort" },
+          ProviderAdapterRegistry.layerSingle(adapter),
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+        NodeServices.layer,
+        NodeCrypto.layer,
+      ),
+    ),
+  ),
+);
+
+const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boolean }) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("claude-live-rename");
+    const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+    const renames: string[] = [];
+    const startupEntered = yield* Deferred.make<void>();
+    const startupReleased = yield* Deferred.make<void>();
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: modelSelection.instanceId,
+      settings,
+      environment: {},
+      attachmentsDir: cwd,
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner: {
+        allocateSessionId: Effect.succeed(sessionId),
+        open: () =>
+          Effect.succeed({
+            messages: Stream.fromQueue(sdkMessages),
+            offer: () => Effect.void,
+            setModel: () => Effect.void,
+            applyFlagSettings: () => Effect.void,
+            setPermissionMode: () => Effect.void,
+            renameSession: (title) =>
+              Effect.sync(() => {
+                renames.push(title);
+              }),
+            backgroundTasks: () => Effect.succeed(false),
+            mcpServerStatus: Effect.succeed([]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+            listPermissionRules: Effect.die("unexpected permission rules read"),
+            stopTask: () => Effect.void,
+            interrupt: Effect.die("a rename must not interrupt the turn"),
+            close: Effect.void,
+          }),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:live-rename");
+      const running = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:live-rename"),
+        title: "Seed title",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("first"),
+        threadId,
+        messageId: MessageId.make("first"),
+        text: "Keep working.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const rename = orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("rename"),
+        threadId,
+        title: "Renamed title",
+      });
+      if (options.renameDuringStartup) {
+        const starting = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(startupEntered);
+        yield* rename;
+        yield* Deferred.succeed(startupReleased, undefined);
+        yield* Fiber.join(starting);
+        yield* Fiber.join(running);
+      } else {
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        assert.deepEqual(renames, []);
+        yield* rename;
+      }
+      yield* worker.drain();
+      return renames;
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "claude-live-rename" },
+          ProviderAdapterRegistry.layerSingle({
+            ...adapter,
+            openSession: (input) =>
+              options.renameDuringStartup
+                ? Deferred.succeed(startupEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(startupReleased)),
+                    Effect.andThen(adapter.openSession(input)),
+                  )
+                : adapter.openSession(input),
+          }),
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+        NodeServices.layer,
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+it.effect("renames the running Claude session when the thread is renamed mid-turn", () =>
+  Effect.gen(function* () {
+    assert.deepEqual(yield* renamedClaudeSessionTitles({ renameDuringStartup: false }), [
+      "Renamed title",
+    ]);
+  }),
+);
+
+it.effect("renames the Claude session when the thread is renamed while it starts", () =>
+  Effect.gen(function* () {
+    assert.deepEqual(yield* renamedClaudeSessionTitles({ renameDuringStartup: true }), [
+      "Renamed title",
+    ]);
+  }),
+);
+
+=======
+it.effect("applies an effort change to the running Claude query without waiting for a turn", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("claude-live-effort");
+    const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+    const flagSettings: unknown[] = [];
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: modelSelection.instanceId,
+      settings,
+      environment: {},
+      attachmentsDir: cwd,
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner: {
+        allocateSessionId: Effect.succeed(sessionId),
+        open: () =>
+          Effect.succeed({
+            messages: Stream.fromQueue(sdkMessages),
+            offer: () => Effect.void,
+            setModel: () => Effect.void,
+            applyFlagSettings: (flags) =>
+              Effect.sync(() => {
+                flagSettings.push(flags);
+              }),
+            setPermissionMode: () => Effect.void,
+            renameSession: () => Effect.void,
+            backgroundTasks: () => Effect.succeed(false),
+            mcpServerStatus: Effect.succeed([]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+            listPermissionRules: Effect.die("unexpected permission rules read"),
+            contextLimits: Effect.never,
+            stopTask: () => Effect.void,
+            interrupt: Effect.die("an effort change must not interrupt the turn"),
+            close: Effect.void,
+          }),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:live-effort");
+      const high = { ...modelSelection, options: [{ id: "effort", value: "high" }] };
+      const running = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:live-effort"),
+        title: "Live effort",
+        modelSelection: high,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("first"),
+        threadId,
+        messageId: MessageId.make("first"),
+        text: "Keep working.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      assert.deepEqual(flagSettings, []);
+
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("medium"),
+        threadId,
+        modelSelection: { ...modelSelection, options: [{ id: "effort", value: "medium" }] },
+      });
+      yield* worker.drain();
+
+      assert.deepEqual(flagSettings, [{ effortLevel: "medium", fastMode: null, ultracode: null }]);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "claude-live-effort" },
+          ProviderAdapterRegistry.layerSingle(adapter),
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+        NodeServices.layer,
+        NodeCrypto.layer,
+      ),
+    ),
+  ),
+);
+
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const backgroundTaskStarted = (taskId: string) =>
   frame({
     type: "system",
@@ -607,6 +999,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
+                contextLimits: Effect.never,
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -777,6 +1170,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
 
 // A steer Claude never read runs as the next turn, between the messages sent before and after
 // it, even when they share a millisecond and the later one picks another model.
+<<<<<<< HEAD
 it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)(
   "handles an unread steer when %s",
   (outcome) =>
@@ -820,6 +1214,264 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
           subagentModel: () => Effect.succeed(null),
           assertComplete: Effect.void,
         },
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect.each([
+  "Claude cancels it twice",
+  "the Claude process exits",
+  "the server restarts",
+  "Claude cancels it and the user stops",
+] as const)("handles an unread steer when %s", (outcome) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("claude-unread-steer");
+    const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+    const offers: SDKUserMessage[] = [];
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: modelSelection.instanceId,
+      settings,
+      environment: {},
+      attachmentsDir: cwd,
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner: {
+        allocateSessionId: Effect.succeed(sessionId),
+        open: () =>
+          Effect.succeed({
+            messages: Stream.fromQueue(sdkMessages),
+            offer: (message) => Effect.sync(() => void offers.push(message)),
+            setModel: () => Effect.void,
+            applyFlagSettings: () => Effect.void,
+            setPermissionMode: () => Effect.void,
+            renameSession: () => Effect.void,
+            backgroundTasks: () => Effect.succeed(false),
+            mcpServerStatus: Effect.succeed([]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+            listPermissionRules: Effect.die("unexpected permission rules read"),
+            stopTask: () => Effect.void,
+            interrupt: Queue.shutdown(sdkMessages),
+            close: Effect.void,
+          }),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:unread-steer");
+      const steerId = MessageId.make("steer");
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(predicate),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      const settled = (runId: RunId, status: "completed") =>
+        watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === status,
+        );
+      const pending = () =>
+        watch(
+          (event) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.messageId === steerId &&
+            event.payload.status === "pending",
+        );
+      const answer = (offer: SDKUserMessage) =>
+        Queue.offer(
+          sdkMessages,
+          frame({
+            ...(result(`result-${offer.uuid}`, false) as object),
+            user_message_uuid: offer.uuid,
+          }),
+        );
+      const cancel = (offer: SDKUserMessage) =>
+        Queue.offer(
+          sdkMessages,
+          frame({
+            type: "command_lifecycle",
+            command_uuid: offer.uuid,
+            state: "cancelled",
+            uuid: `cancelled-${offer.uuid}`,
+            session_id: sessionId,
+          }),
+        );
+      const offeredText = (offer: SDKUserMessage | undefined) =>
+        JSON.stringify(offer?.message.content ?? null);
+      const queued = Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+        projection.runs
+          .filter((run) => run.status === "queued")
+          .toSorted(
+            (left, right) =>
+              (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+          ),
+      );
+      const queuedOrder = Effect.map(queued, (runs) =>
+        runs.map((run) => [run.userMessageId, run.queueHeld === true]),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:unread-steer"),
+        title: "Unread steer",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+=======
+it.effect.each([
+  "Claude cancels it twice",
+  "the Claude process exits",
+  "the server restarts",
+  "the fork refuses after restart",
+  "Claude cancels it and the user stops",
+] as const)("handles an unread steer when %s", (outcome) =>
+  Effect.gen(function* () {
+    const refuse = outcome === "the fork refuses after restart";
+    const fallbackInputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
+    const hooks = refuse
+      ? Layer.succeed(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          runtimeInstructions: () => Effect.undefined,
+          beforeQueuedDelivery: (input) =>
+            Effect.suspend(() => {
+              if (input.reason !== "declinedSteer") return Effect.void;
+              fallbackInputs.push(input);
+              return Effect.fail(new ForkRefusal({ message: "Unread steer fallback refused" }));
+            }),
+        })
+      : ForkHooks.noop;
+    const cwd = yield* checkpointWorkspace("claude-unread-steer");
+    const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+    const offers: SDKUserMessage[] = [];
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: modelSelection.instanceId,
+      settings,
+      environment: {},
+      attachmentsDir: cwd,
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner: {
+        allocateSessionId: Effect.succeed(sessionId),
+        open: () =>
+          Effect.succeed({
+            messages: Stream.fromQueue(sdkMessages),
+            offer: (message) => Effect.sync(() => void offers.push(message)),
+            setModel: () => Effect.void,
+            applyFlagSettings: () => Effect.void,
+            setPermissionMode: () => Effect.void,
+            renameSession: () => Effect.void,
+            backgroundTasks: () => Effect.succeed(false),
+            contextLimits: Effect.never,
+            mcpServerStatus: Effect.succeed([]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+            listPermissionRules: Effect.die("unexpected permission rules read"),
+            stopTask: () => Effect.void,
+            interrupt: Queue.shutdown(sdkMessages),
+            close: Effect.void,
+          }),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:unread-steer");
+      const steerId = MessageId.make("steer");
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(predicate),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      const settled = (runId: RunId, status: "completed") =>
+        watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === status,
+        );
+      const pending = () =>
+        watch(
+          (event) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.messageId === steerId &&
+            event.payload.status === "pending",
+        );
+      const answer = (offer: SDKUserMessage) =>
+        Queue.offer(
+          sdkMessages,
+          frame({
+            ...(result(`result-${offer.uuid}`, false) as object),
+            user_message_uuid: offer.uuid,
+          }),
+        );
+      const cancel = (offer: SDKUserMessage) =>
+        Queue.offer(
+          sdkMessages,
+          frame({
+            type: "command_lifecycle",
+            command_uuid: offer.uuid,
+            state: "cancelled",
+            uuid: `cancelled-${offer.uuid}`,
+            session_id: sessionId,
+          }),
+        );
+      const offeredText = (offer: SDKUserMessage | undefined) =>
+        JSON.stringify(offer?.message.content ?? null);
+      const queued = Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+        projection.runs
+          .filter((run) => run.status === "queued")
+          .toSorted(
+            (left, right) =>
+              (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+          ),
+      );
+      const queuedOrder = Effect.map(queued, (runs) =>
+        runs.map((run) => [run.userMessageId, run.queueHeld === true]),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:unread-steer"),
+        title: "Unread steer",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1083,16 +1735,124 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
             ProviderAdapterRegistry.layerSingle(adapter),
             { runEffectWorker: false },
           ),
+<<<<<<< HEAD
         ),
       );
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+        );
+        assert.deepEqual(yield* queuedOrder, [
+          [MessageId.make("before"), true],
+          [MessageId.make("after"), true],
+        ]);
+        return;
+      }
+
+      // Recovery cancels the run, holds the queue and leaves the unread steer pending.
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        commandId: CommandId.make("command:runtime-reconcile:startup:unread-steer"),
+        events: projection.runs.map((run, index) => ({
+          id: EventId.make(`recovered-run-${index}`),
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload:
+            run.id === parent.id
+              ? { ...run, status: "cancelled" as const, completedAt: now }
+              : { ...run, queueHeld: true },
+        })),
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* worker.drain();
+      assert.deepEqual(yield* queuedOrder, [
+        [MessageId.make("before"), true],
+        [steerId, true],
+        [MessageId.make("after"), true],
+      ]);
+      assert.equal(offers.length, 2);
+=======
+        );
+        assert.deepEqual(yield* queuedOrder, [
+          [MessageId.make("before"), true],
+          [MessageId.make("after"), true],
+        ]);
+        return;
+      }
+
+      // Recovery cancels the run, holds the queue and leaves the unread steer pending.
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        commandId: CommandId.make("command:runtime-reconcile:startup:unread-steer"),
+        events: projection.runs.map((run, index) => ({
+          id: EventId.make(`recovered-run-${index}`),
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload:
+            run.id === parent.id
+              ? { ...run, status: "cancelled" as const, completedAt: now }
+              : { ...run, queueHeld: true },
+        })),
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* worker.drain();
+      if (refuse) {
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          after.turnItems.find((item) => item.type === "user_message" && item.messageId === steerId)
+            ?.status,
+          "cancelled",
+        );
+        assert.isTrue(
+          after.turnItems.some(
+            (item) =>
+              item.type === "system_notice" &&
+              item.message?.includes("Unread steer fallback refused"),
+          ),
+        );
+        yield* orchestrator.recoverDelegatedTasks;
+        assert.deepEqual(fallbackInputs, [
+          { messageId: steerId, threadId, creationSource: "web", reason: "declinedSteer" },
+        ]);
+        assert.deepEqual(yield* queuedOrder, [
+          [MessageId.make("before"), true],
+          [MessageId.make("after"), true],
+        ]);
+        return;
+      }
+      assert.deepEqual(yield* queuedOrder, [
+        [MessageId.make("before"), true],
+        [steerId, true],
+        [MessageId.make("after"), true],
+      ]);
+      assert.equal(offers.length, 2);
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     }).pipe(
       Effect.provide(
+<<<<<<< HEAD
         Layer.mergeAll(
           IdAllocator.layer,
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
         ),
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "claude-unread-steer" },
+          ProviderAdapterRegistry.layerSingle(adapter),
+          { runEffectWorker: false },
+        ),
+=======
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "claude-unread-steer" },
+          ProviderAdapterRegistry.layerSingle(adapter),
+          { runEffectWorker: false },
+        ).pipe(Layer.provide(hooks)),
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       ),
     ),
 );
@@ -1144,6 +1904,7 @@ const exitWhileIdle = (options: {
                     mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                     reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                     listPermissionRules: Effect.die("unexpected permission rules read"),
+                    contextLimits: Effect.never,
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),

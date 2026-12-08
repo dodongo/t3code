@@ -136,6 +136,7 @@ export interface EventSinkV2Shape {
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly followupOwnerTaskId?: NodeId;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
@@ -460,9 +461,13 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
-          concurrency: 1,
-        });
+        yield* Effect.forEach(
+          storedEvents,
+          (stored) => projectionStore.apply(stored.event, stored.sequence),
+          {
+            concurrency: 1,
+          },
+        );
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;
@@ -493,6 +498,49 @@ const layerBase: Layer.Layer<
               };
         }),
       );
+    });
+
+    const updateFollowupOwnership = Effect.fnUntraced(function* (
+      stored: ReadonlyArray<OrchestrationV2StoredEvent>,
+      ownerTaskId?: NodeId,
+    ) {
+      const handoffSequence = stored.at(-1)?.sequence;
+      if (handoffSequence === undefined) return;
+      const events = stored.map(({ event }) => event);
+      const tasks = events.flatMap((event) =>
+        event.type === "subagent.updated" ? [event.payload] : [],
+      );
+      const owner =
+        tasks.find((task) => task.id === ownerTaskId) ??
+        tasks.find(
+          (task) =>
+            task.result === null &&
+            task.origin === "app_owned" &&
+            task.childThreadId !== null &&
+            events.some(
+              (event) => event.type === "run.updated" && event.payload.delegatedTaskId === task.id,
+            ),
+        );
+      const settled = tasks.filter(
+        (task) => task.result !== null || task.cancelledRunId !== undefined,
+      );
+      for (const task of settled) {
+        if (
+          owner !== undefined &&
+          owner.id !== task.id &&
+          owner.childThreadId === task.childThreadId &&
+          task.status === "completed" &&
+          task.completionDelivery?.state === "disposed"
+        ) {
+          yield* sql`INSERT OR IGNORE INTO fork_followup_ownership
+            (owner_task_id, source_task_id, handoff_sequence)
+            SELECT ${owner.id}, source_task_id, ${handoffSequence} FROM fork_followup_ownership
+            WHERE owner_task_id = ${task.id}`;
+          yield* sql`INSERT OR IGNORE INTO fork_followup_ownership
+            (owner_task_id, source_task_id, handoff_sequence) VALUES (${owner.id}, ${task.id}, ${handoffSequence})`;
+        }
+        yield* sql`DELETE FROM fork_followup_ownership WHERE owner_task_id = ${task.id}`;
+      }
     });
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
@@ -543,6 +591,7 @@ const layerBase: Layer.Layer<
             events: normalized,
           });
           const outcomes = yield* applyStoredEvents(committed);
+          yield* updateFollowupOwnership(committed, input.followupOwnerTaskId);
           yield* effectOutbox.enqueue(input.effects);
           return { committed, outcomes };
         }).pipe(Effect.withTracerEnabled(false)),
@@ -874,6 +923,7 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          yield* updateFollowupOwnership(storedEvents);
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,

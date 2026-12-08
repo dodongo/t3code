@@ -3,7 +3,9 @@ import {
   EnvironmentId,
   EventId,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2TurnItem,
   OrchestrationV2ThreadStreamItem,
+  OrchestrationV2GetTurnItemResult,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_STREAM_ROUTE,
   ThreadId,
@@ -28,6 +30,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { TestClock } from "effect/testing";
 
+import { decodeMobileDetail } from "../../../../packages/contracts/src/fork/mobile-compat/response-codecs.test-support.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -62,19 +65,37 @@ const archived = (sequence: number): OrchestrationV2StoredEvent => ({
  * B, serving one thread to its links: `live` feeds the thread's live events, and `closed`
  * completes when B's stream of them is torn down.
  */
-const serveBox = Effect.gen(function* () {
+const serveBox = Effect.fnUntraced(function* (item: OrchestrationV2TurnItem | null = null) {
+  const rows =
+    item === null
+      ? []
+      : [
+          {
+            position: 0,
+            visibility: "local" as const,
+            sourceThreadId: boxThread,
+            sourceItemId: item.id,
+            item,
+          },
+        ];
+  const projection =
+    item === null ? boxProjection : { ...boxProjection, turnItems: [item], visibleTurnItems: rows };
   const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
   const closed = yield* Deferred.make<void>();
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
     ensureLegacyTranscript: () => Effect.void,
-    getThreadSnapshotWindow: () =>
-      Effect.succeed({ snapshotSequence: 7, projection: boxProjection } as never),
+    getThreadSnapshotWindow: () => Effect.succeed({ snapshotSequence: 7, projection } as never),
     streamStoredEventsFrom: () =>
       Stream.fromQueue(live).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
     getThreadHistoryPage: (_threadId, cursor) =>
-      Effect.succeed({ snapshotSequence: 7, items: [], hasMoreHistory: false, nextCursor: cursor }),
-    getTurnItem: () => Effect.succeed({ item: null }),
+      Effect.succeed({
+        snapshotSequence: 7,
+        items: rows,
+        hasMoreHistory: false,
+        nextCursor: cursor,
+      }),
+    getTurnItem: () => Effect.succeed({ item }),
   });
   const peer = yield* servePeer(box, Layer.empty, LinkThreadHttp.layer).pipe(
     Effect.provide(
@@ -117,7 +138,7 @@ const encodeStreamItem = Schema.encodeSync(
 it.effect("relays a linked thread's snapshot and live items, and stops when the client does", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveBox;
+      const b = yield* serveBox();
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b, "read-only");
 
@@ -154,7 +175,7 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
 it.effect("tells the client when the linked environment closes the stream", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveBox;
+      const b = yield* serveBox();
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
       const ended = yield* a.relay
@@ -169,7 +190,7 @@ it.effect("tells the client when the linked environment closes the stream", () =
 it.effect("serves a thread only to a link's own session", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveBox;
+      const b = yield* serveBox();
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
       const linkBearer = `Bearer ${(yield* a.links.resolve(box.environmentId)).token}`;
@@ -205,7 +226,7 @@ it.effect("serves a thread only to a link's own session", () =>
 it.effect("tells a client why a linked environment's thread cannot be read", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const b = yield* serveBox;
+      const b = yield* serveBox();
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
       const session = (yield* b.linkedSessions)[0]!.sessionId;
@@ -287,3 +308,108 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+<<<<<<< HEAD
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+
+it.effect("gives up on an answer whose body never arrives", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const stalled = (status: number) =>
+        Effect.succeed(
+          HttpServerResponse.stream(
+            Stream.make("{").pipe(Stream.concat(Stream.never), Stream.encodeText),
+            { status, contentType: "application/json" },
+          ),
+        );
+      const b = yield* servePeer(
+        box,
+        Layer.empty,
+        Layer.mergeAll(
+          HttpRouter.add("GET", PEER_LINK_THREAD_ITEM_ROUTE, stalled(200)),
+          HttpRouter.add("GET", PEER_LINK_THREAD_HISTORY_ROUTE, stalled(403)),
+        ),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b);
+
+      const item = yield* a.relay
+        .item({ ...input, itemId: boxItem })
+        .pipe(Effect.flip, Effect.forkScoped);
+      expect(yield* Queue.take(a.answered)).toBe(200);
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect(yield* Fiber.join(item)).toMatchObject({ reason: "unreachable", label: "Box" });
+
+      // A refusal is known by its status, so its body is not waited for either.
+      const page = yield* a.relay
+        .historyPage({ ...input, cursor: "cursor-1" })
+        .pipe(Effect.flip, Effect.forkScoped);
+      expect(yield* Queue.take(a.answered)).toBe(403);
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+=======
+
+const encodeClientDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+
+it.effect("preserves browser delivery between peers and encodes it for stable mobile", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const item = {
+        type: "secret_request",
+        id: boxItem,
+        threadId: boxThread,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "cancelled",
+        title: "Secret request",
+        label: "Sign-in code",
+        reason: "Sign in",
+        delivery: "browser",
+        secretStatus: "cancelled",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      } satisfies OrchestrationV2TurnItem;
+      const b = yield* serveBox(item);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "read-only");
+      const expected = { id: boxItem, delivery: "browser" };
+      const history = yield* a.relay.historyPage({ ...input, cursor: "cursor-1" });
+      expect(history).toMatchObject({ items: [{ item: expected }] });
+      yield* Queue.offer(b.live, {
+        sequence: 8,
+        commandId: null,
+        event: {
+          id: EventId.make("event:browser-secret"),
+          type: "turn-item.updated",
+          threadId: boxThread,
+          occurredAt: item.updatedAt,
+          payload: item,
+        },
+      });
+      const streamItems = yield* a.relay.subscribe(input).pipe(
+        Stream.filter((entry) => entry.kind === "snapshot" || entry.kind === "event"),
+        Stream.take(2),
+        Stream.runCollect,
+      );
+      expect(streamItems).toMatchObject([
+        { kind: "snapshot", projection: { visibleTurnItems: [{ item: expected }] } },
+        { kind: "event", event: { type: "turn-item.updated", payload: expected } },
+      ]);
+      const detail = yield* a.relay.item({ ...input, itemId: boxItem });
+      expect(detail).toMatchObject({ item: { id: boxItem, delivery: "browser" } });
+      const wire = encodeClientDetail(detail);
+      expect(decodeMobileDetail(wire)).toMatchObject({
+        item: { id: boxItem, type: "secret_request" },
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

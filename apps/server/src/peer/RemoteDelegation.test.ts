@@ -552,10 +552,16 @@ const boxToolkitLayer = (thread: BoxThread) => {
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as(
-          (input.mode === "queue"
-            ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
-            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
+        Effect.andThen(projectionOf(input.threadId)),
+        Effect.map(
+          (projection) =>
+            (input.mode === "queue"
+              ? { projection, run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
+              : {
+                  projection,
+                  run: { id: boxLaterRunId, status: "running" },
+                  delivery: "started",
+                }) as never,
         ),
       ),
   } satisfies Partial<Threads>;
@@ -778,7 +784,7 @@ const makeLaptop = (
     );
     const layerThreads = ThreadManagement.layer.pipe(
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(Layer.merge(layerOrchestrator, Layer.succeedContext(linking))),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -862,6 +868,7 @@ const makeLaptop = (
     };
   });
 
+const userWords = ["Check the build across environments."] as const;
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
 const parentRootNode = NodeId.make("node:laptop-parent:root");
@@ -882,27 +889,160 @@ const parentScope: McpInvocationContext.McpInvocationScope = {
 const seedParent = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   parentModelSelection: ModelSelection = modelSelection,
+  profiledCallerQuote?: string,
 ) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const providerThreadId = ProviderThreadId.make("provider-thread:laptop-parent");
-    yield* laptopEnv.orchestrator.dispatch({
-      type: "thread.create",
-      createdBy: "user",
-      creationSource: "web",
-      commandId: CommandId.make("command:create:laptop-parent"),
-      threadId: parentThreadId,
-      projectId: ProjectId.make("project:laptop"),
-      title: "Laptop parent",
-      modelSelection: parentModelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-    });
+    const userMessageId = MessageId.make("message:seed-user:laptop-parent");
+    const userText = profiledCallerQuote ?? userWords[0];
+    if (profiledCallerQuote === undefined) {
+      yield* laptopEnv.orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:create:laptop-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:laptop"),
+        title: "Laptop parent",
+        modelSelection: parentModelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+    } else {
+      const messageId = MessageId.make("message:unrelated-history");
+      const text = "The earlier deployment used a different configuration.";
+      yield* laptopEnv.sink.write({
+        commandId: CommandId.make("command:seed-caller-history"),
+        events: [
+          {
+            id: EventId.make("event:seed-caller-profile"),
+            type: "thread.created",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: {
+              ...liveThreadShell(parentThreadId),
+              projectId: ProjectId.make("project:laptop"),
+              title: "Laptop parent",
+              modelSelection: parentModelSelection,
+              createdBy: "agent",
+              creationSource: "mcp",
+              lineage: {
+                rootThreadId: ThreadId.make("thread:root"),
+                parentThreadId: ThreadId.make("thread:root"),
+                relationshipToParent: "subagent",
+              },
+              delegationProfile: "worker",
+              createdAt: now,
+              updatedAt: now,
+              lastVisitedAt: null,
+            },
+          },
+          {
+            id: EventId.make("event:seed-caller-history-message"),
+            type: "message.updated",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: parentRootNode,
+              role: "assistant",
+              text,
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "provider",
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:seed-caller-history-item"),
+            type: "turn-item.updated",
+            threadId: parentThreadId,
+            runId: parentRunId,
+            occurredAt: now,
+            payload: {
+              type: "assistant_message",
+              id: TurnItemId.make("item:unrelated-history"),
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: parentRootNode,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              messageId,
+              text,
+              streaming: false,
+            },
+          },
+        ],
+      });
+    }
     yield* laptopEnv.sink.write({
       commandId: CommandId.make("command:seed:laptop-parent"),
       events: [
+        {
+          id: EventId.make("event:seed-user:laptop-parent"),
+          type: "message.updated",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: {
+            id: userMessageId,
+            threadId: parentThreadId,
+            runId: parentRunId,
+            nodeId: parentRootNode,
+            role: "user",
+            text: userText,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make("event:seed-user-item:laptop-parent"),
+          type: "turn-item.updated",
+          threadId: parentThreadId,
+          runId: parentRunId,
+          occurredAt: now,
+          payload: {
+            type: "user_message",
+            id: TurnItemId.make("item:seed-user:laptop-parent"),
+            threadId: parentThreadId,
+            runId: parentRunId,
+            nodeId: parentRootNode,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: profiledCallerQuote === undefined ? 1 : 2,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            messageId: userMessageId,
+            inputIntent: "turn_start",
+            text: userText,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        },
         {
           id: EventId.make("event:seed-provider-thread:laptop-parent"),
           type: "provider-thread.updated",
@@ -970,7 +1110,7 @@ const seedParent = (
             providerInstanceId: instanceId,
             modelSelection: parentModelSelection,
             providerThreadId,
-            userMessageId: MessageId.make("message:seed-user:laptop-parent"),
+            userMessageId,
             rootNodeId: parentRootNode,
             activeAttemptId: null,
             status: "running",
@@ -985,10 +1125,14 @@ const seedParent = (
     });
   });
 
-const delegateToBox = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>) =>
+const delegateToBox = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  quotes: ReadonlyArray<string> = userWords,
+) =>
   laptopEnv
     .call("delegate_task", {
       task: "Run the full suite on the box.",
+      userWords: quotes,
       target: {
         environmentId: box.environmentId,
         providerInstanceId: instanceId,
@@ -1068,7 +1212,21 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
 
+      const refused = yield* a.call("delegate_task", {
+        task: "Do not launch.",
+        userWords: ["A quote the parent never received."],
+        target: { environmentId: box.environmentId },
+      });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]).toMatchObject({
+        text: expect.stringContaining("Copy the user's words exactly"),
+      });
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toEqual([]);
+
       const delegated = yield* delegateToBox(a);
+      const firstMessage = `User's words:\n> ${userWords[0]}\n\nTask:\nRun the full suite on the box.`;
+      expect(yield* Ref.get(thread.message)).toBe(firstMessage);
       expect(delegated).toMatchObject({
         status: "running",
         childThreadId: null,
@@ -1089,7 +1247,10 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       // A retry with the same key launches nothing new and records nothing new.
       const retried = yield* delegateToBox(a);
       expect(retried.taskId).toBe(delegated.taskId);
-      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+      expect(yield* Ref.get(thread.message)).toBe(firstMessage);
+      const parentTasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
+      expect(parentTasks).toHaveLength(1);
+      expect(parentTasks[0]?.prompt).toBe("Run the full suite on the box.");
 
       // Its provider there has not started the turn yet.
       yield* Ref.set(thread.status, "starting");
@@ -1192,7 +1353,67 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+<<<<<<< HEAD
 it.effect.each(["no active parent run"] as const)(
+||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
+it.effect.each(["no active parent run", "a newer run owned by another provider"] as const)(
+=======
+it.effect("delegate_task sends only the user's words and task to a linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const [b, database] = yield* Effect.all(
+        [serveBox(thread), SqlitePersistence.layerMemory.pipe(Layer.build)],
+        { concurrency: "unbounded" },
+      );
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const linking = yield* layerLinkingEnvironment(
+        laptop,
+        undefined,
+        Layer.succeedContext(database),
+      ).pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers, linking);
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.settings.updateSettings({
+        delegation: {
+          providerByVendor: {},
+          profiles: {
+            worker: {
+              model: "openai:gpt-5.4",
+              deniedSkills: [],
+              checkout: "shared",
+              inheritContext: true,
+            },
+          },
+        },
+      });
+      const quote =
+        "Ok now let's look into rebase our fork on top latest stable T3 and upgrading to latest supported pi, agy, Claude code. We need to be absolutely sure our fork customizations don't break.";
+      yield* seedParent(a, modelSelection, quote);
+      expect((yield* a.threads.getThreadRecords(parentThreadId, [])).thread.delegationProfile).toBe(
+        "worker",
+      );
+      const timeline = yield* a.threads.getTimelinePage(parentThreadId, {
+        view: "delegation",
+        limit: 100,
+      });
+      expect(timeline.items.map(({ item }) => item)).toMatchObject([
+        { type: "assistant_message", id: "item:unrelated-history" },
+        { type: "user_message", messageId: "message:seed-user:laptop-parent" },
+      ]);
+
+      yield* delegateToBox(a, [quote]);
+      expect(yield* Ref.get(thread.message)).toBe(
+        `User's words:\n> ${quote}\n\nTask:\nRun the full suite on the box.`,
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each(["no active parent run", "a newer run owned by another provider"] as const)(
+>>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "preserves remote observation guards with %s",
   (observer) =>
     Effect.scoped(
@@ -1321,6 +1542,7 @@ it.effect(
         yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
         const refused = yield* a.call("delegate_task", {
           task: "Run the linter on the box.",
+          userWords,
           target: {
             environmentId: box.environmentId,
             providerInstanceId: instanceId,
@@ -1372,6 +1594,7 @@ it.effect("a task named only by environment inherits the parent's model, within 
 
       const result = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
+        userWords,
         target: { environmentId: box.environmentId },
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
@@ -1385,6 +1608,7 @@ it.effect("a task named only by environment inherits the parent's model, within 
       // Asking for more than the link allows is still refused there.
       const broader = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
+        userWords,
         target: { environmentId: box.environmentId },
         runtimeMode: "full-access",
         clientRequestId: "broader",
@@ -1416,6 +1640,7 @@ it.effect.each([
 
         const result = yield* a.call("delegate_task", {
           task: "Run the suite on the box.",
+          userWords,
           target: { environmentId: box.environmentId },
         });
         expect(result.isError, JSON.stringify(result.content)).toBe(false);
@@ -1441,6 +1666,7 @@ it.effect("a task naming another driver there never runs its model on the parent
 
       const result = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
+        userWords,
         target: {
           environmentId: box.environmentId,
           driverKind: "claudeAgent",
@@ -1529,6 +1755,7 @@ it.effect("fails the task when the box revokes the link, and cancel interrupts i
       const revoked = yield* a
         .call("delegate_task", {
           task: "Another one.",
+          userWords,
           target: {
             environmentId: box.environmentId,
             providerInstanceId: instanceId,
@@ -1564,15 +1791,14 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
 
       const result = yield* a.call("delegate_task", {
         task: "Review the diff.",
-        role: "review",
+        userWords,
         target: { environmentId: box.environmentId },
         clientRequestId: "review-on-box",
       });
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       const { taskId } = result.structuredContent as { taskId: NodeId };
-      // The role reaches the thread there, as it does a child here.
       expect(yield* Ref.get(thread.message)).toBe(
-        "Act as the review sub-agent for this task.\n\nReview the diff.",
+        `User's words:\n> ${userWords[0]}\n\nTask:\nReview the diff.`,
       );
 
       // A reply longer than one read, then a later run's reply on the same thread.
@@ -1660,6 +1886,7 @@ it.effect("the same key from another provider session is another task", () =>
         "delegate_task",
         {
           task: "Run the full suite on the box.",
+          userWords,
           target: { environmentId: box.environmentId },
           clientRequestId: "suite-on-box",
         },
@@ -1961,6 +2188,7 @@ it.effect("fails the task when its thread there is gone, or the link here is", (
       const forgotten = yield* a
         .call("delegate_task", {
           task: "Another one.",
+          userWords,
           target: { environmentId: box.environmentId },
           clientRequestId: "forgotten",
         })
