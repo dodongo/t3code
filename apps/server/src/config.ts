@@ -61,6 +61,7 @@ export interface ServerDerivedPaths {
 
 export interface DeriveServerPathsOptions {
   readonly baseDirIsExplicit?: boolean;
+  readonly stateDirName?: "dev" | "userdata";
 }
 
 export class ServerConfig extends Context.Service<
@@ -152,7 +153,8 @@ export const deriveServerPaths = Effect.fn(function* (
   const { join } = yield* Path.Path;
   const stateDir = join(
     baseDir,
-    devUrl !== undefined && !options.baseDirIsExplicit ? "dev" : "userdata",
+    options.stateDirName ??
+      (devUrl !== undefined && !options.baseDirIsExplicit ? "dev" : "userdata"),
   );
   const dbPath = join(stateDir, "statev2.sqlite");
   const attachmentsDir = join(stateDir, "attachments");

@@ -2,9 +2,21 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
+<<<<<<< ours
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+=======
+import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import { postPushSeamFiles } from "./scripts/fork-tests.ts";
+>>>>>>> theirs
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
+const prePushExclusions =
+  process.env.CHECK_CHANGED_FORK_TEST_LIMIT_MS === undefined
+    ? []
+    : [
+        "**/*.integration.test.*",
+        ...postPushSeamFiles.map((file) => `**/${file.replace(/^apps\/server\//, "")}`),
+      ];
 const TEST_EXCLUDE = [
   "**/.repos/**",
   "**/.t3/**",
@@ -12,6 +24,7 @@ const TEST_EXCLUDE = [
   "**/dist/**",
   "**/dist-electron/**",
   "**/.{idea,git,cache,output,temp}/**",
+  ...prePushExclusions,
 ];
 
 // Directories whose tests belong to a package's own test config. desktop also
@@ -154,6 +167,9 @@ export default defineConfig({
     },
     setupFiles: [
       NodeURL.fileURLToPath(
+        new URL("./apps/server/src/fork/testTimeLimit.setup.ts", import.meta.url),
+      ),
+      NodeURL.fileURLToPath(
         new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url),
       ),
       NodeURL.fileURLToPath(
@@ -175,6 +191,7 @@ export default defineConfig({
                         ...TEST_EXCLUDE,
                         ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
                         "native/kde-snap-shot/**",
+                        ".github/scripts/**",
                       ],
                     },
                   },
@@ -203,7 +220,6 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
@@ -238,7 +254,6 @@ export default defineConfig({
       "**/routeTree.gen.ts",
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
@@ -320,11 +335,13 @@ export default defineConfig({
       "t3code/no-inline-schema-compile": "error",
       "t3code/no-low-value-comments": "error",
       "t3code/no-manual-effect-runtime-in-tests": "error",
+      "t3code/no-manual-model-variant": "error",
       "t3code/no-native-title-tooltip": "error",
       // Test files only (the rule checks the filename).
       "t3code/no-polling-loop-in-tests": "error",
       "t3code/no-layout-command-approval-writes": "error",
       "t3code/no-raw-mcp-registration": "error",
+      "t3code/no-device-tool-outside-package": "error",
       "t3code/no-real-time-wait-in-tests": "error",
       "t3code/no-test-in-loop": "error",
       "t3code/no-test-timeout-or-unreasoned-skip": "error",

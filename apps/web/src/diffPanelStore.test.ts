@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
@@ -145,5 +145,43 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("keeps following the newest turn and moves a vanished pinned turn to the newest", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    store.selectTurn(ref, null);
+    store.reconcileTurnSelection(ref, [RunId.make("second"), RunId.make("first")]);
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
+      kind: "turn",
+      turnId: null,
+    });
+    store.selectTurn(ref, RunId.make("gone"));
+    store.reconcileTurnSelection(ref, [RunId.make("second"), RunId.make("first")]);
+    expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)]).toMatchObject({
+      kind: "turn",
+      turnId: "second",
+    });
+  });
+
+  it("keeps the repository filter across turns and drops it for a requested file", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const selection = () => useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    const store = useDiffPanelStore.getState();
+    store.selectTurnRepository(ref, null, "/work/api");
+    store.reconcileTurnSelection(ref, [RunId.make("run-2"), RunId.make("run-1")]);
+    expect(selection()).toMatchObject({ turnId: null, repository: "/work/api" });
+    store.selectTurn(ref, RunId.make("run-2"));
+    expect(selection()).toMatchObject({ turnId: "run-2", repository: "/work/api" });
+    store.selectTurn(ref, RunId.make("run-2"), "web/src/index.ts");
+    expect(selection()).toEqual({
+      kind: "turn",
+      turnId: "run-2",
+      filePath: "web/src/index.ts",
+      revealRequestId: 2,
+    });
+    store.selectTurnRepository(ref, RunId.make("run-2"), "/work/api");
+    store.selectTurnRepository(ref, RunId.make("run-2"), null);
+    expect(selection()).not.toHaveProperty("repository");
   });
 });

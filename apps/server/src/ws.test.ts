@@ -1,3 +1,4 @@
+import * as DeviceClient from "./device/DeviceClient.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -126,7 +127,7 @@ import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
-import * as DeviceService from "./device/DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as DocumentText from "./provider/DocumentText.ts";
 import {
   applyThreadStreamItem,
@@ -1630,7 +1631,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
-  Layer.mock(DeviceService.DeviceService)({}),
+  DeviceClient.layerLocal.pipe(Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({}))),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),

@@ -7,9 +7,11 @@ import {
   type PreviewAutomationConsoleEntry,
   type PreviewAutomationDragInput,
   type PreviewAutomationEvaluateInput,
+  type PreviewAutomationFillInput,
   type PreviewAutomationHoverInput,
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationPressInput,
+  type PreviewAutomationScriptInput,
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
@@ -1114,6 +1116,89 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   await typeKeys(page, input.text, timeoutMs, deadline);
 };
 
+type FillCandidate = {
+  readonly tagName: string;
+  readonly type?: string;
+  readonly disabled?: boolean;
+  readonly readOnly?: boolean;
+};
+
+// Serialized into the page, so it must not reference module scope.
+const describeFillTarget = (element: FillCandidate) => ({
+  tagName: element.tagName,
+  type: (element.type ?? "").toLowerCase(),
+  disabled: element.disabled === true,
+  readOnly: element.readOnly === true,
+});
+
+const FILL_NON_TEXT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+const fillRefused = (message: string) =>
+  new ServerBrowserOperationError({ tag: "PreviewAutomationTargetNotEditableError", message });
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "null";
+  }
+};
+
+/**
+ * Checks, and with `value` fills, one field for a value the user typed into a card. Every
+ * error is written here without the value or Playwright's message, so the value cannot reach
+ * a tool result, the action timeline or a log.
+ */
+export const fill = async (
+  page: Page,
+  input: PreviewAutomationFillInput,
+): Promise<{ readonly origin: string }> => {
+  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const locator = targetLocator(page, input);
+  if (locator === null) throw fillRefused("Name the field with a locator or selector.");
+  const handle = await locator.elementHandle({ timeout });
+  try {
+    // The field's own frame decides where the value goes, not the top page.
+    const frame = await handle.ownerFrame();
+    const origin = originOf(frame?.url() ?? page.url());
+    const field = await handle.evaluate(describeFillTarget);
+    const textControl =
+      field.tagName === "TEXTAREA" ||
+      (field.tagName === "INPUT" && !FILL_NON_TEXT_TYPES.has(field.type || "text"));
+    if (!textControl || field.disabled || field.readOnly) {
+      throw fillRefused("The target is not an enabled text field.");
+    }
+    // A password must land where the page masks it, so snapshots never show it to the agent.
+    if (input.kind === "password" && !(field.tagName === "INPUT" && field.type === "password")) {
+      throw fillRefused("The target is not a password field.");
+    }
+    if (input.expectedOrigin !== undefined && origin !== input.expectedOrigin) {
+      throw fillRefused("The field is now on a different site than the one the user was shown.");
+    }
+    if (input.value !== undefined) {
+      try {
+        await handle.fill(input.value, { timeout });
+      } catch {
+        throw fillRefused("The page did not accept the value.");
+      }
+    }
+    return { origin };
+  } finally {
+    await handle.dispose().catch(constVoid);
+  }
+};
+
 export const hover = async (
   page: Page,
   input: PreviewAutomationHoverInput,
@@ -1287,6 +1372,121 @@ export const evaluate = async (
     });
   }
   return value;
+};
+
+export interface PreviewScriptOpenOptions {
+  readonly keep?: boolean;
+}
+
+export interface PreviewScriptHost {
+  readonly openPage: (
+    url: string,
+    options?: PreviewScriptOpenOptions,
+  ) => Promise<{ readonly page: Page; readonly cleanup?: () => Promise<void> }>;
+}
+
+type AsyncScriptFunction = (
+  page: Page,
+  context: ReturnType<Page["context"]>,
+  cdp: CDPSession,
+  open: (url: string, options?: PreviewScriptOpenOptions) => Promise<Page>,
+) => Promise<unknown>;
+
+const AsyncFunctionConstructor = Object.getPrototypeOf(async function () {}).constructor as new (
+  ...args: ReadonlyArray<string>
+) => AsyncScriptFunction;
+
+export const runScript = async (
+  page: Page,
+  cdp: CDPSession,
+  input: PreviewAutomationScriptInput,
+  timeoutMs: number,
+  host?: PreviewScriptHost,
+) => {
+  let compiled: AsyncScriptFunction;
+  try {
+    compiled = new AsyncFunctionConstructor("page", "context", "cdp", "open", input.script);
+  } catch (cause) {
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+
+  const temporaryCleanups: Array<() => Promise<void>> = [];
+  const openedPages: Array<Page> = [];
+  const open = async (url: string, options?: PreviewScriptOpenOptions): Promise<Page> => {
+    if (host) {
+      const opened = await host.openPage(url, options);
+      openedPages.push(opened.page);
+      if (opened.cleanup && options?.keep !== true) {
+        temporaryCleanups.push(opened.cleanup);
+      }
+      return opened.page;
+    }
+    const created = await page.context().newPage();
+    openedPages.push(created);
+    if (options?.keep !== true) {
+      temporaryCleanups.push(async () => {
+        if (!created.isClosed()) await created.close().catch(constVoid);
+      });
+    }
+    await created.goto(url, { waitUntil: "domcontentloaded" });
+    return created;
+  };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new ServerBrowserOperationError({
+          tag: "PreviewAutomationTimeoutError",
+          message: `Playwright script did not finish within ${timeoutMs}ms.`,
+        }),
+      );
+    }, timeoutMs);
+  });
+
+  try {
+    const execution = compiled(page, page.context(), cdp, open).catch((cause: unknown) => {
+      if (isServerBrowserOperationError(cause)) throw cause;
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
+    });
+    void execution.catch(constVoid);
+    const rawResult = await Promise.race([execution, expired]);
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(rawResult ?? null);
+    } catch (cause) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: `Script result is not JSON-serializable: ${cause instanceof Error ? cause.message : String(cause)}`,
+      });
+    }
+    const actualBytes = Buffer.byteLength(serialized, "utf8");
+    if (actualBytes > MAX_EVALUATION_BYTES) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationResultTooLargeError",
+        message: `Script result is ${actualBytes} bytes; the limit is ${MAX_EVALUATION_BYTES}.`,
+        detail: { maximumBytes: MAX_EVALUATION_BYTES },
+      });
+    }
+    return JSON.parse(serialized) as unknown;
+  } finally {
+    clearTimeout(timer);
+    await page.unrouteAll({ behavior: "ignoreErrors" }).catch(constVoid);
+    for (const openedPage of openedPages) {
+      if (!openedPage.isClosed()) {
+        await openedPage.unrouteAll({ behavior: "ignoreErrors" }).catch(constVoid);
+      }
+    }
+    for (const cleanup of temporaryCleanups.reverse()) {
+      await cleanup().catch(constVoid);
+    }
+  }
 };
 
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {

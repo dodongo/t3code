@@ -21,10 +21,12 @@
     }
   },
   "scripts": {
+    "refresh:mobile-compat": "bun src/fork/mobile-compat/refresh.mjs",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@dotfiles/device": "github:dodongo/dotfiles#fe7eb8a177ec3e9515079638d7a20fed38b5825f&path:/capabilities/mcp-servers/device",
     "effect": "catalog:"
   },
   "devDependencies": {

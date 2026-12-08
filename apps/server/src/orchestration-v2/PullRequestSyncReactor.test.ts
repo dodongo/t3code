@@ -332,8 +332,10 @@ const gitLabCliFailure = new PullRequestOperationError({
 function runUpdated(
   threadId: ThreadId,
   status: OrchestrationV2Run["status"],
+  started = true,
 ): OrchestrationV2DomainEvent {
-  const runId = RunId.make(`run:${threadId}:1`);
+  const ordinal = started ? 1 : 2;
+  const runId = RunId.make(`run:${threadId}:${ordinal}`);
   const at = DateTime.makeUnsafe(NOW);
   return {
     type: "run.updated",
@@ -344,16 +346,16 @@ function runUpdated(
     payload: {
       id: runId,
       threadId,
-      ordinal: 1,
+      ordinal,
       providerInstanceId: ProviderInstanceId.make("codex"),
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       providerThreadId: null,
-      userMessageId: MessageId.make(`message:${threadId}:1`),
+      userMessageId: MessageId.make(`message:${threadId}:${ordinal}`),
       rootNodeId: null,
       activeAttemptId: null,
       status,
       requestedAt: at,
-      startedAt: at,
+      startedAt: started ? at : null,
       completedAt: at,
       checkpointId: null,
       contextHandoffId: null,
@@ -956,14 +958,28 @@ describe("PullRequestSyncReactor", () => {
 
         yield* Effect.gen(function* () {
           const reactor = yield* startAndSweep(fixture);
+          yield* Ref.set(fixture.summaryCalls, []);
+          const agent = ThreadId.make("agent");
+          yield* Queue.offer(fixture.domainEvents, commandRan(agent, mergeCommand));
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+            [7],
+          );
           yield* Ref.set(state, "merged");
           yield* Ref.set(fixture.summaryCalls, []);
+          yield* Ref.set(invalidated, []);
+
+          yield* Queue.offer(fixture.domainEvents, runUpdated(agent, "cancelled", false));
+          yield* TestClock.adjust(1);
+          yield* reactor.drain;
+          assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
 
           yield* Queue.offerAll(fixture.domainEvents, [
             commandRan(ThreadId.make("other"), "gh pr view 9"),
             runUpdated(ThreadId.make("other"), "completed"),
-            commandRan(ThreadId.make("agent"), mergeCommand),
-            runUpdated(ThreadId.make("agent"), "completed"),
+            runUpdated(agent, "completed"),
           ]);
           yield* Queue.take(fixture.snapshotReads);
           yield* Queue.take(fixture.snapshotReads);

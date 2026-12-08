@@ -46,6 +46,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import { buildDelegatedFirstMessage } from "./delegatedContext.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -283,13 +284,22 @@ const cancelBackgroundOnlyTask = (
           createdBy: "user",
           creationSource: "web",
         });
+        const reviewRequest = "Review the change";
+        const firstMessage = buildDelegatedFirstMessage({
+          task: reviewRequest,
+          userWords: [reviewRequest],
+          summary: null,
+          newestFirst: [],
+          timeLimitNotice: undefined,
+        });
+        if (firstMessage === null) return yield* Effect.die("Review fixture does not fit");
         const parentRunning = yield* turnRunning();
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("start-parent"),
           threadId: parentThreadId,
           messageId: MessageId.make("message:start-parent"),
-          text: "Delegate a review",
+          text: reviewRequest,
           attachments: [],
           dispatchMode: { type: "start_immediately" },
           createdBy: "user",
@@ -300,20 +310,23 @@ const cancelBackgroundOnlyTask = (
 
         const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
         const childRunning = yield* turnRunning();
-        yield* orchestrator.dispatch({
-          type: "delegated_task.request",
-          commandId: CommandId.make("delegate"),
-          parentThreadId,
-          parentRunId: parentRun.id,
-          parentNodeId: parentRun.rootNodeId!,
-          task: "Review the change",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          completionWake: "always",
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
+        yield* orchestrator.dispatch(
+          {
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: reviewRequest,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          },
+          firstMessage,
+        );
         if (cancelAt === "turn") {
           const pendingTask = (yield* orchestrator.getThreadProjection(parentThreadId))
             .subagents[0]!;
@@ -554,7 +567,10 @@ const cancelBackgroundOnlyTask = (
             ...scope,
             thread: { ...scope.thread!, threadId: task.childThreadId! },
           };
-          const delegated = yield* service.delegateTask(childScope, { task: "Reply OK." });
+          const delegated = yield* service.delegateTask(childScope, {
+            task: "Reply OK.",
+            userWords: [reviewRequest],
+          });
           assert.equal(delegated.status, "starting");
           return undefined;
         }

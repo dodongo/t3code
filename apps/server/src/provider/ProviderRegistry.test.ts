@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -455,6 +456,9 @@ function makeMutableServerSettingsService(
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
+      getSettingsSnapshot: Ref.get(settingsRef).pipe(
+        Effect.map((settings) => ({ settings, problem: Option.none() })),
+      ),
       get streamChanges() {
         return Stream.fromPubSub(changes);
       },

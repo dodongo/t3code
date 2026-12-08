@@ -4,9 +4,6 @@ import {
   ScheduledTask,
   OrchestrationSearchThreadsInput,
   OrchestrationThreadSearchMatch,
-  OrchestrationV2ThreadForkSourcePoint,
-  OrchestrationV2ContextTransfer,
-  TrimmedNonEmptyString,
   ModelSelection,
   RuntimeMode,
   ProviderInteractionMode,
@@ -166,33 +163,6 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 
-const ThreadTransferTool = Tool.make("t3_thread_transfer", {
-  ...commandTool,
-  description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project. status: its context transfers.",
-  parameters: Schema.Struct({
-    action: Schema.Literals(["fork", "merge_back", "status"]),
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId),
-    sourcePoint: Schema.optional(OrchestrationV2ThreadForkSourcePoint),
-    targetThreadId: Schema.optional(ThreadId),
-    title: Schema.optional(TrimmedNonEmptyString),
-  }),
-  success: Schema.Union([
-    Schema.Struct({ sequence: NonNegativeInt, targetThreadId: ThreadId }),
-    Schema.Struct({
-      transfers: Schema.Array(
-        Schema.Struct({
-          id: OrchestrationV2ContextTransfer.fields.id,
-          sourceThreadId: OrchestrationV2ContextTransfer.fields.sourceThreadId,
-          targetThreadId: OrchestrationV2ContextTransfer.fields.targetThreadId,
-          status: OrchestrationV2ContextTransfer.fields.status,
-        }),
-      ),
-    }),
-  ]),
-}).annotate(Tool.Destructive, true);
-
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
@@ -260,7 +230,6 @@ export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,
-  ThreadTransferTool,
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,

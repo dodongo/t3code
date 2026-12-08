@@ -1,3 +1,7 @@
+import * as DeviceClient from "../device/DeviceClient.ts";
+import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
+import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
+import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -47,7 +51,8 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 
-import * as DeviceService from "../device/DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import { DeviceOperationError } from "@dotfiles/device/schemas";
 import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -55,7 +60,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema } from "@t3tools/shared/advertisedJsonSchema";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -181,6 +186,102 @@ const callTool = (name: string, args: Record<string, unknown>) =>
   });
 
 const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapshot", args);
+
+it.effect.each([
+  { input: {}, open: false, message: "No device is open in this thread. Call device_open first." },
+  {
+    input: { deviceId: "missing" },
+    open: false,
+    message: "Device missing is not open in this thread. Call device_open first.",
+  },
+  {
+    input: {},
+    open: true,
+    message:
+      "Device screenshot failed: Could not communicate with device support. Try refreshing devices.",
+  },
+  {
+    input: {},
+    open: true,
+    rejected: true,
+    message:
+      "Device screenshot failed: The device hub could not complete the request. Call device_list to check the device state, and device_open if it needs to be reopened.",
+  },
+])(
+  "preserves actionable screenshot failure text: $message",
+  ({ input, open, message, ...options }) =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const traced = recordSpans();
+      const result = yield* server.callTool({ name: "device_screenshot", arguments: input }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...invocation,
+          capabilities: new Set(["device"] as const),
+          deviceMount: true,
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.withTracer(traced.tracer),
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: "text", text: message }]);
+      expect(result.structuredContent).toMatchObject({
+        error: { message, operation: "screenshot" },
+      });
+      expect(JSON.stringify(result)).not.toContain("private hub output");
+      // The tool's span names it, never its arguments.
+      expect(
+        traced.spans
+          .filter((span) => span.name.startsWith("mcp.tool."))
+          .map((span) => Object.fromEntries(span.attributes)),
+      ).toEqual([
+        { "rpc.system": "mcp", "rpc.method": "tools/call", "mcp.tool.name": "device_screenshot" },
+      ]);
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerDeviceToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(
+            DeviceClient.layerLocal.pipe(
+              Layer.provideMerge(
+                Layer.mock(DeviceService.DeviceService)({
+                  locateSession: () => Effect.succeedNone,
+                  sessionsForThread: () =>
+                    Effect.succeed(
+                      open
+                        ? [
+                            {
+                              threadId,
+                              hostId: "local",
+                              deviceId: DeviceId.make("phone"),
+                              platform: "ios",
+                              openedAt: "2026-10-23T00:00:00Z",
+                            },
+                          ]
+                        : [],
+                    ),
+                  screenshot: () =>
+                    Effect.fail(
+                      new DeviceOperationError({
+                        operation: "screenshot",
+                        reason:
+                          "rejected" in options && options.rejected
+                            ? "hub_rejected"
+                            : "request_failed",
+                        cause: new Error("private hub output"),
+                      }),
+                    ),
+                }),
+              ),
+            ),
+          ),
+          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-device-mcp-test-" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
 
 const layerRecordingTools = (calls: Array<unknown>) => {
   const RecordingToolkit = Toolkit.make(
@@ -474,6 +575,25 @@ it.effect("checks each preview_act action against that action's own input", () =
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
       expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+
+      const sent = inputs.length;
+      const secretRef = yield* callTool("preview_act", {
+        action: "type",
+        selector: "#password",
+        text: " secret-ref:0123456789abcdef0123456789abcdef\n",
+      });
+      expect(secretRef.isError).toBe(true);
+      expect(secretRef.content).toEqual([
+        {
+          type: "text",
+          text: "`text` is a secretRef, not the secret's value. preview_act types `text` literally and cannot use a secretRef, so nothing was typed.",
+        },
+      ]);
+      expect(inputs).toHaveLength(sent);
+
+      const mention = "secret-ref:0123456789abcdef0123456789abcdef is a handle";
+      yield* callTool("preview_act", { action: "type", selector: "#note", text: mention });
+      expect(inputs.at(-2)).toEqual({ selector: "#note", text: mention });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -484,8 +604,9 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
     const thread = { threadId: "thread-null-arguments" };
     yield* callTool("t3_thread_read", thread);
     yield* callTool("t3_thread_read", { ...thread, afterPosition: null, view: null });
-    yield* callTool("delegate_task", { task: "Inspect", target: {} });
-    yield* callTool("delegate_task", { task: "Inspect", title: null, target: { model: null } });
+    const delegate = { task: "Inspect", userWords: ["Inspect"] };
+    yield* callTool("delegate_task", { ...delegate, target: {} });
+    yield* callTool("delegate_task", { ...delegate, title: null, target: { model: null } });
     yield* callTool("t3_project_update", { projectId: "project-1", projectIcon: null });
 
     expect(calls).toHaveLength(5);
@@ -495,25 +616,44 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
+it.effect("rejects missing and empty delegate_task userWords before calling its handler", () => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    for (const args of [
+      { task: "Inspect" },
+      { task: "Inspect", profile: "worker", userWords: [] },
+    ]) {
+      const error = yield* Effect.flip(callTool("delegate_task", args));
+      expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+      expect(error.message).toContain("userWords");
+    }
+    expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
 it.effect("decodes a JSON-stringified delegate target as the same object", () => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
     const task = "Inspect";
+    const userWords = [task];
     const target = {
       providerInstanceId: "codex",
       model: "gpt-6.2-sol",
       options: { reasoningEffort: "medium" },
     };
-    yield* callTool("delegate_task", { task, target });
-    yield* callTool("delegate_task", { task, target: JSON.stringify(target) });
+    yield* callTool("delegate_task", { task, userWords, target });
+    yield* callTool("delegate_task", { task, userWords, target: JSON.stringify(target) });
 
     for (const invalidTarget of ["{model:", '{"model":42}']) {
-      const error = yield* Effect.flip(callTool("delegate_task", { task, target: invalidTarget }));
+      const error = yield* Effect.flip(
+        callTool("delegate_task", { task, userWords, target: invalidTarget }),
+      );
       expect(error).toBeInstanceOf(McpSchema.InvalidParams);
     }
     expect(calls).toHaveLength(2);
     expect(calls[0]).toEqual({
       task,
+      userWords,
       target: {
         ...target,
         options: [{ id: "reasoningEffort", value: "medium" }],
@@ -955,6 +1095,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         issuedAt: 1,
       };
       const seen: Array<McpInvocationContext.McpInvocationScope> = [];
+      let refuseProbe = false;
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Reports the caller.",
@@ -971,12 +1112,32 @@ it.effect("admits provider and OAuth client credentials and points only clients 
             probe: McpToolAccess.reads(() =>
               McpInvocationContext.McpInvocationContext.pipe(
                 Effect.tap((scope) => Effect.sync(() => seen.push(scope))),
+                Effect.tap(() =>
+                  refuseProbe
+                    ? Effect.flatMap(agentRunHooks, (hooks) =>
+                        beforeAgentRun(hooks, {
+                          kind: "send",
+                          targetThreadId: ThreadId.make("thread:probe"),
+                          parentThreadId: null,
+                        }),
+                      )
+                    : Effect.void,
+                ),
                 Effect.as({ ok: true }),
               ),
             ),
           }),
         ),
       ).pipe(
+        Layer.provide(
+          Layer.succeed(ForkHooks, {
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+            beforeAgentRun: () =>
+              Effect.fail(new ForkRefusal({ message: "The HTTP fork refused the tool call." })),
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
@@ -1057,6 +1218,11 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         "provider-session",
         "client:session-1",
       ]);
+
+      refuseProbe = true;
+      const refused = yield* call(clientToken);
+      expect(refused.status).toBe(200);
+      expect(yield* refused.text).toContain("The HTTP fork refused the tool call.");
 
       const missing = yield* call(undefined);
       expect(missing.status).toBe(401);
@@ -1987,32 +2153,36 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
-          Layer.mock(DeviceService.DeviceService)({
-            locateSession: () => Effect.succeedNone,
-            sessionsForThread: (tid) =>
-              Effect.succeed([
-                {
-                  threadId: tid,
-                  hostId: "local",
-                  deviceId: DeviceId.make("phone"),
-                  platform: "ios",
-                  openedAt: "2026-10-23T00:00:00Z",
-                },
-              ]),
-            screenshot: () =>
-              Effect.succeed({
-                device: {
-                  hostId: "local",
-                  id: DeviceId.make("phone"),
-                  platform: "ios" as const,
-                  name: "iPhone",
-                  version: "18.0",
-                  booted: true,
-                  physical: false,
-                },
-                png: pngBytes,
+          DeviceClient.layerLocal.pipe(
+            Layer.provide(
+              Layer.mock(DeviceService.DeviceService)({
+                locateSession: () => Effect.succeedNone,
+                sessionsForThread: (tid) =>
+                  Effect.succeed([
+                    {
+                      threadId: tid,
+                      hostId: "local",
+                      deviceId: DeviceId.make("phone"),
+                      platform: "ios",
+                      openedAt: "2026-10-23T00:00:00Z",
+                    },
+                  ]),
+                screenshot: () =>
+                  Effect.succeed({
+                    device: {
+                      hostId: "local",
+                      id: DeviceId.make("phone"),
+                      platform: "ios" as const,
+                      name: "iPhone",
+                      version: "18.0",
+                      booted: true,
+                      physical: false,
+                    },
+                    png: pngBytes,
+                  }),
               }),
-          }),
+            ),
+          ),
         ),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-proxy-test-" })),
@@ -2031,6 +2201,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
+            [DEVICE_MOUNT_HEADER]: "1",
             ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
           };
           const initialize = yield* httpClient.post("/mcp", {

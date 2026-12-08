@@ -242,6 +242,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  show_secret: tool(["Show", "Showing", "Showed", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
@@ -332,6 +333,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   preview_evaluate: tool(
     ["Evaluate", "Evaluating", "Evaluated", "script in the preview browser"],
     "browser",
+    "browser",
+  ),
+  preview_request_fill: tool(
+    ["Ask to fill", "Asking to fill", "Asked to fill", "a browser field"],
+    "secret-request",
     "browser",
   ),
   preview_wait_for: tool(

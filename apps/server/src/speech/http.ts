@@ -32,9 +32,13 @@ import {
 } from "../auth/http.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+<<<<<<< ours
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
+=======
+import * as KokoroVoice from "./KokoroVoice.ts";
+>>>>>>> theirs
 import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -66,6 +70,17 @@ const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError
       SpeechDownloadCancelledError: () => failEnvironmentInvalidRequest("speech_busy"),
       SpeechModelNotFoundError: () => failEnvironmentInvalidRequest("invalid_command"),
       SpeechOperationError: (error) => failEnvironmentInternal("internal_error", error),
+    }),
+  );
+
+const mapVoiceError = <A, R>(effect: Effect.Effect<A, KokoroVoice.KokoroVoiceError, R>) =>
+  effect.pipe(
+    Effect.catchTags({
+      KokoroVoiceError: Effect.fnUntraced(function* (error) {
+        if (error.reason === "unsupported")
+          return yield* failEnvironmentInvalidRequest("speech_unavailable");
+        return yield* failEnvironmentInternal("internal_error", error);
+      }),
     }),
   );
 
@@ -161,6 +176,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       );
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
+    const voice = yield* KokoroVoice.KokoroVoice;
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
       scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
@@ -409,6 +425,20 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.unloadModel")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
           yield* speech.unloadModel().pipe(mapSpeechError);
+        }),
+      )
+      .handle(
+        "prepareSpeech",
+        Effect.fn("environment.voice.prepareSpeech")(function* (args) {
+          yield* guard(args.endpoint.name);
+          yield* voice.prepare.pipe(mapVoiceError);
+        }),
+      )
+      .handle(
+        "speak",
+        Effect.fn("environment.voice.speak")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* voice.speak(args.payload.text).pipe(mapVoiceError);
         }),
       )
       .handle(

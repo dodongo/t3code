@@ -8,7 +8,7 @@ import {
 import type * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 
-import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
+import { resolveSettingsSecrets } from "@t3tools/secret-provider-core/server/settingsSecretValue";
 
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 

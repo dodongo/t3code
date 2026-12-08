@@ -31,7 +31,7 @@ import {
   legacyOwnerStartedBeforeRecord,
   legacyOwnerStartTimeCommand,
 } from "./legacyServerOwner.ts";
-import * as ProcessRunner from "./processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import {
   clearPersistedServerRuntimeState,
   isProcessAlive,

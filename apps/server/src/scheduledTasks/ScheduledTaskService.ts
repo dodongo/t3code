@@ -34,6 +34,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import { scheduledWorkspace } from "../fork/agentWorktrees/scheduledWorkspace.ts";
 import * as Effect from "effect/Effect";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -301,6 +302,7 @@ export class ScheduledTaskService extends Context.Service<
     /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
     readonly runNow: (
       input: ScheduledTaskRunNowInput,
+      beforeRun?: (task: ScheduledTask) => Effect.Effect<void, ScheduledTaskError>,
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
@@ -1080,6 +1082,7 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+    const resolveWorkspace = yield* scheduledWorkspace;
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1089,6 +1092,7 @@ export const layer = Layer.effect(
         readonly dispatched: Ref.Ref<boolean>;
       },
       slot?: DateTime.DateTime,
+      beforeRun?: (task: ScheduledTask) => Effect.Effect<void, ScheduledTaskError>,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1170,6 +1174,7 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        if (beforeRun !== undefined) yield* beforeRun(active);
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1238,7 +1243,10 @@ export const layer = Layer.effect(
         const result =
           active.threadId === null
             ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                resolveWorkspace(active).pipe(
+                  Effect.flatMap((strategy) =>
+                    resolveWorkspaceStrategy(active.projectId, strategy),
+                  ),
                   Effect.flatMap((workspaceStrategy) =>
                     threadLaunch.launch({
                       commandId,
@@ -1945,14 +1953,14 @@ export const layer = Layer.effect(
 
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
-    )(function* (input: ScheduledTaskRunNowInput) {
+    )(function* (input, beforeRun) {
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual").pipe(
+      return yield* runTask(task, "manual", undefined, undefined, beforeRun).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause

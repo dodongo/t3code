@@ -155,6 +155,8 @@ export default mergeConfig(
       },
       define: {
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+        // @effect-diagnostics-next-line cryptoRandomUUID:off -- the bundler config runs outside Effect.
+        __T3CODE_BUILD_ID__: JSON.stringify(globalThis.crypto.randomUUID()),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),
         __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
@@ -181,6 +183,7 @@ export default mergeConfig(
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/managedServiceEnv.setup.ts",
+        "./src/fork/testTimeLimit.setup.ts",
       ],
       hookTimeout: 120_000,
       testTimeout: 120_000,

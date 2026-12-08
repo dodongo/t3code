@@ -44,6 +44,8 @@ import {
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { CheckpointDiffHooks } from "../fork/vcs/CheckpointDiffHooks.ts";
+import { NestedReviewHooks } from "../fork/vcs/nestedReview.ts";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -1262,6 +1264,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Nested checkouts have their own checkpoints; unexcluded, the outer one records them as gitlinks.
   const excludedPathspecs = (excludePaths: ReadonlyArray<string> | undefined) =>
     (excludePaths ?? []).map((relativePath) => `:(exclude,literal)${relativePath}`);
+  const checkpointDiffs = (yield* CheckpointDiffHooks.current)({ execute, fileSystem, path });
 
   const checkpointIdentity: NodeJS.ProcessEnv = {
     GIT_AUTHOR_NAME: "T3 Code",
@@ -2042,8 +2045,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
+        const worktreeBranchTrailers = yield* checkpointDiffs.branchTrailers({
+          operation,
+          cwd: input.cwd,
+          baseDir: topLevel ?? input.cwd,
+          indexConfig,
+          commitEnv,
+        });
+
+        const trailers = [
+          ...(headMark === undefined ? [] : [`${HEAD_MARK_TRAILER}: ${headMark}`]),
+          ...worktreeBranchTrailers,
+        ];
         const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
+          trailers.length === 0 ? "" : `\n\n${trailers.join("\n")}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
@@ -2673,25 +2688,44 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
 
+      const toRevision = input.range?.to ?? input.toCheckpointRef;
+      const diffArgs = (
+        from: string,
+        to: string,
+        prefixArgs: ReadonlyArray<string>,
+        format = input.format,
+      ) => [
+        // Not --no-relative, which Git before 2.28 rejects.
+        "-c",
+        "diff.relative=false",
+        "-c",
+        "diff.suppressBlankEmpty=false",
+        "diff",
+        ...(format === "numstat" ? ["--numstat", "-z"] : ["--patch"]),
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--submodule=short",
+        ...prefixArgs,
+        ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
+        `${from}^{commit}`,
+        `${to}^{commit}`,
+      ];
+      const nested = yield* checkpointDiffs.render({
+        input,
+        fromRevision,
+        toRevision,
+        diffExclusions,
+        rootPrefixArgs: PATCH_RENDER_PREFIX_ARGS,
+        diffArgs,
+      });
+      if (nested !== undefined) return nested;
+
       const result = yield* execute({
         operation,
         cwd: input.cwd,
         args: [
-          // Not --no-relative, which Git before 2.28 rejects.
-          "-c",
-          "diff.relative=false",
-          "-c",
-          "diff.suppressBlankEmpty=false",
-          "diff",
-          ...(input.format === "numstat" ? ["--numstat", "-z"] : ["--patch"]),
-          "--no-color",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--submodule=short",
-          ...PATCH_RENDER_PREFIX_ARGS,
-          ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
-          `${fromRevision}^{commit}`,
-          `${input.range?.to ?? input.toCheckpointRef}^{commit}`,
+          ...diffArgs(fromRevision, toRevision, PATCH_RENDER_PREFIX_ARGS),
           // Paths are repository-relative, while cwd can be a subdirectory.
           ...(input.filePaths
             ? ["--", ...input.filePaths.map((file) => `:(top,literal)${file}`), ...diffExclusions]
@@ -3026,7 +3060,7 @@ export const makeVcsDriver = Effect.gen(function* () {
 });
 
 export const make = Effect.gen(function* () {
-  const git = yield* makeGitVcsDriverCore();
+  const git = yield* makeGitVcsDriverCore().pipe(Effect.provide(NestedReviewHooks.layer));
   return GitVcsDriver.of(git);
 });
 

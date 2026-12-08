@@ -1,5 +1,5 @@
-agent-device 0.21.41 prints this help; apps/server/src/device/deviceToolVersions.json pins that version. Regenerate from
-the repo root with: node scripts/node_modules/agent-device/bin/agent-device.mjs help [commands|record|screenshot|open|settings|fill]
+agent-device 0.21.41+dg.g844ce6910478 prints this help; @dotfiles/device's lib/deviceToolVersions.json pins that version. Regenerate from
+the build its lib/agentDeviceArtifact.json pins, installed with npm: node node_modules/agent-device/bin/agent-device.mjs help [commands|record|screenshot|open|settings|fill]
 
 $ agent-device help
 agent-device <command> [args] [--json]
@@ -55,7 +55,7 @@ Guides (agent-device help <topic>):
   physical-device / ios-system-ui / maestro
   foldable    iPhone Duo panels, the fold command, and why refs die on a pose change
 $ agent-device help commands
-agent-device 0.21.41 — commands
+agent-device 0.21.41+dg.g844ce6910478 — commands
 
 Full command catalog. Use agent-device help <command> for exact flags and behavior.
 

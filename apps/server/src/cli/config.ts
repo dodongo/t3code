@@ -281,6 +281,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
     readonly prepareDirectories?: boolean;
+    readonly stateDirName?: ServerConfig.DeriveServerPathsOptions["stateDirName"];
     readonly selectAutomaticPort?: (
       preferred: number,
       host: string | undefined,
@@ -344,6 +345,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const cwd = path.resolve(yield* expandHomePath(rawCwd));
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
+    ...(options?.stateDirName === undefined ? {} : { stateDirName: options.stateDirName }),
   });
   // An interactive CLI must not start over a discovered server. Lifetime locking
   // and supervisor handoff are separate; this preflight cannot arbitrate two starts.
@@ -569,7 +571,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
 export const resolveCliAuthConfig = (
   flags: CliAuthLocationFlags,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
-  options?: { readonly quietLogs?: boolean; readonly prepareDirectories?: boolean },
+  options?: {
+    readonly quietLogs?: boolean;
+    readonly prepareDirectories?: boolean;
+    readonly stateDirName?: ServerConfig.DeriveServerPathsOptions["stateDirName"];
+  },
 ) => {
   const resolved = resolveServerConfig(
     {

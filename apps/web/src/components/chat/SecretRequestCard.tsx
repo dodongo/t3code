@@ -181,7 +181,11 @@ function PendingSecretRequestForm(props: {
   );
   const saveButton = (
     <Button type="submit" disabled={submitting || !canSave}>
-      <T>Save securely</T>
+      {item.delivery === "browser" || item.fillsBrowserField === true ? (
+        <T>Fill field</T>
+      ) : (
+        <T>Save securely</T>
+      )}
     </Button>
   );
 

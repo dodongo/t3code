@@ -311,16 +311,6 @@
   "79be67c8885af022": "重新连接",
   "d3525873a1d4f72a": "新标签页",
   "25ac3bfd75b701a9": ["有新设备登录了 ", ["environment"]],
-  "eafabd7f251f7a5b": [
-    "有新设备登录了 ",
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个环境"]
-      }
-    ]
-  ],
   "dc169b011b0738a6": [
     ["device"],
     " 已通过 ",
@@ -338,24 +328,6 @@
     "已通过 ",
     ["product"],
     " 连接。如果不是你本人，请在那台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " 已通过 ",
-    ["product"],
-    " 连接。如果不是你本人，请在每台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 台设备"]
-      }
-    ],
-    "已通过 ",
-    ["product"],
-    " 连接。如果不是你本人，请在每台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
   ],
   "1b724aa461039271": "拒绝",
   "24cb27df6ff1c9fc": "批准",
@@ -4547,9 +4519,9 @@
     ["number"],
     " 需要 body、headers 或 query 下的路径，以及一个值。"
   ],
-  "56bee13ecd65205d": "安全存储，绝不会展示给智能体",
-  "8e204ff0a93b163a": "不会出现在对话中，而是存放在一个私密文件里，此智能体的命令可在 24 小时内读取",
-  "a378af4be3c2c500": "不会出现在对话中，而是存放在私密文件里，此智能体的命令可在 24 小时内读取",
+  "92f06c06ebe0ab04": "Typed straight into this page's field, never stored. The agent sees only what the page shows, and passwords show as dots",
+  "c65d4bfdeebf01ee": "Kept out of chat and never stored. The next command this agent runs that reads it gets it once",
+  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
   "a5d0450a81e31cfa": "粘贴凭据",
   "5b9acf8a434c232e": "已安全保存并保密",
   "383ec0d25615ca90": ["请使用类似 ", ["example"], " 的 1Password 引用。"],
@@ -10114,6 +10086,34 @@
   "607d719bf7cd6933": ["启用 ", ["environment"]],
   "a35685d9ad9de747": "正在加载关联的云环境。",
   "91ca3ba7b2f9d6b6": "没有其他关联的云环境。",
+  "eafabd7f251f7a5b": [
+    "有新设备登录了 ",
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个环境"]
+      }
+    ]
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " 已通过 ",
+    ["product"],
+    " 连接。如果不是你本人，请在每台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 台设备"]
+      }
+    ],
+    "已通过 ",
+    ["product"],
+    " 连接。如果不是你本人，请在每台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+  ],
   "30da3cd3e5597bc9": "可以尝试",
   "561f8e3097bf9636": ["折叠 ", ["environment"], " 的详情"],
   "e3bd74271920fc48": ["展开 ", ["environment"], " 的详情"],
@@ -12401,6 +12401,7 @@
   "1ab119761e56e578": "同时设置浅色和深色外观",
   "24acaf6376f08666": [["theme"], " 主题"],
   "fc81bc22e1922b68": [["mode"], " 外观"],
+<<<<<<< ours
   "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。",
   "206e7ded56e57bd0": "已保存到照片",
   "3ddbe29369a0f958": "视频过大，无法作为文件分享",
@@ -12744,4 +12745,7 @@
   "3b4425712658dc07": "请在“设置”中允许 T3 Code 添加照片。",
   "9cbfb8fc9be6b579": ["正在监视拉取请求 ", ["references"]],
   "8aa9ad39cfb09049": "中继正在限制来自此环境的智能体活动更新。"
+=======
+  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。"
+>>>>>>> theirs
 }

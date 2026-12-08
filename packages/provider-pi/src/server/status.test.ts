@@ -289,7 +289,7 @@ describe("PiProvider", () => {
     {
       label: "an uncatalogued model id of a provider with credentials",
       version: "1.4.0",
-      activeModel: { provider: "anthropic", id: "claude-next" },
+      activeModel: { provider: "acme", id: "acme-next" },
       authCheck: undefined,
       message: undefined,
     },
@@ -305,7 +305,7 @@ describe("PiProvider", () => {
       const spawner = yield* piDiscoverySpawner(
         {
           models: [
-            { provider: "anthropic", id: "claude-sonnet-4" },
+            { provider: "acme", id: "acme-sonnet-4" },
             { provider: "router", id: "auto" },
           ],
         },
@@ -324,16 +324,52 @@ describe("PiProvider", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect.each([
+    { activeModel: { provider: "acme", id: "acme-sonnet-4" }, offersDefault: true },
+    {
+      activeModel: { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-5" },
+      offersDefault: false,
+    },
+    { activeModel: { provider: "google", id: "gemini-3-pro" }, offersDefault: false },
+  ])(
+    "lists no Anthropic or Gemini model, so Claude and Antigravity run them ($activeModel.id)",
+    ({ activeModel, offersDefault }) =>
+      Effect.gen(function* () {
+        const spawner = yield* piDiscoverySpawner(
+          {
+            models: [
+              { provider: "acme", id: "acme-sonnet-4" },
+              { provider: "anthropic", id: "claude-sonnet-5" },
+              { provider: "amazon-bedrock", id: "us.anthropic.claude-opus-5-5" },
+              { provider: "openrouter", id: "anthropic/claude-haiku-5-5" },
+              { provider: "google", id: "gemini-3-pro" },
+              { provider: "openrouter", id: "google/gemini-3-flash" },
+            ],
+          },
+          undefined,
+          Effect.void,
+          { state: { model: activeModel } },
+        );
+        const snapshot = yield* checkPiProviderStatus(settings).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        assert.deepEqual(
+          snapshot.models.map((model) => model.slug),
+          [...(offersDefault ? ["default"] : []), "acme/acme-sonnet-4"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("marks models that only load with Pi extensions as unusable for text generation", () =>
     Effect.gen(function* () {
       const spawner = yield* piDiscoverySpawner(
         {
           models: [
-            { provider: "anthropic", id: "claude-sonnet-4" },
+            { provider: "acme", id: "acme-sonnet-4" },
             { provider: "demo", id: "demo-model" },
           ],
         },
-        { models: [{ provider: "anthropic", id: "claude-sonnet-4" }] },
+        { models: [{ provider: "acme", id: "acme-sonnet-4" }] },
       );
       const snapshot = yield* checkPiProviderStatus(settings).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -342,7 +378,7 @@ describe("PiProvider", () => {
         snapshot.models.map((model) => [model.slug, model.supportsTextGeneration]),
         [
           ["default", undefined],
-          ["anthropic/claude-sonnet-4", undefined],
+          ["acme/acme-sonnet-4", undefined],
           ["demo/demo-model", false],
         ],
       );
@@ -363,7 +399,7 @@ describe("PiProvider", () => {
               { id: "ultrafast", name: "Ultrafast" },
             ],
           },
-          { provider: "anthropic", id: "claude-sonnet-4", reasoning: true },
+          { provider: "acme", id: "acme-sonnet-4", reasoning: true },
         ],
       });
       const snapshot = yield* checkPiProviderStatus(settings).pipe(
@@ -387,18 +423,18 @@ describe("PiProvider", () => {
         currentValue: "default",
       });
       assert.deepEqual(
-        descriptors("anthropic/claude-sonnet-4").map((descriptor) => descriptor.id),
+        descriptors("acme/acme-sonnet-4").map((descriptor) => descriptor.id),
         ["thinking"],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each([
-    { launchArgs: "", startupDialog: true, models: ["default", "anthropic/claude-opus"] },
+    { launchArgs: "", startupDialog: true, models: ["default", "acme/acme-opus"] },
     {
       launchArgs: "",
       startupDialog: false,
-      models: ["default", "anthropic/claude-opus", "project/local-model"],
+      models: ["default", "acme/acme-opus", "project/local-model"],
     },
   ])(
     "keeps project trust unless a startup dialog blocks discovery (dialog: $startupDialog, launch args '$launchArgs')",
@@ -407,7 +443,7 @@ describe("PiProvider", () => {
         const spawner = yield* piDiscoverySpawner(
           {
             models: [
-              { provider: "anthropic", id: "claude-opus" },
+              { provider: "acme", id: "acme-opus" },
               { provider: "project", id: "local-model" },
             ],
           },
@@ -415,7 +451,7 @@ describe("PiProvider", () => {
           undefined,
           {
             startupDialog: row.startupDialog,
-            declinedProjectInventory: { models: [{ provider: "anthropic", id: "claude-opus" }] },
+            declinedProjectInventory: { models: [{ provider: "acme", id: "acme-opus" }] },
           },
         );
         const snapshot = yield* checkPiProviderStatus({

@@ -19,20 +19,27 @@ export type SecretRequestItem = Extract<
   { readonly type: "secret_request" }
 >;
 
-/** A `file` request lets the agent's commands read the value, so its card must not promise more. */
+/**
+ * A `file` request lets the agent's commands read the value, and a `browser` value can show on
+ * the page it fills, so neither card may promise more than that.
+ */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
   resolve: M = mFallback,
 ) =>
-  item.delivery !== "file"
-    ? resolve(msg("Stored securely, never shown to the agent"))
-    : item.fields === undefined
+  item.delivery === "browser"
+    ? resolve(
+        msg(
+          "Typed straight into this page's field, never stored. The agent sees only what the page shows, and passwords show as dots",
+        ),
+      )
+    : item.delivery === "file"
       ? resolve(
-          msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
+          msg(
+            "Kept out of chat and never stored. The next command this agent runs that reads it gets it once",
+          ),
         )
-      : resolve(
-          msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
-        );
+      : resolve(msg("Held in memory until used, never shown to the agent"));
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 
 export interface SecretRequestInput {

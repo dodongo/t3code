@@ -7,6 +7,7 @@ import {
   ModelSelection,
   NodeId,
   OrchestrationV2AppThread,
+  OrchestrationV2DeniedSkills,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PendingBackgroundTask,
@@ -66,6 +67,10 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
+  matchProviderSessionCwd: OrchestrationV2AppThread.fields.matchProviderSessionCwd,
+  deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
+  delegationProfile: OrchestrationV2AppThread.fields.delegationProfile,
+  instructions: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /**
@@ -567,6 +572,7 @@ export const ProviderAdapterV2Error = Schema.Union([
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
 export interface ProviderAdapterV2OpenSessionInput {
+  readonly agentFeedback?: AgentFeedbackMode;
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
@@ -923,6 +929,7 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    readonly supportsSkillDenyList?: boolean;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

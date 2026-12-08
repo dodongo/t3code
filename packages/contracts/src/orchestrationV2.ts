@@ -1,6 +1,10 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
+<<<<<<< ours
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
+=======
+import * as Context from "effect/Context";
+>>>>>>> theirs
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -65,6 +69,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { DelegationProfileName, SkillName } from "./settings.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
@@ -562,6 +567,13 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+export const OrchestrationV2DeniedSkills = Schema.Array(SkillName);
+
+const delegatedSkillPolicyFields = {
+  deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
+  delegationProfile: Schema.optional(DelegationProfileName),
+};
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -573,6 +585,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  matchProviderSessionCwd: Schema.optional(Schema.Literal(true)),
+  ...delegatedSkillPolicyFields,
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -1274,6 +1288,7 @@ const PendingBackgroundTaskFields = {
    * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
    */
   awaited: Schema.optional(Schema.Literal(true)),
+  detached: Schema.optional(Schema.Literal(true)),
 };
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
@@ -1963,8 +1978,12 @@ export const OrchestrationV2SecretRequestStatus = Schema.Literals([
 ]);
 export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretRequestStatus.Type;
 
-/** `file`: the value goes to an owner-only file the agent's shell commands can read. */
-export const OrchestrationV2SecretRequestDelivery = Schema.Literal("file");
+/**
+ * `file`: the value goes to an owner-only file the agent's shell commands can read.
+ * `browser`: the value stays in server memory until it is typed into one preview page field,
+ * then is dropped; it is never stored or returned to the agent.
+ */
+export const OrchestrationV2SecretRequestDelivery = Schema.Literals(["file", "browser"]);
 
 /** One input of a multi-value card. `secret: false` shows what the user types, such as an email. */
 export const OrchestrationV2SecretRequestField = Schema.Struct({
@@ -1983,6 +2002,11 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  /**
+   * Wire form of `delivery: "browser"`. Clients built before `browser` reject the unknown literal
+   * and drop the whole thread, but ignore an unknown field, so the wire carries this instead.
+   */
+  fillsBrowserField: Schema.optional(Schema.Boolean),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
@@ -2060,6 +2084,32 @@ const OrchestrationV2FeedbackRequestFields = {
   conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
+
+export const PreserveBrowserSecretDelivery = Context.Reference(
+  "@t3tools/contracts/PreserveBrowserSecretDelivery",
+  { defaultValue: () => false },
+);
+
+const SecretRequestTurnItem = Schema.Struct({
+  ...OrchestrationV2TurnItemBaseFields,
+  ...OrchestrationV2SecretRequestFields,
+});
+const SecretRequestTurnItemWire = Object.assign(
+  SecretRequestTurnItem.pipe(
+    Schema.decodeTo(Schema.toType(SecretRequestTurnItem), {
+      decode: SchemaGetter.passthrough(),
+      encode: SchemaGetter.transformEffect((item) => {
+        if (item.delivery !== "browser") return Effect.succeed(item);
+        return Effect.map(PreserveBrowserSecretDelivery, (preserve) => {
+          if (preserve) return item;
+          const { delivery: _delivery, ...wire } = item;
+          return { ...wire, fillsBrowserField: true };
+        });
+      }),
+    }),
+  ),
+  { fields: SecretRequestTurnItem.fields },
+);
 
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
@@ -2263,10 +2313,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     targetProviderInstanceId: ProviderInstanceId,
     targetModel: TrimmedNonEmptyString,
   }),
-  Schema.Struct({
-    ...OrchestrationV2TurnItemBaseFields,
-    ...OrchestrationV2SecretRequestFields,
-  }),
+  SecretRequestTurnItemWire,
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2LinkRequestFields,
@@ -3956,6 +4003,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     text: Schema.String,
+    delegatedTaskTitle: Schema.optional(TrimmedNonEmptyString),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
@@ -4133,6 +4181,13 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+    existingWorkspace: Schema.optional(
+      Schema.Struct({
+        worktreePath: TrimmedNonEmptyString,
+        branch: Schema.NullOr(TrimmedNonEmptyString),
+      }),
+    ),
+    ...delegatedSkillPolicyFields,
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),

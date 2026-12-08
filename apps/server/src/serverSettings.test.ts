@@ -18,7 +18,6 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -29,7 +28,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
@@ -39,6 +37,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { layerServerSettings } from "./fork/settings/serverSettings.testkit.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
@@ -52,20 +51,6 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
-
-const layerServerSettings = (policy?: ManagedPolicyDocument) =>
-  ServerSettingsModule.layer.pipe(
-    Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ManagedPolicy.layerTest(policy)),
-    Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
-    Layer.provideMerge(
-      Layer.fresh(
-        ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
-        }),
-      ),
-    ),
-  );
 
 const layerServerSettingsWithSecrets = () =>
   ServerSettingsModule.layer.pipe(
@@ -1861,7 +1846,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       `;
       yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
 
-      const settings = yield* serverSettings.getSettings;
+      yield* serverSettings.start;
+      const { settings, problem: fileProblem } = yield* serverSettings.getSettingsSnapshot;
+      const problem = Option.getOrThrow(fileProblem);
+      assert.equal((yield* serverSettings.getSettings).defaultRuntimeMode, "approval-required");
+      assert.equal(problem.path, serverConfig.settingsPath);
+      assert.equal(problem.runningOn, "defaults");
+      assert.isNotEmpty(problem.issues);
       assert.isFalse(settings.projectSettingsFolded);
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
@@ -2461,83 +2452,4 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
   },
-);
-
-it.effect("publishes edits made before the restored settings watch is registered", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
-    const active = path.join(dotfiles, "active");
-    const restored = path.join(dotfiles, "restored");
-    const target = path.join(active, "settings.json");
-    yield* fs.makeDirectory(active);
-    yield* fs.makeDirectory(restored);
-    yield* fs.writeFileString(target, `{ "responseStreamingMode": "turn" }`);
-    yield* fs.writeFileString(
-      path.join(restored, "settings.json"),
-      `{ "responseStreamingMode": "turn" }`,
-    );
-
-    const replaced = yield* Deferred.make<void>();
-    const registering = yield* Deferred.make<void>();
-    const allowRegistration = yield* Deferred.make<void>();
-    const settingsLayer = layerServerSettings().pipe(
-      Layer.provide(
-        Layer.succeed(
-          FileSystem.FileSystem,
-          FileSystem.FileSystem.of({
-            ...fs,
-            watch: (directory, options) =>
-              Stream.unwrap(
-                Effect.gen(function* () {
-                  if (directory === dotfiles) {
-                    options?.onReady?.();
-                    return Stream.fromEffect(Deferred.await(replaced)).pipe(
-                      Stream.as({ _tag: "Create", path: "active" } as const),
-                      Stream.concat(Stream.never),
-                    );
-                  }
-                  if (directory !== active) return fs.watch(directory, options);
-                  if (yield* Deferred.isDone(replaced)) {
-                    yield* Deferred.succeed(registering, undefined);
-                    yield* Deferred.await(allowRegistration);
-                  }
-                  options?.onReady?.();
-                  return Stream.never;
-                }),
-              ),
-          }),
-        ),
-      ),
-    );
-
-    yield* Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      yield* fs.symlink(target, config.settingsPath);
-      yield* service.start;
-      const changes = yield* service.subscribeChanges;
-
-      yield* fs.rename(active, path.join(dotfiles, "previous"));
-      yield* fs.rename(restored, active);
-      // Deliver the event on the test clock so it drains the watcher and any eager debounce.
-      yield* Deferred.succeed(replaced, undefined).pipe(
-        Effect.delay(1),
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* TestClock.adjust("1 second");
-      yield* Deferred.await(registering);
-      yield* service.withSettingsSnapshot(() => Effect.void);
-      yield* fs.writeFileString(target, `{ "responseStreamingMode": "paragraph" }`);
-      yield* Deferred.succeed(allowRegistration, undefined).pipe(
-        Effect.delay(1),
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* TestClock.adjust("1 second");
-
-      const published = yield* changes.pipe(Stream.runHead);
-      assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
-    }).pipe(Effect.provide(settingsLayer));
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

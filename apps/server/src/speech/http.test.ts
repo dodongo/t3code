@@ -34,8 +34,12 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+<<<<<<< ours
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
+=======
+import * as KokoroVoice from "./KokoroVoice.ts";
+>>>>>>> theirs
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -61,7 +65,11 @@ const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(s
 
 const dependencies = Layer.mergeAll(
   Layer.mock(CloudSpeech.CloudSpeech)({}),
+<<<<<<< ours
   Layer.mock(SpeechSynthesisStreams.SpeechSynthesisStreams)({}),
+=======
+  Layer.mock(KokoroVoice.KokoroVoice)({}),
+>>>>>>> theirs
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   Layer.mock(ServerSettings.ServerSettingsService)({
     getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),

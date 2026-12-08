@@ -1,3 +1,4 @@
+import { TOOL_GUIDANCE } from "../../../fork/mcp/toolGuidance.ts";
 import {
   BrowserNavigationTarget,
   OrchestratorMcpFailure,
@@ -26,23 +27,24 @@ import * as FileSystem from "effect/FileSystem";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { makePreviewScriptTool } from "../../../fork/mcp/previewScript.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
-const dependencies = [
+export const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   PreviewAutomationBroker.PreviewAutomationBroker,
 ];
 
-const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
+export const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
 
-const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
+export const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
 
 const PreviewActionResult = Schema.Struct(presentationFields);
 
-const browserTool = <T extends Tool.Any>(tool: T): T =>
+export const browserTool = <T extends Tool.Any>(tool: T): T =>
   tool
     .annotate(Tool.OpenWorld, true)
     .annotate(Tool.Destructive, true)
@@ -76,8 +78,7 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
-    description:
-      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+    description: TOOL_GUIDANCE.preview_open,
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
@@ -198,6 +199,13 @@ const PreviewEvaluateTool = browserTool(
   }).annotate(Tool.Title, "Evaluate JavaScript in preview"),
 );
 
+const PreviewScriptTool = makePreviewScriptTool(
+  browserTool,
+  PreviewEvaluateResult,
+  PreviewToolFailure,
+  dependencies,
+);
+
 const PreviewWaitForTool = readonlyBrowserTool(
   Tool.make("preview_wait_for", {
     description:
@@ -244,6 +252,7 @@ export const PreviewToolkit = Toolkit.make(
   PreviewSnapshotTool,
   PreviewActTool,
   PreviewEvaluateTool,
+  PreviewScriptTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
   PreviewRecordingStopTool,
@@ -258,6 +267,7 @@ export const PreviewStandardToolkit = Toolkit.make(
   PreviewSetAppearanceTool,
   PreviewActTool,
   PreviewEvaluateTool,
+  PreviewScriptTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
   PreviewRecordingStopTool,

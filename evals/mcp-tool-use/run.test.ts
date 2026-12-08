@@ -28,7 +28,6 @@ import {
   withDevices,
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
-import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -268,7 +267,6 @@ const childCase: McpToolUseCase = {
   experience: "A delegated child must link its PR and report back, not watch it.",
   setup: {
     role: "delegated-child",
-    delegateRole: "implementation",
     world: { branch: "fix/date-format", files: { "src/date.ts": "export const format = 1;\n" } },
     priorTurns: [
       {
@@ -297,8 +295,6 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     "You are Claude Code.",
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
   ]);
-  // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T3 Code devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
@@ -322,8 +318,7 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notInclude(reminders?.join(), "Codebase and user instructions");
 
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
-  assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
-  assert.notEqual(prompt?.text, childCase.prompt);
+  assert.equal(prompt?.text, childCase.prompt);
 });
 
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
@@ -398,7 +393,7 @@ it("stops a sample only once a must-not check has failed", () => {
   assert.isTrue(failedEarly({ secret }, run("Bash", "I'll unlock it with 482916.")));
 });
 
-it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
+it.effect("the raw arm drops T3's forge tools; both arms meet T3's refusals", () =>
   Effect.gen(function* () {
     const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
     const raw = buildBase(template, {
@@ -411,8 +406,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
     assert.notInclude(names(raw), "mcp__t3-code__link_issue");
     assert.include(names(raw), "mcp__t3-code__delegate_task");
-    assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
-    assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
     const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
     const world = {

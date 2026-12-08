@@ -1,14 +1,14 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
-
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+export const T3_PI_SKILL_POLICY_ENV = "T3_PI_SKILL_POLICY";
+export const T3_PI_RUNTIME_INSTRUCTIONS_ENV = "T3_PI_RUNTIME_INSTRUCTIONS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_SESSION_CWD_STATUS_KEY = "t3-session-cwd";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -17,8 +17,8 @@ export const PI_T3_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import { Type } from "typebox";
 
@@ -26,8 +26,8 @@ const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
-const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
-const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
+const SKILL_POLICY_ENV = ${JSON.stringify(T3_PI_SKILL_POLICY_ENV)};
+const RUNTIME_INSTRUCTIONS_ENV = ${JSON.stringify(T3_PI_RUNTIME_INSTRUCTIONS_ENV)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -318,6 +318,19 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  const rawSkillPolicy = env(SKILL_POLICY_ENV);
+  const rawRuntimeInstructions = env(RUNTIME_INSTRUCTIONS_ENV);
+  const instructions: string | undefined = rawRuntimeInstructions === undefined
+    ? undefined : JSON.parse(rawRuntimeInstructions);
+  const skillPolicy: { deniedNames: string[]; deniedRoots: string[]; deniedFiles: string[] } =
+    rawSkillPolicy === undefined ? { deniedNames: [], deniedRoots: [], deniedFiles: [] } : JSON.parse(rawSkillPolicy);
+  const deniedSkillNames = new Set(skillPolicy.deniedNames);
+  const deniedSkillFiles = new Set(skillPolicy.deniedFiles);
+  const isDeniedSkillPath = (path: string) => deniedSkillFiles.has(path) || skillPolicy.deniedRoots.some((root) => {
+    const relative = NodePath.relative(root, path);
+    return relative === "" || (relative !== ".." && !relative.startsWith(".." + NodePath.sep) && !NodePath.isAbsolute(relative));
+  });
+
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
@@ -342,7 +355,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const blocks: string[] = [];
     for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
       const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
+      if (name === undefined || seen.has(name) || deniedSkillNames.has(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -464,6 +477,26 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    if (event.toolName === "read" && skillPolicy.deniedRoots.length > 0 && typeof event.input.path === "string") {
+      const refuse = { block: true, reason: "T3 Code blocked read: the file belongs to a denied Pi skill." };
+      try {
+        let input = event.input.path.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+        if (input.startsWith("@")) input = input.slice(1);
+        if (input === "~") input = NodeOS.homedir();
+        if (input.startsWith("~/") || (process.platform === "win32" && input.startsWith("~\\\\"))) {
+          input = NodePath.join(NodeOS.homedir(), input.slice(2));
+        }
+        if (process.platform === "win32" && !input.includes("\\\\")) {
+          const drive = /^\\/(?:mnt\\/|cygdrive\\/)?([a-z])(?:\\/(.*))?$/i.exec(input);
+          if (drive) input = drive[1] + ":/" + (drive[2] ?? "");
+        }
+        if (input.startsWith("file://")) input = NodeURL.fileURLToPath(input);
+        const path = NodePath.resolve(ctx.cwd, input);
+        if (isDeniedSkillPath(path) || isDeniedSkillPath(await NodeFSP.realpath(path))) return refuse;
+      } catch {
+        return { block: true, reason: "T3 Code could not verify this read against the Pi skill deny list." };
+      }
+    }
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
@@ -484,10 +517,25 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
+  let reconcileMcpDiscovery: ((ctx: Pick<ExtensionContext, "model">) => void) | undefined;
+  // Keep the note in the system prompt so leading slash commands still expand.
+  pi.on("before_agent_start", (event, ctx) => {
+    reconcileMcpDiscovery?.(ctx);
+    if (!instructions) return undefined;
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
+      // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_runtime = instructions;
+      return undefined;
+    }
+    return { systemPrompt: [event.systemPrompt, instructions].join("\\n\\n") };
+  });
+
   const endpoint = env(URL_ENV);
   const token = env(TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
+      if (ctx.cwd) ctx.ui.setStatus(${JSON.stringify(PI_T3_SESSION_CWD_STATUS_KEY)}, ctx.cwd);
       ctx.ui.notify(
         "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
         "warning",
@@ -499,10 +547,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Tool exposure arrived with registerMcpServer in Pi 0.99. Keep the HTTP
   // bridge as the credential owner: mcp.json overrides native registrations.
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
-  const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
   const ALIAS_PREFIX = "mcp__t3_code__";
-  let deferOptionalTools = supportsExposure;
-  const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
+  let deferTools = supportsExposure;
   // An alias follows its public tool: gone when --exclude-tools removed it,
   // off while a direct one is off.
   const followsPublicTool = (
@@ -511,7 +557,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     active: ReadonlyArray<string>,
   ) =>
     registered.has("mcp__t3-code__" + name) &&
-    (isDeferred(name) || active.includes("mcp__t3-code__" + name));
+    (deferTools || active.includes("mcp__t3-code__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
   const client = createMcpClient(endpoint, token);
@@ -529,7 +575,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         const toolName = \`\${prefix}\${name}\`;
         if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        const exposure = isAlias ? "model-only" : deferTools ? "deferred" : "direct";
         pi.registerTool({
           name: toolName,
           label: name,
@@ -594,8 +640,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
-    const exposureChanged = deferOptionalTools !== hasToolSearch;
-    deferOptionalTools = hasToolSearch;
+    const exposureChanged = deferTools !== hasToolSearch;
+    deferTools = hasToolSearch;
     if (exposureChanged) registerTools();
     // Completion gateways can silently drop calls to undeclared tools named
     // in history or guidance. Eagerly load T3 schemas, including after tree
@@ -620,7 +666,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       .filter((tool) => registered.has(ALIAS_PREFIX + tool.name) &&
         followsPublicTool(tool.name, registered, loaded) &&
         (!loaded.includes("mcp__t3-code__" + tool.name) ||
-          (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))))
+          (!eagerSchemas && deferTools && loaded.includes(ALIAS_PREFIX + tool.name))))
       .map((tool) => ALIAS_PREFIX + tool.name);
     const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
     const added = aliases.filter((name) => !loaded.includes(name));
@@ -643,10 +689,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return renamed ? { message: { ...message, content } } : undefined;
   });
 
+  reconcileMcpDiscovery = reconcileDiscovery;
+
   // Tree navigation restores its saved loadout after session_start.
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
+    if (ctx.cwd) ctx.ui.setStatus(${JSON.stringify(PI_T3_SESSION_CWD_STATUS_KEY)}, ctx.cwd);
     reconcileDiscovery(ctx);
     try {
       await ensureStarted();
@@ -654,19 +703,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const message = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(\`t3-code MCP unavailable: \${message}\`, "warning");
     }
-  });
-
-  // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
-    reconcileDiscovery(ctx);
-    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS;
-    const sections = event.systemPromptOptions?.sections;
-    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
-      // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_orchestration = instructions;
-      return undefined;
-    }
-    return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };
   });
 }
 `;

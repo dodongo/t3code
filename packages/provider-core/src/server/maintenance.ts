@@ -23,6 +23,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly manualCommand?: string;
   /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
+  /** True when no package manager or installer T3 Code knows claims the executable. */
+  readonly unattributed?: boolean;
 }
 
 export interface ProviderMaintenanceManagedAction {

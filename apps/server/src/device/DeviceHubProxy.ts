@@ -20,7 +20,8 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as DeviceService from "./DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import { DeviceClient } from "./DeviceClient.ts";
 import { repeatStillFrame } from "./mjpegStillFrame.ts";
 
 const ALLOWED_PATHS: ReadonlyArray<RegExp> = [
@@ -191,7 +192,7 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   });
 });
 
-const handler = Effect.gen(function* () {
+const handler = Effect.fn("DeviceHubProxy.handler")(function* (devices: DeviceClient["Service"]) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
   if (Option.isNone(url)) {
@@ -223,48 +224,31 @@ const handler = Effect.gen(function* () {
         failEnvironmentInternal("internal_error", error).pipe(Effect.ignore),
     }),
   );
-  const devices = yield* DeviceService.DeviceService;
-  const ready = yield* devices.currentReadiness(url.value.searchParams.get("hostId") ?? undefined);
-  if (!ready) {
+  const route = yield* devices.hubRoute(hubPath, url.value.search);
+  if (route._tag === "NotRunning") {
     return HttpServerResponse.text("Device hub is not running", { status: 503 });
   }
-  // Consume the auth ticket here; never forward it to the hub.
-  const upstreamSearch = new URLSearchParams(url.value.search);
-  upstreamSearch.delete("wsTicket");
-  upstreamSearch.delete("hostId");
-  const search = upstreamSearch.size > 0 ? `?${upstreamSearch.toString()}` : "";
-  const screenshotDevice = upstreamSearch.get("device");
-  if (
-    screenshotDevice &&
-    ["/vendor/serve-sim/api/screenshot", "/vendor/serve-emu/api/screenshot"].includes(hubPath)
-  ) {
-    const { png } = yield* devices.screenshot({ hostId: ready.hostId, deviceId: screenshotDevice });
+  if (route._tag === "NotFound") {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
+  if (route._tag === "Screenshot") {
+    const { png } = yield* devices.screenshot({ hostId: route.hostId, deviceId: route.deviceId });
     return HttpServerResponse.uint8Array(png, {
       contentType: "image/png",
       headers: { "cache-control": "no-store, no-transform" },
     });
   }
-  // Hosts with several upstreams (one per cloud session) route and authenticate requests themselves.
-  const routed = ready.upstream ? yield* ready.upstream(hubPath, upstreamSearch) : undefined;
-  if (routed === null) {
-    return HttpServerResponse.text("Not Found", { status: 404 });
-  }
-  const upstreamUrl = routed?.url ?? `${ready.hub.origin}${hubPath}${search}`;
-  const upstreamHeaders =
-    routed?.headers ??
-    (ready.hub.token === undefined ? undefined : { authorization: `Bearer ${ready.hub.token}` });
   if (upgrade) {
     return yield* Effect.raceFirst(
-      proxyWebSocket(
-        request,
-        upstreamUrl.replace(/^http/, "ws"),
-        routed?.protocols,
-        upstreamHeaders,
-      ),
+      proxyWebSocket(request, route.url.replace(/^http/, "ws"), route.protocols, route.headers),
       invalidated.pipe(Effect.as(HttpServerResponse.empty())),
     );
   }
-  return yield* proxyHttp(request, upstreamUrl, invalidated, upstreamHeaders);
+  return yield* proxyHttp(request, route.url, invalidated, route.headers);
 });
 
-export const layer = HttpRouter.add("*", `${DeviceService.DEVICE_HUB_ROUTE_PREFIX}/*`, handler);
+export const layer = Layer.unwrap(
+  Effect.map(DeviceClient, (devices) =>
+    HttpRouter.add("*", `${DeviceService.DEVICE_HUB_ROUTE_PREFIX}/*`, handler(devices)),
+  ),
+);

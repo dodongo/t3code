@@ -63,7 +63,6 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1050,9 +1049,6 @@ interface ActiveCursorTurn {
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
 
-const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
-  'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.';
-
 const BACKGROUND_SHELL_DETAIL_COMMAND_MAX_LENGTH = 200;
 
 function cursorBackgroundShellDetail(exit: {
@@ -1138,14 +1134,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         });
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const liveAgent = yield* Ref.make<CursorLiveAgent | null>(null);
-        // What the native conversation was told since it started or was last compacted.
-        const told = yield* Ref.make<{
-          readonly agent: string;
-          readonly orchestration: boolean;
-          readonly device: boolean;
-          readonly backgroundWait: boolean;
-          readonly runtime: string | undefined;
-        } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
         const blockedMcpServers = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Cursor drops a run cancelled before its first checkpoint, so the next message carries its prompt.
@@ -1158,6 +1146,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         } | null>(null);
         // A native resume's own run may stop before it checkpoints; the request is still in history.
         const resumedAgent = yield* Ref.make<string | null>(null);
+        const told = yield* Ref.make<{
+          readonly agent: string;
+          readonly runtime: string | undefined;
+        } | null>(null);
         const warnedUnsupportedSandbox = yield* Ref.make(false);
         const activeTurn = yield* Ref.make<ActiveCursorTurn | null>(null);
         // Background shells the agent left running, by the shell id Cursor gave it.
@@ -2571,9 +2563,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 context.compacted = true;
                 yield* Ref.set(told, {
                   agent: context.run.agentId,
-                  orchestration: false,
-                  device: false,
-                  backgroundWait: false,
                   runtime: undefined,
                 });
                 yield* Ref.update(interruptedPrompt, (current) =>
@@ -2970,36 +2959,19 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         );
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          mcpServers: Record<string, McpServerConfig> | undefined,
-          hasDeviceTools: boolean,
-          delivered: {
-            readonly orchestration: boolean;
-            readonly device: boolean;
-            readonly backgroundWait: boolean;
-            readonly runtime: string | undefined;
-          },
           interrupted: string | undefined,
+          hasMcp: boolean,
+          previousRuntime: string | undefined,
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
-          const newText = t3OrchestrationPrompt({
-            prompt: yield* providerMessageTextWithAttachmentPaths({
-              text: yield* resolveCursorSkillText(
-                rawText,
-                turnInput.runtimePolicy.cwd ?? undefined,
-              ),
-              attachments: turnInput.message.attachments,
-              resolveAttachmentPath: host.resolveAttachmentPath,
-              resolveExtractedTextPath: host.resolveExtractedTextPath,
-            }),
-            hasT3Mcp: mcpServers !== undefined,
-            hasDeviceTools,
-            orchestrationDelivered: delivered.orchestration,
-            deviceInstructionsDelivered: delivered.device,
-            providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
-            providerInstructionsDelivered: delivered.backgroundWait,
+          const newText = yield* providerMessageTextWithAttachmentPaths({
+            text: yield* resolveCursorSkillText(rawText, turnInput.runtimePolicy.cwd ?? undefined),
+            attachments: turnInput.message.attachments,
+            resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveExtractedTextPath: host.resolveExtractedTextPath,
           });
           const userText =
             interrupted === undefined
@@ -3041,13 +3013,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             });
           }
           const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
+            agentFeedback: hasMcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: "Cursor",
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
-          const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
+          const sendRuntimeInstructions = previousRuntime !== runtimeInstructions;
           const text = sendRuntimeInstructions
             ? userText.length === 0
               ? runtimeInstructions
@@ -3081,17 +3053,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               reportLaunch: true,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const known = yield* Ref.get(told);
-            // A conversation this process has not sent to was told on its first run.
-            const delivered =
-              known?.agent === agent.nativeThreadId
-                ? known
-                : {
-                    orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
-                    device: false,
-                    backgroundWait: false,
-                    runtime: undefined,
-                  };
+            const delivered = yield* Ref.get(told);
+            const previousRuntime =
+              delivered?.agent === agent.nativeThreadId ? delivered.runtime : undefined;
             const interrupted = yield* Ref.get(interruptedPrompt);
             const runCheckpointed = (runId?: string) =>
               agent.session.runCheckpointed?.(runId) ?? Effect.succeed(false);
@@ -3126,8 +3090,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
                 : cursorMcpServers(mcpSession);
-              const hasDeviceTools =
-                mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               // A replay resends the stopped request as written, T3 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3147,10 +3109,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       }
                     : yield* resolveUserMessage(
                         turnInput,
-                        mcpServers,
-                        hasDeviceTools,
-                        delivered,
                         dropped?.text,
+                        mcpServers !== undefined,
+                        previousRuntime,
                       );
               const compacted = resume === undefined && prompt === undefined;
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
@@ -3190,8 +3151,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
               return {
                 sdkRun,
-                mcpServers,
-                hasDeviceTools,
                 message,
                 prompt,
                 runtimeInstructions,
@@ -3201,15 +3160,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             // The SDK names every blocked server at once, so one retry without them is enough.
             let noticeServers: ReadonlyArray<string> = [];
             const skipped = yield* Ref.get(blockedMcpServers);
-            const {
-              sdkRun,
-              mcpServers,
-              hasDeviceTools,
-              message,
-              prompt,
-              runtimeInstructions,
-              compacted,
-            } = yield* sendWithout(skipped).pipe(
+            const { sdkRun, message, prompt, runtimeInstructions, compacted } = yield* sendWithout(
+              skipped,
+            ).pipe(
               Effect.catch((error) => {
                 const servers = CursorAgentSdk.blockedInlineMcpServers(error);
                 if (servers.length === 0) return Effect.fail(error);
@@ -3242,11 +3195,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             if (resume === undefined) {
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
-                orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
-                device: !compacted && hasDeviceTools,
-                backgroundWait:
-                  !compacted && (delivered.backgroundWait || mcpServers !== undefined),
-                runtime: compacted ? undefined : delivered.runtime,
+                runtime: compacted ? undefined : previousRuntime,
               });
             }
             if (!compacted && resume !== "native") {
@@ -3791,16 +3740,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               }
               const threadId = rollbackInput.providerThread.appThreadId ?? input.threadId;
               const { target } = rollbackInput;
-              // The kept turns may predate a compaction, so the instructions are sent again.
-              const forgetConversation = (agent: string) =>
+              const forgetConversation = () =>
                 Effect.all([
-                  Ref.set(told, {
-                    agent,
-                    orchestration: false,
-                    device: false,
-                    backgroundWait: false,
-                    runtime: undefined,
-                  }),
+                  Ref.set(told, null),
                   Ref.set(interruptedPrompt, null),
                   Ref.set(resumedAgent, null),
                   // A shell the discarded runs left running must not wake the rewound thread.
@@ -3830,7 +3772,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   });
                 }
                 yield* agent.session.rewindAfterRun(keptRunId);
-                yield* forgetConversation(agent.nativeThreadId);
+                yield* forgetConversation();
                 yield* agent.session.close.pipe(Effect.ignore);
                 yield* Ref.set(liveAgent, null);
                 return {
@@ -3851,7 +3793,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 modelSelection: input.modelSelection,
                 runtimePolicy: input.runtimePolicy,
               });
-              yield* forgetConversation(opened.nativeThreadId);
+              yield* forgetConversation();
               return {
                 providerThread: {
                   ...rollbackInput.providerThread,

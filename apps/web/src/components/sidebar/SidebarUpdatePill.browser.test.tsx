@@ -136,3 +136,28 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
   });
 });
+
+describe("SidebarUpdatePill stable release", () => {
+  it("opens the release page of a stable release a build without updates should rebuild from", async () => {
+    const openExternal = vi.fn(async () => true);
+    using _bridge = stubGlobal("desktopBridge", { openExternal });
+    const message =
+      "T3 Code 0.1.11 is out. This build does not update itself: rebase it onto v0.1.11 and rebuild.";
+    setup({
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled",
+      channel: "latest",
+      currentVersion: "0.1.10",
+      availableVersion: "0.1.11",
+      message,
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(
+      screen.getByRole("button", { name: `T3 Code 0.1.11 available: ${message}` }),
+    );
+    expect(openExternal).toHaveBeenCalledWith(
+      "https://github.com/pingdotgg/t3code/releases/tag/v0.1.11",
+    );
+  });
+});

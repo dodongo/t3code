@@ -74,6 +74,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -174,6 +175,7 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        ProviderAdapterRegistry.layerFromAdapters([]),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
@@ -526,6 +528,10 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly skillPolicy?: {
+    readonly driver: "codex" | "antigravity";
+    readonly supported?: boolean;
+  };
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1245,37 +1251,38 @@ function makeLocalCommandHarness(input: {
       : (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
-  const open = vi.fn(() =>
-    input.sideChat !== undefined
-      ? Effect.succeed(sideChatSession as never)
-      : input.interruptOpen === true
-        ? Effect.interrupt
-        : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
-          ? Effect.succeed(resumeFallbackSession as never)
-          : "ensureThreadFailure" in input
-            ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
-            : "openFailure" in input
-              ? Effect.sync(() => {
-                  if (input.interruptRunBeforeOpenFailure === true) interruptRun();
-                }).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new ProviderSessionManager.ProviderSessionOpenError({
-                        instanceId: newInstanceId,
-                        providerSessionId,
-                        cause: input.openFailure,
-                      }),
+  const open = vi.fn(
+    (_request?: Parameters<ProviderSessionManager.ProviderSessionManagerV2Shape["open"]>[0]) =>
+      input.sideChat !== undefined
+        ? Effect.succeed(sideChatSession as never)
+        : input.interruptOpen === true
+          ? Effect.interrupt
+          : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
+            ? Effect.succeed(resumeFallbackSession as never)
+            : "ensureThreadFailure" in input
+              ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
+              : "openFailure" in input
+                ? Effect.sync(() => {
+                    if (input.interruptRunBeforeOpenFailure === true) interruptRun();
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ProviderSessionManager.ProviderSessionOpenError({
+                          instanceId: newInstanceId,
+                          providerSessionId,
+                          cause: input.openFailure,
+                        }),
+                      ),
                     ),
-                  ),
-                )
-              : input.failReadsAfterRunning === true || input.previousTurn !== undefined
-                ? Effect.succeed({
-                    driver: providerThread.driver,
-                    providerSession,
-                    ensureThread: () => Effect.succeed(providerThread),
-                    resumeThread: () => Effect.succeed(projection.providerThreads[0]),
-                  } as never)
-                : Effect.die("A local command must not open a native session."),
+                  )
+                : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+                  ? Effect.succeed({
+                      driver: providerThread.driver,
+                      providerSession,
+                      ensureThread: () => Effect.succeed(providerThread),
+                      resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                    } as never)
+                  : Effect.die("A local command must not open a native session."),
   );
   const startRootRun = vi.fn<
     (
@@ -1345,6 +1352,8 @@ function makeLocalCommandHarness(input: {
       Effect.succeed({
         cwd: thread.worktreePath ?? "/tmp/native-account-command",
         runtimeMode: thread.runtimeMode,
+        deniedSkills: thread.deniedSkills ?? [],
+        delegationProfile: thread.delegationProfile,
       } as never),
   );
   const updateWorktreeSubmodules = vi.fn<
@@ -1425,6 +1434,20 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        ProviderAdapterRegistry.layerFromAdapters(
+          input.skillPolicy === undefined
+            ? []
+            : [
+                ProviderAdapter.ProviderAdapterV2.of({
+                  instanceId: newInstanceId,
+                  driver: ProviderDriverKind.make(input.skillPolicy.driver),
+                  supportsSkillDenyList: input.skillPolicy.supported ?? false,
+                  getCapabilities: () => Effect.die("not needed at the run boundary"),
+                  planSelectionTransition: () => Effect.die("not needed at the run boundary"),
+                  openSession: () => Effect.die("session manager test boundary"),
+                }),
+              ],
+        ),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -1569,6 +1592,52 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
+
+effectIt.effect.each([
+  { driver: "codex", deniedSkills: ["git-work"], allowed: false },
+  { driver: "codex", deniedSkills: ["git-work"], supported: true, allowed: true },
+  { driver: "antigravity", deniedSkills: ["git-work"], allowed: true },
+  { driver: "codex", deniedSkills: [], allowed: true },
+] as const)(
+  "checks $driver skill policy before starting a run (allowed: $allowed)",
+  (skillPolicy) => {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      skillPolicy,
+      openFailure: "stop after capturing session request",
+    });
+    const projection = harness.projection();
+    harness.setProjection({
+      ...projection,
+      thread: {
+        ...projection.thread,
+        deniedSkills: skillPolicy.deniedSkills,
+        delegationProfile: "worker",
+      },
+    });
+    return Effect.gen(function* () {
+      yield* harness.start;
+      if (skillPolicy.allowed) {
+        expect(harness.open.mock.calls[0]?.[0]?.runtimePolicy.deniedSkills).toEqual(
+          skillPolicy.deniedSkills,
+        );
+      } else {
+        expect(harness.open).not.toHaveBeenCalled();
+        expect(harness.createWorktree).not.toHaveBeenCalled();
+        expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+        expect(harness.projection().turnItems).toContainEqual(
+          expect.objectContaining({
+            type: "error",
+            failure: expect.objectContaining({
+              message:
+                'Delegation profile "worker" cannot run on driver codex with denied skills: git-work.',
+            }),
+          }),
+        );
+      }
+    });
+  },
+);
 
 function layerStartEffectWorker(
   harness: ReturnType<typeof makeLocalCommandHarness>,

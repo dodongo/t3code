@@ -5,6 +5,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   installDesktopUpdate,
+  getDesktopUpdateIdleTooltip,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -88,5 +89,48 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("getDesktopUpdateIdleTooltip", () => {
+  const selfUpdateOff: DesktopUpdateState = {
+    ...baseState,
+    enabled: false,
+    status: "disabled",
+    availableVersion: "1.1.0",
+    message:
+      "T3 Code 1.1.0 is out. This build does not update itself: rebase it onto v1.1.0 and rebuild.",
+  };
+
+  it("names the stable release a build without updates should rebuild from", () => {
+    expect(resolveDesktopUpdateButtonAction(selfUpdateOff)).toBe("none");
+    expect(getDesktopUpdateIdleTooltip(selfUpdateOff)).toEqual({
+      title: "T3 Code 1.1.0 available",
+      detail: selfUpdateOff.message,
+    });
+  });
+
+  it("says a build without updates is on the latest stable release", () => {
+    const current: DesktopUpdateState = {
+      ...selfUpdateOff,
+      status: "up-to-date",
+      availableVersion: null,
+      message: "This build is on T3 Code 1.0.0, the latest stable release.",
+    };
+    expect(getDesktopUpdateIdleTooltip(current)).toEqual({
+      title: "No updates available",
+      detail: current.message,
+    });
+    expect(getDesktopUpdateIdleTooltip(current, "Updates are managed.")).toEqual({
+      title: "Updates unavailable",
+      detail: "Updates are managed.",
+    });
+  });
+
+  it("gives an administrator's denial precedence over the stable release", () => {
+    expect(getDesktopUpdateIdleTooltip(selfUpdateOff, "Updates are managed.")).toEqual({
+      title: "Updates unavailable",
+      detail: "Updates are managed.",
+    });
   });
 });

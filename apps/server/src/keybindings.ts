@@ -98,11 +98,18 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
+<<<<<<< ours
 function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
   const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
   if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
   return rule;
 }
+=======
+const RETIRED_VOICE_OFF_DEFAULT = {
+  id: "retire:voice.off:ctrl+shift+b",
+  rule: { key: "ctrl+shift+b", command: "voice.off", when: "!terminalFocus" },
+} as const;
+>>>>>>> theirs
 
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
@@ -394,10 +401,7 @@ const make = Effect.gen(function* () {
     path.dirname(keybindingsConfigPath),
     "keybindings-migrations",
   );
-  const readAppliedMigrationIds = fs.readFileString(appliedMigrationsPath).pipe(
-    Effect.map((contents) => new Set(contents.split("\n").filter((line) => line.length > 0))),
-    Effect.orElseSucceed(() => new Set<string>()),
-  );
+  const readAppliedMigrations = fs.readFileString(appliedMigrationsPath).pipe(Effect.result);
   const recordAppliedMigrations = (ids: Iterable<string>) =>
     writeFileStringAtomically({
       filePath: appliedMigrationsPath,
@@ -480,17 +484,42 @@ const make = Effect.gen(function* () {
 
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const appliedMigrationIds = yield* readAppliedMigrationIds;
+      const ledger = yield* readAppliedMigrations;
+      const appliedMigrationIds = new Set(
+        Result.isSuccess(ledger)
+          ? ledger.success.split("\n").filter((line) => line.length > 0)
+          : [],
+      );
+      const ledgerError = Result.isFailure(ledger)
+        ? ledger.failure.reason._tag === "NotFound"
+          ? null
+          : ledger.failure
+        : appliedMigrationIds.size === 0 ||
+            [...appliedMigrationIds].some((id) => !/^[\w.-]+(?::[\w.+-]+)+$/.test(id))
+          ? new Error("Invalid keybinding migration ledger format")
+          : null;
+      if (ledgerError !== null) {
+        yield* Effect.logWarning(
+          "skipping voice shortcut retirement because the migration ledger is unreadable",
+          {
+            path: appliedMigrationsPath,
+            error: ledgerError,
+          },
+        );
+      }
+      const retireVoiceOffDefault =
+        ledgerError === null && !appliedMigrationIds.has(RETIRED_VOICE_OFF_DEFAULT.id);
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
         (late) => !appliedMigrationIds.has(late.id),
       );
       const configExists = yield* readConfigExists;
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-        if (pendingLateDefaults.length > 0) {
+        if (ledgerError === null && (retireVoiceOffDefault || pendingLateDefaults.length > 0)) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
-            ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+            ...pendingLateDefaults.map((late) => late.id),
+            RETIRED_VOICE_OFF_DEFAULT.id,
           ]);
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
@@ -509,7 +538,14 @@ const make = Effect.gen(function* () {
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
-      const customConfig = runtimeConfig.keybindings;
+      const customConfig = retireVoiceOffDefault
+        ? runtimeConfig.keybindings.filter(
+            ({ key, command, when }) =>
+              key !== RETIRED_VOICE_OFF_DEFAULT.rule.key ||
+              command !== RETIRED_VOICE_OFF_DEFAULT.rule.command ||
+              when !== RETIRED_VOICE_OFF_DEFAULT.rule.when,
+          )
+        : runtimeConfig.keybindings;
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
@@ -583,16 +619,17 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
+      if (defaultsToAppend.length > 0 || customConfig.length !== runtimeConfig.keybindings.length) {
         yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),
       );
-      if (settledLateDefaults.length > 0) {
+      if (ledgerError === null && (retireVoiceOffDefault || settledLateDefaults.length > 0)) {
         yield* recordAppliedMigrations([
           ...appliedMigrationIds,
           ...settledLateDefaults.map((late) => late.id),
+          ...(retireVoiceOffDefault ? [RETIRED_VOICE_OFF_DEFAULT.id] : []),
         ]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);

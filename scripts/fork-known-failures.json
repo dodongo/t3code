@@ -1,0 +1,57 @@
+[
+  {
+    "file": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+    "test": "merges plugin enablement and selects installs in native registry order",
+    "reason": "macOS: the test keeps the /var temp path while the code resolves /private/var Clean v0.1.13 evidence: review-evidence/upstream-ClaudeSkills.test-1.log:29."
+  },
+  {
+    "file": "apps/server/src/process/SpawnWorker.test.ts",
+    "test": "preserves stdin, large output, env, cwd, literal args and additional descriptors",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-SpawnWorker.test-1.log:18."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "retains Codex reconciliation and partial coverage through persisted restart, append and repair",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:90."
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "test": "returns other providers' usage while Muse home discovery is still pending",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-UsageService.test-1.log:39."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after interrupt and can retry",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:48."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after success and can retry",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:116."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after timeout and can retry",
+    "reason": "fails on upstream v0.1.11 too Clean v0.1.13 evidence: review-evidence/upstream-GitVcsDriver.test-1.log:82."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+    "test": "runs background Git in its own lane so user commands never queue behind it",
+    "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
+    "test": "stops a job the CLI detached before a poll saw it when the session closes",
+    "reason": "fails on clean upstream v0.1.14 too: times out after 10 s, and at 120 s in the full fork run under load. The FIFO open only shows the shell began the redirection, not that the detached sleep finished exec or its group leader exited. The fork changes neither this test nor the process cleanup it covers."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+    "test": "a ref snapshot detects branch identity, ref and ancestry changes",
+    "reason": "slow on clean upstream v0.1.14 too: 31 s alone there and 33 s on the fork, nearly all in git process spawns, so it times out under load. The fork does not change this test or the ref snapshot it covers."
+  },
+  {
+    "file": "apps/desktop/src/preview/LoopbackTunnel.test.ts",
+    "test": "forwards a port over the tunnel on the same local port until stopped",
+    "reason": "flaky upstream: it expects the tunnel to reuse the remote port number locally, and under load another process takes that port first (got local 60939 for remote 60936). The fork leaves this test and LoopbackTunnel.ts identical to v0.1.14."
+  }
+]

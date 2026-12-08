@@ -13,7 +13,7 @@ import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as PortScanner from "./PortScanner.ts";
 
 vi.mock("@t3tools/provider-core/server/processGroup", { spy: true });

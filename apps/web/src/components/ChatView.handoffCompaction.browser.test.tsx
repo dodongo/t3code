@@ -123,3 +123,41 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   await vi.waitFor(() => expect(messages()).toContainEqual(sent));
   expect(messages()).toEqual([sent]);
 });
+
+it("drops the compact offer on a cold Claude thread while /clear is armed", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = coldClaudeThread("thread-claude-cleared");
+  using _environment = installFakeEnvironment([thread], { providers: [CLAUDE_PROVIDER] });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+  const compactAndSend = page.getByRole("button", { name: "Compact and send" });
+  await expect.element(compactAndSend).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Compact 250k tokens of history before sending" }))
+    .not.toBeInTheDocument();
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.type(editor, "/clear");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Your next message starts a fresh session")).toBeVisible();
+  await expect.element(compactAndSend).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Keep the current session" }).click();
+  await expect.element(compactAndSend).toBeVisible();
+});

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as DeviceClient from "../device/DeviceClient.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -16,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
-import * as DeviceService from "../device/DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -383,7 +384,9 @@ describe("question answer paths", () => {
               Layer.mergeAll(
                 Layer.mock(TerminalManager.TerminalManager)({}),
                 Layer.mock(PreviewManager.PreviewManager)({}),
-                Layer.mock(DeviceService.DeviceService)({}),
+                DeviceClient.layerLocal.pipe(
+                  Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({})),
+                ),
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
               ),
             ),

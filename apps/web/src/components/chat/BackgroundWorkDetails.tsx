@@ -8,7 +8,10 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  codemodeScript,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
@@ -91,11 +94,14 @@ export function BackgroundWorkDetails(props: {
     const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
     const description = task.description?.trim();
     const describedApart = !!description && description !== command?.trim();
-    const title = describedApart
-      ? description
-      : command
-        ? gt({ context: "title of a background shell command" })`Command`
-        : kindLabel(task.kind);
+    const script = item ? codemodeScript(item) : undefined;
+    const title = script
+      ? item?.title?.trim() || kindLabel(task.kind)
+      : describedApart
+        ? description
+        : command
+          ? gt({ context: "title of a background shell command" })`Command`
+          : kindLabel(task.kind);
     const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
     const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
@@ -105,11 +111,13 @@ export function BackgroundWorkDetails(props: {
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
       !!childThreadId ||
-      !!remoteChild;
+      !!remoteChild ||
+      !!script;
     return {
       task,
       item,
       command,
+      script,
       title,
       outputItemId,
       childThreadId,
@@ -160,7 +168,16 @@ export function BackgroundWorkDetails(props: {
         <DialogPanel>
           <div className="space-y-5">
             {sections.map(
-              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
+              ({
+                task,
+                item,
+                command,
+                script,
+                title,
+                outputItemId,
+                childThreadId,
+                remoteChild,
+              }) => (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
                     <h3 className="font-medium">{title}</h3>
@@ -174,6 +191,11 @@ export function BackgroundWorkDetails(props: {
                     <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
                       <ShellCommandBlock command={command} />
                     </div>
+                  ) : null}
+                  {script ? (
+                    <pre className="max-h-80 overflow-auto rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+                      {script}
+                    </pre>
                   ) : null}
                   {outputItemId ? (
                     <div className="font-mono text-xs whitespace-pre-wrap break-words">

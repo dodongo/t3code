@@ -19,6 +19,7 @@ import * as CheckpointStore from "./CheckpointStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
+import * as CheckpointDiffs from "../fork/vcs/checkpointDiffs.ts";
 
 function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): CheckpointRef {
   return CheckpointRef.make(`refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`);
@@ -30,7 +31,9 @@ const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
 const layerVcsProcessTest = VcsProcess.layer.pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-const layerVcsDriverTest = VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcessTest));
+const layerVcsDriverTest = VcsDriverRegistry.layer.pipe(
+  Layer.provide(Layer.merge(layerVcsProcessTest, CheckpointDiffs.layer)),
+);
 const layerCheckpointStoreTest = CheckpointStore.layer.pipe(
   Layer.provideMerge(layerVcsDriverTest),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -174,7 +177,9 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           checkpointRef: fromCheckpointRef,
         });
         yield* writeTextFile(NodePath.join(tmp, "README.md"), "# test\n\nafter\n");
-        yield* git(sub, ["commit", "--allow-empty", "-m", "moved"]);
+        yield* writeTextFile(NodePath.join(sub, "nested.md"), "nested\n\nline\n");
+        yield* git(sub, ["add", "nested.md"]);
+        yield* git(sub, ["commit", "-m", "moved"]);
         yield* checkpointStore.captureCheckpoint({
           cwd: tmp,
           checkpointRef: toCheckpointRef,
@@ -189,8 +194,9 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
 
         expect(diff).toContain("diff --git a/README.md b/README.md");
         expect(diff).toContain(" # test\n \n-before\n+after\n");
-        expect(diff).toContain("diff --git a/sub b/sub");
-        expect(diff).toContain("+Subproject commit ");
+        expect(diff).toContain("diff --git a/sub/nested.md b/sub/nested.md");
+        expect(diff).toContain("+nested\n+\n+line\n");
+        expect(diff).not.toContain("Subproject commit");
       }),
     );
 

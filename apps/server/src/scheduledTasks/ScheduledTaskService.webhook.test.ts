@@ -26,7 +26,12 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+
+const layerScheduledTaskWithNoopHooks = ScheduledTaskService.layer.pipe(
+  Layer.provide(ForkHooks.noop),
+);
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -192,7 +197,7 @@ const withService = <A, E>(
       return yield* body({ service, launches, sql, secretsByRef });
     }).pipe(
       Effect.provide(
-        Layer.fresh(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
+        Layer.fresh(layerScheduledTaskWithNoopHooks.pipe(Layer.provide(layerDependencies))),
       ),
     );
   }).pipe(

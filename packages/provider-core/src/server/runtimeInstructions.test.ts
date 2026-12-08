@@ -1,18 +1,50 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import {
-  buildRuntimeInstructions,
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
-} from "./runtimeInstructions.ts";
+import { AGENT_FEEDBACK_INSTRUCTIONS, buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("appends the ACP session instructions once", () => {
+    const instructions = "Follow delegation guidance.";
+    const prompt = buildRuntimeInstructions({ harness: "ACP", instructions });
+    assert.equal(prompt, buildRuntimeInstructions({ harness: "ACP" }) + "\n\n" + instructions);
+  });
+
+  it("names the runtime and leaves PR and file-link guidance to the tools and the agent's rules", () => {
+    const instructions = buildRuntimeInstructions({
+      harness: "Antigravity",
+      model: "gemini-3.8-flash",
+    });
+
+    assert.include(instructions, "through the Antigravity harness, as gemini-3.8-flash.");
+    assert.notInclude(instructions, "pull_request");
+    assert.notInclude(instructions, "/abs/path");
+  });
+
+  it("keeps Mermaid labels plain, since the mobile app overlaps mixed-style label lines", () => {
+    const instructions = buildRuntimeInstructions({ harness: "Codex" });
+
+    assert.include(
+      instructions,
+      "In mermaid blocks, use plain-text labels with no HTML or Markdown, at most two short lines per node.",
+    );
+  });
+
+  it("carries the feedback line of the agent feedback mode, and none while it is off", () => {
+    assert.notInclude(buildRuntimeInstructions({ harness: "Codex" }), "t3_feedback");
+    assert.notInclude(
+      buildRuntimeInstructions({ harness: "Codex", agentFeedback: "off" }),
+      "t3_feedback",
+    );
+    for (const agentFeedback of ["on-request", "auto"] as const) {
+      assert.include(
+        buildRuntimeInstructions({ harness: "Codex", agentFeedback }),
+        AGENT_FEEDBACK_INSTRUCTIONS[agentFeedback],
+      );
+    }
+  });
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });
-    assert.equal(
-      single,
-      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
-    );
     assert.equal(
       buildRuntimeInstructions({ harness: "Codex", runtimePolicy: { ...base, cwd: "/work/app" } }),
       single,
@@ -66,7 +98,6 @@ describe("buildRuntimeInstructions", () => {
 
     const many = buildRuntimeInstructions({
       harness: "Codex",
-      pullRequestLinking: false,
       runtimePolicy: {
         ...base,
         cwd: "/work/app",

@@ -80,7 +80,11 @@ const readUpdateChannel = Effect.fn("ClaudeMaintenance.readUpdateChannel")(funct
 const resolveClaudeMaintenance = Effect.fn("ClaudeMaintenance.resolve")(function* (
   capabilities: ProviderMaintenanceCapabilities,
 ) {
-  if (capabilities.update?.lockKey !== "claudeAgent-native") return capabilities;
+  const followsChannel =
+    capabilities.update === null
+      ? capabilities.unattributed === true
+      : capabilities.update.lockKey === "claudeAgent-native";
+  if (!followsChannel) return capabilities;
   const channel = yield* readUpdateChannel();
   const client = yield* HttpClient.HttpClient;
   const url = `${NATIVE_RELEASES}/${channel}`;

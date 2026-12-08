@@ -277,11 +277,27 @@ export function getDesktopUpdateDisabledReason(
   );
 }
 
+export function getDesktopStableReleaseToBuild(
+  state: Pick<DesktopUpdateState, "enabled" | "availableVersion"> | null,
+): string | null {
+  return state !== null && !state.enabled ? state.availableVersion : null;
+}
+
 export function getDesktopUpdateIdleTooltip(
   state: DesktopUpdateState | null,
   managedDenial?: string,
   resolve: MessageResolver = m,
 ) {
+  const stableRelease = getDesktopStableReleaseToBuild(state);
+  if (managedDenial === undefined && stableRelease !== null) {
+    return {
+      title: resolve(msg`T3 Code ${{ version: stableRelease }} available`),
+      detail: state?.message ?? null,
+    };
+  }
+  if (managedDenial === undefined && state?.enabled === false && state.status === "up-to-date") {
+    return { title: resolve(msg("No updates available")), detail: state.message };
+  }
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
   if (disabledReason) {
     return { title: resolve(msg("Updates unavailable")), detail: disabledReason };

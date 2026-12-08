@@ -46,6 +46,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { toolOutputImages, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
@@ -57,7 +58,11 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_RUNTIME_INSTRUCTIONS_ENV,
+  T3_PI_SKILL_POLICY_ENV,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -182,6 +187,7 @@ interface FakePi {
   ) => void;
   readonly deferNextModelSelection: () => void;
   readonly queueModels: (models: ReadonlyArray<unknown>) => void;
+  readonly setCommands: (commands: unknown) => void;
   readonly vetoNextNewSession: () => void;
   readonly allRequests: () => ReadonlyArray<PiRpcRecord>;
   readonly promptThinkingLevels: ReadonlyArray<string>;
@@ -253,6 +259,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let sessionFile = FAKE_SESSION_FILE;
   let sessionGeneration = 0;
   let models: ReadonlyArray<unknown> = [];
+  let commands: unknown;
   let isStreaming: boolean | null = null;
   let isCompacting = false;
   let clearQueue: Parameters<FakePi["setClearQueue"]>[0] = { steering: [], followUp: [] };
@@ -343,6 +350,10 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
           : base;
       case "get_available_models":
         return { ...base, data: { models } };
+      case "get_commands":
+        return commands === undefined
+          ? { ...base, success: false, error: "commands unavailable" }
+          : { ...base, data: commands };
       case "new_session": {
         const cancelled = vetoNewSession;
         vetoNewSession = false;
@@ -525,6 +536,9 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
     queueModels: (value) => {
       models = value;
     },
+    setCommands: (value) => {
+      commands = value;
+    },
     vetoNextNewSession: () => {
       vetoNewSession = true;
     },
@@ -553,20 +567,25 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
 
 const makeFakePi: Effect.Effect<FakePi> = makeFakePiWithResponses();
 
+const fakePi = (commands: unknown) =>
+  makeFakePi.pipe(Effect.tap((fake) => Effect.sync(() => fake.setCommands(commands))));
+
 const makeAdapter = Effect.fnUntraced(function* (
   fake: FakePi,
   launchArgs = "",
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
+  discoveryFake?: FakePi,
 ) {
-  const spawner =
-    forkFake === undefined
-      ? fake.spawner
-      : ChildProcessSpawner.make((command) =>
-          ChildProcess.isStandardCommand(command) && command.args.includes("--fork")
-            ? forkFake.spawner.spawn(command)
-            : fake.spawner.spawn(command),
-        );
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (ChildProcess.isStandardCommand(command)) {
+      if (command.args.includes("--fork") && forkFake !== undefined)
+        return forkFake.spawner.spawn(command);
+      if (command.args.includes("--no-session") && discoveryFake !== undefined)
+        return discoveryFake.spawner.spawn(command);
+    }
+    return fake.spawner.spawn(command);
+  });
   if (continuationRequests !== undefined) {
     return yield* PiAdapterV2Driver.create({
       instanceId: PI_INSTANCE_ID,
@@ -685,6 +704,343 @@ const startTurn = Effect.fnUntraced(function* (
 });
 
 describe("PiAdapterV2", () => {
+  it.effect("applies the discovered skill allowlist to startup, native resume, and fork", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const allowed = `${cwd}/allowed/SKILL.md`;
+      const denied = `${cwd}/denied/SKILL.md`;
+      for (const name of ["allowed", "denied"]) {
+        yield* fs.makeDirectory(`${cwd}/${name}`);
+        yield* fs.writeFileString(`${cwd}/${name}/SKILL.md`, name);
+      }
+      const probe = yield* fakePi({
+        commands: [
+          { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
+          { name: "skill:private:denied", source: "skill", sourceInfo: { path: denied } },
+          { name: "other-command", source: "extension" },
+        ],
+      });
+      const fake = yield* fakePi({
+        commands: [
+          { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
+          { name: PI_T3_SERVICE_TIER_COMMAND, source: "extension" },
+        ],
+      });
+      const forkFake = yield* makeFakePi;
+      const adapter = yield* makeAdapter(
+        fake,
+        "--approve --extension example.ts",
+        forkFake,
+        undefined,
+        probe,
+      );
+      assert.isTrue(adapter.supportsSkillDenyList);
+      const policy = {
+        ...runtimePolicy,
+        cwd,
+        deniedSkills: ["private:denied"],
+        workspace: {
+          folders: [
+            { name: "App", path: cwd, isGitRepository: true },
+            { name: "Docs", path: `${cwd}/docs`, isGitRepository: false },
+          ],
+          extraRoots: [],
+        },
+      };
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: policy,
+        initialNativeThreadId: FAKE_SESSION_FILE,
+      });
+      assert.include(probe.lastSpawn().args, "example.ts");
+      assert.notInclude(probe.lastSpawn().args, "--no-skills");
+      assert.include(fake.lastSpawn().args, "--session");
+      assert.include(fake.lastSpawn().args, "--no-skills");
+      assert.notInclude(fake.lastSpawn().args, "--no-extensions");
+      assert.include(fake.lastSpawn().args, "example.ts");
+      assert.include(fake.lastSpawn().args, allowed);
+      assert.notInclude(fake.lastSpawn().args, denied);
+      assert.include(fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV] ?? "", "private:denied");
+      const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
+      if (typeof framing !== "string") return assert.fail("expected Pi framing in the environment");
+      assert.include(framing, "<workspace_folders>");
+      assert.include(framing, "Docs");
+      const source = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: policy,
+      });
+      const forkFile = "/fake/restricted-fork.jsonl";
+      forkFake.queueState({ sessionFile: forkFile });
+      fake.queueState({ sessionFile: forkFile });
+      yield* runtime.forkThread({
+        sourceProviderThread: source,
+        targetThreadId: ThreadId.make("restricted-fork"),
+        runtimePolicy: policy,
+      });
+      assert.include(forkFake.lastSpawn().args, "--no-skills");
+      assert.include(forkFake.lastSpawn().args, allowed);
+      assert.notInclude(forkFake.lastSpawn().args, denied);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
+      commands: [{ name: "skill:private", source: "skill", path: "/fake/skill.md" }],
+      detail: "denied skill 'private' from '/fake/skill.md'",
+    },
+    { commands: [], detail: "T3 extension required" },
+  ])("refuses a restricted Pi process and reports $detail", ({ commands, detail }) =>
+    Effect.gen(function* () {
+      const probe = yield* fakePi({ commands: [] });
+      const fake = yield* fakePi({ commands });
+      const adapter = yield* makeAdapter(fake, "", undefined, undefined, probe);
+      const error = yield* Effect.flip(
+        adapter.openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: { ...runtimePolicy, deniedSkills: ["private"] },
+        }),
+      );
+      assert.include(error.message, detail);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refuses a turn before prompting when Pi has added a denied skill since startup", () =>
+    Effect.gen(function* () {
+      const commands = [{ name: PI_T3_SERVICE_TIER_COMMAND, source: "extension" }];
+      const probe = yield* fakePi({ commands: [] });
+      const fake = yield* fakePi({ commands });
+      const adapter = yield* makeAdapter(fake, "", undefined, undefined, probe);
+      const policy = { ...runtimePolicy, deniedSkills: ["private"] };
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: policy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: policy,
+      });
+      fake.setCommands({
+        commands: [
+          ...commands,
+          {
+            name: "skill:private",
+            source: "skill",
+            sourceInfo: { path: "/fake/private/SKILL.md" },
+          },
+        ],
+      });
+      const error = yield* Effect.flip(
+        startTurn(
+          runtime,
+          providerThread,
+          "default",
+          [],
+          "Hello pi",
+          undefined,
+          1,
+          THREAD_ID,
+          false,
+          policy,
+        ),
+      );
+      assert.equal(error._tag, "ProviderAdapterTurnStartError");
+      assert.equal(
+        knownProviderFailureMessage(error),
+        "Pi loaded denied skill 'private' from '/fake/private/SKILL.md'",
+      );
+      assert.lengthOf(
+        fake.allRequests().filter((request) => request.type === "get_commands"),
+        2,
+      );
+      assert.notInclude(
+        fake.allRequests().map((request) => request.type),
+        "prompt",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["--skill /tmp/skill", "--skill=/tmp/skill", "--no-skills", "-ns"])(
+    "refuses the configured skill-loading argument %s before spawning",
+    (launchArgs) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const adapter = yield* makeAdapter(fake, launchArgs);
+        const error = yield* Effect.flip(
+          adapter.openSession({
+            threadId: THREAD_ID,
+            providerSessionId: SESSION_ID,
+            modelSelection: modelSelection("default"),
+            runtimePolicy: { ...runtimePolicy, deniedSkills: ["private"] },
+          }),
+        );
+        assert.include(error.message, launchArgs.split(/[ =]/)[0]!);
+        assert.deepEqual(fake.lastSpawn().args, []);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([undefined, { commands: [{ name: "skill:private", source: "skill" }] }])(
+    "refuses to start after failed or incomplete skill discovery (%j)",
+    (commands) =>
+      Effect.gen(function* () {
+        const probe = yield* fakePi(commands);
+        const fake = yield* makeFakePi;
+        const adapter = yield* makeAdapter(fake, "", undefined, undefined, probe);
+        const error = yield* Effect.flip(
+          adapter.openSession({
+            threadId: THREAD_ID,
+            providerSessionId: SESSION_ID,
+            modelSelection: modelSelection("default"),
+            runtimePolicy: { ...runtimePolicy, deniedSkills: ["private"] },
+          }),
+        );
+        assert.match(error.message, /discover.*skills/i);
+        assert.deepEqual(fake.lastSpawn().args, []);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("aggregates assistant message usage into turnTokenUsage on turn completion", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 100, output: 20, cacheRead: 300, cacheWrite: 50 },
+          stopReason: "toolUse",
+        },
+      });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 50, output: 30, cacheRead: 500, cacheWrite: 0 },
+          stopReason: "stop",
+        },
+      });
+      fake.queueState({ isStreaming: false });
+      yield* fake.emit({ type: "agent_settled" });
+      const updated = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.isTrue(updated.type === "provider_turn.updated");
+      if (updated.type !== "provider_turn.updated") return;
+      assert.deepEqual(updated.providerTurn.turnTokenUsage, {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 1000,
+        outputTokens: 50,
+        cachedInputTokens: 800,
+        cacheCreationTokens: 50,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("requires Pi to report the delegated cwd before registering a thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspace = yield* fs.makeTempDirectoryScoped();
+        const checkout = `${workspace}/checkout`;
+        const alias = `${workspace}/alias`;
+        yield* fs.makeDirectory(checkout);
+        yield* fs.symlink(checkout, alias);
+        const policy = { ...runtimePolicy, cwd: alias, matchProviderSessionCwd: true as const };
+        const model = modelSelection("default");
+        const physicalCheckout = yield* fs.realPath(checkout);
+        yield* fs.makeDirectory(`${workspace}/other`);
+        for (const cwd of [`${workspace}/other`, undefined, physicalCheckout]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const fake = yield* makeFakePi;
+              const adapter = yield* makeAdapter(fake);
+              if (cwd !== undefined) {
+                yield* fake.emit({
+                  type: "extension_ui_request",
+                  method: "setStatus",
+                  statusKey: "t3-session-cwd",
+                  statusText: cwd,
+                });
+              }
+              const runtime = yield* adapter.openSession({
+                threadId: THREAD_ID,
+                providerSessionId: SESSION_ID,
+                modelSelection: model,
+                runtimePolicy: policy,
+              });
+              const result = yield* runtime
+                .ensureThread({ threadId: THREAD_ID, modelSelection: model, runtimePolicy: policy })
+                .pipe(Effect.result);
+              if (cwd === physicalCheckout) {
+                if (result._tag !== "Success") return assert.fail(String(result.failure));
+                assert.equal(result.success.nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
+              } else {
+                if (result._tag !== "Failure")
+                  return assert.fail("Pi registered without a matching cwd");
+                assert.match(String(result.failure.cause), /Pi.*working directory/);
+              }
+            }),
+          );
+        }
+      }),
+    ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    {
+      selected: "amazon-bedrock/us.anthropic.claude-opus-5-5",
+      piDefault: "acme/large",
+      refusal: "T3 Code runs Anthropic models only through Claude",
+    },
+    {
+      selected: "default",
+      piDefault: "anthropic/claude-sonnet-5",
+      refusal: "T3 Code runs Anthropic models only through Claude",
+    },
+    {
+      selected: "google/gemini-3-pro",
+      piDefault: "acme/large",
+      refusal: "T3 Code runs Gemini models only through Antigravity",
+    },
+  ])("refuses to run $selected through Pi", ({ selected, piDefault, refusal }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const [provider, id] = piDefault.split("/");
+      fake.queueState({ sessionFile: FAKE_SESSION_FILE, model: { provider, id } });
+      const { runtime } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection(selected),
+        runtimePolicy,
+      });
+      const error = yield* startTurn(runtime, providerThread, selected).pipe(Effect.flip);
+      assert.include(String(error.cause), refusal);
+      assert.isFalse(
+        fake
+          .allRequests()
+          .some((request) => request.type === "prompt" || request.type === "set_model"),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
   it.effect("rejects unsupported Plan mode before opening a session or starting a turn", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1588,14 +1944,14 @@ describe("PiAdapterV2", () => {
         const providerThread = yield* Fiber.join(registering);
         assert.equal(providerThread.id, persisted.id);
         assert.isFalse(fake.allRequests().some((request) => request.type === "switch_session"));
-        yield* startTurn(runtime, providerThread, "anthropic/claude-sonnet");
+        yield* startTurn(runtime, providerThread, "acme/acme-sonnet");
         assert.equal((yield* fake.takeRequest("prompt"))["message"], "Hello pi");
         yield* fake.emit({ type: "agent_start" });
         yield* fake.emit({ type: "agent_settled" });
         yield* takeEvent((event) => event.type === "turn.terminal");
 
         const resumed = yield* runtime.resumeThread({ providerThread });
-        yield* startTurn(runtime, resumed, "anthropic/claude-sonnet", [], "Continue", undefined, 2);
+        yield* startTurn(runtime, resumed, "acme/acme-sonnet", [], "Continue", undefined, 2);
         assert.equal((yield* fake.takeRequest("prompt"))["message"], "Continue");
         assert.isFalse(fake.allRequests().some((request) => request.type === "switch_session"));
         assert.equal(
@@ -1781,9 +2137,9 @@ describe("PiAdapterV2", () => {
       const fake = yield* makeFakePi;
       fake.queueState({
         sessionFile: FAKE_SESSION_FILE,
-        model: { provider: "anthropic", id: "large", contextWindow: 1_000_000 },
+        model: { provider: "acme", id: "large", contextWindow: 1_000_000 },
       });
-      fake.queueModels([{ provider: "anthropic", id: "small", contextWindow: 32_000 }]);
+      fake.queueModels([{ provider: "acme", id: "small", contextWindow: 32_000 }]);
       const { runtime } = yield* openRuntime(fake);
       const providerThread = yield* runtime.ensureThread({
         threadId: THREAD_ID,
@@ -1800,19 +2156,19 @@ describe("PiAdapterV2", () => {
           modelContextWindow: runtime.getModelContextWindow?.(modelSelection(model)),
         });
       assert.equal(budget("default"), 64_000);
-      assert.equal(budget("anthropic/large"), 64_000);
-      assert.equal(runtime.getModelContextWindow?.(modelSelection("anthropic/small")), 32_000);
-      assert.equal(budget("anthropic/small"), 0);
-      assert.isUndefined(runtime.getModelContextWindow?.(modelSelection("anthropic/unknown")));
+      assert.equal(budget("acme/large"), 64_000);
+      assert.equal(runtime.getModelContextWindow?.(modelSelection("acme/small")), 32_000);
+      assert.equal(budget("acme/small"), 0);
+      assert.isUndefined(runtime.getModelContextWindow?.(modelSelection("acme/unknown")));
       assert.isUndefined(
         runtime.getModelContextWindow?.({
           instanceId: ProviderInstanceId.make("other-pi"),
-          model: "anthropic/large",
+          model: "acme/large",
         }),
       );
       fake.queueState({
         sessionFile: "/fake/replacement.jsonl",
-        model: { provider: "anthropic", id: "small", contextWindow: 32_000 },
+        model: { provider: "acme", id: "small", contextWindow: 32_000 },
       });
       yield* runtime.ensureThread({
         threadId: THREAD_ID,
@@ -1896,7 +2252,7 @@ describe("PiAdapterV2", () => {
       // A provider registered after the session started, e.g. by an extension reload.
       fake.queueModels([
         { provider: "openrouter", id: "openrouter/auto" },
-        { provider: hub, id: "claude-haiku-4-5" },
+        { provider: hub, id: "acme-haiku-4-5" },
       ]);
       yield* startTurn(
         runtime,
@@ -1904,24 +2260,24 @@ describe("PiAdapterV2", () => {
         "default",
         [],
         "Second",
-        modelSelection(`${hub}/claude-haiku-4-5`),
+        modelSelection(`${hub}/acme-haiku-4-5`),
         2,
       );
       const hubRequest = yield* fake.takeRequest("set_model");
       assert.deepEqual(
         { provider: hubRequest["provider"], modelId: hubRequest["modelId"] },
-        { provider: hub, modelId: "claude-haiku-4-5" },
+        { provider: hub, modelId: "acme-haiku-4-5" },
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect.each(["anthropic/model-b"])(
+  it.effect.each(["acme/model-b"])(
     "preserves explicit thinking when switching models to %s in the same runtime",
     (targetModel) =>
       Effect.gen(function* () {
         const fake = yield* makeFakePi;
         fake.queueState({
-          model: { provider: "anthropic", id: "model-b" },
+          model: { provider: "acme", id: "model-b" },
           thinkingLevel: "high",
           sessionFile: FAKE_SESSION_FILE,
         });
@@ -1943,7 +2299,7 @@ describe("PiAdapterV2", () => {
           "default",
           [],
           "First",
-          selection("anthropic/model-a"),
+          selection("acme/model-a"),
         );
         yield* fake.takeRequest("prompt");
         yield* fake.emit({ type: "agent_start" });
@@ -2097,11 +2453,11 @@ describe("PiAdapterV2", () => {
 
         yield* startTurn(runtime, providerThread, "default", [], "Hello pi", {
           instanceId: PI_INSTANCE_ID,
-          model: "anthropic/model-a",
+          model: "acme/model-a",
           options: [{ id: "thinking", value: "high" }],
         });
         const modelRequest = yield* fake.takeRequest("set_model");
-        assert.equal(modelRequest["provider"], "anthropic");
+        assert.equal(modelRequest["provider"], "acme");
         assert.equal(modelRequest["modelId"], "model-a");
         const levelRequest = yield* fake.takeRequest("set_thinking_level");
         assert.equal(levelRequest["level"], "high");
@@ -2138,7 +2494,7 @@ describe("PiAdapterV2", () => {
           "Hello pi",
           {
             instanceId: PI_INSTANCE_ID,
-            model: failFirstRestore === "previous" ? "anthropic/model-a" : "default",
+            model: failFirstRestore === "previous" ? "acme/model-a" : "default",
             ...(failFirstRestore === "previous"
               ? { options: [{ id: "thinking", value: "high" }] }
               : {}),
@@ -2151,16 +2507,13 @@ describe("PiAdapterV2", () => {
           failFirstRestore === "previous" ? "high" : "medium",
         ]);
         assert.deepEqual(fake.promptModels, [
-          "anthropic/model-a",
-          failFirstRestore === "previous" ? "anthropic/model-a" : "xai/grok-4.6",
+          "acme/model-a",
+          failFirstRestore === "previous" ? "acme/model-a" : "xai/grok-4.6",
         ]);
         const replayModel = fake
           .allRequests()
           .findLast((request) => request["type"] === "set_model")!;
-        assert.equal(
-          replayModel["provider"],
-          failFirstRestore === "previous" ? "anthropic" : "xai",
-        );
+        assert.equal(replayModel["provider"], failFirstRestore === "previous" ? "acme" : "xai");
         assert.equal(
           replayModel["modelId"],
           failFirstRestore === "previous" ? "model-a" : "grok-4.6",
@@ -2213,7 +2566,7 @@ describe("PiAdapterV2", () => {
         startedAt: null,
         completedAt: null,
       });
-      yield* startTurn(runtime, source, "anthropic/claude-sonnet");
+      yield* startTurn(runtime, source, "acme/acme-sonnet");
       yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
       yield* fake.emit({ type: "agent_settled" });
@@ -2249,16 +2602,7 @@ describe("PiAdapterV2", () => {
         fake.allRequests().some((request) => request.type === "fork" || request.type === "clone"),
       );
       const adopted = { ...forked, id: ProviderThreadId.make("pending-fork-row") };
-      yield* startTurn(
-        runtime,
-        adopted,
-        "anthropic/claude-sonnet",
-        [],
-        "Continue",
-        undefined,
-        1,
-        target,
-      );
+      yield* startTurn(runtime, adopted, "acme/acme-sonnet", [], "Continue", undefined, 1, target);
       yield* fake.takeRequest("prompt");
       assert.equal(fake.allRequests().filter((request) => request.type === "set_model").length, 2);
       yield* fake.emit({ type: "agent_start" });
@@ -3103,7 +3447,7 @@ describe("PiAdapterV2", () => {
         const { runtime, takeEvent } = yield* openRuntime(fake);
         const selection: ModelSelection = {
           instanceId: PI_INSTANCE_ID,
-          model: "anthropic/model-a",
+          model: "acme/model-a",
           options: [{ id: "thinking", value: "high" }],
         };
         const providerThread = yield* runtime.ensureThread({
@@ -3111,23 +3455,16 @@ describe("PiAdapterV2", () => {
           modelSelection: selection,
           runtimePolicy,
         });
-        yield* startTurn(
-          runtime,
-          providerThread,
-          "anthropic/model-a",
-          [],
-          "/preset fast",
-          selection,
-        );
+        yield* startTurn(runtime, providerThread, "acme/model-a", [], "/preset fast", selection);
         yield* fake.takeRequest("prompt");
         yield* fake.emit({ type: "agent_start" });
         fake.changeNatively(change);
         yield* fake.emit({ type: "agent_settled" });
         yield* takeEvent((event) => event.type === "turn.terminal");
 
-        yield* startTurn(runtime, providerThread, "anthropic/model-a", [], "Next", selection, 2);
+        yield* startTurn(runtime, providerThread, "acme/model-a", [], "Next", selection, 2);
         yield* fake.takeRequest("prompt");
-        assert.deepEqual(fake.promptModels, ["anthropic/model-a", "anthropic/model-a"]);
+        assert.deepEqual(fake.promptModels, ["acme/model-a", "acme/model-a"]);
         assert.deepEqual(fake.promptThinkingLevels, ["high", "high"]);
         assert.equal(
           fake.allRequests().filter((request) => request["type"] === "set_model").length,
@@ -3141,7 +3478,7 @@ describe("PiAdapterV2", () => {
       const fake = yield* makeFakePi;
       fake.queueState({
         sessionFile: FAKE_SESSION_FILE,
-        model: { provider: "anthropic", id: "large", contextWindow: 1_000_000 },
+        model: { provider: "acme", id: "large", contextWindow: 1_000_000 },
       });
       const { runtime, takeEvent } = yield* openRuntime(fake);
       const providerThread = yield* runtime.ensureThread({

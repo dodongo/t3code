@@ -1074,6 +1074,7 @@ describe("CursorAdapterV2", () => {
           providerThread,
           modelSelection: turnModelSelection,
           runtimePolicy,
+          agentFeedback: "auto" as const,
           ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
           runId: RunId.make(`cursor-device-run-${runOrdinal}`),
           runOrdinal,
@@ -1114,18 +1115,22 @@ describe("CursorAdapterV2", () => {
       });
 
       yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, true));
+      assert.deepEqual(yield* send(), told(false, false, true));
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* send(true);
       assert.deepEqual(
         yield* send(),
-        told(true, true, true),
+        told(false, false, true),
         "compaction drops what the conversation was told",
       );
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
       yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, false), "device access turned on later");
+      assert.deepEqual(
+        yield* send(),
+        told(false, false, false),
+        "device access does not inject tool guidance",
+      );
       assert.deepEqual(yield* send(), told(false, false, false));
 
       assert.deepEqual(
@@ -1176,7 +1181,7 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(false, false, true),
         "auto-compaction drops what the conversation was told",
       );
       assert.deepEqual(
@@ -1215,7 +1220,7 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(false, false, true),
         "the rewound conversation may have dropped instructions a later turn carried",
       );
 
@@ -1237,7 +1242,7 @@ describe("CursorAdapterV2", () => {
       providerThread = rolledBack.providerThread;
       assert.deepEqual(
         yield* send(false, false, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(false, false, true),
         "the fresh agent after a rollback has been told nothing",
       );
 

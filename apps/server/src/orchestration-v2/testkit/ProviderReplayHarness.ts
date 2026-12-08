@@ -300,6 +300,8 @@ export function layerWithRegistry<Error>(
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2Shape,
     ) => ProjectionStore.ProjectionStoreV2Shape;
+    readonly workspace?: string;
+    readonly vcsProcessLayer?: Layer.Layer<VcsProcess.VcsProcess>;
     readonly managedPolicy?: ManagedPolicyDocument;
     /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
     readonly providerInstances?: Partial<
@@ -325,9 +327,11 @@ export function layerWithRegistry<Error>(
   const layerScenarioWorkspacePolicy = Layer.effect(
     RuntimePolicy.RuntimePolicyV2,
     Effect.gen(function* () {
-      const workspace = yield* checkpointWorkspace(
-        scenario.name.replace(/[^a-z0-9_-]+/gi, "-"),
-      ).pipe(Effect.orDie);
+      const workspace =
+        options.workspace ??
+        (yield* checkpointWorkspace(scenario.name.replace(/[^a-z0-9_-]+/gi, "-")).pipe(
+          Effect.orDie,
+        ));
       return {
         resolve: (input) =>
           Effect.succeed({
@@ -392,6 +396,7 @@ export function layerWithRegistry<Error>(
   const layerCommandReceiptStoreProvided = CommandReceiptStore.layer.pipe(
     Layer.provide(layerDatabase),
   );
+  const layerVcsProcess = options.vcsProcessLayer ?? VcsProcess.layer;
   const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -403,6 +408,7 @@ export function layerWithRegistry<Error>(
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
         GitVcsDriver.layer.pipe(
+          Layer.provide(layerVcsProcess),
           Layer.provide(layerServerConfig),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
@@ -410,7 +416,7 @@ export function layerWithRegistry<Error>(
     ),
   );
   const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
-    Layer.provide(VcsProcess.layer),
+    Layer.provide(layerVcsProcess),
     Layer.provide(layerServerConfig),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
@@ -492,6 +498,7 @@ export function layerWithRegistry<Error>(
           tryHandlePromptCommand: () => Effect.succeed(false),
         }),
         layerRunExecutionServiceProvided,
+        layerProvidedRegistry,
         layerRuntime,
         layerServerConfig,
         layerServerSettings,

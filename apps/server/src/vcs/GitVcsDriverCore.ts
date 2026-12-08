@@ -51,6 +51,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
+import { NestedReviewHooks } from "../fork/vcs/nestedReview.ts";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -5858,6 +5859,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return stdout.trim();
   });
 
+  const isPathWithinRoot = (root: string, candidate: string) => {
+    const relative = path.relative(root, candidate);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+
   const prepareUntrackedReviewIndexOrReason = Effect.fn("prepareUntrackedReviewIndex")(function* (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
@@ -5865,6 +5874,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     allowPartial: boolean,
     knownIndexPath?: string,
     gitConfigArgs: ReadonlyArray<string> = [],
+    extractNestedRepos = false,
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -5904,11 +5914,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if ("unavailable" in untracked) return untracked;
     // ls-files lists a nested repository with a trailing slash; its diff path has none.
-    const paths = splitNullSeparatedGitStdoutPaths(untracked).filter(
+    const matched = splitNullSeparatedGitStdoutPaths(untracked).filter(
       (candidate) =>
         onlyPath === undefined || candidate === onlyPath || candidate === `${onlyPath}/`,
     );
-    if (paths.length === 0) return { env: undefined, omitted: false };
+    const { paths, untrackedNestedRepos } =
+      extractNestedRepos && onlyPath === undefined && nestedReview
+        ? yield* nestedReview.splitUntracked(cwd, matched)
+        : { paths: matched, untrackedNestedRepos: [] };
+    if (paths.length === 0) return { env: undefined, omitted: false, untrackedNestedRepos };
     if (paths.length > REVIEW_UNTRACKED_MAX_FILES)
       return { unavailable: "Too many untracked files to count." };
     const index = yield* prepareReviewIndex(
@@ -5934,16 +5948,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (index.omitted && !allowPartial)
       return { unavailable: "Untracked files are too large to count." };
-    return index;
+    return { ...index, untrackedNestedRepos };
   });
   const prepareUntrackedReviewIndex = (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
     onlyPath?: string,
+    extractNestedRepos = false,
+    gitConfigArgs: ReadonlyArray<string> = [],
   ) =>
-    prepareUntrackedReviewIndexOrReason(cwd, pathArgs, onlyPath, true).pipe(
-      Effect.map((result) => ("unavailable" in result ? null : result)),
-    );
+    prepareUntrackedReviewIndexOrReason(
+      cwd,
+      pathArgs,
+      onlyPath,
+      true,
+      undefined,
+      gitConfigArgs,
+      extractNestedRepos,
+    ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
+
+  const nestedReviewFactory = Option.getOrUndefined(yield* Effect.serviceOption(NestedReviewHooks));
+  const nestedReview: ReturnType<NestedReviewHooks["Service"]> | undefined = nestedReviewFactory?.({
+    fileSystem,
+    path,
+    executeGit,
+    isPathWithinRoot,
+    isUnbornHeadStderr,
+    readEmptyTreeHash,
+    parseReviewNumstat,
+    metadataLimit: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+    prepareUntrackedReviewIndex,
+  });
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
     cwd: string,
@@ -6041,10 +6076,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: remembered.detail,
       });
     }
+    const trackedNestedRepos = nestedReview ? yield* nestedReview.listTrackedGitlinkPaths(cwd) : [];
+    const trackedExcludePathspecs = nestedReview?.excludePathspecs(trackedNestedRepos) ?? [];
     // Status always lists untracked files, so no roots means there are none to scan.
     const untracked =
       roots.length === 0
-        ? { env: undefined, omitted: false }
+        ? { env: undefined, omitted: false, untrackedNestedRepos: [] as ReadonlyArray<string> }
         : yield* prepareUntrackedReviewIndexOrReason(
             cwd,
             pathspecs,
@@ -6052,6 +6089,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             false,
             options?.indexPath,
             WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            true,
           );
     if ("unavailable" in untracked) {
       const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
@@ -6081,7 +6119,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
         // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "diff-index",
+          "-M",
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+          ...trackedExcludePathspecs,
+        ],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
@@ -6130,6 +6177,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     for (const file of parseReviewNumstatWithMeta(result.stdout).files) {
       insertions += file.additions;
       deletions += file.deletions;
+    }
+    if (nestedReview) {
+      const nested = yield* nestedReview.readTotals(
+        cwd,
+        trackedNestedRepos,
+        untracked.untrackedNestedRepos,
+      );
+      insertions += nested.insertions;
+      deletions += nested.deletions;
     }
     return { baseRef, insertions, deletions };
   }, Effect.scoped);
@@ -7319,6 +7375,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
           : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
 
+    if (nestedReview && input.file) {
+      const preview = yield* nestedReview.previewFile(
+        cwd,
+        input,
+        repository.currentBranch,
+        dirtyRef,
+        review,
+        patchLimit,
+        hashDiff,
+      );
+      if (preview) return preview;
+    }
+
+    const trackedNestedRepos =
+      input.file || tracked || !nestedReview
+        ? []
+        : yield* nestedReview.listTrackedGitlinkPaths(cwd);
+    const outerPathArgs = [
+      ...pathArgs,
+      ...(nestedReview?.excludePathspecs(trackedNestedRepos) ?? []),
+    ];
+
     const diffArgs = [
       ...REVIEW_DIFF_ARGS,
       ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
@@ -7331,7 +7409,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
-        [...args, ref, "--", ...pathArgs],
+        [...args, ref, "--", ...outerPathArgs],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
       );
       if (result.exitCode === 0) {
@@ -7348,7 +7426,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const stdout = yield* runGitStdoutWithOptions(
           "GitVcsDriver.getReviewDiffPreview.unbornStat",
           cwd,
-          [...args, emptyTree, "--", ...pathArgs],
+          [...args, emptyTree, "--", ...outerPathArgs],
           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
         );
         return {
@@ -7397,7 +7475,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const patch = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.patch",
         cwd,
+<<<<<<< ours
         [...diffArgs, ...patchArgs, stat.ref, "--", ...pathArgs],
+=======
+        [...diffArgs, "--patch", stat.ref, "--", ...outerPathArgs],
+>>>>>>> theirs
         { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
       );
       if (input.file === undefined) return { ...patch, files: stat.files };
@@ -7412,13 +7494,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
       const untracked =
         input.trackedOnly || indexed
-          ? { env: undefined, omitted: false }
-          : yield* prepareUntrackedReviewIndex(cwd, pathArgs, input.file?.path);
+          ? { env: undefined, omitted: false, untrackedNestedRepos: [] as ReadonlyArray<string> }
+          : yield* prepareUntrackedReviewIndex(cwd, pathArgs, input.file?.path, !input.file);
+      const nestedRepos = input.file
+        ? []
+        : (nestedReview?.combineNestedPaths(
+            trackedNestedRepos,
+            untracked?.untrackedNestedRepos ?? [],
+          ) ?? []);
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = untracked !== null && !untracked.omitted;
       // With no untracked files to add, the tracked read already is the complete diff.
+<<<<<<< ours
       if (tracked !== undefined && complete && untracked.env === undefined) {
         return [tracked.dirty, tracked.base, true] as const;
+=======
+      if (
+        tracked !== undefined &&
+        complete &&
+        untracked.env === undefined &&
+        nestedRepos.length === 0
+      ) {
+        return [tracked.dirty, tracked.base] as const;
+>>>>>>> theirs
       }
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
       const [dirty, base] =
@@ -7433,10 +7531,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
+<<<<<<< ours
       if (complete) return [dirty, base, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base), false] as const;
+=======
+      const merged = nestedReview
+        ? yield* nestedReview.mergePreview(
+            cwd,
+            input,
+            nestedRepos,
+            dirtyRef,
+            review.mergeBase,
+            dirty,
+            base,
+            metadataOnly,
+            patchLimit,
+          )
+        : ([dirty, base] as const);
+      if (complete) return merged;
+      const incomplete = (ref: string | null, result: typeof dirty) =>
+        ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
+      return [incomplete(dirtyRef, merged[0]), incomplete(review.mergeBase, merged[1])] as const;
+>>>>>>> theirs
     }).pipe(Effect.scoped);
     if (completionUnchanged && input.completionDelta === true) {
       return {
@@ -7447,7 +7565,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       };
     }
     let completionToken: string | undefined;
-    if (input.trackedOnly && reusesTracked && dirtyTrackedResult.files && baseResult.files) {
+    if (
+      input.trackedOnly &&
+      reusesTracked &&
+      trackedNestedRepos.length === 0 &&
+      dirtyTrackedResult.files &&
+      baseResult.files
+    ) {
       completionToken = yield* random.uuidV4();
       trackedReviewPreviews.set(completionToken, {
         key: trackedReviewPreviewKey(input),
@@ -7568,14 +7692,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       detail,
       ...(cause === undefined ? {} : { cause }),
     });
-
-  const isPathWithinRoot = (root: string, candidate: string) => {
-    const relative = path.relative(root, candidate);
-    return (
-      relative === "" ||
-      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-    );
-  };
 
   const readReviewFileAtRevision = Effect.fn("readReviewFileAtRevision")(function* (
     input: ReviewDiffFileContentsInput,
@@ -7732,6 +7848,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { concurrency: 2 },
       );
       return { oldContents, newContents };
+    }
+    if (nestedReview) {
+      const contents = yield* nestedReview.readContents(
+        repositoryRoot,
+        input,
+        readReviewFileAtRevision,
+        readWorkingTreeReviewFile,
+      );
+      if (contents) return contents;
     }
     const oldRevision =
       input.sourceKind === "working-tree"

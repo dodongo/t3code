@@ -16,6 +16,9 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./collectStreamText": "./src/collectStreamText.ts",
+    "./advertisedJsonSchema": "./src/advertisedJsonSchema.ts",
+    "./processRunner": "./src/processRunner.ts",
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
@@ -663,6 +666,10 @@
     "./PtyAdapter": {
       "types": "./src/PtyAdapter.ts",
       "import": "./src/PtyAdapter.ts"
+    },
+    "./markdownImageRedaction": {
+      "types": "./src/markdownImageRedaction.ts",
+      "import": "./src/markdownImageRedaction.ts"
     },
     "./markdownMath": {
       "types": "./src/markdownMath.ts",

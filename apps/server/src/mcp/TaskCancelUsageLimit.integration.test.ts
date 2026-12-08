@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
@@ -12,6 +13,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -703,4 +706,266 @@ it.effect("task_status from another thread names the thread that owns the task",
       assert.include(failure.message, parentThreadId);
     }),
   ),
+);
+
+it.effect.each(["after the failure reaction", "before the failure reaction"] as const)(
+  "keeps the next provider's prompt queued when a limited task is cancelled %s",
+  (timing) => {
+    const alternateInstanceId = ProviderInstanceId.make("claude_alternate");
+    const adapter = makeAdapter(process.cwd(), [], () => Effect.die("Unexpected interrupt"));
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make(`task-cancellation-queue:${timing}`);
+      let threadId = parentThreadId;
+      const queuedSelection = {
+        instanceId: alternateInstanceId,
+        model: "gpt-5.5",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Limited queue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${parentThreadId}:send`),
+          threadId: parentThreadId,
+          messageId: MessageId.make(`${parentThreadId}:send`),
+          text: "Delegate this work.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const [parentRun] = (yield* orchestrator.getThreadProjection(parentThreadId)).runs;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`${parentThreadId}:delegate`),
+          parentThreadId,
+          parentRunId: parentRun!.id,
+          parentNodeId: parentRun!.rootNodeId!,
+          task: "Finish the initial delegated turn.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "settled_only",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const [initialTask] = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        threadId = initialTask!.childThreadId!;
+        const [initialRun] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const occurredAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:initial-completed`),
+              type: "run.updated",
+              threadId,
+              runId: initialRun!.id,
+              occurredAt,
+              payload: { ...initialRun!, status: "completed", completedAt: occurredAt },
+            },
+          ],
+        });
+        yield* TestClock.adjust(1);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.status,
+          "completed",
+        );
+      }
+      const selections = [modelSelection, modelSelection, queuedSelection];
+      for (const [index, selection] of selections.entries()) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${index}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${index}`),
+          text: `Prompt ${index}`,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection: selection,
+          dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+        });
+      }
+      const [active, limited, available] = (yield* orchestrator.getThreadProjection(
+        threadId,
+      )).runs.slice(-3);
+      assert.isDefined(active);
+      assert.isDefined(limited);
+      assert.isDefined(available);
+      const now = yield* DateTime.now;
+      const failure = [
+        {
+          id: EventId.make(`${threadId}:error`),
+          type: "turn-item.updated",
+          threadId,
+          runId: active.id,
+          nodeId: active.rootNodeId!,
+          providerInstanceId: active.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`${threadId}:error`),
+            type: "error",
+            threadId,
+            runId: active.id,
+            nodeId: active.rootNodeId!,
+            providerThreadId: active.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached",
+              code: "usage_limit",
+              retryable: null,
+            },
+          },
+        },
+        {
+          id: EventId.make(`${threadId}:failed`),
+          type: "run.updated",
+          threadId,
+          runId: active.id,
+          providerInstanceId: active.providerInstanceId,
+          occurredAt: now,
+          payload: { ...active, status: "failed", completedAt: now },
+        },
+      ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
+      assert.isDefined(limited.delegatedTaskId);
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (candidate) => candidate.id === limited.delegatedTaskId,
+      );
+      assert.isDefined(task);
+      const drainRunReactions = (label: string) =>
+        Effect.gen(function* () {
+          const barrierId = ThreadId.make(`${threadId}:${label}`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${barrierId}:create`),
+            threadId: barrierId,
+            createdBy: "user",
+            creationSource: "web",
+            projectId: ProjectId.make(`${parentThreadId}:project`),
+            title: "Reaction barrier",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: process.cwd(),
+          });
+          for (const mode of ["start_immediately", "queue_after_active"] as const) {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${barrierId}:${mode}`),
+              threadId: barrierId,
+              messageId: MessageId.make(`${barrierId}:${mode}`),
+              text: mode,
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              dispatchMode: { type: mode },
+            });
+          }
+          const [first, next] = (yield* orchestrator.getThreadProjection(barrierId)).runs;
+          assert.isDefined(first);
+          assert.isDefined(next);
+          const occurredAt = yield* DateTime.now;
+          const observed = yield* Stream.runHead(
+            eventSink
+              .stream({ threadId: barrierId, eventType: "run.updated" })
+              .pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "run.updated" &&
+                    event.payload.id === next.id &&
+                    event.payload.status === "starting",
+                ),
+              ),
+          ).pipe(Effect.forkScoped);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${barrierId}:completed`),
+                type: "run.updated",
+                threadId: barrierId,
+                runId: first.id,
+                occurredAt,
+                payload: { ...first, status: "completed", completedAt: occurredAt },
+              },
+            ],
+          });
+          yield* Fiber.join(observed);
+        });
+      const commandId = CommandId.make(`${threadId}:cancel-task`);
+      if (timing === "before the failure reaction") {
+        yield* eventSink.write({
+          commandId,
+          events: [
+            ...failure,
+            {
+              id: EventId.make(`${threadId}:cancelled`),
+              type: "run.updated",
+              threadId,
+              runId: limited.id,
+              providerInstanceId: limited.providerInstanceId,
+              occurredAt: now,
+              payload: { ...limited, status: "cancelled", completedAt: now },
+            },
+            {
+              id: EventId.make(`${threadId}:task-cancelled`),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              occurredAt: now,
+              payload: { ...task, cancelledRunId: limited.id, updatedAt: now },
+            },
+          ],
+        });
+      } else {
+        yield* eventSink.write({ events: failure });
+        yield* drainRunReactions("failure");
+        yield* orchestrator.cancelDelegatedTask({
+          parentThreadId,
+          taskId: task.id,
+          command: { type: "thread.stop", commandId, threadId },
+          stopDescendants: () => Effect.die("Queued cancellation must not stop descendants"),
+        });
+      }
+      yield* drainRunReactions("cancellation");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.runs.find((run) => run.id === limited.id)?.status, "cancelled");
+      assert.equal(after.runs.find((run) => run.id === available.id)?.status, "queued");
+      assert.notEqual(after.runs.find((run) => run.id === available.id)?.queueHeld, true);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "queued-task-cancellation" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            adapter,
+            { ...adapter, instanceId: alternateInstanceId },
+          ]),
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  },
 );

@@ -107,8 +107,11 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as DeviceHost from "../device/DeviceHost.ts";
-import * as DeviceService from "../device/DeviceService.ts";
+import * as DeviceHost from "@dotfiles/device/DeviceHost";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import * as DeviceClient from "../device/DeviceClient.ts";
+import * as DeviceEnvironment from "../device/DeviceEnvironment.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
@@ -397,6 +400,7 @@ const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionRep
 );
 
 const layerScheduledTasksTest = ScheduledTaskService.layer.pipe(
+  Layer.provide(ForkHooks.noop),
   Layer.provide(
     Layer.mergeAll(
       ManagedPolicy.layerTest(),
@@ -468,9 +472,13 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
 const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   Layer.provideMerge(layerScheduledTasksTest),
   Layer.provideMerge(
-    Layer.effect(
-      DeviceService.DeviceService,
-      DeviceService.makeWithHosts(new Map([[bootedSimulatorHost.id, bootedSimulatorHost]])),
+    DeviceClient.layerLocal.pipe(
+      Layer.provideMerge(
+        Layer.effect(
+          DeviceService.DeviceService,
+          DeviceService.makeWithHosts(new Map([[bootedSimulatorHost.id, bootedSimulatorHost]])),
+        ),
+      ),
     ),
   ),
   Layer.provide(
@@ -512,6 +520,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
     }),
   ),
   Layer.provideMerge(layerResourceCleanupTest),
+  Layer.provide(DeviceEnvironment.layer),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
@@ -10321,6 +10330,12 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
     Layer.mergeAll(
       layerWorkflowAgentThreadsDependencies,
       Layer.succeed(WorkflowForge, unavailableForge),
+<<<<<<< ours
+=======
+      ForkHooks.noop,
+      NodeCrypto.layer,
+      ServerSettings.layerTest(),
+>>>>>>> theirs
     ),
   ),
 );
@@ -13024,4 +13039,264 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
       }),
     );
   },
+);
+
+it.effect.each(["ordinary queue", "superseded delegate", "live queued delegate"] as const)(
+  "keeps queued user selections and pauses only the limited provider in a $0",
+  (queue) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make(`runtime-layer-provider-limit:${queue}`);
+      let threadId = parentThreadId;
+      const queuedSelection = {
+        instanceId: alternateInstanceId,
+        model: "gpt-5.5",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Limited queue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      if (queue !== "ordinary queue") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${parentThreadId}:send`),
+          threadId: parentThreadId,
+          messageId: MessageId.make(`${parentThreadId}:send`),
+          text: "Delegate this work.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const [parentRun] = (yield* orchestrator.getThreadProjection(parentThreadId)).runs;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`${parentThreadId}:delegate`),
+          parentThreadId,
+          parentRunId: parentRun!.id,
+          parentNodeId: parentRun!.rootNodeId!,
+          task: "Finish the initial delegated turn.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "settled_only",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const [initialTask] = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        threadId = initialTask!.childThreadId!;
+        const [initialRun] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const occurredAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:initial-completed`),
+              type: "run.updated",
+              threadId,
+              runId: initialRun!.id,
+              occurredAt,
+              payload: { ...initialRun!, status: "completed", completedAt: occurredAt },
+            },
+          ],
+        });
+        yield* TestClock.adjust(1);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.status,
+          "completed",
+        );
+      }
+      const selections =
+        queue === "live queued delegate"
+          ? [modelSelection, queuedSelection]
+          : [modelSelection, modelSelection, queuedSelection];
+      for (const [index, selection] of selections.entries()) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${index}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${index}`),
+          text: `Prompt ${index}`,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection: selection,
+          dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+        });
+      }
+      if (queue === "live queued delegate") {
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const [preceding, available] = before.runs.slice(-2);
+        assert.isDefined(preceding);
+        assert.isDefined(available);
+        assert.equal(available.status, "queued");
+        assert.isDefined(available.delegatedTaskId);
+        yield* orchestrator.cancelDelegatedTask({
+          parentThreadId,
+          taskId: available.delegatedTaskId!,
+          command: {
+            type: "thread.stop",
+            commandId: CommandId.make(`${threadId}:cancel-live-task`),
+            threadId,
+          },
+          stopDescendants: () => Effect.die("A queued task must not stop the child thread."),
+        });
+        const child = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(child.runs.find((run) => run.id === available.id)?.status, "cancelled");
+        assert.equal(child.runs.find((run) => run.id === preceding.id)?.status, preceding.status);
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        assert.equal(
+          parent.subagents.find((task) => task.id === available.delegatedTaskId)?.status,
+          "cancelled",
+        );
+        return;
+      }
+      const [active, limited, available] = (yield* orchestrator.getThreadProjection(
+        threadId,
+      )).runs.slice(-3);
+      assert.isDefined(active);
+      assert.isDefined(limited);
+      assert.isDefined(available);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: active.id,
+            nodeId: active.rootNodeId!,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:error`),
+              type: "error",
+              threadId,
+              runId: active.id,
+              nodeId: active.rootNodeId!,
+              providerThreadId: active.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Usage limit reached",
+                code: "usage_limit",
+                retryable: null,
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:failed`),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: { ...active, status: "failed", completedAt: now },
+          },
+          {
+            id: EventId.make(`${threadId}:other-session`),
+            type: "provider-session.attached",
+            threadId,
+            providerInstanceId: alternateInstanceId,
+            occurredAt: now,
+            payload: {
+              id: ProviderSessionId.make(`${threadId}:other-session`),
+              driver,
+              providerInstanceId: alternateInstanceId,
+              status: "error",
+              cwd: process.cwd(),
+              model: queuedSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: "Unrelated session error on the other provider",
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:select-other`),
+        threadId,
+        modelSelection: queuedSelection,
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      yield* TestClock.adjust(1);
+      const held = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(held.runs.find((run) => run.id === limited.id)?.status, "queued");
+      const blocked = yield* orchestrator
+        .dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${threadId}:blocked`),
+          threadId,
+        })
+        .pipe(Effect.flip);
+      assert.equal(blocked._tag, "OrchestratorDispatchError");
+
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:select-original`),
+        threadId,
+        modelSelection,
+      });
+      if (queue !== "ordinary queue") {
+        assert.notEqual(held.runs.find((run) => run.id === limited.id)?.queueHeld, true);
+        assert.notEqual(held.runs.find((run) => run.id === available.id)?.queueHeld, true);
+        assert.isDefined(limited.delegatedTaskId);
+        yield* orchestrator.cancelDelegatedTask({
+          parentThreadId,
+          taskId: limited.delegatedTaskId!,
+          command: {
+            type: "thread.stop",
+            commandId: CommandId.make(`${threadId}:cancel-limited-task`),
+            threadId,
+          },
+          stopDescendants: () => Effect.die("A queued task must not stop the child thread."),
+        });
+        yield* TestClock.adjust(1);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const task = parent.subagents.find((task) => task.id === limited.delegatedTaskId);
+        assert.equal(task?.status, "cancelled");
+        assert.deepEqual(task?.completionDelivery, { state: "disposed", observedByRunId: null });
+        assert.equal(
+          parent.subagents.find((task) => task.id === available.delegatedTaskId)?.result,
+          null,
+        );
+        assert.equal(after.runs.find((run) => run.id === limited.id)?.status, "cancelled");
+        assert.equal(after.runs.find((run) => run.id === available.id)?.status, "queued");
+        return;
+      }
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`${threadId}:cancel-limited`),
+        threadId,
+        runId: limited.id,
+      });
+      yield* TestClock.adjust(1);
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const started = after.runs.find((run) => run.id === available.id);
+      assert.equal(started?.status, "starting");
+      assert.deepEqual(started?.modelSelection, queuedSelection);
+      assert.deepEqual(after.thread.modelSelection, queuedSelection);
+    }).pipe(Effect.provide(layerTest)),
 );

@@ -7,7 +7,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ChatImageAttachment,
   CommandId,
-  EnvironmentId,
   NodeId,
   OrchestratorMcpThreadReadResult,
   ProviderDriverKind,
@@ -60,15 +59,14 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 
+import { client, clientScope, declaredFailure, scope, threadId } from "./core.test-support.ts";
+
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+  Layer.provide(NodeServices.layer),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
-const declaredFailure = (result: McpSchema.CallToolResult) => {
-  const text = result.content[0];
-  return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
-};
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
@@ -86,36 +84,11 @@ const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   ),
 );
 
-const threadId = ThreadId.make("mcp-core-thread");
-const scope: McpInvocationContext.McpInvocationScope = {
-  environmentId: EnvironmentId.make("mcp-core-environment"),
-  requestNamespace: "mcp-core-session",
-  thread: {
-    threadId,
-    providerSessionId: "mcp-core-session",
-    providerInstanceId: ProviderInstanceId.make("codex"),
-  },
-  client: undefined,
-  issuedAt: 0,
-  capabilities: new Set(["orchestration"]),
-};
-const client = McpSchema.McpServerClient.of({
-  clientId: 1,
-  protocolVersion: "2025-06-18",
-  clientCapabilities: {},
-  clientInfo: { name: "mcp-core", version: "1" },
-  initializePayload: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "mcp-core", version: "1" },
-  },
-  getClient: Effect.die("unused"),
-});
-
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     expect(server.tools.some(({ tool }) => tool.name === "t3_thread_organize")).toBe(true);
+    expect(server.tools.some(({ tool }) => tool.name === "t3_thread_transfer")).toBe(false);
     const result = yield* server
       .callTool({ name: "t3_thread_organize", arguments: { action: "pin" } })
       .pipe(
@@ -202,6 +175,21 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     expect(
       htmlRenderFromToolItem({ toolName: "mcp__t3-code__html_render", output: result.content }),
     ).toEqual(reference);
+    const autoSized = yield* server
+      .callTool({
+        name: "html_render",
+        arguments: { html: "<p>Auto</p>", title: "Auto" },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(
+      htmlRenderFromToolItem({
+        toolName: "t3-code.html_render",
+        output: autoSized.structuredContent,
+      }),
+    ).toMatchObject({ title: "Auto", height: expect.any(Number) });
     // Only a full-access thread may have the server read a file for it.
     const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope) =>
       server
@@ -453,17 +441,6 @@ it.effect("resolves reused attachment references from stored metadata", () =>
   }),
 );
 
-const clientScope = (
-  access: McpInvocationContext.McpClientCaller["access"],
-): McpInvocationContext.McpInvocationScope => ({
-  environmentId: EnvironmentId.make("mcp-core-environment"),
-  requestNamespace: "client:session-1",
-  thread: undefined,
-  client: { sessionId: "session-1", label: "Claude Code", access },
-  issuedAt: 0,
-  capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
-});
-
 it.effect("a client caller targets any thread within its ceiling and cannot act as a thread", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -498,13 +475,6 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
     expect(declaredFailure(aboveCeiling)).toMatchObject({
       code: "runtime_mode_escalation_denied",
     });
-
-    const forked = yield* call(
-      "t3_thread_transfer",
-      { action: "fork", sourcePoint: { type: "latest_stable" } },
-      clientScope("auto"),
-    );
-    expect(declaredFailure(forked)).toMatchObject({ code: "target_required" });
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(

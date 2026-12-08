@@ -390,6 +390,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
+<<<<<<< ours
 it("closes a completion notification once the thread is read on another client", async () => {
   await using app = setup();
   app.start();
@@ -435,4 +436,27 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
   });
+=======
+it("stays quiet for the thread in view, but sounds for it once the window loses focus", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  state.inApp = true;
+  focused = true;
+  app.start();
+  app.openThread("one", "thread");
+  const completed = (turnId: string, completedAt: string) =>
+    shell({ latestTurn: { turnId, state: "completed", completedAt } });
+  state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z"));
+  expect(state.sound).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(TestNotification.sent).toEqual([]);
+  state.shells.set(
+    "one",
+    shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
+  );
+  focused = false;
+  state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
+  expect(state.sound).toHaveBeenCalledOnce();
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+>>>>>>> theirs
 });

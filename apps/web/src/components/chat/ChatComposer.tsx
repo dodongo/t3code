@@ -45,7 +45,9 @@ import type {
   ScopedThreadRef,
   ServerProvider,
   ThreadId,
+  UsageBudgetStatus,
 } from "@t3tools/contracts";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
@@ -168,7 +170,12 @@ import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+import { useTwoWayVoice } from "../../speech/useTwoWayVoice";
+import { changeVoiceMode, threadVoiceMode, voiceThreadAtom } from "../../speech/voiceReplies";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useAtomValue } from "@effect/atom-react";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
+import { ComposerVoiceButton } from "./ComposerVoiceButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -244,6 +251,7 @@ import {
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import { ComposerUsageMeters } from "./ComposerUsageMeters";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -461,8 +469,9 @@ export interface ChatComposerProps {
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
   resumeCompactionTokens: number | null;
-  keepFullHistory: boolean;
-  onToggleKeepFullHistory: () => void;
+  contextWindow: ContextWindowSnapshot | null;
+  sessionCacheHitPercent: number | null;
+  usageBudget: UsageBudgetStatus | null;
   onUsageLimitsCommand?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
@@ -1453,7 +1462,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? gt`Sending when ready`
     : showResumeAction
       ? gt`Resume thread`
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
+      : props.resumeCompactionTokens !== null
         ? gt`Open composer to compact and send`
         : gt`Send message`;
   const showMobilePendingAnswerActions =
@@ -2106,6 +2115,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const voiceMode = threadVoiceMode(useAtomValue(voiceThreadAtom), routeThreadRef);
+  const twoWay = voiceMode === "twoWay";
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: activeProjectId,
@@ -2136,6 +2147,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 })),
         },
     readDraft: () => {
+      if (twoWayRecording.current) return { text: "", selection: { start: 0, end: 0 } };
       const snapshot = readComposerSnapshot();
       return {
         text: snapshot.value,
@@ -2146,6 +2158,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       };
     },
     commitDraft: (text, selection) => {
+      if (twoWayRecording.current) return;
       const snapshot = readComposerSnapshot();
       const applied = applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
@@ -2157,9 +2170,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       window.requestAnimationFrame(() => composerEditorRef.current?.focusAt(cursor));
     },
   });
-  const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  const voiceInputActive = speechInput.blocksSubmission && !twoWay;
+  const { submitAfterDictation } = speechInput;
   // A compact footer gives the dictation capsule the whole row beside the send button.
-  const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
+  const dictating = !twoWay && speechInput.state.phase !== "idle";
+  const dictationTakesFooter = isComposerFooterCompact && dictating;
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -2180,14 +2195,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-    (speechInput.preparing ? gt`Preparing voice input` : null);
+    (speechInput.preparing && !twoWay ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
-    disabled: dictationDisabled,
+    disabled: dictationDisabled || twoWay,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
@@ -2608,6 +2623,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  const twoWayRecording = useTwoWayVoice({
+    active: twoWay,
+    disabled: dictationDisabled,
+    speech: speechInput,
+    onSpoken: (transcript) => {
+      const draft = promptRef.current;
+      const text = draft.trim() === "" ? `🎙  ${transcript}` : `${draft.trimEnd()} ${transcript}`;
+      if (!applyPromptReplacement(0, draft.length, text, { focusEditorAfterReplace: false }))
+        return;
+      if (draft.trim() === "") submitComposerRef.current();
+    },
+    onStopped: (message) => {
+      toastManager.add({
+        type: "error",
+        title: gt`Two-way voice stopped listening`,
+        description: message,
+      });
+      void changeVoiceMode(appAtomRegistry, routeThreadRef, "oneWay");
+    },
+  });
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
@@ -2739,7 +2774,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
-    !speechInput.freezesEditor &&
+    !(speechInput.freezesEditor && !twoWay) &&
     composerContextRecords.size === 0 &&
     !isComposerApprovalState &&
     !activePendingProgress &&
@@ -4344,8 +4379,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onClick={(event) => {
                       event.stopPropagation();
                       if (showResumeAction) onResume();
-                      else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
-                        expandMobileComposer();
+                      else if (props.resumeCompactionTokens !== null) expandMobileComposer();
                       else submitComposer();
                     }}
                   >
@@ -4554,7 +4588,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||
                       activePendingIsResponding ||
-                      speechInput.freezesEditor
+                      (speechInput.freezesEditor && !twoWay)
                     }
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
@@ -4601,20 +4635,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
-            {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
+            {isComposerCollapsedMobile && !dictating ? null : (
               <div
                 data-chat-composer-footer="true"
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
-                  showMobilePendingAnswerActions &&
-                    speechInput.state.phase === "idle" &&
-                    "hidden sm:flex",
+                  showMobilePendingAnswerActions && !dictating && "hidden sm:flex",
                 )}
               >
                 {composerAttachButton && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
+                {isComposerFooterCompact || dictationTakesFooter ? null : (
+                  <ComposerUsageMeters
+                    contextWindow={props.contextWindow}
+                    cacheHitPercent={props.sessionCacheHitPercent}
+                    budget={props.usageBudget}
+                  />
+                )}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4661,11 +4700,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
-                    hideCompactToggle={dictationTakesFooter}
-                    keepFullHistory={props.keepFullHistory}
-                    onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechInput.available ? (
+                    <ComposerVoiceButton
+                      thread={routeThreadRef}
+                      mode={voiceMode}
+                      keybindings={keybindings}
+                      disabled={!canOperateThread || environmentUnavailable !== null}
+                    />
+                    {speechInput.available && !twoWay ? (
                       <>
                         <ComposerSpeechRecordingPill
                           state={speechInput.state}

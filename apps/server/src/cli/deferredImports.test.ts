@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
@@ -19,6 +21,18 @@ const hooks = vi.hoisted(() => ({
 vi.mock("../server.ts", () => {
   hooks.importsAttempted.push("server");
   throw new Error("server import failed");
+});
+vi.mock("@dotfiles/device/DeviceService", () => {
+  hooks.importsAttempted.push("DeviceService");
+  throw new Error("Device service import failed");
+});
+vi.mock("@dotfiles/device/DeviceServer", () => {
+  hooks.importsAttempted.push("deviceServe");
+  throw new Error("Device server import failed");
+});
+vi.mock("../mcp/McpHttpServer.ts", () => {
+  hooks.importsAttempted.push("McpHttpServer");
+  throw new Error("MCP server import failed");
 });
 vi.mock("../orchestration-v2/runtimeLayer.ts", () => {
   hooks.importsAttempted.push("runtimeLayer");
@@ -39,10 +53,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
   it.effect("runs commands that do not need them without loading them", () =>
     Effect.gen(function* () {
       hooks.importsAttempted.length = 0;
-      for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
+      for (const args of [
+        ["--version"],
+        ["--help"],
+        ["project", "--help"],
+        ["thread", "--help"],
+        ["device", "serve", "--help"],
+      ]) {
         yield* runCli(args);
       }
       assert.deepEqual(hooks.importsAttempted, []);
+    }),
+  );
+
+  it.effect("loads the shared device server only when device serve runs", () =>
+    Effect.gen(function* () {
+      hooks.importsAttempted.length = 0;
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      const exit = yield* runCli(["device", "serve", "--base-dir", baseDir]).pipe(Effect.exit);
+      assert.isTrue(Exit.hasDies(exit));
+      assert.deepEqual(hooks.importsAttempted, ["deviceServe"]);
     }),
   );
 });

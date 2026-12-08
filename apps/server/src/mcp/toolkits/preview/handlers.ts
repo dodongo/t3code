@@ -33,6 +33,7 @@ import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { previewScriptHandler } from "../../../fork/mcp/previewScript.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
@@ -50,7 +51,7 @@ function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAu
   };
 }
 
-const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
+export const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   operation: PreviewAutomationOperation,
   input: unknown,
   timeoutMs?: number,
@@ -75,7 +76,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   });
   if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
   const statusTabId =
-    (operation !== "evaluate" && typeof result === "object" && result !== null
+    (operation !== "evaluate" &&
+    operation !== "script" &&
+    typeof result === "object" &&
+    result !== null
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
   const page = yield* broker
@@ -266,6 +270,7 @@ const handlers = {
       })),
     ),
   ),
+  preview_script: previewScriptHandler(invoke),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),

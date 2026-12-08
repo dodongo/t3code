@@ -284,3 +284,32 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it.each([
+  { skillName: "fixture-plugin:private-skill", source: "plugin or MCP namespace" },
+  { skillName: "mcp__fixture__private-skill", source: "MCP" },
+  { skillName: "missing-skill", source: "unknown" },
+])(
+  "shows a denied Claude skill and its $source source without exposing defect text",
+  ({ skillName, source }) => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const cause = new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver,
+      providerSessionId: ProviderSessionId.make("provider-session:private-id"),
+      cause: new ProviderAdapter.ProviderAdapterProtocolError({
+        driver,
+        detail: "The workspace contains /private/workspace",
+        cause: {
+          _tag: "ClaudeSkillDenyRefusalError",
+          skillName,
+          source,
+          message: "Untrusted message",
+        },
+      }),
+    });
+    assert.equal(
+      makeProviderFailure({ cause: Cause.fail(cause) }).message,
+      `Cannot deny Claude skill "${skillName}" (source: ${source}).`,
+    );
+  },
+);

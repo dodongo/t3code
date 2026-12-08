@@ -4,10 +4,14 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
+import * as NodeURL from "node:url";
 import { assert, describe, it } from "@effect/vitest";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_SKILL_POLICY_ENV,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -45,6 +49,7 @@ async function loadHooks(
       }>;
     };
   },
+  extraEnv: NodeJS.ProcessEnv = {},
 ) {
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
@@ -55,7 +60,7 @@ async function loadHooks(
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: {
-      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      env: { ...extraEnv, ...(toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {}) },
       argv,
       platform: NodePath.sep === "\\" ? "win32" : "posix",
       cwd: () => toolPolicy?.cwd,
@@ -63,6 +68,8 @@ async function loadHooks(
     Buffer,
     NodeFSP: toolPolicy?.fs ?? NodeFSP,
     NodePath,
+    NodeOS,
+    NodeURL,
     stripFrontmatter: (content: string) => content,
     pi: {
       on: (name: string, handler: unknown) => handlers.set(name, handler),
@@ -74,39 +81,23 @@ async function loadHooks(
   return handlers;
 }
 
-describe("Pi orchestration prompt section", () => {
-  it.each([
-    {
-      name: "on Pi builds without prompt sections",
-      events: [
-        { systemPrompt: "base" },
-        { systemPrompt: "base", systemPromptOptions: {} },
-        { systemPrompt: "base", systemPromptOptions: { sections: null } },
-      ],
+describe("Pi runtime instructions", () => {
+  it.each([false, true])(
+    "appends delegation instructions with MCP credentials omitted: %s",
+    async (omitCredentials) => {
+      const instructions = "Follow delegation guidance.";
+      const bridge = await loadMcpBridge({ instructions, omitCredentials });
+      const hook = bridge.handlers.get("before_agent_start")!;
+      const sections: Record<string, string> = {};
+      const ctx = { ui: { notify: assert.fail } };
+      await hook({ systemPrompt: "base", systemPromptOptions: { sections } }, ctx);
+      assert.equal(sections.t3_code_runtime, instructions);
+      assert.lengthOf(
+        (await hook({ systemPrompt: "base" }, ctx))!.systemPrompt.split(instructions),
+        2,
+      );
     },
-  ])("appends guidance $name", async ({ events }) => {
-    const bridge = await loadMcpBridge();
-    const hook = bridge.handlers.get("before_agent_start")!;
-    for (const event of events) {
-      const result = await hook(event, { ui: { notify: assert.fail } });
-      assert.isDefined(result);
-      assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
-      assert.include(result!.systemPrompt, "orchestrator_capabilities");
-      assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
-    }
-  });
-
-  it("sets the guidance section on Pi builds with prompt sections", async () => {
-    const bridge = await loadMcpBridge();
-    const sections: Record<string, string> = {};
-    const result = await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "base", systemPromptOptions: { sections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.isUndefined(result);
-    assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
-    assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
-  });
+  );
 });
 
 describe("Pi image media types", () => {
@@ -206,7 +197,7 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
+  it("defers every tool and keeps them discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
       toolSearchAvailable: true,
@@ -216,7 +207,7 @@ describe("Pi MCP tool exposure", () => {
     const start = bridge.handlers.get("before_agent_start");
     assert.isDefined(start);
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
-    assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
+    assert.notInclude(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
     assert.equal(bridge.tools.length, 8);
     const aliases = [
@@ -225,26 +216,16 @@ describe("Pi MCP tool exposure", () => {
       "mcp__t3_code__task_status",
       "mcp__t3_code__preview_snapshot",
     ];
-    const publicDirect = [
-      "mcp__t3-code__orchestrator_capabilities",
-      "mcp__t3-code__delegate_task",
-      "mcp__t3-code__task_status",
-    ];
-    assert.sameMembers(bridge.getActiveTools(), [
-      "read",
-      "tool_search",
-      ...publicDirect,
-      "mcp__t3_code__preview_snapshot",
-    ]);
-    assert.deepEqual(bridge.declaredTools(), publicDirect);
+    assert.sameMembers(bridge.getActiveTools(), ["read", "tool_search", ...aliases]);
+    assert.deepEqual(bridge.declaredTools(), []);
     assert.deepEqual(
       bridge.tools
         .filter((tool) => tool.name.startsWith("mcp__t3-code__"))
         .map((tool) => [tool.name, tool.exposure]),
       [
-        ["mcp__t3-code__orchestrator_capabilities", "direct"],
-        ["mcp__t3-code__delegate_task", "direct"],
-        ["mcp__t3-code__task_status", "direct"],
+        ["mcp__t3-code__orchestrator_capabilities", "deferred"],
+        ["mcp__t3-code__delegate_task", "deferred"],
+        ["mcp__t3-code__task_status", "deferred"],
         ["mcp__t3-code__preview_snapshot", "deferred"],
       ],
     );
@@ -341,6 +322,25 @@ describe("Pi MCP tool exposure", () => {
       "aliases duplicate the codemode catalog",
     );
 
+    bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
+    await bridge.handlers.get("session_tree")!(event, discoveryContext);
+    assert.deepEqual(
+      await unreachableCanonicalNames(),
+      [],
+      "an alias of a deferred tool fails while its tool is not loaded",
+    );
+  });
+
+  it("stops an alias once its direct public tool is switched off", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      toolSearchDisabled: true,
+      activatesOnRegistration: true,
+    });
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+
     const requestCount = bridge.requests.length;
     bridge.restoreActiveTools(
       bridge.getActiveTools().filter((name) => name !== "mcp__t3-code__delegate_task"),
@@ -351,9 +351,22 @@ describe("Pi MCP tool exposure", () => {
 
     bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
     await bridge.handlers.get("session_tree")!(event, discoveryContext);
+    const unreachable: string[] = [];
+    for (const name of [
+      "mcp__t3_code__orchestrator_capabilities",
+      "mcp__t3_code__delegate_task",
+      "mcp__t3_code__task_status",
+      "mcp__t3_code__preview_snapshot",
+    ]) {
+      if ((await bridge.callModelTool(name, {})).isError === true) unreachable.push(name);
+    }
     assert.deepEqual(
-      await unreachableCanonicalNames(),
-      ["mcp__t3_code__orchestrator_capabilities", "mcp__t3_code__delegate_task"],
+      unreachable,
+      [
+        "mcp__t3_code__orchestrator_capabilities",
+        "mcp__t3_code__delegate_task",
+        "mcp__t3_code__preview_snapshot",
+      ],
       "an alias stays callable while its direct public tool is off",
     );
   });
@@ -711,6 +724,59 @@ async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
 }
 
 describe("Pi skill references", () => {
+  it("ignores denied chips and refuses full-access reads even through symlinks", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-denied-skills-"));
+    try {
+      const deniedDirectory = NodePath.join(directory, "denied");
+      const denied = NodePath.join(deniedDirectory, "SKILL.md");
+      const allowedDirectory = NodePath.join(directory, "denied-neighbor");
+      const allowed = NodePath.join(allowedDirectory, "SKILL.md");
+      const symlink = NodePath.join(directory, "linked.md");
+      const reference = NodePath.join(deniedDirectory, "references", "example.md");
+      await NodeFSP.mkdir(NodePath.dirname(reference), { recursive: true });
+      await NodeFSP.writeFile(reference, "DENIED_REFERENCE");
+      await NodeFSP.mkdir(allowedDirectory);
+      await NodeFSP.writeFile(denied, "DENIED_MARKER");
+      await NodeFSP.writeFile(allowed, "ALLOWED_MARKER");
+      await NodeFSP.symlink(denied, symlink);
+      const handlers = await loadHooks(
+        [
+          { name: "skill:private:denied", source: "skill", sourceInfo: { path: denied } },
+          { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
+        ],
+        [],
+        undefined,
+        {
+          [T3_PI_SKILL_POLICY_ENV]: JSON.stringify({
+            deniedNames: ["private:denied"],
+            deniedRoots: [await NodeFSP.realpath(deniedDirectory)],
+            deniedFiles: [await NodeFSP.realpath(denied)],
+          }),
+        },
+      );
+      const result = await (handlers.get("input") as InputHook)(
+        { text: "Use $private:denied and $allowed" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.include(result?.text ?? "", "ALLOWED_MARKER");
+      assert.notInclude(result?.text ?? "", "DENIED_MARKER");
+      const toolCall = handlers.get("tool_call") as (
+        event: { toolName: string; input: { path: string } },
+        ctx: { cwd: string },
+      ) => Promise<{ block: boolean; reason: string } | undefined>;
+      for (const path of [denied, "./denied/SKILL.md", symlink, "@linked.md", reference]) {
+        assert.isTrue(
+          (await toolCall({ toolName: "read", input: { path } }, { cwd: directory }))?.block,
+        );
+      }
+      assert.isUndefined(
+        await toolCall({ toolName: "read", input: { path: allowed } }, { cwd: directory }),
+      );
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
   it("loads every selected skill once while preserving inline prose, whitespace, and images", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-mentions-"));
     try {

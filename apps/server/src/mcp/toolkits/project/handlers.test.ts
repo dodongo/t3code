@@ -27,6 +27,8 @@ import * as Stream from "effect/Stream";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import { ForkHooks } from "../../../fork/ForkHooks.ts";
+import { makeAgentWorkspace } from "../../../fork/agentWorktrees/policy.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -686,6 +688,21 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap(({ getSettings }) => getSettings),
+      Effect.provide(dependencies),
+    );
+    const hooks = {
+      agentWorkspace: makeAgentWorkspace(
+        Effect.succeed({
+          ...settings,
+          delegation: { ...settings.delegation, agentWorktrees: false },
+        }),
+      ),
+      beforeAgentRun: ForkHooks.allowAgentRun,
+      beforeQueuedDelivery: () => Effect.void,
+      runtimeInstructions: () => Effect.undefined,
+    };
     const launchInto = (worktreePath: string, clientRequestId?: string) =>
       toolkit
         .handle("t3_thread_launch", {
@@ -694,7 +711,12 @@ it.effect("a launch binds only an existing checkout that is one of the project's
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
           workspaceStrategy: { type: "existing_worktree", worktreePath },
         })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(dependencies),
+          Effect.provideService(ForkHooks, hooks),
+        );
 
     expect((yield* launchInto(worktree, "existing-checkout")).at(-1)?.result).toMatchObject({
       projectId,

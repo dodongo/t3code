@@ -22,6 +22,7 @@ const makeFakePi = (
   models?: ReadonlyArray<Record<string, unknown>>,
   version = "0.84.3",
   thinkingError?: string,
+  defaultModel?: Record<string, unknown>,
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -44,6 +45,8 @@ const makeFakePi = (
             yield* emit({ type: "agent_settled" });
           } else if (record["type"] === "get_last_assistant_text") {
             yield* emit({ ...response, success: true, data: { text: reply } });
+          } else if (record["type"] === "get_state" && defaultModel !== undefined) {
+            yield* emit({ ...response, success: true, data: { model: defaultModel } });
           } else if (record["type"] === "get_available_models" && models !== undefined) {
             yield* emit({ ...response, success: true, data: { models } });
           } else if (record["type"] === "set_model" && setModelError !== undefined) {
@@ -223,4 +226,53 @@ it.effect.each([
         expected,
       );
     }),
+);
+
+it.effect.each([
+  {
+    model: "amazon-bedrock/global.anthropic.claude-haiku-5-5",
+    defaultModel: undefined,
+    refusal: "T3 Code runs Anthropic models only through Claude",
+  },
+  {
+    model: "default",
+    defaultModel: { provider: "anthropic", id: "claude-haiku-5-5" },
+    refusal: "T3 Code runs Anthropic models only through Claude",
+  },
+  {
+    model: "default",
+    defaultModel: { provider: "google", id: "gemini-3-flash" },
+    refusal: "T3 Code runs Gemini models only through Antigravity",
+  },
+])("refuses to generate text with $model ($refusal)", ({ model, defaultModel, refusal }) =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi(
+      JSON.stringify({ subject: "Update README", body: "" }),
+      undefined,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      defaultModel,
+    );
+    const textGeneration = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+
+    const error = yield* textGeneration
+      .generateCommitMessage({
+        cwd: process.cwd(),
+        branch: "main",
+        stagedSummary: "M README.md",
+        stagedPatch: "diff --git a/README.md b/README.md",
+        modelSelection: createModelSelection(ProviderInstanceId.make("pi"), model),
+      })
+      .pipe(Effect.flip);
+
+    assert.include(error.detail, refusal);
+    assert.isFalse(
+      pi.received.some((record) => record["type"] === "prompt" || record["type"] === "set_model"),
+    );
+  }),
 );
