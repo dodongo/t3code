@@ -70,10 +70,7 @@ import {
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
-<<<<<<< ours
   legacyAntigravityFamily,
-=======
->>>>>>> theirs
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
   type AntigravityAcpRuntimeInput,
@@ -490,7 +487,6 @@ export const AntigravityDriver: ProviderDriver<
               ),
           )),
     );
-    const instanceScope = yield* Scope.Scope;
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -939,16 +935,11 @@ export const AntigravityDriver: ProviderDriver<
       // Thinking levels differ per model and are reported only for the selected one.
       const configOptions = started.sessionSetupResult.configOptions ?? [];
       const current = configOptions.find((option) => option.id === "model")?.currentValue;
-<<<<<<< ours
       const otherModels = antigravityModelOptions(configOptions).filter(
         (model) => model.value !== current,
       );
       if (typeof current === "string" && otherModels.length > 0) {
         for (const model of otherModels) {
-=======
-      if (typeof current === "string") {
-        for (const model of [...antigravityModelOptions(configOptions), { value: current }]) {
->>>>>>> theirs
           yield* runtime.setModel(model.value).pipe(Effect.ignore);
         }
         yield* runtime.setModel(current).pipe(Effect.ignore);
@@ -1162,61 +1153,6 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-<<<<<<< ours
-    // The alias requests the model the picker shows as the default. The manifest default covers a
-    // snapshot that has no default yet.
-    const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
-      Effect.map(
-        ([snapshot, catalog]) =>
-          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
-            ?.slug ?? catalog?.defaultChatModel,
-      ),
-    );
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
-      instanceId,
-      selfInvocation,
-      makeRuntime,
-      withProcess: authFlow.withProcess,
-      defaultModel,
-      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
-        Effect.map(
-          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
-        ),
-      ),
-      profileDirectory,
-      onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
-      onSessionEvent: (event, cwd) => {
-        if (event._tag === "ConfigOptionsUpdated") {
-          return provider.onConfigOptionsUpdated(event.configOptions);
-        }
-        return event._tag === "AvailableCommandsUpdated"
-          ? provider.onAvailableCommands(event.availableCommands, cwd)
-          : Effect.void;
-      },
-      continuationRequests,
-      nativeLogging: (threadId) =>
-        makeNativeLogger({
-          nativeEventLogger: loggers.native,
-          provider: DRIVER,
-          threadId,
-        }),
-    });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      defaultModel,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
-    });
-
-=======
->>>>>>> theirs
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
         const processScope = yield* Scope.make();
@@ -1285,12 +1221,20 @@ export const AntigravityDriver: ProviderDriver<
             }),
           ),
           Effect.interruptible,
-          Effect.forkIn(instanceScope),
+          Effect.forkIn(driverScope),
         );
       }
     }).pipe(Effect.uninterruptible);
 
-    const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    // The alias requests the model the picker shows as the default. The manifest default covers a
+    // snapshot that has no default yet.
+    const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
+      Effect.map(
+        ([snapshot, catalog]) =>
+          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+            ?.slug ?? catalog?.defaultChatModel,
+      ),
+    );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
