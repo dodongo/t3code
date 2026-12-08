@@ -11,7 +11,8 @@ import type { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 /**
  * Tells the device server which threads holding a device session may still drive it: a thread
  * with an active run or background work its completion waits on. device_open releases the rest.
- * Any event on a tracked thread rereads it, so no event that changes its activity is missed.
+ * Any event on a thread that holds a session rereads it, so no event that changes its activity is
+ * missed. A thread stops being read once it holds no session.
  */
 export const run = Effect.fn("DeviceThreadActivity.run")(function* (
   engine: Pick<OrchestratorV2["Service"], "streamDomainEvents">,
@@ -31,16 +32,22 @@ export const run = Effect.fn("DeviceThreadActivity.run")(function* (
     Effect.forkScoped({ startImmediately: true }),
   );
   yield* devices.stateStream.pipe(
-    Stream.runForEach(({ sessions }) =>
-      Queue.offerAll(
+    Stream.runForEach(({ sessions }) => {
+      const holding = new Set(sessions.map(({ threadId }) => threadId));
+      for (const threadId of tracked) {
+        if (holding.has(threadId)) continue;
+        tracked.delete(threadId);
+        reported.delete(threadId);
+      }
+      return Queue.offerAll(
         pending,
-        sessions.flatMap(({ threadId }) => {
-          if (tracked.has(threadId)) return [];
+        [...holding].filter((threadId) => {
+          if (tracked.has(threadId)) return false;
           tracked.add(threadId);
-          return [threadId];
+          return true;
         }),
-      ),
-    ),
+      );
+    }),
     Effect.catchCause((cause) =>
       Effect.logError("Device thread activity state stream failed", { cause }),
     ),

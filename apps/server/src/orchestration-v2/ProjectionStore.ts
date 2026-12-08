@@ -3292,7 +3292,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 search_text = excluded.search_text
             `;
-              if (sequence !== undefined && event.payload.role === "assistant") {
+              if (event.payload.role !== "assistant") break;
+              if (sequence !== undefined) {
                 yield* sql`INSERT INTO fork_report_sequences (message_id, report_sequence)
                   VALUES (${event.payload.id}, ${sequence})
                   ON CONFLICT(message_id) DO UPDATE SET report_sequence = excluded.report_sequence`;
@@ -3382,10 +3383,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
             `;
-              if (
-                sequence !== undefined &&
-                SUBAGENT_RESULT_TURN_ITEM_TYPES.some((type) => type === event.payload.type)
-              ) {
+              if (!SUBAGENT_RESULT_TURN_ITEM_TYPES.some((type) => type === event.payload.type))
+                break;
+              if (sequence !== undefined) {
                 yield* sql`INSERT INTO fork_report_sequences (turn_item_id, report_sequence)
                   VALUES (${event.payload.id}, ${sequence})
                   ON CONFLICT(turn_item_id) DO UPDATE SET report_sequence = excluded.report_sequence`;

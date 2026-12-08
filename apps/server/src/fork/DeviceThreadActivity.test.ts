@@ -107,6 +107,30 @@ it.effect.each(["provider-thread.updated", "thread.pull-request-synced"] as cons
     }),
 );
 
+it.effect(
+  "stops reading a thread once it holds no session and reports it again when it reopens",
+  () =>
+    Effect.gen(function* () {
+      const { events, states, shells, reads, reports, settle } = yield* harness;
+      shells.set(holder, shell(holder, "run-1"));
+      yield* Queue.offer(states, { sessions: [{ threadId: holder }] });
+      yield* settle;
+      yield* Queue.offer(states, { sessions: [] });
+      yield* settle;
+      yield* Queue.offer(events, runUpdated(holder));
+      yield* settle;
+      assert.deepStrictEqual(reads, [holder]);
+
+      yield* Queue.offer(states, { sessions: [{ threadId: holder }] });
+      yield* settle;
+      assert.deepStrictEqual(reads, [holder, holder]);
+      assert.deepStrictEqual(reports, [
+        [{ threadId: holder, holder: { title: "Thread holder" } }],
+        [{ threadId: holder, holder: { title: "Thread holder" } }],
+      ]);
+    }),
+);
+
 it.effect("reports a deleted or missing holder as idle", () =>
   Effect.gen(function* () {
     const { states, shells, reports, settle } = yield* harness;
