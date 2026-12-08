@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   DelegationProfileName,
   EventId,
   MessageId,
@@ -372,7 +373,7 @@ it.effect.each([
     for (const command of attempts) {
       assert.deepEqual(command, {
         type: "run.interrupt",
-        commandId: "server:delegated-task-time-limit:task:100:child-run",
+        commandId: CommandId.make("server:delegated-task-time-limit:task:100:child-run"),
         threadId: childId,
         runId: run.id,
         reason: "time limit",

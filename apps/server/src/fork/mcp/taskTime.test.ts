@@ -16,7 +16,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -114,7 +113,7 @@ const layer = ({
           return { sequence: 1, storedEvents: [] };
         }),
     }),
-    Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeed(Option.none()) }),
+    Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeedNone }),
     Layer.succeed(McpInvocationContext, invocation),
   );
 
@@ -356,7 +355,7 @@ it.effect("a time-limit stop rechecks added time under the deadline lock", () =>
                 return { sequence: 1, storedEvents: [] };
               }),
           }),
-          Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeed(Option.none()) }),
+          Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeedNone }),
         ),
       ),
     );
