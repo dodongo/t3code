@@ -1,7 +1,8 @@
-import * as crypto from "node:crypto";
-import * as fs from "node:fs";
-import * as path from "node:path";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { VcsProcessExitError } from "@t3tools/contracts";
+import * as Diff from "diff";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ChildProcessSpawner } from "effect/process";
@@ -9,114 +10,105 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
 type Entry = { mode: "100644" | "160000"; oid: string };
 type Tree = Map<string, Entry>;
-type Commit = { oid: string; tree: string; parents: string[]; message: string; time: number };
-type Reflog = { oid: string; time: number; message: string };
+type Commit = { oid: string; tree: string; parents: string[]; msg: string; time: number };
 type Repo = {
   commonDir: string;
   blobs: Map<string, string>;
   trees: Map<string, Tree>;
   commits: Map<string, Commit>;
   refs: Map<string, string>;
-  worktrees: Worktree[];
+  wts: Wt[];
 };
-type Worktree = {
+type Wt = {
   dir: string;
   gitDir: string;
   repo: Repo;
   branch: string | null;
   detached: string | null;
-  reflog: Reflog[];
+  reflog: string[];
 };
+type Res = { code: number; stdout: string; stderr?: string };
 
 const ZERO = "0".repeat(40);
-const sha1 = (s: string) => crypto.createHash("sha1").update(s).digest("hex");
-const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync.native(p) : path.resolve(p));
+const CFGS = new Set(
+  "core.fsmonitor=false core.fsync=objects,reference core.fsyncMethod=batch core.fsyncMethod=fsync core.ignorestat=false core.safecrlf=false core.splitIndex=false diff.relative=false diff.suppressBlankEmpty=false log.showSignature=false sparse.expectFilesOutsideOfPatterns=false splitIndex.sharedIndexExpire=never".split(
+    " ",
+  ),
+);
+const DIFF_BASE = "--no-color --no-ext-diff --no-textconv --submodule=short";
+const sha1 = (s: string) => NodeCrypto.createHash("sha1").update(s).digest("hex");
+const real = (p: string) =>
+  NodeFS.existsSync(p) ? NodeFS.realpathSync.native(p) : NodePath.resolve(p);
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const toLines = (s: string) => (s === "" ? [] : s.replace(/\n$/, "").split("\n"));
+const lit = (f: string, p: string) => f === p || f.startsWith(`${p}/`);
+const ok = (stdout = ""): Res => ({ code: 0, stdout });
+const err = (code: number, stderr = ""): Res => ({ code, stdout: "", stderr });
+const rng = (s: number, n: number) => (n === 0 ? "0,0" : n === 1 ? `${s}` : `${s},${n}`);
 
-function diffLines(oldText: string, newText: string) {
-  const a = toLines(oldText);
-  const b = toLines(newText);
-  const dp = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
-    }
-  }
-  const ops: Array<{ op: " " | "-" | "+"; line: string }> = [];
-  let i = 0;
-  let j = 0;
+function patchText(a: string, b: string) {
+  const { hunks } = Diff.structuredPatch("", "", a, b, "", "", { context: 3 });
   let added = 0;
   let removed = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      ops.push({ op: " ", line: a[i++]! });
-      j++;
-    } else if (j < b.length && (i === a.length || dp[i]![j + 1]! >= dp[i + 1]![j]!)) {
-      ops.push({ op: "+", line: b[j++]! });
-      added++;
-    } else {
-      ops.push({ op: "-", line: a[i++]! });
-      removed++;
-    }
-  }
-  const rng = (n: number) => (n === 0 ? "0,0" : n === 1 ? "1" : `1,${n}`);
-  const hunk = `@@ -${rng(a.length)} +${rng(b.length)} @@\n${ops.map((o) => `${o.op}${o.line}\n`).join("")}`;
-  return { added, removed, hunk };
+  const text = hunks
+    .map((h) => {
+      for (const l of h.lines) {
+        if (l[0] === "+") added++;
+        else if (l[0] === "-") removed++;
+      }
+      return `@@ -${rng(h.oldStart, h.oldLines)} +${rng(h.newStart, h.newLines)} @@\n${h.lines.join("\n")}\n`;
+    })
+    .join("");
+  return { added, removed, text };
 }
 
-function matchesPathspecs(filePath: string, specs: ReadonlyArray<string>): boolean {
-  const matchLit = (p: string) => filePath === p || filePath.startsWith(`${p}/`);
-  const pos: string[] = [];
+function parseSpecs(specs: ReadonlyArray<string>, fail: () => never) {
+  const ex: string[] = [];
+  const inc: string[] = [];
   for (const s of specs) {
-    if (s.startsWith(":(exclude,top,literal)")) {
-      if (matchLit(s.slice(22))) return false;
-    } else if (s.startsWith(":(exclude,literal)")) {
-      if (matchLit(s.slice(18))) return false;
-    } else {
-      pos.push(s);
-    }
+    if (s.startsWith(":(exclude,top,literal)")) ex.push(s.slice(22));
+    else if (s.startsWith(":(exclude,literal)")) ex.push(s.slice(18));
+    else if (
+      s === ":(top)" ||
+      s === ":(top,glob)**/.gitattributes" ||
+      s.startsWith(":(top,literal)")
+    )
+      inc.push(s);
+    else fail();
   }
-  if (pos.length === 0 || pos.includes(":(top)")) return true;
-  return pos.some((s) => {
-    if (s === ":(top,glob)**/.gitattributes") {
-      return filePath === ".gitattributes" || filePath.endsWith("/.gitattributes");
-    }
-    return matchLit(s.startsWith(":(top,literal)") ? s.slice(14) : s);
-  });
+  const all = inc.length === 0 || inc.includes(":(top)");
+  return (f: string) =>
+    !ex.some((p) => lit(f, p)) &&
+    (all ||
+      inc.some((s) =>
+        s[6] === "g"
+          ? f === ".gitattributes" || f.endsWith("/.gitattributes")
+          : lit(f, s.slice(14)),
+      ));
 }
 
 export function createFakeGit() {
   let clock = 1_700_000_000;
-  const worktrees = new Map<string, Worktree>();
-
-  const wtAt = (cwd: string): Worktree => {
-    let cur = real(cwd);
-    while (true) {
-      const hit = worktrees.get(cur);
-      if (hit) return hit;
-      const parent = path.dirname(cur);
-      if (parent === cur) throw new Error(`No fake git repo for cwd: ${cwd}`);
-      cur = parent;
+  const wts = new Map<string, Wt>();
+  const wtAt = (cwd: string): Wt => {
+    for (let cur = real(cwd); ; cur = NodePath.dirname(cur)) {
+      if (wts.has(cur)) return wts.get(cur)!;
+      if (NodePath.dirname(cur) === cur) throw new Error(`No fake git repo for cwd: ${cwd}`);
     }
   };
-  const headOid = (wt: Worktree) =>
+  const headOid = (wt: Wt) =>
     wt.branch ? wt.repo.refs.get(`refs/heads/${wt.branch}`) : (wt.detached ?? undefined);
-  const writeHead = (wt: Worktree) => {
-    fs.mkdirSync(wt.gitDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(wt.gitDir, "HEAD"),
+  const writeHead = (wt: Wt) => {
+    NodeFS.mkdirSync(wt.gitDir, { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(wt.gitDir, "HEAD"),
       wt.branch ? `ref: refs/heads/${wt.branch}\n` : `${wt.detached ?? ""}\n`,
     );
   };
-  const readIdx = (file: string): Tree => {
-    if (!fs.existsSync(file)) return new Map();
-    const raw = fs.readFileSync(file, "utf8").trim();
-    return raw ? new Map(JSON.parse(raw) as Array<[string, Entry]>) : new Map();
-  };
-  const writeIdx = (file: string, tree: Tree) => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify([...tree.entries()].sort(([a], [b]) => cmp(a, b))));
+  const readIdx = (f: string): Tree =>
+    NodeFS.existsSync(f) ? new Map(JSON.parse(NodeFS.readFileSync(f, "utf8") || "[]")) : new Map();
+  const writeIdx = (f: string, tree: Tree) => {
+    NodeFS.mkdirSync(NodePath.dirname(f), { recursive: true });
+    NodeFS.writeFileSync(f, JSON.stringify([...tree.entries()].sort(([a], [b]) => cmp(a, b))));
   };
   const saveTree = (repo: Repo, tree: Tree) => {
     const sorted = [...tree.entries()].sort(([a], [b]) => cmp(a, b));
@@ -124,336 +116,360 @@ export function createFakeGit() {
     repo.trees.set(oid, new Map(sorted));
     return oid;
   };
-  const saveCommit = (repo: Repo, tree: string, parents: string[], message: string) => {
+  const saveCommit = (repo: Repo, tree: string, parents: string[], msg: string) => {
     const time = ++clock;
-    const oid = sha1(`commit\0${JSON.stringify({ tree, parents, message, time })}`);
-    const commit: Commit = { oid, tree, parents, message, time };
-    repo.commits.set(oid, commit);
-    return commit;
+    const oid = sha1(`commit\0${JSON.stringify({ tree, parents, msg, time })}`);
+    const c: Commit = { oid, tree, parents, msg, time };
+    repo.commits.set(oid, c);
+    return c;
   };
-  const resolveRev = (wt: Worktree, raw: string): string | undefined => {
+  const rev = (wt: Wt, raw: string): string | undefined => {
     const m = /^(.+)\^(\d+)$/.exec(raw);
-    if (m) {
-      const base = resolveRev(wt, m[1]!);
-      return base ? wt.repo.commits.get(base)?.parents[Number(m[2]) - 1] : undefined;
-    }
-    const rev = raw.replace(/\^\{commit\}$/, "");
-    if (rev === "HEAD") return headOid(wt);
-    return (
-      wt.repo.refs.get(rev) ??
-      wt.repo.refs.get(`refs/heads/${rev}`) ??
-      (wt.repo.commits.has(rev) || wt.repo.trees.has(rev) ? rev : undefined)
-    );
+    if (m) return wt.repo.commits.get(rev(wt, m[1]!) ?? "")?.parents[Number(m[2]) - 1];
+    const s = raw.replace(/\^\{commit\}$/, "");
+    return s === "HEAD"
+      ? headOid(wt)
+      : (wt.repo.refs.get(s) ??
+          wt.repo.refs.get(`refs/heads/${s}`) ??
+          (wt.repo.commits.has(s) || wt.repo.trees.has(s) ? s : undefined));
   };
-  const treeOf = (repo: Repo, oid: string): Tree | undefined =>
-    repo.trees.get(oid) ?? repo.trees.get(repo.commits.get(oid)?.tree ?? "");
+  const treeOf = (repo: Repo, oid?: string) =>
+    oid ? (repo.trees.get(oid) ?? repo.trees.get(repo.commits.get(oid)?.tree ?? "")) : undefined;
   const ancestors = (repo: Repo, start: string) => {
     const seen = new Set<string>();
-    const q = [start];
-    while (q.length > 0) {
+    for (const q = [start]; q.length > 0;) {
       const cur = q.shift()!;
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      for (const p of repo.commits.get(cur)?.parents ?? []) q.push(p);
+      if (!seen.has(cur)) {
+        seen.add(cur);
+        q.push(...(repo.commits.get(cur)?.parents ?? []));
+      }
     }
     return seen;
   };
-  const scanWorktree = (wt: Worktree): Tree => {
-    const entries: Tree = new Map();
+  const scan = (wt: Wt): Tree => {
+    const out: Tree = new Map();
     const walk = (abs: string, rel: string) => {
-      for (const d of fs.readdirSync(abs, { withFileTypes: true })) {
+      for (const d of NodeFS.readdirSync(abs, { withFileTypes: true })) {
         if (d.name === ".git") continue;
-        const full = path.join(abs, d.name);
+        const full = NodePath.join(abs, d.name);
         const child = rel ? `${rel}/${d.name}` : d.name;
         if (d.isDirectory()) {
-          if (fs.existsSync(path.join(full, ".git"))) {
-            const nested = worktrees.get(real(full));
-            const oid = nested ? headOid(nested) : undefined;
-            if (oid) entries.set(child, { mode: "160000", oid });
-          } else {
-            walk(full, child);
-          }
+          if (NodeFS.existsSync(NodePath.join(full, ".git"))) {
+            const oid = wts.get(real(full)) ? headOid(wts.get(real(full))!) : undefined;
+            if (oid) out.set(child, { mode: "160000", oid });
+          } else walk(full, child);
         } else if (d.isFile()) {
-          const text = fs.readFileSync(full, "utf8");
+          const text = NodeFS.readFileSync(full, "utf8");
           const oid = sha1(`blob\0${text}`);
           wt.repo.blobs.set(oid, text);
-          entries.set(child, { mode: "100644", oid });
+          out.set(child, { mode: "100644", oid });
         }
       }
     };
     walk(wt.dir, "");
-    return entries;
+    return out;
   };
-  const materialize = (wt: Worktree, tree: Tree) => {
+  const materialize = (wt: Wt, tree: Tree) => {
     for (const [p, e] of tree) {
       if (e.mode !== "100644") continue;
-      const full = path.join(wt.dir, p);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, wt.repo.blobs.get(e.oid) ?? "");
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(wt.dir, p)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(wt.dir, p), wt.repo.blobs.get(e.oid) ?? "");
     }
   };
-  const recordCommit = (wt: Worktree, idx: Tree, message: string) => {
-    const parent = headOid(wt);
-    const tree = saveTree(wt.repo, idx);
-    const commit = saveCommit(wt.repo, tree, parent ? [parent] : [], message);
-    if (wt.branch) wt.repo.refs.set(`refs/heads/${wt.branch}`, commit.oid);
-    else wt.detached = commit.oid;
-    wt.reflog.unshift({ oid: commit.oid, time: commit.time, message: `commit: ${message}` });
+  const addWt = (
+    repo: Repo,
+    dir: string,
+    gitDir: string,
+    branch: string | null,
+    detached: string | null,
+  ) => {
+    const wt: Wt = { dir, gitDir, repo, branch, detached, reflog: [] };
+    repo.wts.push(wt);
+    wts.set(dir, wt);
     writeHead(wt);
-    writeIdx(path.join(wt.repo.commonDir, "index"), idx);
-    return commit.oid;
+    return wt;
   };
-  const diffTrees = (repo: Repo, a: Tree, b: Tree, specs: ReadonlyArray<string>) => {
-    const paths = [...new Set([...a.keys(), ...b.keys()])]
-      .filter((p) => matchesPathspecs(p, specs))
-      .sort(cmp);
-    return paths.flatMap((p) => {
-      const prev = a.get(p);
-      const next = b.get(p);
-      if (prev && next && prev.mode === next.mode && prev.oid === next.oid) return [];
-      return [{ path: p, prev, next }];
-    });
+  const renderDiff = (
+    wt: Wt,
+    r1: string,
+    r2: string,
+    mode: "raw" | "name" | "numstat" | "patch",
+    specs: ReadonlyArray<string>,
+    src: string,
+    dst: string,
+    fail: () => never,
+  ): Res => {
+    const a = treeOf(wt.repo, rev(wt, r1));
+    const b = treeOf(wt.repo, rev(wt, r2));
+    if (!a || !b) return err(128, "fatal: bad object\n");
+    const cs = [...new Set([...a.keys(), ...b.keys()])]
+      .filter(parseSpecs(specs, fail))
+      .sort(cmp)
+      .flatMap((p) => {
+        const prev = a.get(p);
+        const next = b.get(p);
+        return prev?.mode === next?.mode && prev?.oid === next?.oid ? [] : [{ p, prev, next }];
+      });
+    if (mode === "name") return ok(cs.map((c) => `${c.p}\0`).join(""));
+    if (mode === "raw")
+      return ok(
+        cs
+          .map(
+            ({ p, prev, next }) =>
+              `:${prev?.mode ?? "000000"} ${next?.mode ?? "000000"} ${prev?.oid ?? ZERO} ${next?.oid ?? ZERO} ${!prev ? "A" : !next ? "D" : "M"}\0${p}\0`,
+          )
+          .join(""),
+      );
+    const txt = (e?: Entry) =>
+      e?.mode === "160000"
+        ? `Subproject commit ${e.oid}\n`
+        : (wt.repo.blobs.get(e?.oid ?? "") ?? "");
+    if (mode === "numstat")
+      return ok(
+        cs
+          .map(({ p, prev, next }) => {
+            const d = patchText(txt(prev), txt(next));
+            return `${d.added}\t${d.removed}\t${p}\0`;
+          })
+          .join(""),
+      );
+    const hp = (pfx: string, p: string, e?: Entry) =>
+      e ? `${pfx}${p}${`${pfx}${p}`.includes(" ") ? "\t" : ""}` : "/dev/null";
+    return ok(
+      cs
+        .map(({ p, prev, next }) => {
+          const hdr = !prev
+            ? `new file mode ${next!.mode}\n`
+            : !next
+              ? `deleted file mode ${prev.mode}\n`
+              : "";
+          return `diff --git ${src}${p} ${dst}${p}\n${hdr}index ${(prev?.oid ?? ZERO).slice(0, 7)}..${(next?.oid ?? ZERO).slice(0, 7)}${prev && next ? ` ${next.mode}` : ""}\n--- ${hp(src, p, prev)}\n+++ ${hp(dst, p, next)}\n${patchText(txt(prev), txt(next)).text}`;
+        })
+        .join(""),
+    );
   };
-  const formatRaw = (changes: ReturnType<typeof diffTrees>) =>
-    changes
-      .map(({ path: p, prev, next }) => {
-        const status = !prev ? "A" : !next ? "D" : "M";
-        return `:${prev?.mode ?? "000000"} ${next?.mode ?? "000000"} ${prev?.oid ?? ZERO} ${next?.oid ?? ZERO} ${status}\0${p}\0`;
-      })
-      .join("");
 
-  const runGit = (input: VcsProcess.VcsProcessInput): { code: number; stdout: string; stderr?: string } => {
-    const failUnknown = (): never => {
+  const runGit = (input: VcsProcess.VcsProcessInput): Res => {
+    const fail = (): never => {
       throw new Error(`Unfaked git command: git ${input.args.join(" ")}`);
     };
     let cwd = input.cwd;
     let i = 0;
     while (i < input.args.length) {
-      if (input.args[i] === "-C") {
-        cwd = path.resolve(cwd, input.args[i + 1]!);
+      if (input.args[i] === "-C" && i + 1 < input.args.length) {
+        cwd = NodePath.resolve(cwd, input.args[i + 1]!);
         i += 2;
-      } else if (input.args[i] === "-c") {
-        i += 2;
-      } else if (input.args[i] === "--no-optional-locks") {
-        i += 1;
-      } else break;
+      } else if (input.args[i] === "-c" && CFGS.has(input.args[i + 1] ?? "")) i += 2;
+      else if (input.args[i]!.startsWith("-")) fail();
+      else break;
     }
     const sub = input.args[i];
     const rest = input.args.slice(i + 1);
+    const joined = rest.join(" ");
+    const pfx2 = rest.slice(0, 2).join(" ");
     const wt = wtAt(cwd);
-    const idxFile = input.env?.GIT_INDEX_FILE ?? path.join(wt.repo.commonDir, "index");
-    const ok = (stdout = "") => ({ code: 0, stdout });
+    const idxFile = input.env?.GIT_INDEX_FILE ?? NodePath.join(wt.repo.commonDir, "index");
 
     if (sub === "rev-parse") {
-      if (rest.join(" ") === "--show-toplevel") return ok(`${wt.dir}\n`);
-      if (rest.join(" ") === "--git-dir --git-common-dir") return ok(`${wt.gitDir}\n${wt.repo.commonDir}\n`);
-      if (rest[0] === "--verify" && rest[1] === "--quiet" && rest.length === 3) {
-        const oid = resolveRev(wt, rest[2]!);
-        return oid ? ok(`${oid}\n`) : { code: 1, stdout: "" };
-      }
-      if (rest.join(" ") === "--path-format=absolute --git-common-dir --git-path index --show-toplevel --show-prefix --verify --quiet HEAD") {
-        const head = headOid(wt);
-        const rel = path.relative(wt.dir, real(cwd)).split(path.sep).join("/");
-        const prefix = rel ? `${rel}/` : "";
-        return ok(`${wt.repo.commonDir}\n${wt.repo.commonDir}/index\n${wt.dir}\n${prefix}\n${head ? `${head}\n` : ""}`);
-      }
-      return failUnknown();
-    }
-    if (sub === "config" && rest[0] === "--null" && rest[1] === "--get-regexp" && rest.length === 3) {
-      const re = new RegExp(rest[2]!);
-      const entries = [["core.filemode", "true"], ["core.ignorecase", "true"], ["core.autocrlf", "false"]]
-        .filter(([k]) => re.test(k!))
-        .map(([k, v]) => `${k}\n${v}\0`)
-        .join("");
-      return entries ? ok(entries) : { code: 1, stdout: "" };
-    }
-    if (sub === "log") {
-      if (rest[0] === "--walk-reflogs") {
-        return ok(wt.reflog.map((r) => `${r.oid} HEAD@{${r.time}} ${r.message}\n`).join(""));
-      }
-      if (rest[0] === "--no-walk" && rest[1] === "--format=%H %T %ct %P%n%B" && rest.length === 3) {
-        const oid = resolveRev(wt, rest[2]!);
-        const c = oid ? wt.repo.commits.get(oid) : undefined;
-        if (!c) return { code: 128, stdout: "", stderr: `fatal: ambiguous argument '${rest[2]}'\n` };
-        return ok(`${c.oid} ${c.tree} ${c.time} ${c.parents.join(" ")}\n${c.message.trimEnd()}\n\n`);
-      }
-      if (rest[0] === "--no-walk=unsorted" && rest[1] === "--format=%H %P") {
-        const out: string[] = [];
-        for (const spec of rest.slice(2)) {
-          const oid = resolveRev(wt, spec);
-          const c = oid ? wt.repo.commits.get(oid) : undefined;
-          if (!c) return { code: 128, stdout: "", stderr: `fatal: ambiguous argument '${spec}': unknown revision\n` };
-          out.push(c.parents.length ? `${c.oid} ${c.parents.join(" ")}\n` : `${c.oid} \n`);
-        }
-        return ok(out.join(""));
-      }
-      return failUnknown();
-    }
-    if (sub === "read-tree" && rest.join(" ") === "--reset HEAD") {
-      const head = headOid(wt);
-      writeIdx(idxFile, head ? new Map(treeOf(wt.repo, head)) : new Map());
-      return ok();
-    }
-    if (sub === "ls-files") {
-      const idx = readIdx(idxFile);
-      if (rest.join(" ") === "--full-name --sparse --stage -v -z") {
-        return ok([...idx.entries()].map(([p, e]) => `H ${e.mode} ${e.oid} 0\t${p}\0`).join(""));
-      }
-      if (rest.join(" ") === "--cached --stage -z -- *.worktrees/*") {
+      if (joined === "--show-toplevel") return ok(`${wt.dir}\n`);
+      if (joined === "--git-dir --git-common-dir")
         return ok(
-          [...idx.entries()]
+          wt.gitDir === wt.repo.commonDir && real(cwd) === wt.dir
+            ? ".git\n.git\n"
+            : `${wt.gitDir}\n${wt.repo.commonDir}\n`,
+        );
+      if (rest.length === 3 && pfx2 === "--verify --quiet")
+        return rev(wt, rest[2]!) ? ok(`${rev(wt, rest[2]!)}\n`) : err(1);
+      if (
+        joined ===
+        "--path-format=absolute --git-common-dir --git-path index --show-toplevel --show-prefix --verify --quiet HEAD"
+      ) {
+        const head = headOid(wt);
+        const rel = NodePath.relative(wt.dir, real(cwd)).split(NodePath.sep).join("/");
+        return ok(
+          `${wt.repo.commonDir}\n${wt.repo.commonDir}/index\n${wt.dir}\n${rel ? `${rel}/` : ""}\n${head ? `${head}\n` : ""}`,
+        );
+      }
+    } else if (sub === "config" && rest.length === 3 && pfx2 === "--null --get-regexp") {
+      const re = new RegExp(rest[2]!);
+      const out = ["core.filemode", "core.ignorecase", "core.precomposeunicode"]
+        .filter((k) => re.test(k))
+        .map((k) => `${k}\ntrue\0`)
+        .join("");
+      return out ? ok(out) : err(1);
+    } else if (sub === "log") {
+      if (joined === "--walk-reflogs -n 512 --date=unix --format=%H %gd %gs HEAD --")
+        return ok(wt.reflog.join(""));
+      if (rest.length === 3 && pfx2 === "--no-walk --format=%H %T %ct %P%n%B") {
+        const c = wt.repo.commits.get(rev(wt, rest[2]!) ?? "");
+        return c
+          ? ok(`${c.oid} ${c.tree} ${c.time} ${c.parents.join(" ")}\n${c.msg.trimEnd()}\n\n`)
+          : err(128, `fatal: ambiguous argument '${rest[2]}'\n`);
+      }
+      if (rest.length >= 3 && pfx2 === "--no-walk=unsorted --format=%H %P") {
+        let out = "";
+        for (const spec of rest.slice(2)) {
+          const c = wt.repo.commits.get(rev(wt, spec) ?? "");
+          if (!c) return err(128, `fatal: ambiguous argument '${spec}': unknown revision\n`);
+          out += `${c.oid} ${c.parents.join(" ")}\n`;
+        }
+        return ok(out);
+      }
+    } else if (sub === "read-tree" && joined === "--reset HEAD") {
+      writeIdx(idxFile, headOid(wt) ? new Map(treeOf(wt.repo, headOid(wt))) : new Map());
+      return ok();
+    } else if (sub === "ls-files") {
+      const idx = [...readIdx(idxFile).entries()];
+      if (joined === "--full-name --sparse --stage -v -z")
+        return ok(idx.map(([p, e]) => `H ${e.mode} ${e.oid} 0\t${p}\0`).join(""));
+      if (joined === "--cached --stage -z -- *.worktrees/*")
+        return ok(
+          idx
             .filter(([p]) => /(?:^|\/)[^/]+\.worktrees\/[^/]+$/.test(p))
             .map(([p, e]) => `${e.mode} ${e.oid} 0\t${p}\0`)
             .join(""),
         );
-      }
-      return failUnknown();
-    }
-    if (sub === "add" && rest.join(" ") === "-A -- .") {
-      writeIdx(idxFile, scanWorktree(wt));
+    } else if (sub === "add" && joined === "-A -- .") {
+      writeIdx(idxFile, scan(wt));
       return ok();
-    }
-    if (sub === "write-tree" && rest.length === 0) return ok(`${saveTree(wt.repo, readIdx(idxFile))}\n`);
-    if (sub === "commit-tree") {
-      const tree = rest[0]!;
+    } else if (sub === "write-tree" && rest.length === 0) {
+      return ok(`${saveTree(wt.repo, readIdx(idxFile))}\n`);
+    } else if (sub === "commit-tree" && rest.length >= 3 && rest.length % 2 === 1) {
       const parents: string[] = [];
-      let message = "";
+      let msg = "";
       for (let k = 1; k < rest.length; k += 2) {
         if (rest[k] === "-p") parents.push(rest[k + 1]!);
-        else if (rest[k] === "-m") message = rest[k + 1]!;
-        else return failUnknown();
+        else if (rest[k] === "-m") msg = rest[k + 1]!;
+        else fail();
       }
-      return ok(`${saveCommit(wt.repo, tree, parents, message).oid}\n`);
-    }
-    if (sub === "update-ref" && rest.length === 2) {
-      wt.repo.refs.set(rest[0]!, resolveRev(wt, rest[1]!) ?? rest[1]!);
+      return ok(`${saveCommit(wt.repo, rest[0]!, parents, msg).oid}\n`);
+    } else if (
+      sub === "update-ref" &&
+      rest.length === 2 &&
+      !rest[0]!.startsWith("-") &&
+      !rest[1]!.startsWith("-")
+    ) {
+      wt.repo.refs.set(rest[0]!, rev(wt, rest[1]!) ?? rest[1]!);
       return ok();
-    }
-    if (sub === "update-index" && rest.join(" ") === "-z --index-info") {
+    } else if (sub === "update-index" && joined === "-z --index-info") {
       const idx = readIdx(idxFile);
       for (const rec of (input.stdin ?? "").split("\0").filter(Boolean)) {
         const tab = rec.indexOf("\t");
-        const parts = rec.slice(0, tab).split(" ");
-        const p = rec.slice(tab + 1);
-        if (parts[0] === "0") idx.delete(p);
-        else idx.set(p, { mode: parts[0] as Entry["mode"], oid: parts[1]! });
+        const [mode, oid] = rec.slice(0, tab).split(" ");
+        if (mode === "0") idx.delete(rec.slice(tab + 1));
+        else idx.set(rec.slice(tab + 1), { mode: mode as Entry["mode"], oid: oid! });
       }
       writeIdx(idxFile, idx);
       return ok();
-    }
-    if (sub === "diff-tree") {
-      const dd = rest.indexOf("--");
-      const beforeDd = dd === -1 ? rest : rest.slice(0, dd);
-      const specs = dd === -1 ? [] : rest.slice(dd + 1);
-      const a = treeOf(wt.repo, resolveRev(wt, beforeDd.at(-2)!) ?? "");
-      const b = treeOf(wt.repo, resolveRev(wt, beforeDd.at(-1)!) ?? "");
-      if (!a || !b) return { code: 128, stdout: "", stderr: "fatal: bad object\n" };
-      const changes = diffTrees(wt.repo, a, b, specs);
-      if (beforeDd.includes("--raw")) return ok(formatRaw(changes));
-      if (beforeDd.includes("--name-only")) return ok(changes.map((c) => `${c.path}\0`).join(""));
-      return failUnknown();
-    }
-    if (sub === "show" && rest[0] === "-s" && rest[1] === "--format=%B" && rest.length === 3) {
-      const oid = resolveRev(wt, rest[2]!);
-      const c = oid ? wt.repo.commits.get(oid) : undefined;
-      return c ? ok(`${c.message.trimEnd()}\n\n`) : { code: 128, stdout: "", stderr: "fatal: bad object\n" };
-    }
-    if (sub === "worktree" && rest.join(" ") === "list --porcelain") {
+    } else if (sub === "diff-tree") {
+      if (
+        rest.length === 7 &&
+        rest.slice(0, 5).join(" ") === "-r -z --raw --no-abbrev --no-renames"
+      )
+        return renderDiff(wt, rest[5]!, rest[6]!, "raw", [], "a/", "b/", fail);
+      if (
+        rest.length === 8 &&
+        rest.slice(0, 4).join(" ") === "-r -z --name-only --no-renames" &&
+        rest[6] === "--" &&
+        rest[7] === ":(top,glob)**/.gitattributes"
+      )
+        return renderDiff(wt, rest[4]!, rest[5]!, "name", [rest[7]!], "a/", "b/", fail);
+    } else if (sub === "show" && rest.length === 3 && pfx2 === "-s --format=%B") {
+      const c = wt.repo.commits.get(rev(wt, rest[2]!) ?? "");
+      return c ? ok(`${c.msg.trimEnd()}\n\n`) : err(128, "fatal: bad object\n");
+    } else if (sub === "worktree" && joined === "list --porcelain") {
       return ok(
-        wt.repo.worktrees
-          .map((w) => `worktree ${w.dir}\nHEAD ${headOid(w) ?? ZERO}\n${w.branch ? `branch refs/heads/${w.branch}` : "detached"}\n\n`)
+        wt.repo.wts
+          .map(
+            (w) =>
+              `worktree ${w.dir}\nHEAD ${headOid(w) ?? ZERO}\n${w.branch ? `branch refs/heads/${w.branch}` : "detached"}\n\n`,
+          )
           .join(""),
       );
-    }
-    if (sub === "merge-base") {
-      const isAnc = rest[0] === "--is-ancestor";
-      const [r1, r2] = isAnc ? [rest[1], rest[2]] : [rest[0], rest[1]];
-      if (!r1 || !r2 || rest.length !== (isAnc ? 3 : 2)) return failUnknown();
-      const o1 = resolveRev(wt, r1);
-      const o2 = resolveRev(wt, r2);
-      if (!o1 || !wt.repo.commits.has(o1)) return { code: 128, stdout: "", stderr: `fatal: Not a valid commit name ${r1}\n` };
-      if (!o2 || !wt.repo.commits.has(o2)) return { code: 128, stdout: "", stderr: `fatal: Not a valid commit name ${r2}\n` };
+    } else if (sub === "merge-base") {
+      const isAnc = rest.length === 3 && rest[0] === "--is-ancestor";
+      if (!isAnc && !(rest.length === 2 && !rest[0]!.startsWith("-") && !rest[1]!.startsWith("-")))
+        return fail();
+      const [r1, r2] = isAnc ? [rest[1]!, rest[2]!] : [rest[0]!, rest[1]!];
+      const o1 = rev(wt, r1);
+      const o2 = rev(wt, r2);
+      if (!o1 || !wt.repo.commits.has(o1))
+        return err(128, `fatal: Not a valid commit name ${r1}\n`);
+      if (!o2 || !wt.repo.commits.has(o2))
+        return err(128, `fatal: Not a valid commit name ${r2}\n`);
       const anc2 = ancestors(wt.repo, o2);
       if (isAnc) return { code: anc2.has(o1) ? 0 : 1, stdout: "" };
       for (const c of ancestors(wt.repo, o1)) if (anc2.has(c)) return ok(`${c}\n`);
-      return { code: 1, stdout: "" };
-    }
-    if (sub === "rev-list" && rest[0] === "--count" && rest.length === 2 && rest[1]!.includes("..")) {
-      const [r1, r2] = rest[1]!.split("..");
-      const o1 = resolveRev(wt, r1!);
-      const o2 = resolveRev(wt, r2!);
-      if (!o1 || !o2) return { code: 128, stdout: "", stderr: "fatal: bad revision\n" };
+      return err(1);
+    } else if (
+      sub === "rev-list" &&
+      rest.length === 2 &&
+      rest[0] === "--count" &&
+      rest[1]!.includes("..")
+    ) {
+      const [o1, o2] = rest[1]!.split("..").map((r) => rev(wt, r));
+      if (!o1 || !o2) return err(128, "fatal: bad revision\n");
       const excl = ancestors(wt.repo, o1);
-      const count = [...ancestors(wt.repo, o2)].filter((c) => !excl.has(c)).length;
-      return ok(`${count}\n`);
-    }
-    if (sub === "for-each-ref" && rest[0] === "--points-at" && rest[2] === "--format=%(refname:short)" && rest[3] === "refs/heads/") {
-      const target = resolveRev(wt, rest[1]!);
-      const names = [...wt.repo.refs.entries()]
-        .filter(([r, oid]) => r.startsWith("refs/heads/") && oid === target)
-        .map(([r]) => r.slice(11))
-        .sort(cmp);
-      return ok(names.map((n) => `${n}\n`).join(""));
-    }
-    if (sub === "diff") {
+      return ok(`${[...ancestors(wt.repo, o2)].filter((c) => !excl.has(c)).length}\n`);
+    } else if (
+      sub === "for-each-ref" &&
+      rest.length === 4 &&
+      rest[0] === "--points-at" &&
+      rest[2] === "--format=%(refname:short)" &&
+      rest[3] === "refs/heads/"
+    ) {
+      const target = rev(wt, rest[1]!);
+      return ok(
+        [...wt.repo.refs.entries()]
+          .filter(([r, oid]) => r.startsWith("refs/heads/") && oid === target)
+          .map(([r]) => `${r.slice(11)}\n`)
+          .sort(cmp)
+          .join(""),
+      );
+    } else if (sub === "diff") {
       const dd = rest.indexOf("--");
-      const beforeDd = dd === -1 ? rest : rest.slice(0, dd);
+      const before = dd === -1 ? rest : rest.slice(0, dd);
       const specs = dd === -1 ? [] : rest.slice(dd + 1);
-      const srcPfx = beforeDd.find((a) => a.startsWith("--src-prefix="))?.slice(13) ?? "a/";
-      const dstPfx = beforeDd.find((a) => a.startsWith("--dst-prefix="))?.slice(13) ?? "b/";
-      const revs = beforeDd.filter((a) => !a.startsWith("-"));
-      if (revs.length !== 2) return failUnknown();
-      const o1 = resolveRev(wt, revs[0]!);
-      const o2 = resolveRev(wt, revs[1]!);
-      const a = o1 ? treeOf(wt.repo, o1) : undefined;
-      const b = o2 ? treeOf(wt.repo, o2) : undefined;
-      if (!a || !b) return { code: 128, stdout: "", stderr: "fatal: bad revision\n" };
-      const changes = diffTrees(wt.repo, a, b, specs);
-      if (beforeDd.includes("--raw")) return ok(formatRaw(changes));
-      if (beforeDd.includes("--name-only")) return ok(changes.map((c) => `${c.path}\0`).join(""));
-      if (beforeDd.includes("--numstat")) {
-        return ok(
-          changes
-            .map(({ path: p, prev, next }) => {
-              const t1 = prev?.mode === "160000" ? `Subproject commit ${prev.oid}\n` : (wt.repo.blobs.get(prev?.oid ?? "") ?? "");
-              const t2 = next?.mode === "160000" ? `Subproject commit ${next.oid}\n` : (wt.repo.blobs.get(next?.oid ?? "") ?? "");
-              const { added, removed } = diffLines(t1, t2);
-              return `${added}\t${removed}\t${p}\0`;
-            })
-            .join(""),
-        );
-      }
-      if (beforeDd.includes("--patch")) {
-        const tab = (p: string) => (p.includes(" ") ? "\t" : "");
-        return ok(
-          changes
-            .map(({ path: p, prev, next }) => {
-              const t1 = prev?.mode === "160000" ? `Subproject commit ${prev.oid}\n` : (wt.repo.blobs.get(prev?.oid ?? "") ?? "");
-              const t2 = next?.mode === "160000" ? `Subproject commit ${next.oid}\n` : (wt.repo.blobs.get(next?.oid ?? "") ?? "");
-              const { hunk } = diffLines(t1, t2);
-              const mode = !prev ? `new file mode ${next!.mode}\n` : !next ? `deleted file mode ${prev.mode}\n` : "";
-              const fromH = prev ? `${srcPfx}${p}${tab(`${srcPfx}${p}`)}` : "/dev/null";
-              const toH = next ? `${dstPfx}${p}${tab(`${dstPfx}${p}`)}` : "/dev/null";
-              return `diff --git ${srcPfx}${p} ${dstPfx}${p}\n${mode}index ${(prev?.oid ?? ZERO).slice(0, 7)}..${(next?.oid ?? ZERO).slice(0, 7)}${prev && next ? ` ${next.mode}` : ""}\n--- ${fromH}\n+++ ${toH}\n${hunk}`;
-            })
-            .join(""),
-        );
-      }
-      return failUnknown();
+      if (before.length < 2) return fail();
+      const [r1, r2] = before.slice(-2) as [string, string];
+      if (r1.startsWith("-") || r2.startsWith("-")) return fail();
+      const flags = before.slice(0, -2);
+      const fStr = flags.join(" ");
+      if (fStr === "--raw -z --no-abbrev --no-renames --no-ext-diff")
+        return renderDiff(wt, r1, r2, "raw", specs, "a/", "b/", fail);
+      if (fStr === "--name-only -z --no-renames --no-ext-diff" && specs.length === 0)
+        return renderDiff(wt, r1, r2, "name", [], "a/", "b/", fail);
+      const mode =
+        flags[0] === "--numstat" && flags[1] === "-z"
+          ? "numstat"
+          : flags[0] === "--patch"
+            ? "patch"
+            : fail();
+      const tail = flags.slice(mode === "numstat" ? 2 : 1);
+      let k = tail.slice(0, 4).join(" ") === DIFF_BASE ? 4 : fail();
+      if (tail[k] === "--no-renames") k++;
+      if (
+        tail.length !== k + 2 ||
+        !tail[k]!.startsWith("--src-prefix=") ||
+        !tail[k + 1]!.startsWith("--dst-prefix=")
+      )
+        fail();
+      return renderDiff(wt, r1, r2, mode, specs, tail[k]!.slice(13), tail[k + 1]!.slice(13), fail);
     }
-    return failUnknown();
+    return fail();
   };
 
   return {
     layer: Layer.succeed(VcsProcess.VcsProcess, {
       run: (input) =>
         Effect.suspend(() => {
-          if (input.command !== "git") {
-            return Effect.die(new Error(`Unfaked vcs command: ${input.command} ${input.args.join(" ")}`));
-          }
+          if (input.command !== "git")
+            return Effect.die(
+              new Error(`Unfaked vcs command: ${input.command} ${input.args.join(" ")}`),
+            );
           const res = runGit(input);
           if (res.stdout.length > 0) input.onStdoutChunk?.(Buffer.from(res.stdout));
-          if (res.code !== 0 && !input.allowNonZeroExit) {
+          if (res.code !== 0 && !input.allowNonZeroExit)
             return Effect.fail(
               new VcsProcessExitError({
                 operation: input.operation,
@@ -463,7 +479,6 @@ export function createFakeGit() {
                 detail: res.stderr?.trim() || "Process exited with a non-zero status.",
               }),
             );
-          }
           return Effect.succeed({
             exitCode: ChildProcessSpawner.ExitCode(res.code),
             stdout: res.stdout,
@@ -474,37 +489,57 @@ export function createFakeGit() {
         }),
     }),
     initRepo(dir: string, branch = "main") {
-      fs.mkdirSync(dir, { recursive: true });
+      NodeFS.mkdirSync(dir, { recursive: true });
       const canon = real(dir);
-      const commonDir = path.join(canon, ".git");
-      fs.mkdirSync(path.join(commonDir, "objects"), { recursive: true });
-      const repo: Repo = { commonDir, blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), worktrees: [] };
-      const wt: Worktree = { dir: canon, gitDir: commonDir, repo, branch, detached: null, reflog: [] };
-      repo.worktrees.push(wt);
-      worktrees.set(canon, wt);
-      writeHead(wt);
-      writeIdx(path.join(commonDir, "index"), new Map());
+      const commonDir = NodePath.join(canon, ".git");
+      NodeFS.mkdirSync(NodePath.join(commonDir, "objects"), { recursive: true });
+      addWt(
+        {
+          commonDir,
+          blobs: new Map(),
+          trees: new Map(),
+          commits: new Map(),
+          refs: new Map(),
+          wts: [],
+        },
+        canon,
+        commonDir,
+        branch,
+        null,
+      );
+      writeIdx(NodePath.join(commonDir, "index"), new Map());
     },
-    commit(dir: string, message: string, opts?: { scan?: boolean }) {
+    commit(dir: string, msg: string, opts?: { scan?: boolean }) {
       const wt = wtAt(dir);
-      const idx = opts?.scan === false ? readIdx(path.join(wt.repo.commonDir, "index")) : scanWorktree(wt);
-      return recordCommit(wt, idx, message);
+      const idx =
+        opts?.scan === false ? readIdx(NodePath.join(wt.repo.commonDir, "index")) : scan(wt);
+      const parent = headOid(wt);
+      const c = saveCommit(wt.repo, saveTree(wt.repo, idx), parent ? [parent] : [], msg);
+      if (wt.branch) wt.repo.refs.set(`refs/heads/${wt.branch}`, c.oid);
+      else wt.detached = c.oid;
+      wt.reflog.unshift(`${c.oid} HEAD@{${c.time}} commit: ${msg}\n`);
+      writeHead(wt);
+      writeIdx(NodePath.join(wt.repo.commonDir, "index"), idx);
+      return c.oid;
     },
     addWorktree(mainDir: string, targetDir: string, opts: { branch?: string; detach?: boolean }) {
       const main = wtAt(mainDir);
       const oid = headOid(main)!;
-      fs.mkdirSync(targetDir, { recursive: true });
+      NodeFS.mkdirSync(targetDir, { recursive: true });
       const canon = real(targetDir);
-      const gitDir = path.join(main.repo.commonDir, "worktrees", path.basename(canon));
-      fs.writeFileSync(path.join(canon, ".git"), `gitdir: ${gitDir}\n`);
+      const gitDir = NodePath.join(main.repo.commonDir, "worktrees", NodePath.basename(canon));
+      NodeFS.writeFileSync(NodePath.join(canon, ".git"), `gitdir: ${gitDir}\n`);
       if (opts.branch) main.repo.refs.set(`refs/heads/${opts.branch}`, oid);
-      const wt: Worktree = { dir: canon, gitDir, repo: main.repo, branch: opts.branch ?? null, detached: opts.detach ? oid : null, reflog: [] };
-      main.repo.worktrees.push(wt);
-      worktrees.set(canon, wt);
-      writeHead(wt);
-      materialize(wt, treeOf(main.repo, oid)!);
+      materialize(
+        addWt(main.repo, canon, gitDir, opts.branch ?? null, opts.detach ? oid : null),
+        treeOf(main.repo, oid)!,
+      );
     },
-    checkout(dir: string, target: string, opts?: { newBranch?: string; detach?: boolean; orphan?: boolean }) {
+    checkout(
+      dir: string,
+      target: string,
+      opts?: { newBranch?: string; detach?: boolean; orphan?: boolean },
+    ) {
       const wt = wtAt(dir);
       if (opts?.orphan) {
         wt.branch = target;
@@ -512,7 +547,9 @@ export function createFakeGit() {
         writeHead(wt);
         return;
       }
-      const oid = resolveRev(wt, target)!;
+      const oid = rev(wt, target)!;
+      for (const rel of treeOf(wt.repo, headOid(wt))?.keys() ?? [])
+        NodeFS.rmSync(NodePath.join(wt.dir, rel), { force: true });
       if (opts?.newBranch) {
         wt.repo.refs.set(`refs/heads/${opts.newBranch}`, oid);
         wt.branch = opts.newBranch;
@@ -522,35 +559,36 @@ export function createFakeGit() {
         wt.detached = oid;
       }
       writeHead(wt);
+      materialize(wt, treeOf(wt.repo, oid)!);
     },
-    deleteBranch(dir: string, branch: string) {
-      wtAt(dir).repo.refs.delete(`refs/heads/${branch}`);
-    },
+    deleteBranch: (dir: string, branch: string) =>
+      void wtAt(dir).repo.refs.delete(`refs/heads/${branch}`),
     addSubmodule(rootDir: string, relPath: string) {
       const root = wtAt(rootDir);
-      const nested = wtAt(path.join(root.dir, relPath));
-      const modGitDir = path.join(root.repo.commonDir, "modules", relPath);
-      fs.rmSync(path.join(nested.dir, ".git"), { recursive: true, force: true });
-      fs.writeFileSync(path.join(nested.dir, ".git"), `gitdir: ${path.relative(nested.dir, modGitDir)}\n`);
-      nested.gitDir = modGitDir;
+      const nested = wtAt(NodePath.join(root.dir, relPath));
+      const modDir = NodePath.join(root.repo.commonDir, "modules", relPath);
+      NodeFS.rmSync(NodePath.join(nested.dir, ".git"), { recursive: true, force: true });
+      NodeFS.writeFileSync(
+        NodePath.join(nested.dir, ".git"),
+        `gitdir: ${NodePath.relative(nested.dir, modDir)}\n`,
+      );
+      nested.gitDir = nested.repo.commonDir = modDir;
+      NodeFS.mkdirSync(NodePath.join(modDir, "objects"), { recursive: true });
       writeHead(nested);
-      fs.writeFileSync(path.join(root.dir, ".gitmodules"), `[submodule "${relPath}"]\n\tpath = ${relPath}\n\turl = ./${relPath}\n`);
-      const idx = scanWorktree(root);
-      writeIdx(path.join(root.repo.commonDir, "index"), idx);
+      NodeFS.writeFileSync(
+        NodePath.join(root.dir, ".gitmodules"),
+        `[submodule "${relPath}"]\n\tpath = ${relPath}\n\turl = ./${relPath}\n`,
+      );
+      writeIdx(NodePath.join(root.repo.commonDir, "index"), scan(root));
     },
     setGitlink(dir: string, relPath: string, oid: string) {
-      const wt = wtAt(dir);
-      const idx = readIdx(path.join(wt.repo.commonDir, "index"));
+      const idx = readIdx(NodePath.join(wtAt(dir).repo.commonDir, "index"));
       idx.set(relPath, { mode: "160000", oid });
-      writeIdx(path.join(wt.repo.commonDir, "index"), idx);
+      writeIdx(NodePath.join(wtAt(dir).repo.commonDir, "index"), idx);
     },
-    updateRef(dir: string, ref: string, target: string) {
-      const wt = wtAt(dir);
-      wt.repo.refs.set(ref, resolveRev(wt, target)!);
-    },
-    head(dir: string, shortLen?: number) {
-      const oid = headOid(wtAt(dir))!;
-      return shortLen ? oid.slice(0, shortLen) : oid;
-    },
+    updateRef: (dir: string, ref: string, target: string) =>
+      void wtAt(dir).repo.refs.set(ref, rev(wtAt(dir), target)!),
+    head: (dir: string, shortLen?: number) =>
+      shortLen ? headOid(wtAt(dir))!.slice(0, shortLen) : headOid(wtAt(dir))!,
   };
 }
