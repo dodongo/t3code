@@ -98,18 +98,15 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
-<<<<<<< ours
 function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
   const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
   if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
   return rule;
 }
-=======
 const RETIRED_VOICE_OFF_DEFAULT = {
   id: "retire:voice.off:ctrl+shift+b",
   rule: { key: "ctrl+shift+b", command: "voice.off", when: "!terminalFocus" },
 } as const;
->>>>>>> theirs
 
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;

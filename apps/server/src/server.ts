@@ -1052,16 +1052,12 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
     ),
   ),
-<<<<<<< ours
-=======
   Layer.provide(
     KokoroVoice.layer.pipe(
       Layer.provide(KokoroVoice.layerSherpaEngine),
       Layer.provide(SpeechModelStore.layer),
     ),
   ),
-  Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
->>>>>>> theirs
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),

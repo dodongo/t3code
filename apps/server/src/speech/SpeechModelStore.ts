@@ -19,15 +19,10 @@ import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "../os-jank.ts";
 import type { SpeechModel } from "./model.ts";
 
-<<<<<<< ours
 /** `filename` is the path inside the Hugging Face repository; `url` replaces that source. */
 export type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
   readonly url?: string;
-=======
-type ModelFile = Pick<SpeechModel, "id" | "filename" | "revision" | "size" | "sha256"> & {
-  /** Where the file goes under the models directory when its repository name is not unique. */
   readonly path?: string;
->>>>>>> theirs
 };
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
@@ -100,11 +95,8 @@ const make = Effect.gen(function* () {
       yield* fs.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
     }
   }
-<<<<<<< ours
-  const modelPath = (model: ModelFile) => path.join(directory, path.basename(model.filename));
-=======
-  const modelPath = (model: ModelFile) => path.join(directory, model.path ?? model.filename);
->>>>>>> theirs
+  const modelPath = (model: ModelFile) =>
+    path.join(directory, model.path ?? path.basename(model.filename));
   const appDataDirectories =
     platform === "darwin"
       ? [path.join(home, "Library", "Application Support")]

@@ -18,19 +18,17 @@ import type * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
-<<<<<<< ours
 import {
   changedInputCategories,
   compactStepOutput,
   runSteps,
+  selectForkTests,
+  splitTests,
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
-=======
-import { runSteps, selectForkTests, splitTests, type Step } from "./check-changed.ts";
 import { comparisonBase, gitLines, selectPostPushTests } from "./changed-test-selection.ts";
 import { forkTestRoots, postPushTestFiles } from "./fork-tests.ts";
->>>>>>> theirs
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("selectForkTests", () => {
@@ -233,28 +231,30 @@ describe("check:changed", () => {
     }),
   );
 
-  it.effect("stops the other steps when one fails and reports only the failure", () =>
-    Effect.gen(function* () {
-      let interrupted = false;
-      const results = yield* runSteps(
-        [
-          {
-            name: "hangs",
-            run: Effect.never.pipe(
-              Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))),
-            ),
-          },
-          { name: "fails", run: Effect.succeed({ ok: false, output: "error" }) },
-        ],
-        { concurrency: 3, timeoutSeconds: 10 },
-      );
+  it.effect(
+    "stops the other steps when one fails in compact mode and reports only the failure",
+    () =>
+      Effect.gen(function* () {
+        let interrupted = false;
+        const results = yield* runSteps(
+          [
+            {
+              name: "hangs",
+              run: Effect.never.pipe(
+                Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))),
+              ),
+            },
+            { name: "fails", run: Effect.succeed({ ok: false, output: "error" }) },
+          ],
+          { concurrency: 3, timeoutSeconds: 10, compact: true },
+        );
 
-      assert.isTrue(interrupted);
-      assert.deepStrictEqual(
-        results.map(({ name, outcome, time }) => [name, outcome, time]),
-        [["fails", "FAIL", "0.0s"]],
-      );
-    }),
+        assert.isTrue(interrupted);
+        assert.deepStrictEqual(
+          results.map(({ name, outcome, time }) => [name, outcome, time]),
+          [["fails", "FAIL", "0.0s"]],
+        );
+      }),
   );
 
   it.effect("interrupts a step at its timeout and reports TIMEOUT", () =>
@@ -537,8 +537,9 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-<<<<<<< ours
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    const record = path.join(process.env.RECORDS, process.pid + '.json');
+    fs.writeFileSync(record + '.tmp', JSON.stringify({ args, cwd: process.cwd() }));
+    fs.renameSync(record + '.tmp', record);
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -561,13 +562,6 @@ function launcherFixture() {
       console.log('fixture stdout: ' + args[0]);
       console.error('fixture stderr: ' + args[0]);
     }
-=======
-    const record = path.join(process.env.RECORDS, process.pid + '.json');
-    fs.writeFileSync(record + '.tmp', JSON.stringify({ args, cwd: process.cwd() }));
-    fs.renameSync(record + '.tmp', record);
-    console.log('fixture stdout: ' + args[0]);
-    console.error('fixture stderr: ' + args[0]);
->>>>>>> theirs
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
@@ -669,6 +663,19 @@ it("allows regenerated mobile catalogs but no other mobile change", () => {
   const source = project.run();
   expect(source.status).not.toBe(0);
   expect(source.stderr).toContain("apps/mobile must match upstream:\napps/mobile/src/App.tsx");
+});
+
+it("rechecks the upstream mobile source guard after formatting", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  const source = "apps/mobile/src/App.tsx";
+  const result = project.run("", ["--format"], { FORMAT_ADD_FILE: source });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`apps/mobile must match upstream:\n${source}`);
+  expect(project.calls().map(({ args }) => args[0])).toEqual(["fmt"]);
+  expect(
+    NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
+  ).toBe(false);
 });
 
 it("lints an Astro component and runs knip when only it changed", () => {
@@ -840,13 +847,14 @@ it("--compact omits passing step output, shows failing diagnostics, preserves ex
   expect(failed.stdout).toContain("FAIL packages/example/foo.test.ts");
   expect(failed.stdout).toContain("AssertionError: expected 1 to be 2");
   expect(failed.stdout).toContain("earlier lines omitted");
-  expect(failed.stdout).toContain("pass  format");
+  expect(failed.stdout).not.toContain("pass  format");
   expect(failed.stdout).toContain("FAIL  lint");
 
   const passed = project.run("", ["--compact"]);
   expect(passed.status, passed.stdout + passed.stderr).toBe(0);
   expect(passed.stdout).not.toContain("fixture stdout:");
   expect(passed.stdout).toContain("check:changed summary");
+  expect(passed.stdout).toContain("pass  format");
   expect(passed.stdout).toContain("  cache: updated");
 
   const cached = project.run("", ["--compact"]);
