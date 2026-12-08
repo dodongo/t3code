@@ -1,26 +1,10 @@
-<<<<<<< HEAD
 import "~/index.css";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { RegistryProvider } from "@effect/atom-react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent, type Locator } from "vite-plus/test/browser";
-=======
-import { RegistryProvider } from "@effect/atom-react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
-<<<<<<< HEAD
 import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { act, render } from "../../../test/render";
-=======
-import { render } from "../../../test/render";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
@@ -59,13 +43,6 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {

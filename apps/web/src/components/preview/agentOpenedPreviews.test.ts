@@ -21,13 +21,8 @@ import {
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
-<<<<<<< HEAD
   dockFloatingPreviewInPanel,
   floatPanelSurfaceOnClose,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  floatDeviceSurface,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   followPreviewSessions,
   resetDeviceSessionBaselinesForTests,
   revealServerTabs,
@@ -131,7 +126,6 @@ describe("applyDeviceSnapshot", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("floatPanelSurfaceOnClose", () => {
   const browser = browserMiniPlayerSource("tab_panel");
   const previewState = {
@@ -188,35 +182,6 @@ describe("dockFloatingPreviewInPanel", () => {
   });
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("floatDeviceSurface", () => {
-  const source = {
-    kind: "device",
-    hostId: "local",
-    deviceId: "pixel",
-    platform: "android",
-    name: "Pixel 8",
-  } as const;
-
-  it("floats a device with a live session, or before device state loads", () => {
-    setup();
-    floatDeviceSurface(ref, source, deviceState({ sessions: [session] }));
-    expect(miniPlayerSource()).toMatchObject({ kind: "device", deviceId: "pixel" });
-
-    setup();
-    floatDeviceSurface(ref, source, null);
-    expect(miniPlayerSource()).toMatchObject({ kind: "device", deviceId: "pixel" });
-  });
-
-  it("does not float a device whose session ended", () => {
-    setup();
-    floatDeviceSurface(ref, source, deviceState({ sessions: [] }));
-    expect(miniPlayerSource()).toBeUndefined();
-  });
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("revealServerTabs", () => {
   const tab = (tabId: string, force?: boolean): PreviewSessionSnapshot => ({
     threadId: "thread-1",

@@ -82,7 +82,6 @@ describe("Word preview limits", () => {
   });
 
   const text = "x".repeat(140_000);
-<<<<<<< HEAD
   it.each([["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`]])(
     "stops before a paragraph too long to lay out %s",
     async (_, long) => {
@@ -95,80 +94,6 @@ describe("Word preview limits", () => {
       expect(document).not.toContain("Not reached");
     },
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each([
-    ["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`],
-    [
-      "after an empty paragraph in a text box",
-      `<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:shape></w:pict></w:r><w:r><w:t>${text}</w:t></w:r></w:p>`,
-    ],
-    ["written as CDATA", `<w:p><w:r><w:t><![CDATA[${text}]]></w:t></w:r></w:p>`],
-  ])("stops before a paragraph too long to lay out %s", async (_, long) => {
-    const result = await prepared(
-      await wordFile(paragraph("Kept") + long + paragraph("Not reached")),
-    );
-    expect(result.truncated).toBe(true);
-    const document = await result.part("word/document.xml");
-    expect(document).toContain("Kept");
-    expect(document).not.toContain("Not reached");
-  });
-
-  it("counts only the text a paragraph lays out", async () => {
-    const formatted = `<w:p>${" ".repeat(140_000)}<w:r><w:instrText>${"x".repeat(140_000)}</w:instrText></w:r><w:r><w:t>${"x".repeat(40_000)}</w:t></w:r></w:p>`;
-    const result = await prepared(await wordFile(formatted + paragraph("After")));
-    expect(result.truncated).toBe(false);
-    expect(await result.part("word/document.xml")).toContain("After");
-  });
-
-  it("keeps a long header", async () => {
-    const header = `<w:hdr ${W}>${Array.from({ length: 3_000 }, (_, line) => paragraph(`Header line ${line}`)).join("")}</w:hdr>`;
-    const footer = `<w:ftr ${W}>${paragraph("Footer")}</w:ftr>`;
-    const footnotes = `<w:footnotes ${W}><w:footnote w:id="1">${paragraph("Note")}</w:footnote></w:footnotes>`;
-    const result = await prepared(
-      await wordFile(
-        `<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>`,
-        { header, footer, footnotes },
-        `<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>`,
-      ),
-    );
-    expect(result.truncated).toBe(false);
-    expect(await result.part("word/header.xml")).toBe(header);
-    expect(await result.part("word/footer.xml")).toBe(footer);
-    expect(await result.part("word/footnotes.xml")).toBe(footnotes);
-    expect(await result.part("word/document.xml")).toContain("Body");
-  });
-
-  it("drops a malformed external hyperlink relationship while keeping body text", async () => {
-    const result = await prepared(
-      await wordFile(
-        paragraph("Body text"),
-        {},
-        "",
-        `<Relationship Id="badLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="http://[placeholder]/" TargetMode="External"/>`,
-      ),
-    );
-    expect(result.truncated).toBe(false);
-    expect(await result.part("word/document.xml")).toContain("Body text");
-    expect(await result.part("word/_rels/document.xml.rels")).not.toContain("badLink");
-  });
-=======
-  it.each([
-    ["on its own", `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`],
-    [
-      "after an empty paragraph in a text box",
-      `<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:shape></w:pict></w:r><w:r><w:t>${text}</w:t></w:r></w:p>`,
-    ],
-    ["written as CDATA", `<w:p><w:r><w:t><![CDATA[${text}]]></w:t></w:r></w:p>`],
-  ])("stops before a paragraph too long to lay out %s", async (_, long) => {
-    const result = await prepared(
-      await wordFile(paragraph("Kept") + long + paragraph("Not reached")),
-    );
-    expect(result.truncated).toBe(true);
-    const document = await result.part("word/document.xml");
-    expect(document).toContain("Kept");
-    expect(document).not.toContain("Not reached");
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 async function workbookFile(
@@ -215,7 +140,6 @@ describe("Workbook relationship targets", () => {
       expect(await zip.file(`xl/worksheets/${name}`)?.async("string")).toContain("42");
     },
   );
-<<<<<<< HEAD
 });
 
 describe("Case-insensitive XML size limits", () => {
@@ -227,51 +151,4 @@ describe("Case-insensitive XML size limits", () => {
       code: "office-too-large-expanded",
     });
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("refuses a worksheet whose relationship is external", async () => {
-    await expect(
-      prepareOffice(
-        await workbookFile("worksheets/sheet2.xml", "xl/worksheets/sheet2.xml", "", "External"),
-        "xlsx",
-      ),
-    ).rejects.toMatchObject({ code: "workbook-sheet-count" });
-  });
-
-  it("handles a malformed external relationship in workbook relationships", async () => {
-    const result = await prepareOffice(
-      await workbookFile(
-        "worksheets/sheet1.xml",
-        "xl/worksheets/sheet1.xml",
-        `<Relationship Id="ext" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" Target="http://[placeholder]/" TargetMode="External"/>`,
-      ),
-      "xlsx",
-    );
-    const zip = await JSZip.loadAsync(result.bytes);
-    expect(result.truncated).toBe(false);
-    expect(await zip.file("xl/worksheets/sheet1.xml")?.async("string")).toContain("42");
-  });
-});
-
-describe("Workbook preview limits", () => {
-  it("does not split a surrogate pair when truncating cell text", async () => {
-    const prefix = "a".repeat(4095);
-    const result = await prepareOffice(
-      await workbookFile(
-        "worksheets/sheet1.xml",
-        "xl/worksheets/sheet1.xml",
-        "",
-        "Internal",
-        `<row r="1"><c r="A1" t="inlineStr"><is><t>${prefix}🚀tail</t></is></c></row>`,
-      ),
-      "xlsx",
-    );
-    const zip = await JSZip.loadAsync(result.bytes);
-    const sheet = await zip.file("xl/worksheets/sheet1.xml")?.async("string");
-    expect(result.truncated).toBe(true);
-    expect(sheet).toContain(`<t>${prefix}</t>`);
-    expect(sheet).not.toContain("\ufffd");
-  });
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

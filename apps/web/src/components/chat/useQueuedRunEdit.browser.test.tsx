@@ -26,14 +26,8 @@ import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
-<<<<<<< HEAD
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-=======
-import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 interface RunStatus {
   readonly id: RunId;
@@ -412,7 +406,6 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-<<<<<<< HEAD
   it.each([
     {
       result: "Success",
@@ -489,62 +482,6 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("saves an effort-only prompt without claiming removed attachments remain", async () => {
-    const { hook } = setup();
-    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
-    await using screen = await render(view(THREAD_A, "queued", hook));
-    await act(() =>
-      requireHook(hook).beginEdit({
-        runId: RUN,
-        messageId: MessageId.make("message-1"),
-        text: `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
-        attachments: [
-          {
-            type: "image",
-            id: ChatAttachmentId.make("removed"),
-            name: "removed.png",
-            mimeType: "image/png",
-            sizeBytes: 10,
-          },
-        ],
-      }),
-    );
-    await act(() => requireHook(hook).removeEditingAttachment("removed"));
-    await screen.getByRole("button", { name: "Update queued message" }).click();
-    await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
-    expect(mocks.editQueuedRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({
-          text: "Ultrathink:",
-          edit: expect.objectContaining({ attachments: [] }),
-        }),
-      }),
-    );
-  });
-
-  it("opens an edit with only the thread and machine records its text still mentions", async () => {
-    const { hook } = setup();
-    const thread = threadContextRecord(THREAD_B, "Support Any File Uploads");
-    const machine = environmentContextRecord(ENV, "Build box");
-    const unreferenced = threadContextRecord(THREAD_A, "Removed earlier");
-    const messageId = MessageId.make("message-1");
-    const text = `wait for ${formatInlineContextReference(threadContextReference(thread))} on ${formatInlineContextReference(environmentContextReference(machine))}`;
-    const messages = [
-      { id: messageId, text, context: { version: 1, records: [thread, machine, unreferenced] } },
-    ];
-    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
-
-    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
-
-    const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
-    expect(draft?.prompt).toBe(text);
-    expect(draft?.threadContexts).toEqual([thread]);
-    expect(draft?.environmentContexts).toEqual([machine]);
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("saves only the thread mentions and attachments still in the edited message", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });

@@ -7,13 +7,6 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-import { resolveSettingsScope } from "./settingsScope";
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
 import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";

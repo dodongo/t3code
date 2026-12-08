@@ -178,7 +178,6 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-<<<<<<< HEAD
   it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();
@@ -189,47 +188,4 @@ describe("thread menu permissions", () => {
     await state.completed.promise;
     expect(state.effects).toEqual([]);
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
-    "%s rechecks after the native menu closes",
-    async (action) => {
-      state.granted.add("secondary");
-      const choice = deferred<ThreadActionMenuId | null>();
-      state.show.mockReturnValue(choice.promise);
-      createMenu().openMenu(position);
-      state.granted.delete("secondary");
-      choice.resolve(action);
-      await state.completed.promise;
-      expect(state.effects).toEqual([]);
-    },
-  );
-
-  it("offers find only to a header that can open it, without task permission", async () => {
-    createMenu().openMenu(position);
-    expect(state.show.mock.calls[0]![0].some((item) => item.id === "find")).toBe(false);
-    state.show.mockResolvedValue("find");
-    const onFind = vi.fn(() => recordEffect("find"));
-    createMenu({ onFind }).openMenu(position);
-    await state.completed.promise;
-    const items = state.show.mock.calls[1]![0];
-    expect(items[0]).toMatchObject({ id: "find", label: "Find in thread" });
-    expect(items[0]?.disabled).not.toBe(true);
-    expect(state.effects).toEqual(["find"]);
-    expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
-  });
-=======
-  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
-    "%s rechecks after the native menu closes",
-    async (action) => {
-      state.granted.add("secondary");
-      const choice = deferred<ThreadActionMenuId | null>();
-      state.show.mockReturnValue(choice.promise);
-      createMenu().openMenu(position);
-      state.granted.delete("secondary");
-      choice.resolve(action);
-      await state.completed.promise;
-      expect(state.effects).toEqual([]);
-    },
-  );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

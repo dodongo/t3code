@@ -55,7 +55,6 @@ it("detects draft edits during upload preparation without treating upload metada
   expect(composerDraftContentChanged(draft, { ...draft, threadContexts: [localThread] })).toBe(
     true,
   );
-<<<<<<< HEAD
   expect(composerDraftContentChanged(draft, { ...draft, images: [{ ...image }] })).toBe(false);
   expect(
     composerDraftContentChanged(draft, {
@@ -65,54 +64,6 @@ it("detects draft edits during upload preparation without treating upload metada
   ).toBe(true);
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-});
-
-describe("referencedThreadContexts", () => {
-  it("keeps only the attached threads the prompt still links", () => {
-    const prompt = `see ${formatInlineContextReference(threadContextReference(remoteThread))}`;
-    expect(
-      referencedThreadContexts({ prompt, threadContexts: [localThread, remoteThread] }),
-    ).toEqual([remoteThread]);
-  });
-});
-
-describe("loadBalancingSendWarning", () => {
-  it("asks the user to wait while resource checks run", () => {
-    expect(
-      loadBalancingSendWarning({
-        pending: true,
-        threadContexts: [localThread, remoteThread],
-        candidateEnvironmentIds: [],
-      }).title,
-    ).toBe("Checking machine resources");
-  });
-
-  it("blames the attached threads when no machine can read all of them", () => {
-    expect(
-      loadBalancingSendWarning({
-        pending: false,
-        threadContexts: [localThread, remoteThread],
-        candidateEnvironmentIds: [local, remote],
-      }).description,
-    ).toMatch(/No machine can read every attached thread/);
-  });
-
-  it("blames resources when one machine can read every attached thread", () => {
-    expect(
-      loadBalancingSendWarning({
-        pending: false,
-        threadContexts: [localThread],
-        candidateEnvironmentIds: [remote, local],
-      }).description,
-    ).toMatch(/No eligible machine has available resources/);
-  });
-});
-
-=======
-});
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("multipleModelSendBlock", () => {
   const ready = {
     selectionCount: 2,

@@ -5,16 +5,11 @@ import {
   isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,
   resolveDraftEnvModeAfterBranchChange,
-<<<<<<< HEAD
   resolveBranchToolbarValue,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  resolveEffectiveEnvMode,
-  resolveBranchToolbarPrBranch,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
   sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
 } from "./BranchToolbar.logic";
 
@@ -40,7 +35,6 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("resolveBranchToolbarValue", () => {
   it.each([
     ["the checkout's branch", "local", null, "feature", "feature"],
@@ -58,38 +52,6 @@ describe("resolveBranchToolbarValue", () => {
   });
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("resolveBranchToolbarPrBranch", () => {
-  it("hides PR state while an optimistic branch switch is in flight", () => {
-    expect(
-      resolveBranchToolbarPrBranch({
-        activeThreadBranch: "feature/current",
-        resolvedActiveBranch: "feature/next",
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("resolveDefaultWorktreeBaseBranch", () => {
-  it("offers nothing while a clone has no refs, then the default branch once they are listed", () => {
-    expect(resolveDefaultWorktreeBaseBranch([])).toBeNull();
-    expect(
-      resolveDefaultWorktreeBaseBranch([
-        { name: "feature", isDefault: false, current: true },
-        { name: "staging", isDefault: true, current: false },
-      ]),
-    ).toBe("staging");
-    expect(
-      resolveDefaultWorktreeBaseBranch([
-        { name: "other", isDefault: false, current: false },
-        { name: "feature", isDefault: false, current: true },
-      ]),
-    ).toBe("feature");
-  });
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("resolveLocalCheckoutBranchMismatch", () => {
   it("detects when a local thread is associated with a different branch than the checkout", () => {
     expect(
@@ -254,7 +216,6 @@ describe("isWorktreeChangeBlocked", () => {
   );
 });
 
-<<<<<<< HEAD
 describe("shouldIncludeBranchPickerItem", () => {
   it("matches a Greek branch when the lowercased query ends in final sigma", () => {
     for (const normalizedQuery of ["feature/ΟΣ".toLowerCase(), "feature/οσ"]) {
@@ -270,33 +231,6 @@ describe("shouldIncludeBranchPickerItem", () => {
   });
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("shouldIncludeBranchPickerItem", () => {
-  it("keeps the synthetic checkout PR item visible for gh pr checkout input", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "__checkout_pull_request__:1359",
-        normalizedQuery: "gh pr checkout 1359",
-        createBranchItemValue: "__create_new_branch__:gh pr checkout 1359",
-        checkoutPullRequestItemValue: "__checkout_pull_request__:1359",
-      }),
-    ).toBe(true);
-  });
-
-  it("surfaces an existing ref matching the sanitized query", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "new-branch",
-        normalizedQuery: "new branch",
-        createBranchItemValue: null,
-        checkoutPullRequestItemValue: null,
-      }),
-    ).toBe(true);
-  });
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("isBranchHoldCurrent", () => {
   const environmentId = EnvironmentId.make("env-a");
   const hold = {
@@ -321,29 +255,6 @@ describe("sanitizeNewRefName", () => {
   it("collapses a run of whitespace into a single dash", () => {
     expect(sanitizeNewRefName("new   branch")).toBe("new-branch");
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("replaces tabs, which git rejects just like spaces", () => {
-    expect(sanitizeNewRefName("new\tbranch")).toBe("new-branch");
-  });
-
-  it("preserves whitespace that git accepts", () => {
-    expect(sanitizeNewRefName("new\u00a0branch")).toBe("new\u00a0branch");
-    expect(sanitizeNewRefName("new\u2009branch")).toBe("new\u2009branch");
-  });
-
-  it("does not collapse dashes the user typed", () => {
-    expect(sanitizeNewRefName("new - branch")).toBe("new---branch");
-    expect(sanitizeNewRefName("foo--bar")).toBe("foo--bar");
-  });
-=======
-
-  it("preserves whitespace that git accepts", () => {
-    expect(sanitizeNewRefName("new\u00a0branch")).toBe("new\u00a0branch");
-    expect(sanitizeNewRefName("new\u2009branch")).toBe("new\u2009branch");
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("resolveConfirmedSelectedRef", () => {

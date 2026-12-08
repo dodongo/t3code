@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import {
   ProjectId,
   ProviderDriverKind,
@@ -6,25 +5,6 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_UNIFIED_SETTINGS,
-  type UnifiedSettings,
-} from "@t3tools/contracts/settings";
-=======
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -235,7 +215,6 @@ describe("instance-scoped model selection", () => {
     expect(dispatch.modelOptionsForDispatch).toBeUndefined();
   });
 
-<<<<<<< HEAD
   it("keeps a Codex thread's stored model when a catalog refresh omits it", () => {
     const instanceId = ProviderInstanceId.make("codex");
     const driver = ProviderDriverKind.make("codex");
@@ -260,38 +239,6 @@ describe("instance-scoped model selection", () => {
     expect(state.selectedModel).toBe("gpt-6.2-sol");
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("sends a Cursor thread's stored model and options when the catalog lacks them", () => {
-    const instanceId = ProviderInstanceId.make("cursor");
-    const driver = ProviderDriverKind.make("cursor");
-    const stored = createModelSelection(instanceId, "claude-opus-5-5", [
-      { id: "effort", value: "medium" },
-    ]);
-    const providers = [provider({ provider: driver, instanceId, models: ["auto-smart"] })];
-    const state = deriveEffectiveComposerModelState({
-      threadStarted: false,
-      draft: null,
-      providers,
-      selectedProvider: driver,
-      selectedInstanceId: instanceId,
-      threadModelSelection: stored,
-      projectModelSelection: null,
-      settings: settingsWithProviderInstances(),
-    });
-    const dispatch = getComposerProviderState({
-      provider: driver,
-      model: state.selectedModel,
-      models: providers[0]!.models,
-      modelOptions: state.modelOptions?.[instanceId],
-    });
-
-    expect(
-      createModelSelection(instanceId, state.selectedModel, dispatch.modelOptionsForDispatch),
-    ).toEqual(stored);
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
     const instanceId = ProviderInstanceId.make("opencode_work");
     const driver = ProviderDriverKind.make("opencode");
@@ -513,7 +460,6 @@ describe("instance-scoped model selection", () => {
       NO_PROVIDER_MODEL_SELECTION,
     );
   });
-<<<<<<< HEAD
 });
 
 describe("resolveAppModelSelectionState in a project scope", () => {
@@ -558,104 +504,6 @@ describe("resolveAppModelSelectionState in a project scope", () => {
       ),
     ).toEqual(createModelSelection(lab, "gpt-6-sol"));
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("excludes customized extension models while preserving unknown custom and thread models", () => {
-    const pi = provider({
-      provider: ProviderDriverKind.make("pi"),
-      instanceId: "pi",
-      models: ["default", "demo/demo-model"],
-    });
-    const providers = [
-      {
-        ...pi,
-        models: pi.models.map((model) =>
-          model.slug === "demo/demo-model" ? { ...model, supportsTextGeneration: false } : model,
-        ),
-      },
-    ];
-    const settings: UnifiedSettings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [pi.instanceId]: {
-          driver: ProviderDriverKind.make("pi"),
-          config: {
-            customModels: [
-              { slug: "demo/demo-model", name: "My extension model" },
-              { slug: "unknown/model", name: "My custom model" },
-            ],
-          },
-        },
-      },
-      textGenerationModelSelection: createModelSelection(pi.instanceId, "demo/demo-model"),
-    };
-    const supported = providers.filter((provider) => provider.supportsTextGeneration !== false);
-    expect(
-      getTextGenerationModelOptionsByInstance(settings, supported, pi.instanceId, "demo/demo-model")
-        .get(pi.instanceId)
-        ?.map((option) => option.slug),
-    ).toEqual(["default", "unknown/model"]);
-    expect(resolveAppModelSelectionState(settings, supported)).toEqual(
-      createModelSelection(pi.instanceId, "default"),
-    );
-    expect(
-      resolveAppModelSelectionState(
-        {
-          ...settings,
-          textGenerationModelSelection: createModelSelection(pi.instanceId, "unknown/model"),
-        },
-        supported,
-      ).model,
-    ).toBe("unknown/model");
-    expect(
-      getCustomModelOptionsByInstance(settings, providers)
-        .get(pi.instanceId)
-        ?.map((option) => option.slug),
-    ).toEqual(["default", "demo/demo-model", "unknown/model"]);
-  });
-});
-
-describe("resolveAppModelSelectionState with the opencode plan agent", () => {
-  const instanceId = ProviderInstanceId.make("opencode");
-  const model = "opencode/gpt-5.4";
-  const opencode: ServerProvider = {
-    ...provider({ provider: ProviderDriverKind.make("opencode"), instanceId: "opencode" }),
-    models: [
-      {
-        slug: model,
-        name: model,
-        isCustom: false,
-        capabilities: {
-          optionDescriptors: [
-            {
-              id: "agent",
-              label: "Agent",
-              type: "select",
-              options: [
-                { id: "build", label: "Build", isDefault: true },
-                { id: "plan", label: "Plan" },
-              ],
-              currentValue: "build",
-            },
-          ],
-        },
-      },
-    ],
-  };
-  const settings: UnifiedSettings = {
-    ...DEFAULT_UNIFIED_SETTINGS,
-    textGenerationModelSelection: createModelSelection(instanceId, model, [
-      { id: "agent", value: "plan" },
-    ]),
-  };
-
-  it("keeps a stored plan agent this device did not pick", () => {
-    expect(resolveAppModelSelectionState(settings, [opencode])).toEqual(
-      createModelSelection(instanceId, model, [{ id: "agent", value: "plan" }]),
-    );
-  });
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("default model settings and new-thread composer parity", () => {
@@ -727,12 +575,6 @@ describe("default model settings and new-thread composer parity", () => {
 
 describe("composer fallback to another instance of the same driver", () => {
   const claude = ProviderDriverKind.make("claudeAgent");
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const codex = ProviderDriverKind.make("codex");
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const disabled = ProviderInstanceId.make("claudeAgent");
   const fallback = ProviderInstanceId.make("claude_team");
   const effortModels: ServerProvider["models"] = [

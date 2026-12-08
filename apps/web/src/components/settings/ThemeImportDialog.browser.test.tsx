@@ -1,14 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-<<<<<<< HEAD
 import { render } from "../../../test/render";
 import { __resetClientSettingsPersistenceForTests } from "../../hooks/useSettings";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { act, render } from "../../../test/render";
-=======
-import { render } from "../../../test/render";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   getCustomThemes,
