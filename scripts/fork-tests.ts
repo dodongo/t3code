@@ -4,7 +4,7 @@
 // engines, and stops individual processes that go idle.
 //
 //   node scripts/fork-tests.ts --gate          run the fork's own tests within the pre-push budget
-//   node scripts/fork-tests.ts <files>         spot-check upstream test files without the known failures
+//   node scripts/fork-tests.ts <files>         spot-check upstream or contract test files without the known failures
 //   node scripts/fork-tests.ts                 run the full suite, only after a rebase onto a release
 //   node scripts/fork-tests.ts --recheck       run only the known failures, to drop fixed ones
 import * as NodeChildProcess from "node:child_process";
@@ -25,8 +25,12 @@ export const gateBudgetMs = 60_000;
 /** Per-test limit in the gate, stretched only while the machine is overloaded. */
 export const gateTestLimitMs = 2_000;
 const testFile = /\.test\.[cm]?[jt]sx?$/;
+const contractTestFile = /\.contract\.test\.[cm]?[jt]sx?$/;
 
-/** The fork's own tests: test files added or renamed since the upstream release tag. */
+/**
+ * The fork's own tests: test files added or renamed since the upstream release tag, except
+ * contract tests, which check a real external tool such as an installed CLI.
+ */
 export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
   const fields = nameStatus.split("\0").filter(Boolean);
   const files: Array<string> = [];
@@ -35,7 +39,8 @@ export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
     const paths = status.startsWith("R") ? 2 : 1;
     const path = fields[index + paths];
     if (path === undefined) throw new Error(`Truncated git diff entry: ${status}`);
-    if ((status === "A" || status.startsWith("R")) && testFile.test(path)) files.push(path);
+    const added = status === "A" || status.startsWith("R");
+    if (added && testFile.test(path) && !contractTestFile.test(path)) files.push(path);
     index += paths + 1;
   }
   return files.sort();
@@ -313,7 +318,7 @@ async function runGate(): Promise<number> {
   const budget = AbortSignal.timeout(gateBudgetMs);
   const code = await runTests(
     vitePlus,
-    [...vitestRunArgs, "--fileParallelism", ...files],
+    [...vitestRunArgs, "--fileParallelism", "--maxWorkers=50%", ...files],
     {
       ...fullSuiteEnvironment(process.env),
       FORK_TEST_LIMIT_MS: String(gateTestLimitMs),

@@ -80,12 +80,13 @@ describe("skipPattern", () => {
 });
 
 describe("forkTestFiles", () => {
-  it("keeps added and renamed test files and drops other changes", () => {
+  it("keeps added and renamed test files and drops contract tests and other changes", () => {
     const nameStatus = [
       ["A", "apps/server/src/fork/b.test.ts"],
       ["A", "apps/server/src/fork/helper.ts"],
       ["R100", "apps/web/old.test.tsx", "apps/web/src/new.browser.test.tsx"],
       ["A", "apps/server/src/fork/a.integration.test.ts"],
+      ["A", "packages/provider-pi/src/server/adapter.contract.test.ts"],
     ]
       .flat()
       .map((field) => `${field}\0`)
