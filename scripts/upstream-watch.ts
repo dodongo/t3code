@@ -76,4 +76,13 @@ Effect.gen(function* () {
     config,
     formatConfig({ ...areas, [area]: { ...entry, reviewed } }) + "\n",
   );
+  const formatted = yield* spawner.exitCode(
+    ChildProcess.make(path.join(cwd, "node_modules/.bin/vp"), ["fmt", config], {
+      cwd,
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
+  );
+  if (formatted !== 0)
+    return yield* new WatchError({ message: "vp fmt failed (exit " + formatted + ")." });
 }).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);
