@@ -38,5 +38,10 @@
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "test": "runs background Git in its own lane so user commands never queue behind it",
     "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
+    "test": "stops a job the CLI detached before a poll saw it when the session closes",
+    "reason": "upstream v0.1.14 flake: timed out at 120 s in the full fork run on 7d09bff5f5 under load. The FIFO open only shows the shell began the redirection, not that the detached sleep finished exec or its group leader exited. The fork changes neither this test nor the process cleanup it covers."
   }
 ]
