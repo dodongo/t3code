@@ -4614,8 +4614,7 @@ it.effect.each([
         creationSource: "mcp",
         commandId: CommandId.make(`command:followup-grandchild-newer-${scenario}`),
         threadId: child.childThreadId,
-        senderThreadId:
-          scenario === "legacy" ? ThreadId.make("thread:legacy-unscoped-sender") : parentThreadId,
+        senderThreadId: scenario === "legacy" ? child.childThreadId : parentThreadId,
         messageId,
         text: "Consolidate the work.",
         attachments: [],
