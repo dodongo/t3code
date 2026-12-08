@@ -51,6 +51,18 @@ export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettin
   return `Time limit: you have ${minutes} minutes for this task${schedule}. Plan to return your result before it runs out.`;
 };
 
+export const addedTimeNotice = (
+  minutes: number,
+  addedMinutes: number,
+  { timeLimit }: DelegationSettings,
+): string =>
+  (
+    timeLimit?.addedTimeText ??
+    "Your time limit for this task is now {minutes} minutes, {addedMinutes} more than before."
+  )
+    .replaceAll("{minutes}", String(minutes))
+    .replaceAll("{addedMinutes}", String(addedMinutes));
+
 /** Steers a time-limit message into a delegated child's running turn; false when it cannot be steered. */
 export const steerDelegatedChild = Effect.fn("DelegatedTaskTimeLimitReactor.steerDelegatedChild")(
   function* (threadId: ThreadId, key: string, text: string) {

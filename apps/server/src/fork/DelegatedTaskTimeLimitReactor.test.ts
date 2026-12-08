@@ -38,7 +38,12 @@ import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionMan
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DelegatedTaskTime from "./delegatedTaskTime.ts";
-import { isTimeLimitMessage, start, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
+import {
+  isTimeLimitMessage,
+  start,
+  addedTimeNotice,
+  timeLimitNotice,
+} from "./DelegatedTaskTimeLimitReactor.ts";
 
 const parentId = ThreadId.make("parent");
 const childId = ThreadId.make("child");
@@ -124,6 +129,21 @@ const thread: OrchestrationV2AppThread = {
   lastVisitedAt: null,
   deletedAt: null,
 };
+
+it("addedTimeNotice: renders the default and configured added-time text", () => {
+  const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };
+  assert.equal(
+    addedTimeNotice(16, 1, defaultDelegation),
+    "Your time limit for this task is now 16 minutes, 1 more than before.",
+  );
+  assert.equal(
+    addedTimeNotice(25, 10, {
+      ...defaultDelegation,
+      timeLimit: { addedTimeText: "{addedMinutes} added, {minutes} in total, {minutes} max." },
+    }),
+    "10 added, 25 in total, 25 max.",
+  );
+});
 
 it("timeLimitNotice: renders configured text and the default reminder schedule", () => {
   const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };

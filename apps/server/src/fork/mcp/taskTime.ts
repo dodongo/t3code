@@ -15,7 +15,7 @@ import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { steerDelegatedChild } from "../DelegatedTaskTimeLimitReactor.ts";
+import { addedTimeNotice, steerDelegatedChild } from "../DelegatedTaskTimeLimitReactor.ts";
 import { DelegatedTaskTime } from "../delegatedTaskTime.ts";
 
 const orchestrationFailure = ({ message }: { readonly message: string }) =>
@@ -101,7 +101,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const childNotified = yield* steerDelegatedChild(
         task.childThreadId,
         `${taskId}:added:${added}`,
-        `Your time limit for this task is now ${timeLimitMinutes} minutes, ${minutes} more than before.`,
+        addedTimeNotice(timeLimitMinutes, minutes, delegation),
       ).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Delegated task added time was not announced", {
