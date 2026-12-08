@@ -50,16 +50,12 @@ export const run = Effect.fn("DeviceThreadActivity.run")(function* (
     Effect.gen(function* () {
       const changed: Array<ThreadActivity> = [];
       for (const threadId of new Set(yield* Queue.takeAll(pending))) {
-        const thread = yield* projections
-          .getThreadShell(threadId)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not read a device holder's thread", {
-                threadId,
-                cause,
-              }).pipe(Effect.as(undefined)),
-            ),
-          );
+        const thread = yield* Effect.catchCause(projections.getThreadShell(threadId), (cause) =>
+          Effect.as(
+            Effect.logWarning("Could not read a device holder's thread", { threadId, cause }),
+            undefined,
+          ),
+        );
         if (thread === undefined) continue;
         const holder =
           thread === null ||

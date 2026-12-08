@@ -352,7 +352,7 @@ describe("device targeting across hosts", () => {
         name: string,
         args: Record<string, unknown>,
       ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpErrorBase, McpServer.McpServer>;
-    }) => Effect.Effect<A, E, McpServer.McpServer>,
+    }) => Effect.Effect<A, E, McpServer.McpServer | DeviceClient.DeviceClient>,
     overrides: Partial<DeviceService.DeviceService["Service"]> = {},
     shell: (
       id: ThreadId,
@@ -434,7 +434,7 @@ describe("device targeting across hosts", () => {
               getThreadShell: (id) => Effect.succeed(shell(id)),
             }),
           ),
-          Layer.provide(layerDevices),
+          Layer.provideMerge(layerDevices),
           Layer.provide(layerProjectsMock),
           Layer.provide(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" }),
@@ -485,6 +485,53 @@ describe("device targeting across hosts", () => {
       }),
     ),
   );
+
+  it.effect("frees a device from an idle thread and names threads that may still drive it", () => {
+    const idle = ThreadId.make("thread-idle");
+    const unreported = ThreadId.make("thread-unreported");
+    const running = ThreadId.make("thread-running");
+    const released: Array<string> = [];
+    const locked: Array<string> = [];
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const devices = yield* DeviceClient.DeviceClient;
+          yield* devices.threadActivity([
+            { threadId: idle, holder: null },
+            { threadId: running, holder: { title: "Fix login" } },
+          ]);
+          const result = yield* call("device_open", { deviceId: "MAC-UDID" });
+          expect(result.isError).toBe(false);
+          expect(released).toEqual([idle]);
+          expect(locked).toEqual([idle, unreported, running]);
+          const { quickStart } = result.structuredContent as { quickStart: string };
+          expect(quickStart.split("\n")[0]).toBe(
+            "Threads thread-unreported, 'Fix login' (thread-running) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
+          );
+        }),
+      {
+        agentClaims: (opened) =>
+          Effect.succeed(
+            [idle, unreported, running].map((holder) => ({
+              ...session(opened.hostId, opened.deviceId, "ios"),
+              threadId: holder,
+            })),
+          ),
+        releaseIdleClaim: (claim, isIdle, withHolderLock) =>
+          withHolderLock(
+            Effect.sync(() => void locked.push(claim.threadId)).pipe(
+              Effect.andThen(isIdle),
+              Effect.tap((free) =>
+                Effect.sync(() => {
+                  if (free) released.push(claim.threadId);
+                }),
+              ),
+            ),
+          ),
+      },
+    );
+  });
 
   it.effect("binds the launcher to the id the device booted with", () => {
     const targets: Array<string> = [];
