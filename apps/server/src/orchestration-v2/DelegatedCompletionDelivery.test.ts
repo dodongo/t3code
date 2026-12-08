@@ -5259,8 +5259,26 @@ it.effect.each([
         taskId: taskA,
         observedByRunId: parentRunId,
       });
-      yield* eventSink.write({ events: finishEvents("b", runB) });
+      yield* eventSink.write({
+        commandId: reconcileCommandId(`followup-own-work-b-running-${state}`),
+        events: [
+          {
+            id: EventId.make(`event:followup-own-work-b-live-${state}`),
+            type: "run.updated",
+            threadId: child.childThreadId,
+            runId: runB.id,
+            occurredAt: now,
+            payload: { ...runB, status: "running", startedAt: now },
+          },
+        ],
+      });
+      const beforeBSettles = yield* eventSink.latestSequence();
+      yield* eventSink.write({
+        commandId: reconcileCommandId(`followup-own-work-b-ended-${state}`),
+        events: finishEvents("b", runB),
+      });
       yield* orchestrator.recoverDelegatedTasks;
+      yield* settledTask(taskB, beforeBSettles);
       const afterB = yield* orchestrator.getThreadProjection(parentThreadId);
       const completedB = afterB.subagents.find((task) => task.id === taskB);
       assert.equal(completedB?.result, "B-DONE");
