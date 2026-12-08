@@ -210,7 +210,9 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
     tone: used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null,
     tick,
     value:
-      maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}` : usedTokens,
+      maxTokens !== null
+        ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}`
+        : usedTokens,
     ariaValue: used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`,
     tooltip: (
       <>

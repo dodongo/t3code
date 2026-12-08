@@ -1333,7 +1333,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
         Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
         Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
-        DeviceClient.layerLocal.pipe(Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({}))),
+        DeviceClient.layerLocal.pipe(
+          Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({})),
+        ),
         Layer.mock(EnvironmentTheme.EnvironmentThemeService)({ streamChanges: Stream.never }),
         Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
         Layer.mock(McpAppRequests.McpAppRequests)({}),

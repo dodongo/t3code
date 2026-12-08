@@ -495,6 +495,8 @@ it.effect(
         yield* Effect.flatten(Ref.get(runDueWork));
 
         expect(yield* Ref.get(sends)).toBe(0);
-      }).pipe(Effect.provide(layerScheduledTaskWithNoopHooks.pipe(Layer.provide(layerDependencies))));
+      }).pipe(
+        Effect.provide(layerScheduledTaskWithNoopHooks.pipe(Layer.provide(layerDependencies))),
+      );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
