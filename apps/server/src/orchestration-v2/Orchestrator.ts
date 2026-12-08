@@ -2735,11 +2735,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const isQueuedTaskCancellation = (stored: OrchestrationV2StoredEvent) => {
+    const { event, commandId } = stored;
+    if (
+      event.type !== "run.updated" ||
+      event.payload.status !== "cancelled" ||
+      event.payload.startedAt !== null ||
+      event.payload.delegatedTaskId === undefined ||
+      commandId === null
+    ) {
+      return Effect.succeed(false);
+    }
+    return eventSink.readByCommandId({ commandId }).pipe(
+      Stream.filter(
+        (entry) =>
+          entry.event.type === "subagent.updated" &&
+          entry.event.payload.id === event.payload.delegatedTaskId &&
+          entry.event.payload.cancelledRunId === event.payload.id,
+      ),
+      Stream.runHead,
+      Effect.map(Option.isSome),
+    );
+  };
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
       options?: {
         readonly failedRunId?: RunId;
+        readonly failureReactionSequence?: number;
         readonly endedRunId?: RunId;
         readonly queuedRunId?: RunId;
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
@@ -2843,6 +2867,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun && failedRunId !== undefined && failedRun.id === failedRunId
           ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
           : undefined;
+      if (
+        failureClass === "usage_limit" &&
+        failedRun !== null &&
+        options?.failureReactionSequence !== undefined &&
+        Option.isSome(
+          yield* eventSink
+            .stream({
+              threadId,
+              eventType: "run.updated",
+              afterSequence: options.failureReactionSequence,
+              throughSequence: yield* eventSink.latestSequence({ threadId }),
+            })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.payload.providerInstanceId === failedRun.providerInstanceId,
+              ),
+              Stream.filterEffect(isQueuedTaskCancellation),
+              Stream.runHead,
+            ),
+        )
+      ) {
+        return;
+      }
       const worktreeMissing =
         endedRunId !== undefined &&
         failedRun?.id === endedRunId &&
@@ -18582,22 +18631,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
           );
-        const taskCancellation =
-          run.status === "cancelled" &&
-          run.startedAt === null &&
-          run.delegatedTaskId !== undefined &&
-          stored.commandId !== null &&
-          Option.isSome(
-            yield* eventSink.readByCommandId({ commandId: stored.commandId }).pipe(
-              Stream.filter(
-                ({ event }) =>
-                  event.type === "subagent.updated" &&
-                  event.payload.id === run.delegatedTaskId &&
-                  event.payload.cancelledRunId === run.id,
-              ),
-              Stream.runHead,
-            ),
-          );
+        const taskCancellation = yield* isQueuedTaskCancellation(stored);
         yield* threadDispatch
           .withLock(
             threadId,
@@ -18622,7 +18656,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }
                   yield* startNextQueuedRun(threadId, {
                     endedRunId: run.id,
-                    ...(run.status === "failed" ? { failedRunId: run.id } : {}),
+                    ...(run.status === "failed"
+                      ? { failedRunId: run.id, failureReactionSequence: stored.sequence }
+                      : {}),
                   });
                 }),
               ),
