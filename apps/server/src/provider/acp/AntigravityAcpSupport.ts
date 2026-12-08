@@ -298,31 +298,16 @@ function resolveAntigravityModel(input: {
   const modelConfig = input.configOptions.find((option) => option.id === "model");
   const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
-<<<<<<< ours
   if (!input.defaultModel) return current;
   const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
-  // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.
-  return (
-    (listed.includes(input.defaultModel)
-      ? input.defaultModel
-      : legacyAntigravityFamily(listed, input.defaultModel)) ?? current
+  if (listed.includes(input.defaultModel)) return input.defaultModel;
+  const family = legacyAntigravityFamily(listed, input.defaultModel);
+  if (input.profileThinking === undefined) return family ?? current;
+  const defaultVariant = input.defaultModel.replace(
+    legacyThinkingSuffix,
+    `-${input.profileThinking}`,
   );
-=======
-  const options = antigravityModelOptions(input.configOptions);
-  const defaultVariant =
-    input.profileThinking !== undefined &&
-    input.defaultModel !== undefined &&
-    legacyThinkingSuffix.test(input.defaultModel)
-      ? input.defaultModel.replace(legacyThinkingSuffix, `-${input.profileThinking}`)
-      : undefined;
-  return input.defaultModel &&
-    (options.some(
-      (option) => option.value === input.defaultModel || option.value === defaultVariant,
-    ) ||
-      legacyAntigravityFamily(input.configOptions, input.defaultModel) !== undefined)
-    ? input.defaultModel
-    : current;
->>>>>>> theirs
+  return family !== undefined || listed.includes(defaultVariant) ? input.defaultModel : current;
 }
 
 export const ANTIGRAVITY_PROFILE_THINKING_OPTION = "t3:antigravity-profile-thinking";
@@ -350,45 +335,29 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     });
     const desired = input.profileThinking;
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-<<<<<<< ours
-    if (resolved === undefined || (!explicit && resolved === current)) return current;
-    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
-    const legacyFamily = listed.includes(resolved)
-      ? undefined
-      : legacyAntigravityFamily(listed, resolved);
-    if (legacyFamily !== undefined) {
-=======
     if (desired === undefined && (resolved === undefined || (!explicit && resolved === current))) {
       return current;
     }
     const invalid = (message: string) =>
       input.mapError(EffectAcpErrors.AcpRequestError.invalidParams(message));
-    const offered = new Set(antigravityModelOptions(configOptions).map((option) => option.value));
+    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
     const legacyFamily =
-      resolved === undefined || offered.has(resolved)
+      resolved === undefined || listed.includes(resolved)
         ? undefined
-        : legacyAntigravityFamily(configOptions, resolved);
+        : legacyAntigravityFamily(listed, resolved);
     let model = resolved;
     let encodedThinking = false;
     if (desired === undefined && resolved !== undefined && legacyFamily !== undefined) {
->>>>>>> theirs
       yield* input.runtime
         .setConfigOption("model", resolved, { allowUnlistedValue: true })
         .pipe(Effect.mapError(input.mapError));
       return legacyFamily;
     }
-<<<<<<< ours
-    if (!listed.includes(resolved)) {
-      return yield* Effect.fail(
-        input.mapError(
-          EffectAcpErrors.AcpRequestError.invalidParams(
-            `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
-=======
     if (desired !== undefined && resolved !== undefined) {
       const suffix = legacyThinkingSuffix.exec(resolved);
       const variantFamily = suffix ? resolved.slice(0, suffix.index) : resolved;
       const variant =
-        !explicit || offered.has(resolved) || offered.has(`${variantFamily}-${desired}`)
+        !explicit || listed.includes(resolved) || listed.includes(`${variantFamily}-${desired}`)
           ? suffix
           : null;
       const family = legacyFamily ?? (variant ? variantFamily : resolved);
@@ -399,25 +368,24 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
         return yield* Effect.fail(
           invalid(
             `Model ${resolved} specifies thinking ${embedded}, which conflicts with profile thinking ${desired}.`,
->>>>>>> theirs
           ),
         );
       }
       const desiredVariant = `${family}-${desired}`;
-      if (explicit && variant !== null && offered.has(resolved)) {
+      if (explicit && variant !== null && listed.includes(resolved)) {
         encodedThinking = true;
-      } else if (offered.has(family)) {
+      } else if (listed.includes(family)) {
         model = family;
-      } else if (offered.has(desiredVariant)) {
+      } else if (listed.includes(desiredVariant)) {
         model = desiredVariant;
         encodedThinking = true;
-      } else if (embedded !== undefined) {
+      } else if (embedded !== undefined && !listed.includes(resolved)) {
         return yield* Effect.fail(
           invalid(`Antigravity model '${family}' does not advertise thinking ${desired}.`),
         );
       }
     }
-    if (model === undefined || !offered.has(model)) {
+    if (model === undefined || !listed.includes(model)) {
       return yield* Effect.fail(
         invalid(
           `Antigravity model '${model ?? "default"}' is unavailable for this Google account. Select an available model.`,
