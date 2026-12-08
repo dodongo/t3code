@@ -157,7 +157,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("fork settings", 
             instructionText: "Check the build.",
           },
           timeLimit: {
-            reminders: [{ percent: 80, text: "Wrap up." }],
             firstMessageText: "Finish in {minutes} minutes.",
           },
         } as const;

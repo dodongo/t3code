@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -21,34 +20,18 @@ import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionMan
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
-import { DelegatedTaskTime } from "./delegatedTaskTime.ts";
+import { DelegatedTaskTime, getActiveTaskTime } from "./delegatedTaskTime.ts";
 
 const messagePrefix = "message:delegated-task-time-limit:";
 
 export const isTimeLimitMessage = (messageId: MessageId): boolean =>
   messageId.startsWith(messagePrefix);
 
-const defaultReminders = [
-  {
-    percent: 75,
-    text: "You have used 75% of your time limit. Wrap up and return your result before time runs out.",
-  },
-  {
-    percent: 90,
-    text: "You have used 90% of your time limit. Return your best result now, and list the work still left so it can be scheduled.",
-  },
-] as const;
-
 export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettings): string => {
   if (timeLimit?.firstMessageText !== undefined) {
     return timeLimit.firstMessageText.replaceAll("{minutes}", String(minutes));
   }
-  const percents = (timeLimit?.reminders ?? defaultReminders).map(({ percent }) => `${percent}%`);
-  const schedule =
-    percents.length === 0
-      ? ""
-      : `, with ${percents.length === 1 ? "a reminder" : "reminders"} at ${new Intl.ListFormat("en").format(percents)}`;
-  return `Time limit: you have ${minutes} minutes for this task${schedule}. Plan to return your result before it runs out.`;
+  return `Time limit: you have ${minutes} minutes for this task. Plan to return your result before it runs out.`;
 };
 
 export const addedTimeNotice = (
@@ -100,7 +83,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
   const engine = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
   const taskTime = yield* DelegatedTaskTime;
-  const { getSettings, subscribeChanges } = yield* ServerSettingsService;
+  const { subscribeChanges } = yield* ServerSettingsService;
 
   yield* forkParked(
     Effect.scoped(
@@ -108,10 +91,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
         const timers = yield* FiberMap.make<ThreadId>();
         const updates = yield* Queue.unbounded<ThreadId>();
         const reactions = yield* KeyedLock.makeRunner<ThreadId>();
-        const tracked = new Map<
-          ThreadId,
-          { taskId: NodeId; limit: number; handledPercent: number; stopped: Set<RunId> }
-        >();
+        const tracked = new Map<ThreadId, { taskId: NodeId; stopped: Set<RunId> }>();
         const logFailure = (cause: unknown) =>
           Effect.logWarning("Delegated task time limit reaction failed", { cause });
 
@@ -160,62 +140,25 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
         );
 
         const refresh = Effect.fnUntraced(function* (threadId: ThreadId) {
-          const child = yield* projections.getThread(threadId);
-          const parentId = child.lineage.parentThreadId;
-          const profile = child.delegationProfile;
-          const { delegation } = yield* getSettings;
-          const profileLimit =
-            profile === undefined ? undefined : delegation.profiles[profile]?.timeLimitMinutes;
-          const task =
-            parentId === null ||
-            profileLimit === undefined ||
-            child.archivedAt !== null ||
-            child.deletedAt !== null
-              ? undefined
-              : (yield* projections.getThreadRecords(parentId, ["subagents"])).subagents.find(
-                  (task) =>
-                    task.childThreadId === threadId &&
-                    task.origin === "app_owned" &&
-                    (task.status === "running" ||
-                      task.status === "waiting" ||
-                      task.status === "pending"),
-                );
-          if (task?.startedAt == null || profileLimit === undefined) {
+          const timing = yield* getActiveTaskTime(threadId);
+          if (timing?.readLimitSeconds == null) {
             tracked.delete(threadId);
             yield* FiberMap.remove(timers, threadId);
             return;
           }
-          const added = yield* taskTime.addedMinutes(task.id);
-          const limit = profileLimit + added;
+          const { child, task, startedAt, readLimitSeconds } = timing;
+          const deadline = startedAt + (yield* readLimitSeconds) * 1_000;
           const previous = tracked.get(threadId);
-          const startedAt = DateTime.toEpochMillis(task.startedAt);
-          const atPercent = (percent: number) => startedAt + limit * percent * 600;
-          const deadline = atPercent(100);
-          const reminders = delegation.timeLimit?.reminders ?? defaultReminders;
-          const now = yield* Clock.currentTimeMillis;
-          const sameTask = previous?.taskId === task.id;
           const state =
-            sameTask && previous.limit === limit
+            previous?.taskId === task.id
               ? previous
-              : {
-                  taskId: task.id,
-                  limit,
-                  // Reminders the new limit already passed were sent under the old one.
-                  handledPercent: sameTask
-                    ? (reminders.findLast(({ percent }) => now >= atPercent(percent))?.percent ?? 0)
-                    : 0,
-                  stopped: sameTask ? previous.stopped : new Set<RunId>(),
-                };
+              : { taskId: task.id, stopped: new Set<RunId>() };
           tracked.set(threadId, state);
           if (task.status === "waiting") {
             yield* FiberMap.remove(timers, threadId);
             return;
           }
-          const expired = now >= deadline;
-          const reminder = reminders.findLast(
-            ({ percent }) => percent > state.handledPercent && now >= atPercent(percent),
-          );
-          if (expired || reminder !== undefined) {
+          if ((yield* Clock.currentTimeMillis) >= deadline) {
             const { run } = yield* projections.getRunningTurnContext(threadId);
             let target = run?.delegatedTaskId === task.id ? run : undefined;
             if (target === undefined) {
@@ -256,74 +199,46 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                   ["preparing", "starting", "running"].includes(candidate.status),
                 );
             }
-            if (expired) {
-              if (target === undefined || state.stopped.has(target.id)) {
-                yield* FiberMap.remove(timers, threadId);
-                return;
-              }
-              const runId = target.id;
-              const stopped = yield* taskTime.withDeadlineDecision(
-                task.id,
-                Effect.gen(function* () {
-                  const extended = profileLimit + (yield* taskTime.addedMinutes(task.id));
-                  if ((yield* Clock.currentTimeMillis) < startedAt + extended * 60_000)
-                    return false;
-                  state.stopped.add(runId);
-                  yield* engine
-                    .dispatch({
-                      type: "run.interrupt",
-                      commandId: CommandId.make(
-                        `server:delegated-task-time-limit:${task.id}:100:${runId}`,
-                      ),
-                      threadId,
-                      runId,
-                      reason: "time limit",
-                    })
-                    .pipe(
-                      Effect.catch((cause) =>
-                        Effect.logWarning("Delegated task time limit did not stop the run", {
-                          threadId,
-                          taskId: task.id,
-                          cause,
-                        }),
-                      ),
-                    );
-                  return true;
-                }),
-              );
-              if (!stopped) {
-                yield* Queue.offer(updates, threadId);
-                return;
-              }
-              state.handledPercent = 100;
-            } else if (reminder !== undefined) {
-              const steered = yield* steerDelegatedChild(
-                threadId,
-                `${task.id}:${added > 0 ? `${limit}:` : ""}${reminder.percent}`,
-                reminder.text,
-              ).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Delegated task time reminder was not delivered", {
-                    threadId,
-                    taskId: task.id,
-                    cause,
-                  }).pipe(Effect.as(true)),
-                ),
-              );
-              if (!steered) {
-                yield* Effect.logWarning(
-                  "Delegated task time reminder was not delivered: the child's turn cannot be steered",
-                  { threadId, taskId: task.id },
-                );
-              }
-              state.handledPercent = reminder.percent;
+            if (target === undefined || state.stopped.has(target.id)) {
+              yield* FiberMap.remove(timers, threadId);
+              return;
             }
-          }
-          if (state.handledPercent === 100) {
+            const runId = target.id;
+            const stopped = yield* taskTime.withDeadlineDecision(
+              task.id,
+              Effect.gen(function* () {
+                const extendedDeadline = startedAt + (yield* readLimitSeconds) * 1_000;
+                if ((yield* Clock.currentTimeMillis) < extendedDeadline) return false;
+                state.stopped.add(runId);
+                yield* engine
+                  .dispatch({
+                    type: "run.interrupt",
+                    commandId: CommandId.make(
+                      `server:delegated-task-time-limit:${task.id}:100:${runId}`,
+                    ),
+                    threadId,
+                    runId,
+                    reason: "time limit",
+                  })
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("Delegated task time limit did not stop the run", {
+                        threadId,
+                        taskId: task.id,
+                        cause,
+                      }),
+                    ),
+                  );
+                return true;
+              }),
+            );
+            if (!stopped) {
+              yield* Queue.offer(updates, threadId);
+              return;
+            }
             yield* FiberMap.remove(timers, threadId);
           } else {
-            const next = reminders.find(({ percent }) => percent > state.handledPercent);
-            const remainingMs = atPercent(next?.percent ?? 100) - (yield* Clock.currentTimeMillis);
+            const remainingMs = deadline - (yield* Clock.currentTimeMillis);
             yield* FiberMap.run(
               timers,
               threadId,

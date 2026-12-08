@@ -21,7 +21,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
-import type { DelegationSettings, ServerSettings as ServerSettingsValue } from "@t3tools/contracts";
+import type { DelegationSettings } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,21 +29,13 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import {
-  OrchestratorCommandRejectedError,
-  OrchestratorV2,
-} from "../orchestration-v2/Orchestrator.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DelegatedTaskTime from "./delegatedTaskTime.ts";
-import {
-  isTimeLimitMessage,
-  start,
-  addedTimeNotice,
-  timeLimitNotice,
-} from "./DelegatedTaskTimeLimitReactor.ts";
+import { start, addedTimeNotice, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
 
 const parentId = ThreadId.make("parent");
 const childId = ThreadId.make("child");
@@ -145,11 +137,11 @@ it("addedTimeNotice: renders the default and configured added-time text", () => 
   );
 });
 
-it("timeLimitNotice: renders configured text and the default reminder schedule", () => {
+it("timeLimitNotice: renders configured text and the default notice", () => {
   const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };
   assert.equal(
     timeLimitNotice(17, defaultDelegation),
-    "Time limit: you have 17 minutes for this task, with reminders at 75% and 90%. Plan to return your result before it runs out.",
+    "Time limit: you have 17 minutes for this task. Plan to return your result before it runs out.",
   );
   assert.equal(
     timeLimitNotice(9, {
@@ -158,60 +150,37 @@ it("timeLimitNotice: renders configured text and the default reminder schedule",
     }),
     "Work for 9 minutes. Stop after 9.",
   );
-  assert.equal(
-    timeLimitNotice(17, {
-      ...defaultDelegation,
-      timeLimit: { reminders: [{ percent: 60, text: "Wrap up." }] },
-    }),
-    "Time limit: you have 17 minutes for this task, with a reminder at 60%. Plan to return your result before it runs out.",
-  );
-  assert.equal(
-    timeLimitNotice(17, { ...defaultDelegation, timeLimit: { reminders: [] } }),
-    "Time limit: you have 17 minutes for this task. Plan to return your result before it runs out.",
-  );
 });
 
 type Scenario =
-  | "live reminders"
-  | "no reminders"
   | "running"
   | "completed"
   | "waiting"
   | "waiting-run"
   | "no-turn"
-  | "unsupported"
   | "restart"
   | "unprofiled"
   | "no-limit"
   | "native"
-  | "queue-race"
   | "starting"
   | "queued"
   | "second-run"
-  | "added-time"
-  | "added-after-final"
-  | "short extension";
+  | "added-time";
 
 it.effect.each([
-  "live reminders",
-  "no reminders",
   "running",
   "completed",
   "waiting",
   "waiting-run",
   "no-turn",
-  "unsupported",
   "restart",
   "unprofiled",
   "no-limit",
   "native",
-  "queue-race",
   "starting",
   "queued",
   "second-run",
   "added-time",
-  "added-after-final",
-  "short extension",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -294,40 +263,12 @@ it.effect.each([
     const attempts: OrchestrationV2ServerCommand[] = [];
     const delivered = new Set<string>();
     const unused = () => Effect.die("Unexpected provider operation");
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const settingsChanges = yield* Queue.unbounded<ServerSettingsValue>();
-    const { delegation } = yield* settings.getSettings;
-    if (scenario === "no reminders") {
-      yield* settings.updateSettings({
-        delegation: { ...delegation, timeLimit: { reminders: [] } },
-      });
-    }
-    if (scenario === "short extension") {
-      yield* settings.updateSettings({
-        delegation: {
-          ...delegation,
-          profiles: { worker: { ...delegation.profiles.worker!, timeLimitMinutes: 15 } },
-        },
-      });
-    }
     const deps = Layer.mergeAll(
       Layer.mock(OrchestratorV2)({
         streamDomainEvents: Stream.fromQueue(events),
         dispatch: (command) =>
-          Effect.gen(function* () {
+          Effect.sync(() => {
             attempts.push(command);
-            if (
-              command.type === "message.dispatch" &&
-              scenario === "queue-race" &&
-              attempts.length === 1 &&
-              isTimeLimitMessage(command.messageId)
-            ) {
-              return yield* new OrchestratorCommandRejectedError({
-                commandId: command.commandId,
-                commandType: command.type,
-                retryableRefusal: "This message requires an active turn.",
-              });
-            }
             delivered.add(command.commandId);
             return { sequence: 1, storedEvents: [] };
           }),
@@ -348,10 +289,7 @@ it.effect.each([
               model: null,
               capabilities: {
                 ...CodexProviderCapabilitiesV2,
-                turns: {
-                  ...CodexProviderCapabilitiesV2.turns,
-                  supportsActiveSteering: scenario !== "unsupported",
-                },
+                turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: true },
               },
               createdAt: timestamp,
               updatedAt: timestamp,
@@ -369,10 +307,6 @@ it.effect.each([
             forkThread: unused,
           }),
       }),
-      Layer.succeed(ServerSettings.ServerSettingsService, {
-        ...settings,
-        subscribeChanges: Effect.succeed(Stream.fromQueue(settingsChanges)),
-      }),
     );
     const startReactor = start().pipe(Effect.provide(deps));
     if (scenario === "restart") {
@@ -385,57 +319,15 @@ it.effect.each([
       assert.isTrue(attempts.every((command) => command.commandId.endsWith(":task:100:child-run")));
       return;
     }
-    if (scenario === "added-time") {
-      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, Infinity);
-    }
     yield* startReactor;
     if (scenario === "added-time") {
-      yield* TestClock.adjust("89 seconds");
-      assert.isEmpty(attempts);
-      yield* TestClock.adjust("1 second");
-      assert.deepEqual(
-        attempts.map(({ commandId }) => commandId),
-        ["server:delegated-task-time-limit:task:2:75"],
-      );
-      yield* TestClock.adjust("30 seconds");
-      assert.equal(attempts.at(-1)?.type, "run.interrupt");
-      assert.lengthOf(attempts, 3);
-      return;
-    }
-    if (scenario === "short extension") {
-      yield* TestClock.adjust("816 seconds");
-      assert.lengthOf(attempts, 2);
-      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, 900_000);
-      yield* TestClock.adjust("47 seconds");
-      assert.lengthOf(attempts, 2);
-      yield* TestClock.adjust("1 second");
-      assert.equal(attempts[2]?.commandId, "server:delegated-task-time-limit:task:16:90");
-      return;
-    }
-    if (scenario === "added-after-final") {
       yield* TestClock.adjust("55 seconds");
-      assert.lengthOf(attempts, 2);
-      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, 60_000);
-      yield* TestClock.adjust("34 seconds");
-      assert.lengthOf(attempts, 2);
-      yield* TestClock.adjust("1 second");
-      yield* TestClock.adjust("18 seconds");
-      yield* TestClock.adjust("12 seconds");
-      assert.deepEqual(
-        attempts.map(({ commandId }) => commandId),
-        [
-          "server:delegated-task-time-limit:task:75",
-          "server:delegated-task-time-limit:task:90",
-          "server:delegated-task-time-limit:task:2:75",
-          "server:delegated-task-time-limit:task:2:90",
-          "server:delegated-task-time-limit:task:100:child-run",
-        ],
-      );
-      return;
-    }
-    if (scenario === "no reminders") {
-      yield* TestClock.adjust("59 seconds");
       assert.isEmpty(attempts);
+      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, 60_000);
+      yield* TestClock.adjust("64 seconds");
+      assert.isEmpty(attempts);
+      yield* TestClock.adjust("1 second");
+      yield* publish({ type: "run.updated", ...base(childId), payload: run });
       yield* TestClock.adjust("1 second");
       assert.deepEqual(
         attempts.map(({ type }) => type),
@@ -443,47 +335,8 @@ it.effect.each([
       );
       return;
     }
-    if (scenario === "live reminders") {
-      yield* TestClock.adjust("46 seconds");
-      assert.lengthOf(attempts, 1);
-      assert.equal(attempts[0]?.commandId, "server:delegated-task-time-limit:task:75");
-      const update = (
-        reminders: NonNullable<NonNullable<DelegationSettings["timeLimit"]>["reminders"]>,
-      ) =>
-        settings
-          .updateSettings({ delegation: { ...delegation, timeLimit: { reminders } } })
-          .pipe(Effect.flatMap((updated) => Queue.offer(settingsChanges, updated)));
-      yield* update([
-        { percent: 70, text: "Past stage." },
-        { percent: 75, text: "Already sent." },
-        { percent: 80, text: "Wrap up sooner." },
-        { percent: 90, text: "Old final text." },
-      ]);
-      yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, 1);
-      yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, 2);
-      const sooner = attempts[1];
-      assert.equal(sooner?.commandId, "server:delegated-task-time-limit:task:80");
-      assert.equal(
-        sooner?.type === "message.dispatch" ? sooner.text : undefined,
-        "Wrap up sooner.",
-      );
-      yield* update([{ percent: 90, text: "New final text." }]);
-      yield* TestClock.adjust("5 seconds");
-      assert.lengthOf(attempts, 2);
-      yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, 3);
-      const final = attempts[2];
-      assert.equal(final?.commandId, "server:delegated-task-time-limit:task:90");
-      assert.equal(final?.type === "message.dispatch" ? final.text : undefined, "New final text.");
-      yield* TestClock.adjust("6 seconds");
-      assert.lengthOf(attempts, 4);
-      assert.equal(attempts[3]?.type, "run.interrupt");
-      return;
-    }
     yield* TestClock.adjust("44 seconds");
-    assert.lengthOf(attempts, 0);
+    assert.isEmpty(attempts);
     if (scenario === "completed") {
       yield* publish({
         type: "subagent.updated",
@@ -492,17 +345,15 @@ it.effect.each([
         payload: { ...task, status: "completed" },
       });
     }
+    yield* TestClock.adjust("15 seconds");
+    assert.isEmpty(attempts);
     yield* TestClock.adjust("1 second");
-    const sends = scenario === "running" || scenario === "queue-race" || scenario === "second-run";
     const stops =
-      sends || scenario === "unsupported" || scenario === "no-turn" || scenario === "starting";
-    assert.lengthOf(attempts, sends ? 1 : 0);
-    yield* TestClock.adjust("8 seconds");
-    assert.lengthOf(attempts, sends ? 1 : 0);
-    yield* TestClock.adjust("1 second");
-    assert.lengthOf(attempts, sends ? 2 : 0);
-    yield* TestClock.adjust("6 seconds");
-    assert.lengthOf(attempts, (sends ? 2 : 0) + (stops ? 1 : 0));
+      scenario === "running" ||
+      scenario === "second-run" ||
+      scenario === "no-turn" ||
+      scenario === "starting";
+    assert.lengthOf(attempts, stops ? 1 : 0);
     if (scenario === "waiting" || scenario === "waiting-run" || scenario === "queued") {
       if (scenario === "waiting")
         yield* projections.apply({
@@ -518,36 +369,14 @@ it.effect.each([
       assert.lengthOf(attempts, 1);
       assert.isTrue(attempts[0]?.commandId.endsWith(":task:100:child-run"));
     }
-    if (sends) {
-      assert.isTrue(attempts[0]?.commandId.endsWith(":task:75"));
-      assert.isTrue(attempts[1]?.commandId.endsWith(":task:90"));
-      assert.isTrue(attempts[2]?.commandId.endsWith(":task:100:child-run"));
-      assert.lengthOf(delivered, scenario === "queue-race" ? 2 : 3);
-    }
     for (const command of attempts) {
-      if (command.type === "message.dispatch") {
-        assert.equal(command.threadId, childId);
-        const stage = command.commandId.endsWith(":90") ? 90 : 75;
-        assert.isTrue(command.commandId.endsWith(`:${stage}`));
-        assert.equal(
-          command.text,
-          stage === 90
-            ? "You have used 90% of your time limit. Return your best result now, and list the work still left so it can be scheduled."
-            : "You have used 75% of your time limit. Wrap up and return your result before time runs out.",
-        );
-        assert.deepEqual(command.dispatchMode, {
-          type: "steer_active",
-          targetRunId: run.id,
-        });
-      } else {
-        assert.deepEqual(command, {
-          type: "run.interrupt",
-          commandId: command.commandId,
-          threadId: childId,
-          runId: run.id,
-          reason: "time limit",
-        });
-      }
+      assert.deepEqual(command, {
+        type: "run.interrupt",
+        commandId: "server:delegated-task-time-limit:task:100:child-run",
+        threadId: childId,
+        runId: run.id,
+        reason: "time limit",
+      });
     }
     if (scenario === "second-run") {
       const secondRun = { ...run, id: RunId.make("second-run"), ordinal: 2 };
@@ -560,8 +389,8 @@ it.effect.each([
       yield* TestClock.adjust("1 second");
       yield* publish({ type: "run.updated", ...base(childId), payload: secondRun });
       yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, 4);
-      const second = attempts[3];
+      assert.lengthOf(attempts, 2);
+      const second = attempts[1];
       assert.equal(second?.type, "run.interrupt");
       if (second?.type === "run.interrupt") {
         assert.equal(second.commandId, "server:delegated-task-time-limit:task:100:second-run");
@@ -601,19 +430,16 @@ it.effect.each([
           startedAt,
         },
       });
-      yield* TestClock.adjust("44 seconds");
-      assert.lengthOf(attempts, 3);
+      yield* TestClock.adjust("59 seconds");
+      assert.lengthOf(attempts, 1);
       yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, 4);
-      const followUp = attempts[3];
-      assert.equal(followUp?.type, "message.dispatch");
-      if (followUp?.type === "message.dispatch") {
-        assert.isTrue(followUp.messageId.endsWith(":follow-up-task:75"));
-        assert.deepEqual(followUp.dispatchMode, {
-          type: "steer_active",
-          targetRunId: followUpRunId,
-        });
-      }
+      assert.lengthOf(attempts, 2);
+      const followUp = attempts[1];
+      assert.equal(followUp?.type, "run.interrupt");
+      assert.equal(
+        followUp?.commandId,
+        "server:delegated-task-time-limit:follow-up-task:100:follow-up-run",
+      );
     }
   }).pipe(
     Effect.provide(

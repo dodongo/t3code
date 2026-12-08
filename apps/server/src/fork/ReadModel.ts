@@ -2,9 +2,11 @@ import { RunId, ThreadId } from "@t3tools/contracts";
 import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
 export class ForkReadModel extends Context.Service<
@@ -18,6 +20,7 @@ export class ForkReadModel extends Context.Service<
       },
       Error
     >;
+    readonly latestHumanMessageAt: (threadId: ThreadId) => Effect.Effect<number | null, SqlError>;
     readonly completedReviewRuns: (
       id: ThreadId,
       limit: number,
@@ -49,6 +52,20 @@ export class ForkReadModel extends Context.Service<
             parentThreadId: thread.lineage.parentThreadId,
             isDelegatedChild: thread.lineage.relationshipToParent === "subagent",
           };
+        }),
+        latestHumanMessageAt: Effect.fn("ForkReadModel.latestHumanMessageAt")(function* (threadId) {
+          const [message] = yield* sql<{ readonly created_at: string }>`
+            SELECT created_at FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${threadId}
+              AND role = 'user'
+              AND COALESCE(json_extract(payload_json, '$.createdBy'), 'user') = 'user'
+              AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+              AND json_extract(payload_json, '$.delegatedCompletion') IS NULL
+            ORDER BY created_at DESC, message_id DESC LIMIT 1
+          `.pipe(readOnly);
+          return message === undefined
+            ? null
+            : DateTime.toEpochMillis(DateTime.makeUnsafe(message.created_at));
         }),
         completedReviewRuns: Effect.fn("ForkReadModel.completedReviewRuns")(
           function* (threadId, limit) {
