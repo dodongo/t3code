@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ForkHooks } from "./ForkHooks.ts";
-import * as IdleBackgroundNudge from "./IdleBackgroundNudge.ts";
 import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -23,23 +22,16 @@ export const layerWithReadModel = Layer.effect(
     const { getSettings } = yield* ServerSettingsService;
     return {
       startReactors: (engine, projections) =>
-        forkParked(IdleBackgroundNudge.run(engine, projections, getSettings)).pipe(
-          Effect.andThen(
-            DeviceClient.pipe(
-              Effect.flatMap((devices) =>
-                forkParked(DeviceThreadActivity.run(engine, projections, devices)),
-              ),
-            ),
+        DeviceClient.pipe(
+          Effect.flatMap((devices) =>
+            forkParked(DeviceThreadActivity.run(engine, projections, devices)),
           ),
         ),
       agentWorkspace: makeAgentWorkspace(getSettings),
       beforeAgentRun: review.beforeAgentRun,
       steerOnly: isTimeLimitMessage,
       beforeQueuedDelivery: (input) =>
-        IdleBackgroundNudge.beforeQueuedDelivery(input).pipe(
-          Effect.andThen(review.beforeQueuedDelivery(input)),
-          Effect.andThen(beforeQueuedDelivery(input)),
-        ),
+        review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),
       runtimeInstructions: makeRuntimeInstructions(getSettings),
     } satisfies ForkHooks["Service"];
   }),

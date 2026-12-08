@@ -22,15 +22,11 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as TestClock from "effect/testing/TestClock";
-import * as IdleBackgroundNudge from "../IdleBackgroundNudge.ts";
 import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
@@ -289,139 +285,6 @@ it.effect(
       assert.isFalse(after.messages.some((message) => message.id === messageId));
     }).pipe(Effect.provide(orchestratorLayer(hooks)));
   },
-);
-
-it.effect.each(["idle", "new active run"] as const)(
-  "IdleBackgroundNudge.run: dispatch with %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const { threadId } = source;
-      const at = yield* DateTime.now;
-      yield* createThread(orchestrator, threadId);
-      yield* projections.apply({
-        type: "provider-thread.updated",
-        id: EventId.make("idle-nudge:provider-thread"),
-        threadId,
-        occurredAt: at,
-        payload: {
-          id: providerThreadId,
-          driver: adapter.driver,
-          providerInstanceId: modelSelection.instanceId,
-          providerSessionId: null,
-          appThreadId: threadId,
-          ownerNodeId: null,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: at,
-          updatedAt: at,
-          pendingBackgroundTasks: [{ taskId: "build", kind: "background_task" }],
-        },
-      });
-      yield* projections.apply({
-        type: "run.created",
-        id: EventId.make("idle-nudge:completed-run"),
-        threadId,
-        occurredAt: at,
-        payload: {
-          ...source,
-          status: "completed",
-          requestedAt: at,
-          startedAt: at,
-          completedAt: at,
-        },
-      });
-      const dispatched = yield* Deferred.make<
-        void,
-        Effect.Error<ReturnType<typeof orchestrator.dispatch>>
-      >();
-      yield* IdleBackgroundNudge.run(
-        {
-          streamDomainEvents: orchestrator.streamDomainEvents,
-          dispatch: (command) =>
-            Effect.gen(function* () {
-              if (scenario === "new active run") {
-                const now = yield* DateTime.now;
-                yield* projections
-                  .apply({
-                    type: "run.created",
-                    id: EventId.make("idle-nudge:racing-run"),
-                    threadId,
-                    occurredAt: now,
-                    payload: {
-                      ...source,
-                      id: RunId.make("idle-nudge:racing-run"),
-                      ordinal: 2,
-                      status: "running",
-                      requestedAt: now,
-                      startedAt: now,
-                      completedAt: null,
-                    },
-                  })
-                  .pipe(Effect.orDie);
-              }
-              return yield* orchestrator.dispatch(command);
-            }).pipe(
-              Effect.onExit((exit) =>
-                Deferred.done(
-                  dispatched,
-                  Exit.map(exit, () => undefined),
-                ),
-              ),
-            ),
-        },
-        projections,
-        (yield* ServerSettings.ServerSettingsService).getSettings,
-      ).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* TestClock.adjust("10 seconds");
-      if (scenario === "idle") yield* Deferred.await(dispatched);
-      else {
-        const error = yield* Deferred.await(dispatched).pipe(Effect.flip);
-        assert.propertyVal(
-          error,
-          "retryableRefusal",
-          "Idle checks cannot queue behind an active run.",
-        );
-      }
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      const prompt = projection.messages.find(
-        ({ notification }) => notification?.summary === "Idle check",
-      );
-      if (scenario === "new active run") {
-        assert.isUndefined(prompt);
-        assert.isFalse(projection.runs.some(({ status }) => status === "queued"));
-        return;
-      }
-      assert.isDefined(prompt);
-      assert.equal(
-        prompt.text,
-        `Idle 10s, running: 1 task. Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. While a child runs, work with it: read what it changed since you last looked, check that against the user's words, and send it what you find, or tell it which part of its work you take and do that part. Ask the user anything you need. Reply only "…" when no child changed anything since you last looked and you have no other work.`,
-      );
-      assert.equal(
-        projection.runs.find(({ userMessageId }) => userMessageId === prompt.id)?.status,
-        "starting",
-      );
-    }).pipe(
-      Effect.provide(
-        orchestratorLayer(
-          Layer.effect(
-            ForkHooks,
-            ForkHooks.use((hooks) =>
-              Effect.succeed({
-                ...hooks,
-                beforeQueuedDelivery: IdleBackgroundNudge.beforeQueuedDelivery,
-              }),
-            ),
-          ).pipe(Layer.provide(ForkHooks.noop)),
-        ),
-      ),
-    ),
 );
 
 const message: OrchestrationV2ConversationMessage = {

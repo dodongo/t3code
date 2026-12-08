@@ -151,11 +151,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("fork settings", 
               },
             },
           },
-          idleCheck: {
-            firstDelaySeconds: 8,
-            maxGapSeconds: 90,
-            instructionText: "Check the build.",
-          },
           timeLimit: {
             reminders: [{ percent: 80, text: "Wrap up." }],
             firstMessageText: "Finish in {minutes} minutes.",

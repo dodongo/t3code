@@ -87,31 +87,12 @@ describe("fork server settings", () => {
     expect(decodeServerSettingsPatch({})).toEqual({});
   });
 
-  it("round-trips each optional idle check field in settings and patches", () => {
-    const base = { providerByVendor: {}, profiles: {} };
-    for (const idleCheck of [
-      { firstDelaySeconds: 2 },
-      { maxGapSeconds: 20 },
-      { instructionText: "Check the build.\n" },
-    ]) {
-      const input = { delegation: { ...base, idleCheck } };
-      expect(decodeServerSettings(input).delegation.idleCheck).toEqual(idleCheck);
-      expect(encodeServerSettingsPatch(decodeServerSettingsPatch(input))).toEqual(input);
-    }
-  });
-
-  it("rejects invalid idle delays and instruction text", () => {
-    for (const idleCheck of [
-      ...[0, -1, 1.5].flatMap((seconds) => [
-        { firstDelaySeconds: seconds },
-        { maxGapSeconds: seconds },
-      ]),
-      ...["", " \n", "x".repeat(3501)].map((instructionText) => ({ instructionText })),
-    ]) {
-      const input = { delegation: { providerByVendor: {}, profiles: {}, idleCheck } };
-      expect(() => decodeServerSettings(input)).toThrow(Schema.SchemaError);
-      expect(() => decodeServerSettingsPatch(input)).toThrow(Schema.SchemaError);
-    }
+  it("drops a leftover idle check from settings and patches", () => {
+    const input = {
+      delegation: { providerByVendor: {}, profiles: {}, idleCheck: { firstDelaySeconds: 2 } },
+    };
+    expect(decodeServerSettings(input).delegation).not.toHaveProperty("idleCheck");
+    expect(decodeServerSettingsPatch(input).delegation).not.toHaveProperty("idleCheck");
   });
 
   it("round-trips voice and usage budget settings and patches", () => {

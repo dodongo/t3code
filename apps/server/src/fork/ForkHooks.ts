@@ -12,7 +12,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
-import type * as IdleBackgroundNudge from "./IdleBackgroundNudge.ts";
+import type * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import type { DeviceClient } from "../device/DeviceClient.ts";
 
 export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal", {
@@ -21,8 +21,8 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 
 interface ForkHooksShape {
   readonly startReactors?: (
-    engine: Parameters<typeof IdleBackgroundNudge.run>[0],
-    projections: Parameters<typeof IdleBackgroundNudge.run>[1],
+    engine: Parameters<typeof DeviceThreadActivity.run>[0],
+    projections: Parameters<typeof DeviceThreadActivity.run>[1],
   ) => Effect.Effect<void, never, Scope.Scope | FileSystem.FileSystem | Path.Path | DeviceClient>;
   readonly agentWorkspace: (input: {
     readonly request: "explicit" | "default";

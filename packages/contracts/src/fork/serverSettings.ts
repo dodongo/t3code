@@ -76,25 +76,6 @@ const DelegationProfile = rejectUnknownProfileFields(
   }),
 );
 
-const PositiveSeconds = Schema.Int.check(Schema.isGreaterThan(0));
-const IdleCheck = Schema.Struct({
-  firstDelaySeconds: Schema.optionalKey(
-    PositiveSeconds.annotate({
-      description: "Delay before the first idle check. Defaults to 10 seconds.",
-    }),
-  ),
-  maxGapSeconds: Schema.optionalKey(
-    PositiveSeconds.annotate({
-      description: "Cap on the doubling delay between repeat idle checks. Defaults to 300 seconds.",
-    }),
-  ),
-  instructionText: Schema.optionalKey(
-    PolicyInstructionText.annotate({
-      description: "Instruction appended to the computed idle status.",
-    }),
-  ),
-});
-
 const TimeLimit = Schema.Struct({
   reminders: Schema.optionalKey(
     Schema.Array(
@@ -134,7 +115,6 @@ const TimeLimit = Schema.Struct({
 export const DelegationSettings = Schema.Struct({
   ...agentWorktreeFields,
   ...delegationInstructionFields,
-  idleCheck: Schema.optionalKey(IdleCheck),
   timeLimit: Schema.optionalKey(TimeLimit),
   providerByVendor: DelegationProviderByVendor,
   profiles: Schema.Record(Schema.String, DelegationProfile).check(
