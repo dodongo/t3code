@@ -1,16 +1,6 @@
-<<<<<<< HEAD
 import { type RuntimeMode } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import type { RuntimeMode } from "@t3tools/contracts";
-import { type ReactNode, useRef, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-=======
-import type { RuntimeMode } from "@t3tools/contracts";
-import { useRef, useState } from "react";
-import { expect, it } from "vite-plus/test";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";

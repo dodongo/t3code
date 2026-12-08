@@ -1426,22 +1426,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : showResumeAction
-<<<<<<< HEAD
       ? gt`Resume thread`
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
+      : props.resumeCompactionTokens !== null
         ? gt`Open composer to compact and send`
         : gt`Send message`;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      ? gt("Resume thread")
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
-        ? gt("Open composer to compact and send")
-        : gt("Send message");
-=======
-      ? gt("Resume thread")
-      : props.resumeCompactionTokens !== null
-        ? gt("Open composer to compact and send")
-        : gt("Send message");
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
 
@@ -2155,13 +2143,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-<<<<<<< HEAD
-    (speechInput.preparing ? gt`Preparing voice input` : null);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    (speechInput.preparing ? gt("Preparing voice input") : null);
-=======
-    (speechInput.preparing && !twoWay ? gt("Preparing voice input") : null);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+    (speechInput.preparing && !twoWay ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
@@ -2585,7 +2567,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speech: speechInput,
     onSpoken: (transcript) => {
       const draft = promptRef.current;
-      // A typed draft is still being written, so speech joins it instead of sending it.
       const text = draft.trim() === "" ? `🎙  ${transcript}` : `${draft.trimEnd()} ${transcript}`;
       if (!applyPromptReplacement(0, draft.length, text, { focusEditorAfterReplace: false }))
         return;
@@ -2594,7 +2575,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onStopped: (message) => {
       toastManager.add({
         type: "error",
-        title: gt("Two-way voice stopped listening"),
+        title: gt`Two-way voice stopped listening`,
         description: message,
       });
       void changeVoiceMode(appAtomRegistry, routeThreadRef, "oneWay");

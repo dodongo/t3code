@@ -18,7 +18,6 @@ describe("browser target resolver", () => {
     ).toBe("http://localhost:5173");
   });
 
-<<<<<<< HEAD
   it("refuses a system-browser localhost URL the client has no route to", async () => {
     const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
@@ -36,20 +35,6 @@ describe("browser target resolver", () => {
     ).toBe("http://192.168.1.25:3000/docs?x=1#top");
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("normalizes schemeless localhost server-picker values", async () => {
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://localhost:3773" });
-    const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
-    expect(resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:5173")).toBe(
-      "http://localhost:5173/",
-    );
-    expect(
-      resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "0.0.0.0:3000/app"),
-    ).toBe("http://localhost:3000/app");
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("maps discovered loopback servers onto a remote environment host", async () => {
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
     const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");

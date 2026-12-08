@@ -12,6 +12,7 @@ import {
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -58,14 +59,6 @@ import {
   newestDisplayedPullRequestSummary,
   rememberPullRequestListAnswer,
   restorePullRequestList,
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  restoredPullRequestList,
-  threadPullRequestLinkToSummary,
-  observeFailedPullRequestList,
-=======
-  threadPullRequestLinkToSummary,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";

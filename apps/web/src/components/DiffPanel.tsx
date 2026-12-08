@@ -571,29 +571,13 @@ export default function DiffPanel({
         : gt`Changes`;
   const selectedTurnLabel = gt`Turn ${{ count: selectedCheckpointTurnCount ?? "?" }}`;
   const selectedScopeLabel = toolCallSelection
-<<<<<<< HEAD
     ? gt`Tool call`
-    : selectedRunId === null
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    ? gt("Tool call")
-    : selectedRunId === null
-=======
-    ? gt("Tool call")
     : turnSelection === null
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-<<<<<<< HEAD
-      : selectedTurn?.runId === latestTurn?.runId
-        ? gt`Latest turn`
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      : selectedTurn?.runId === latestTurn?.runId
-        ? gt("Latest turn")
-=======
       : followsLatestTurn
-        ? gt("Latest turn")
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+        ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
     ? gt`Tool call`
@@ -601,15 +585,9 @@ export default function DiffPanel({
       ? selectedTurnLabel
       : selectedGitScopeLabel;
   // The project's remote is the thread folder's; another repository's commits are not on it.
-<<<<<<< HEAD
   const commitLinkIdentity =
     gitRepository === null && !gitRepositoryResolving ? activeProject?.repositoryIdentity : null;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const commitLinkIdentity = gitRepository === null ? activeProject?.repositoryIdentity : null;
-=======
-  const commitLinkIdentity = gitRepository === null ? activeProject?.repositoryIdentity : null;
   const headerCommitSha = turnSelection === null ? selectedCommitSha : null;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const selectedCommitUrl =
     headerCommitSha !== null ? projectCommitUrl(commitLinkIdentity, headerCommitSha) : null;
   const openLink = useOpenLink(routeThreadRef);

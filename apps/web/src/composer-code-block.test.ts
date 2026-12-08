@@ -79,83 +79,6 @@ describe("exitCodeBlockOnTrailingBlankLines", () => {
     expect(editor.state.doc.firstChild?.textContent).toBe("flush()");
     expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("closes an unclosed fence on the way out", () => {
-    const editor = codeEditor("flush()");
-    editor.view.dispatch(editor.state.tr.setNodeAttribute(0, "close", ""));
-    pressEnter(editor);
-    pressEnter(editor);
-    pressEnter(editor);
-    expect(editor.state.doc.firstChild?.attrs.close).toBe("\n```");
-  });
-
-  it.each([
-    ["a closed", "\n```"],
-    ["an open", ""],
-  ])("reverses exiting a code block with %s fence in a single undo", (_, close) => {
-    const schema = getSchema(extensions);
-    let previous: ComposerChangeKind | null = null;
-    let state = EditorState.create({
-      schema,
-      doc: schema.node("doc", null, [schema.node("codeBlock", { close }, [schema.text("a\n\n")])]),
-      plugins: [history({ newGroupDelay: COMPOSER_UNDO_GROUP_DELAY })],
-    });
-    const dispatch = (tr: Transaction) => {
-      previous = groupUndoByChangeKind(tr, previous);
-      state = state.apply(tr);
-    };
-    dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
-    const view = {
-      get state() {
-        return state;
-      },
-      dispatch,
-    } as EditorView;
-
-    const before = state;
-
-    expect(exitCodeBlockOnTrailingBlankLines(view)).toBe(true);
-    expect(state.doc.childCount).toBe(2);
-    undo(state, dispatch);
-    expect(state.doc.eq(before.doc)).toBe(true);
-    expect(state.selection.eq(before.selection)).toBe(true);
-  });
-=======
-
-  it.each([
-    ["a closed", "\n```"],
-    ["an open", ""],
-  ])("reverses exiting a code block with %s fence in a single undo", (_, close) => {
-    const schema = getSchema(extensions);
-    let previous: ComposerChangeKind | null = null;
-    let state = EditorState.create({
-      schema,
-      doc: schema.node("doc", null, [schema.node("codeBlock", { close }, [schema.text("a\n\n")])]),
-      plugins: [history({ newGroupDelay: COMPOSER_UNDO_GROUP_DELAY })],
-    });
-    const dispatch = (tr: Transaction) => {
-      previous = groupUndoByChangeKind(tr, previous);
-      state = state.apply(tr);
-    };
-    dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
-    const view = {
-      get state() {
-        return state;
-      },
-      dispatch,
-    } as EditorView;
-
-    const before = state;
-
-    expect(exitCodeBlockOnTrailingBlankLines(view)).toBe(true);
-    expect(state.doc.childCount).toBe(2);
-    undo(state, dispatch);
-    expect(state.doc.eq(before.doc)).toBe(true);
-    expect(state.selection.eq(before.selection)).toBe(true);
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("exitCodeBlockOnClosingFence", () => {
@@ -171,32 +94,6 @@ describe("exitCodeBlockOnClosingFence", () => {
       "```ts\nconst a = 1\n```\nexplain this",
     );
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("moves the lines after the fence out of the block", () => {
-    const editor = codeEditor("a\n```\nb", { from: "a\n```".length });
-    expect(exit(editor)).toBe(true);
-    expect(serializeEditorDoc(editor.state.doc).value).toBe("```\na\n```\n\nb");
-    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
-    expect(editor.state.selection.$from.parent.textContent).toBe("");
-  });
-
-  it.each([
-    ["a line that cannot close the fence", "a\n``", undefined],
-    ["a caret before the end of the line", "a\n```", { from: "a\n``".length }],
-  ])("ignores %s", (_, code, at) => {
-    expect(exit(codeEditor(code, at))).toBe(false);
-  });
-=======
-
-  it.each([
-    ["a line that cannot close the fence", "a\n``", undefined],
-    ["a caret before the end of the line", "a\n```", { from: "a\n``".length }],
-  ])("ignores %s", (_, code, at) => {
-    expect(exit(codeEditor(code, at))).toBe(false);
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("indentCodeBlock", () => {
@@ -273,66 +170,4 @@ describe("convertCodeFenceOnEnter", () => {
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it.each(["``", "text ```", "```a`b"])("leaves %s alone", (text) => {
-    const editor = paragraphEditor(text);
-    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(false);
-  });
-
-  it("refuses to open a fence inside a list item", () => {
-    const text = "```ts";
-    const editor = new Editor({
-      extensions,
-      content: {
-        type: "doc",
-        content: [
-          {
-            type: "bulletList",
-            content: [
-              {
-                type: "listItem",
-                content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-              },
-            ],
-          },
-        ],
-      },
-    });
-    editor.view.dispatch(
-      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3 + text.length)),
-    );
-    const before = editor.getJSON();
-    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(false);
-    expect(editor.getJSON()).toEqual(before);
-  });
-
-  it("keeps a chip's source in the info string", () => {
-    const editor = new Editor({
-      extensions,
-      content: {
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              { type: "text", text: "```ts " },
-              { type: "composer-mention", attrs: { path: "a.md", source: "@a.md" } },
-            ],
-          },
-        ],
-      },
-    });
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
-    expect(editor.state.doc.firstChild?.attrs.language).toBe("ts @a.md");
-  });
-=======
-
-  it.each(["``", "text ```", "```a`b"])("leaves %s alone", (text) => {
-    const editor = paragraphEditor(text);
-    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(false);
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

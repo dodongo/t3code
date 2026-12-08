@@ -1,26 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-<<<<<<< HEAD
 import {
   moveThreadDetailsBlock,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
 } from "./threadDetailsItems";
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  resolveThreadDetailsVisibility,
-  setThreadDetailsItem,
-  THREAD_DETAILS_ITEMS,
-} from "./threadDetailsItems";
-
-const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
-const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
-
-=======
-import { resolveThreadDetailsVisibility } from "./threadDetailsItems";
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("thread details items", () => {
   it.each([
     { legacy: true, items: { usage: false }, usage: false, context: true },
@@ -34,7 +19,6 @@ describe("thread details items", () => {
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
   });
-<<<<<<< HEAD
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
     expect(
@@ -74,16 +58,4 @@ describe("thread details items", () => {
       "environment",
     ]);
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("stores only choices that differ from the default", () => {
-    const legacyOn = { threadDetailsItems: {}, threadDetailsUsageEnabled: true };
-    expect(setThreadDetailsItem(legacyOn, usage, false)).toEqual({ usage: false });
-    expect(setThreadDetailsItem(legacyOn, usage, true)).toEqual({});
-
-    const hidden = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: false };
-    expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
-  });
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });

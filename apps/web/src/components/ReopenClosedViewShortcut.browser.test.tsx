@@ -9,15 +9,8 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-<<<<<<< HEAD
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-=======
-import { AsyncResult } from "effect/reactivity";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
@@ -112,24 +105,9 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 
 import { useClosedViewStore } from "../closedViewStore";
-<<<<<<< HEAD
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  ISSUES_PANEL_REF,
-  PULL_REQUESTS_PANEL_REF,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-} from "../rightPanelStore";
-=======
-import {
-  PULL_REQUESTS_PANEL_REF,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-} from "../rightPanelStore";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";

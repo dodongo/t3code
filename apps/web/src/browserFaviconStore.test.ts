@@ -24,12 +24,6 @@ import {
 } from "./browserFaviconStore";
 
 const environmentId = EnvironmentId.make("env-1");
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const threadRef = { environmentId, threadId: ThreadId.make("thread-1") };
 const PNG = "data:image/png;base64,AAAA";
 const favicon = (pageUrl: string, capturedAt: number, dataUrl = PNG) => ({

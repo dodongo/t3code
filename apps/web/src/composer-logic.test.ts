@@ -89,35 +89,7 @@ describe("composerSubmissionIntentForKey", () => {
     },
   );
 
-<<<<<<< HEAD
   it.each(["enter"] as const)(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("honors the send preference with an existing install's saved alternate binding", () => {
-    const keybindings = mergeWithDefaultKeybindings(
-      compileResolvedKeybindingsConfig([
-        {
-          key: "mod+enter",
-          command: "composer.sendAlternate",
-          when: "composerFocus && turnRunning",
-        },
-      ]),
-    );
-    const running = { ...input, keybindings, isRunning: true, sendShortcut: "mod-enter" as const };
-    expect(composerSubmissionIntentForKey({ ...running, event: { ...enter, ctrlKey: true } })).toBe(
-      "foreground",
-    );
-    expect(
-      composerSubmissionIntentForKey({
-        ...running,
-        event: { ...enter, ctrlKey: true, shiftKey: true },
-      }),
-    ).toBe("alternate");
-  });
-
-  it.each(["enter", "mod-enter", "mod-enter-multiline"] as const)(
-=======
-  it.each(["enter", "mod-enter", "mod-enter-multiline"] as const)(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "uses remapped keys and removes the old action bindings with %s",
     (sendShortcut) => {
       const keybindings = mergeWithDefaultKeybindings(
@@ -249,45 +221,12 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-<<<<<<< HEAD
   it.each(["It costs $5", "raise $10k"])(
     "does not detect a skill trigger for the amount in %j",
     (text) => {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     },
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("does not keep a subcommand trigger active after /model arguments", () => {
-    const text = "/model spark";
-    const trigger = detectComposerTrigger(text, text.length);
-
-    expect(trigger).toBeNull();
-  });
-
-  it.each([
-    "It costs $5",
-    "budget $9.99",
-    "only $.99",
-    "about €20",
-    "raise $10k",
-    "raise $10k.",
-    "is it $5?",
-  ])("does not detect a skill trigger for the amount in %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toBeNull();
-  });
-=======
-  it.each([
-    "It costs $5",
-    "budget $9.99",
-    "only $.99",
-    "about €20",
-    "raise $10k",
-    "raise $10k.",
-    "is it $5?",
-  ])("does not detect a skill trigger for the amount in %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toBeNull();
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
   it("detects a pull request number at a token boundary", () => {
     const text = "Compare this with #8737";

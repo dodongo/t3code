@@ -131,7 +131,6 @@ function InstanceRows({
   return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
 }
 
-<<<<<<< HEAD
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
 function UsageAccessRow({
   environmentId,
@@ -180,12 +179,6 @@ function UsageAccessRow({
   );
 }
 
-/** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-/** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
-=======
 export interface ContextWindowMeter {
   readonly fill: number | null;
   readonly tone: UsageTone;
@@ -195,12 +188,10 @@ export interface ContextWindowMeter {
   readonly tooltip: ReactNode;
 }
 
-/** The context window as a bar that fills as context is used, with a tick at auto-compaction. */
 export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWindowMeter {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -219,20 +210,17 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
     value:
       maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}` : usedTokens,
     ariaValue:
-      used !== null ? gt("{used}% used", { used }) : gt("{usedTokens} tokens used", { usedTokens }),
+      used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`,
     tooltip: (
       <>
         <span className="text-foreground">
           {used !== null
-            ? gt("Context: {used}% used", { used })
-            : gt("Context: {usedTokens} tokens used", { usedTokens })}
+            ? gt`Context: ${{ used }}% used`
+            : gt`Context: ${{ usedTokens }} tokens used`}
         </span>
         {maxTokens !== null ? (
           <span className="text-muted-foreground">
-            {gt("{used} of {max} tokens", {
-              used: usage.usedTokens.toLocaleString(locale),
-              max: maxTokens.toLocaleString(locale),
-            })}
+            {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
           </span>
         ) : null}
         {threshold !== null && threshold > 0 ? (
@@ -245,7 +233,7 @@ export function useContextWindowMeter(usage: ContextWindowSnapshot): ContextWind
   };
 }
 
-/** The thread's context window. */
+/** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
 export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const gt = useGT();
   const meter = useContextWindowMeter(usage);
@@ -258,87 +246,14 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
-<<<<<<< HEAD
           label={gt({ context: "context window row label" })`Context`}
-          fill={used}
-          tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
-          tick={tick}
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          label={gt("Context", { $context: "context window row label" })}
-          fill={used}
-          tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
-          tick={tick}
-=======
-          label={gt("Context", { $context: "context window row label" })}
           fill={meter.fill}
           tone={meter.tone}
           tick={meter.tick}
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
           muted
-<<<<<<< HEAD
-          value={
-            maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
-              : usedTokens
-          }
-          ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
-          tooltip={
-            <>
-              <span className="text-foreground">
-                {used !== null
-                  ? gt`Context: ${{ used }}% used`
-                  : gt`Context: ${{ usedTokens }} tokens used`}
-              </span>
-              {maxTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
-                </span>
-              ) : null}
-              {threshold !== null && threshold > 0 ? (
-                <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
-                </span>
-              ) : null}
-            </>
-          }
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          value={
-            maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}`
-              : usedTokens
-          }
-          ariaValue={
-            used !== null
-              ? gt("{used}% used", { used })
-              : gt("{usedTokens} tokens used", { usedTokens })
-          }
-          tooltip={
-            <>
-              <span className="text-foreground">
-                {used !== null
-                  ? gt("Context: {used}% used", { used })
-                  : gt("Context: {usedTokens} tokens used", { usedTokens })}
-              </span>
-              {maxTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt("{used} of {max} tokens", {
-                    used: usage.usedTokens.toLocaleString(locale),
-                    max: maxTokens.toLocaleString(locale),
-                  })}
-                </span>
-              ) : null}
-              {threshold !== null && threshold > 0 ? (
-                <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
-                </span>
-              ) : null}
-            </>
-          }
-=======
           value={meter.value}
           ariaValue={meter.ariaValue}
           tooltip={meter.tooltip}
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         />
       </div>
     </ThreadDetailsSection>
@@ -527,7 +442,6 @@ export function UsageRow({
   );
 }
 
-/** A hairline bar filled from 0 to 100, with an optional tick marker. */
 export function UsageBar({
   fill,
   tone,
@@ -574,7 +488,6 @@ export function UsageBar({
   );
 }
 
-/** The text color for a value shown beside a usage bar. */
 export function usageValueTone(tone: UsageTone, neutral: string): string {
   return tone === "error"
     ? "text-error-foreground"

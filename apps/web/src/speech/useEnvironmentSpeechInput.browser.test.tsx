@@ -1,14 +1,6 @@
 import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
-<<<<<<< HEAD
 import { page } from "vite-plus/test/browser";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { page, userEvent } from "vite-plus/test/browser";
-import * as Deferred from "effect/Deferred";
-=======
-import { page } from "vite-plus/test/browser";
-import * as Deferred from "effect/Deferred";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -423,7 +415,6 @@ it.each([true])(
   },
 );
 
-<<<<<<< HEAD
 it.each([["a stored thread draft keeps recording into it", true, false]])(
   "when the editor switches owner mid-recording, %s",
   async (_name, persistent, onDevice) => {
@@ -457,170 +448,13 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
       return;
     }
     await page.getByRole("button", { name: "Finish voice input" }).click();
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it("retries a failed transcription on the same chosen environment", async () => {
-  setup({ destination: "env-a" });
-  mocks.transcripts = [new Error("inference failed"), "second try"];
-  await using _screen = await render(<Probe />);
-  await act(() => mocks.voice.start());
-  await act(() => mocks.voice.stop());
-  expect(mocks.voice.state).toMatchObject({ phase: "error", errorAction: "retry" });
-  await act(() => mocks.voice.start());
-  if (mocks.voice.state.phase === "recording") await act(() => mocks.voice.stop());
-  expect(mocks.transcribeCalls).toEqual(["env-a", "env-a"]);
-  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("second try", expect.anything());
-});
 
-it.each([
-  ["a stored thread draft keeps recording into it", true, false],
-  ["an editor-only draft is abandoned", false, false],
-  ["Apple Speech keeps recording into a stored thread draft", true, true],
-])("when the editor switches owner mid-recording, %s", async (_name, persistent, onDevice) => {
-  setup({ destination: "env-a" });
-  if (onDevice) {
-    mocks.appleSpeech = true;
-    chooseAudioDestination({ kind: "device" });
-  }
-  mocks.storedDraft = "Earlier text";
-  const view = (ownerKey: string) => (
-    <>
-      <Probe ownerKey={ownerKey} persistent={persistent} />
-      <GlobalVoiceInputIndicator />
-    </>
-  );
-  await using screen = await render(view("thread-a"));
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.state.phase).toBe("recording");
-  // The indicator stays away while the recording's own editor is on screen.
-  expect(page.getByRole("button", { name: "Finish voice input" }).query()).toBeNull();
-=======
-it.each([
-  ["a stored thread draft keeps recording into it", true, false],
-  ["an editor-only draft is abandoned", false, false],
-  ["Apple Speech keeps recording into a stored thread draft", true, true],
-])("when the editor switches owner mid-recording, %s", async (_name, persistent, onDevice) => {
-  setup({ destination: "env-a" });
-  if (onDevice) {
-    mocks.appleSpeech = true;
-    chooseAudioDestination({ kind: "device" });
-  }
-  mocks.storedDraft = "Earlier text";
-  const view = (ownerKey: string) => (
-    <>
-      <Probe ownerKey={ownerKey} persistent={persistent} />
-      <GlobalVoiceInputIndicator />
-    </>
-  );
-  await using screen = await render(view("thread-a"));
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.state.phase).toBe("recording");
-  // The indicator stays away while the recording's own editor is on screen.
-  expect(page.getByRole("button", { name: "Finish voice input" }).query()).toBeNull();
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-<<<<<<< HEAD
     await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
     expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  await screen.rerender(view("thread-b"));
-  // One microphone: thread-b cannot start its own recording while thread-a's runs.
-  expect(mocks.voice.available).toBe(!persistent);
-  if (!persistent) {
-    await expect
-      .element(page.getByRole("button", { name: "Finish voice input" }))
-      .not.toBeInTheDocument();
-    expect(mocks.transcribeCalls).toEqual([]);
-    expect(mocks.storedDraft).toBe("Earlier text");
-    return;
-  }
-  await page.getByRole("button", { name: "Finish voice input" }).click();
-
-  await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
-  expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
-  expect(mocks.committed).not.toHaveBeenCalled();
-});
-
-it("finishes an off-screen recording with the keyboard while Settings is open", async () => {
-  setup({ destination: "env-a" });
-  mocks.storedDraft = "Earlier text";
-  await using screen = await render(
-    <>
-      <Probe ownerKey="thread-a" persistent />
-      <GlobalVoiceInputIndicator />
-    </>,
-  );
-  await act(() => mocks.voice.start());
-  await screen.rerender(
-    <>
-      <AppRouteModal label="Settings">
-        <button type="button">Settings control</button>
-      </AppRouteModal>
-      <GlobalVoiceInputIndicator hidden />
-    </>,
-  );
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toHaveFocus();
-  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-  await expect.element(page.getByRole("button", { name: "Finish voice input" })).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
-});
-
-it("reopens setup after reconnecting during a download and ignores its stale completion", async () => {
-  setup({ destination: "env-a" });
-  mocks.modelState = "missing-model";
-  mocks.settings = { speechLanguage: "en" };
-  mocks.models = [catalogModel(mocks.statusModelId, ["en"], true)];
-  let finishDownload!: () => void;
-  mocks.download.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finishDownload = resolve;
-    }),
-  );
-  await using screen = await render(<Probe />);
-  await act(() => mocks.voice.start());
-  let done: Promise<void> | undefined;
-  await act(() => {
-    done = mocks.voice.setup.download();
-  });
-  expect(mocks.voice.setup.downloading).toBe(true);
-  mocks.connected.delete("env-a");
-  await screen.rerender(<Probe />);
-  expect(mocks.voice.setup.open).toBe(false);
-  mocks.connected.add("env-a");
-  await screen.rerender(<Probe />);
-  await act(() => mocks.voice.start());
-  expect(mocks.voice.setup).toMatchObject({ open: true, downloading: false, step: 0 });
-  finishDownload();
-  await act(async () => {
-    await done;
-  });
-  expect(mocks.voice.setup.error).toBeNull();
-});
-
-=======
-  await screen.rerender(view("thread-b"));
-  // One microphone: thread-b cannot start its own recording while thread-a's runs.
-  expect(mocks.voice.available).toBe(!persistent);
-  if (!persistent) {
-    await expect
-      .element(page.getByRole("button", { name: "Finish voice input" }))
-      .not.toBeInTheDocument();
-    expect(mocks.transcribeCalls).toEqual([]);
-    expect(mocks.storedDraft).toBe("Earlier text");
-    return;
-  }
-  await page.getByRole("button", { name: "Finish voice input" }).click();
-
-  await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
-  expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
-  expect(mocks.committed).not.toHaveBeenCalled();
-});
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 function catalogModel(
   id: string,
   languages: readonly string[],
@@ -685,112 +519,6 @@ it.each([["the browser prefers German", ["de-DE"], undefined, "auto", "accelerat
   },
 );
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.each(["cancel", "failed restart"] as const)(
-  "closes pending catalog setup on %s",
-  async (action) => {
-    setup({ destination: "env-a" });
-    mocks.modelState = "missing-model";
-    mocks.settings = { speechLanguage: "en" };
-    mocks.models = [catalogModel("current", ["en"], true)];
-    const response = Deferred.makeUnsafe<{ models: EnvironmentSpeechModel[] }>();
-    vi.mocked(getEnvironmentSpeechModels).mockReturnValueOnce(Deferred.await(response));
-    await using _screen = await render(<Probe showWizard />);
-    let firstStart!: Promise<void>;
-    await act(() => {
-      firstStart = mocks.voice.start();
-    });
-    await expect.element(page.getByText("Loading transcription models…")).toBeVisible();
-    if (action === "cancel") {
-      await act(() => mocks.voice.cancel());
-    } else {
-      mocks.statusUnavailable = true;
-      await act(() => mocks.voice.start());
-      mocks.statusUnavailable = false;
-    }
-    expect(mocks.voice.setup.open).toBe(false);
-
-    await act(() => mocks.voice.start());
-    Deferred.doneUnsafe(
-      response,
-      Effect.succeed({ models: [catalogModel("stale", ["en"], true)] }),
-    );
-    await act(() => firstStart);
-    await expect.element(page.getByRole("heading", { name: "current" })).toBeVisible();
-    expect(mocks.microphoneRequests).toEqual([]);
-  },
-);
-
-it.each([true, false])(
-  "never downloads the English default when no German recommendation is available (catalog offline: %s)",
-  async (offline) => {
-    setup({ destination: "env-a" });
-    mocks.settings = { speechLanguage: "de" };
-    mocks.modelState = "missing-model";
-    mocks.statusModelId = "english";
-    mocks.models = [catalogModel("english", ["en"], true)];
-    mocks.catalogOffline = offline;
-    await using _screen = await render(<Probe showWizard />);
-    await act(() => mocks.voice.start());
-    const wizard = page.getByRole("dialog", { name: "Set up voice input" });
-    const retry = wizard.getByRole("button", { name: "Retry loading models" });
-    const download = wizard.getByRole("button", { name: "Download model" });
-    await expect.element(wizard.getByRole("alert")).toBeVisible();
-    await expect.element(download).not.toBeInTheDocument();
-    if (offline) {
-      mocks.catalogOffline = false;
-      mocks.models.push(catalogModel("german", ["de"], true));
-      // Another client can finish setup while the catalog is offline.
-      mocks.modelState = "ready";
-      mocks.statusTier = "accelerated";
-      await userEvent.click(retry);
-      await expect.element(wizard.getByRole("heading", { name: "german" })).toBeVisible();
-      await expect.element(download).toBeEnabled();
-    }
-    await expect.element(retry).not.toBeInTheDocument();
-    expect(mocks.download).not.toHaveBeenCalled();
-    expect(mocks.microphoneRequests).toEqual([]);
-  },
-);
-
-=======
-it.each(["cancel", "failed restart"] as const)(
-  "closes pending catalog setup on %s",
-  async (action) => {
-    setup({ destination: "env-a" });
-    mocks.modelState = "missing-model";
-    mocks.settings = { speechLanguage: "en" };
-    mocks.models = [catalogModel("current", ["en"], true)];
-    const response = Deferred.makeUnsafe<{ models: EnvironmentSpeechModel[] }>();
-    vi.mocked(getEnvironmentSpeechModels).mockReturnValueOnce(Deferred.await(response));
-    await using _screen = await render(<Probe showWizard />);
-    let firstStart!: Promise<boolean>;
-    await act(() => {
-      firstStart = mocks.voice.start();
-    });
-    await expect.element(page.getByText("Loading transcription models…")).toBeVisible();
-    if (action === "cancel") {
-      await act(() => mocks.voice.cancel());
-    } else {
-      mocks.statusUnavailable = true;
-      await act(() => mocks.voice.start());
-      mocks.statusUnavailable = false;
-    }
-    expect(mocks.voice.setup.open).toBe(false);
-
-    await act(() => mocks.voice.start());
-    Deferred.doneUnsafe(
-      response,
-      Effect.succeed({ models: [catalogModel("stale", ["en"], true)] }),
-    );
-    await act(() => firstStart);
-    await expect.element(page.getByRole("heading", { name: "current" })).toBeVisible();
-    expect(mocks.microphoneRequests).toEqual([]);
-  },
-);
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.each([
   [
     "selects the offered model once its download installed it",

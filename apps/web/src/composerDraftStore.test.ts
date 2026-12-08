@@ -38,19 +38,7 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const CODEX_SECONDARY_INSTANCE = ProviderInstanceId.make("codex_secondary");
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const CLAUDE_AGENT_INSTANCE = ProviderInstanceId.make("claudeAgent");
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const CURSOR_INSTANCE = ProviderInstanceId.make("cursor");
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
 
@@ -247,7 +235,6 @@ describe("composerDraftStore addImages", () => {
     expect(revokeSpy).toHaveBeenCalledWith("blob:b");
   });
 
-<<<<<<< HEAD
   it("replaces an edited image's bytes in place and drops its stale persisted copy", () => {
     const store = useComposerDraftStore.getState();
     const first = makeImage({ id: "first", previewUrl: "blob:first" });
@@ -283,84 +270,6 @@ describe("composerDraftStore addImages", () => {
   });
 });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("composerDraftStore copied attachments", () => {
-  beforeEach(resetComposerDraftStore);
-  afterEach(() => {
-    rememberCopiedComposerAttachments(TEST_ENVIRONMENT_ID, new Map());
-    resetComposerDraftStore();
-    vi.restoreAllMocks();
-  });
-
-  it("keeps unsent image and file bytes usable in another draft after source removal", async () => {
-    const source = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("copy-source"));
-    const target = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("copy-target"));
-    const image = makeImage({ id: "uploading-image", previewUrl: "blob:source" });
-    const file = makeFile("uploading-file");
-    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    const store = useComposerDraftStore.getState();
-    store.addImages(source, [image]);
-    store.addFiles(source, [file]);
-    rememberCopiedComposerAttachments(
-      TEST_ENVIRONMENT_ID,
-      new Map([
-        [image.id, image.file],
-        [file.id, file.file!],
-      ]),
-    );
-
-    store.removeImage(source, image.id);
-    store.clearComposerContent(source);
-    expect(store.getComposerDraft(source)).toBeNull();
-    expect(revoke).toHaveBeenCalledWith(image.previewUrl);
-
-    const copiedImage = copiedComposerAttachmentFile(TEST_ENVIRONMENT_ID, image.id);
-    const copiedFile = copiedComposerAttachmentFile(TEST_ENVIRONMENT_ID, file.id);
-    expect(copiedImage).toBe(image.file);
-    expect(copiedFile).toBe(file.file);
-    store.addImages(target, [{ ...image, file: copiedImage!, previewUrl: "blob:target" }]);
-    store.addFiles(target, [{ ...file, file: copiedFile! }]);
-    const draft = store.getComposerDraft(target)!;
-    expect([...new Uint8Array(await draft.images[0]!.file.arrayBuffer())]).toEqual([1, 1, 1, 1]);
-    expect(await draft.files[0]!.file!.text()).toBe("report");
-  });
-
-  it("does not reuse bytes from another environment or a superseded clipboard copy", () => {
-    const first = makeImage({ id: "first", previewUrl: "blob:first" });
-    const second = makeFile("second");
-    rememberCopiedComposerAttachments(TEST_ENVIRONMENT_ID, new Map([[first.id, first.file]]));
-    expect(copiedComposerAttachmentFile(OTHER_TEST_ENVIRONMENT_ID, first.id)).toBeUndefined();
-
-    rememberCopiedComposerAttachments(TEST_ENVIRONMENT_ID, new Map([[second.id, second.file!]]));
-    expect(copiedComposerAttachmentFile(TEST_ENVIRONMENT_ID, first.id)).toBeUndefined();
-    expect(copiedComposerAttachmentFile(TEST_ENVIRONMENT_ID, second.id)).toBe(second.file);
-
-    rememberCopiedComposerAttachments(TEST_ENVIRONMENT_ID, new Map());
-    expect(copiedComposerAttachmentFile(TEST_ENVIRONMENT_ID, second.id)).toBeUndefined();
-  });
-});
-
-describe("composerDraftStore unsent draft marker", () => {
-  const threadId = ThreadId.make("thread-unsent-marker");
-
-  beforeEach(() => {
-    resetComposerDraftStore();
-  });
-
-  // regression: #11338 rewind locks are session-only and must not survive a reload
-  it("does not persist active rewind locks", () => {
-    const threadKey = threadKeyFor(threadId, TEST_ENVIRONMENT_ID);
-    useComposerDraftStore.setState({ rewindingThreadKeys: new Set([threadKey]) });
-
-    expect(useComposerDraftStore.getState().rewindingThreadKeys.has(threadKey)).toBe(true);
-    expect(partializeComposerDraftStoreState(useComposerDraftStore.getState())).not.toHaveProperty(
-      "rewindingThreadKeys",
-    );
-  });
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("composerDraftStore file attachments", () => {
   const threadId = ThreadId.make("thread-files");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
@@ -515,7 +424,6 @@ describe("composerDraftStore terminal contexts", () => {
     });
   });
 
-<<<<<<< HEAD
   it("keeps two selections of the same terminal rows that hold different text", () => {
     const first = makeTerminalContext({
       id: "ctx-1",
@@ -541,19 +449,6 @@ describe("composerDraftStore terminal contexts", () => {
     ]);
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("deduplicates identical terminal contexts by selection signature", () => {
-    const first = makeTerminalContext({ id: "ctx-1" });
-    const duplicate = makeTerminalContext({ id: "ctx-2" });
-
-    useComposerDraftStore.getState().addTerminalContexts(threadRef, [first, duplicate]);
-
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.terminalContexts.map((context) => context.id)).toEqual(["ctx-1"]);
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("inserts terminal contexts at the requested inline prompt position", () => {
     const first = makeTerminalContext({ id: "ctx-1" });
     const second = makeTerminalContext({
@@ -788,20 +683,14 @@ describe("composerDraftStore environment contexts", () => {
 
 describe("composerDraftStore project draft thread mapping", () => {
   const projectId = ProjectId.make("project-a");
-
+  const otherProjectId = ProjectId.make("project-b");
   const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, projectId);
-
+  const otherProjectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, otherProjectId);
   const remoteProjectRef = scopeProjectRef(OTHER_TEST_ENVIRONMENT_ID, projectId);
   const threadId = ThreadId.make("thread-a");
   const otherThreadId = ThreadId.make("thread-b");
   const draftId = DraftId.make("draft-a");
   const otherDraftId = DraftId.make("draft-b");
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const sharedDraftId = DraftId.make("draft-shared");
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const localDraftId = DraftId.make("draft-local");
   const remoteDraftId = DraftId.make("draft-remote");
 
@@ -969,7 +858,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
-<<<<<<< HEAD
   it.each(["setProjectDraftThreadId"] as const)(
     "clears stale upload metadata when retargeting a draft to another environment via %s",
     (method) => {
@@ -998,41 +886,7 @@ describe("composerDraftStore project draft thread mapping", () => {
       });
 
       retarget(remoteProjectRef);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("keeps a picked workspace marked as picked when a draft moves environment", () => {
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId, envMode: "local" });
-    store.setDraftThreadContext(draftId, { envMode: "local", workspaceExplicit: true });
 
-    store.setDraftThreadContext(draftId, { projectRef: remoteProjectRef });
-
-    expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
-      environmentId: OTHER_TEST_ENVIRONMENT_ID,
-      envMode: "local",
-      workspaceExplicit: true,
-    });
-  });
-
-  it("clears stale upload metadata when retargeting a draft to another environment", () => {
-    const store = useComposerDraftStore.getState();
-    const hydratedFile: ComposerFileAttachment = {
-      ...makeFile("file-cross-environment"),
-      file: null,
-      uploadedAttachmentId: "local-environment-upload",
-      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-    };
-=======
-  it("clears stale upload metadata when retargeting a draft to another environment", () => {
-    const store = useComposerDraftStore.getState();
-    const hydratedFile: ComposerFileAttachment = {
-      ...makeFile("file-cross-environment"),
-      file: null,
-      uploadedAttachmentId: "local-environment-upload",
-      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-    };
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-<<<<<<< HEAD
       const file = store.getComposerDraft(draftId)?.files[0];
       expect(file).toMatchObject({
         id: hydratedFile.id,
@@ -1043,86 +897,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       expect(file && composerFileNeedsReattach(file)).toBe(true);
     },
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.addFiles(draftId, [hydratedFile]);
-
-    store.setProjectDraftThreadId(remoteProjectRef, draftId, { threadId });
-
-    const file = store.getComposerDraft(draftId)?.files[0];
-    expect(file).toMatchObject({
-      id: hydratedFile.id,
-      file: null,
-    });
-    expect(file?.uploadedAttachmentId).toBeUndefined();
-    expect(file?.uploadEnvironmentId).toBeUndefined();
-    expect(file && composerFileNeedsReattach(file)).toBe(true);
-  });
-
-  it("rechecks balancing when an empty draft is remapped to another project member", () => {
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, {
-      threadId,
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: TEST_ENVIRONMENT_ID,
-    });
-    store.setProjectDraftThreadId(remoteProjectRef, draftId, { threadId });
-    expect(store.getDraftThread(draftId)).toMatchObject({
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: null,
-    });
-    store.setDraftThreadContext(draftId, { loadBalancedEnvironmentId: OTHER_TEST_ENVIRONMENT_ID });
-    store.setDraftThreadContext(draftId, { projectRef });
-    expect(store.getDraftThread(draftId)).toMatchObject({
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: null,
-    });
-  });
-
-  it("pins manual workspace choices and can return to automatic routing without losing the prompt", () => {
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.setPrompt(draftId, "keep this prompt");
-    store.setDraftThreadContext(draftId, {
-      projectRef: remoteProjectRef,
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: OTHER_TEST_ENVIRONMENT_ID,
-    });
-    expect(store.getDraftThread(draftId)).toMatchObject({
-      environmentId: OTHER_TEST_ENVIRONMENT_ID,
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: OTHER_TEST_ENVIRONMENT_ID,
-    });
-    store.setDraftThreadContext(draftId, { branch: "feature/pinned" });
-    expect(store.getDraftThread(draftId)?.environmentSelection).toBe("manual");
-    store.setDraftThreadContext(draftId, {
-      branch: null,
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: null,
-    });
-    expect(store.getDraftThread(draftId)).toMatchObject({
-      branch: null,
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: null,
-    });
-    expect(store.getComposerDraft(draftId)?.prompt).toBe("keep this prompt");
-  });
-=======
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.addFiles(draftId, [hydratedFile]);
-
-    store.setProjectDraftThreadId(remoteProjectRef, draftId, { threadId });
-
-    const file = store.getComposerDraft(draftId)?.files[0];
-    expect(file).toMatchObject({
-      id: hydratedFile.id,
-      file: null,
-    });
-    expect(file?.uploadedAttachmentId).toBeUndefined();
-    expect(file?.uploadEnvironmentId).toBeUndefined();
-    expect(file && composerFileNeedsReattach(file)).toBe(true);
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 function modelReconciliationHarness(
@@ -1951,179 +1725,11 @@ describe("composerDraftStore attachment references", () => {
     store.removeFile(threadRef, "file-1");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("see and ok");
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("moves a needs-reattach marker's chip to the re-picked file", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, "see [notes.txt](t3-context://v1/file/file_marker-1) ok");
-    store.addFiles(threadRef, [
-      {
-        type: "file",
-        id: "marker-1",
-        name: "notes.txt",
-        mimeType: "text/plain",
-        sizeBytes: 3,
-        file: null,
-      },
-    ]);
-    const acceptedIds = store.addFiles(threadRef, [
-      {
-        type: "file",
-        id: "fresh-1",
-        name: "notes.txt",
-        mimeType: "text/plain",
-        sizeBytes: 3,
-        file: new File(["abc"], "notes.txt", { type: "text/plain" }),
-      },
-    ]);
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(acceptedIds).toEqual([]);
-    expect(draft?.files.map((file) => file.id)).toEqual(["fresh-1"]);
-    expect(draft?.prompt).toBe("see [notes.txt](t3-context://v1/file/file_fresh-1) ok");
-  });
-
-  it.each(["old.file:1", "file-1"])(
-    "rewrites persisted attachment references before removal: %s",
-    (id) => {
-      const merged = useComposerDraftStore.persist.getOptions().merge!(
-        {
-          draftsByThreadKey: {
-            [threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]: {
-              prompt: `before [notes.txt](t3-context://v1/file/${id}) after`,
-              attachments: [],
-              files: [{ id, name: "notes.txt", mimeType: "text/plain", sizeBytes: 3 }],
-            },
-          },
-        },
-        useComposerDraftStore.getInitialState(),
-      );
-      useComposerDraftStore.setState(merged);
-      const draft = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
-      expect(draft.prompt.match(/t3-context:/g)).toHaveLength(1);
-      expect(draft.prompt).not.toContain(`/file/${id})`);
-      useComposerDraftStore.getState().removeFile(threadRef, id);
-      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("before after");
-    },
-  );
-
-  it("appends chips for persisted files that predate references", () => {
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const mergedState = persistApi.getOptions().merge(
-      {
-        draftsByThreadId: {
-          [threadId]: {
-            prompt: "old",
-            attachments: [],
-            files: [{ id: "file-1", name: "notes.txt", mimeType: "text/plain", sizeBytes: 3 }],
-          },
-        },
-        draftThreadsByThreadId: {},
-        projectDraftThreadIdByProjectKey: {},
-      },
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(mergedState.draftsByThreadKey[threadKeyFor(threadId)]?.prompt).toBe(`old ${fileLink} `);
-  });
-
-  it("migrates legacy image references without doubling their image marker", () => {
-    const merged = useComposerDraftStore.persist.getOptions().merge!(
-      {
-        draftsByThreadKey: {
-          [threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]: {
-            prompt: "see ![shot.png](t3-context://v1/image/img-1) after",
-            attachments: [
-              {
-                id: "img-1",
-                name: "shot.png",
-                mimeType: "image/png",
-                sizeBytes: 1,
-                dataUrl: "data:image/png;base64,YQ==",
-              },
-            ],
-          },
-        },
-      },
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(merged.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.prompt).toBe(
-      "see ![shot.png](t3-context://v1/image/image_img-1) after",
-    );
-  });
-
-  it("preserves canonical references when another producer ID matches their namespace", () => {
-    const prompt =
-      "![x.png](t3-context://v1/image/image_x) ![image_x.png](t3-context://v1/image/image_image_x)";
-    const merged = useComposerDraftStore.persist.getOptions().merge!(
-      {
-        draftsByThreadKey: {
-          [threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]: {
-            prompt,
-            attachments: ["x", "image_x"].map((id) => ({
-              id,
-              name: `${id}.png`,
-              mimeType: "image/png",
-              sizeBytes: 1,
-              dataUrl: "data:image/png;base64,YQ==",
-            })),
-          },
-        },
-      },
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(merged.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.prompt).toBe(
-      prompt,
-    );
-  });
-=======
-
-  it("moves a needs-reattach marker's chip to the re-picked file", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, "see [notes.txt](t3-context://v1/file/file_marker-1) ok");
-    store.addFiles(threadRef, [
-      {
-        type: "file",
-        id: "marker-1",
-        name: "notes.txt",
-        mimeType: "text/plain",
-        sizeBytes: 3,
-        file: null,
-      },
-    ]);
-    const acceptedIds = store.addFiles(threadRef, [
-      {
-        type: "file",
-        id: "fresh-1",
-        name: "notes.txt",
-        mimeType: "text/plain",
-        sizeBytes: 3,
-        file: new File(["abc"], "notes.txt", { type: "text/plain" }),
-      },
-    ]);
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(acceptedIds).toEqual([]);
-    expect(draft?.files.map((file) => file.id)).toEqual(["fresh-1"]);
-    expect(draft?.prompt).toBe("see [notes.txt](t3-context://v1/file/file_fresh-1) ok");
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("composerDraftStore checkout pull request", () => {
   const projectId = ProjectId.make("project-checkout");
   const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, projectId);
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const otherProjectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project-other"));
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const threadId = ThreadId.make("thread-checkout");
   const draftId = DraftId.make("draft-checkout");
   const url = "https://github.com/acme/widgets/pull/42";

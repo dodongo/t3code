@@ -1,12 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-import { isFileAttachment, isImageAttachment } from "../../types";
-import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import {
   classifyComposerAttachmentFile,
   imagesToAttachBesidePastedText,
@@ -54,7 +46,6 @@ describe("composer attachment files", () => {
     ]);
   });
 
-<<<<<<< HEAD
   it("attaches a pasted PDF when its filename is the only text", () => {
     const file = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
     const input = { files: [file], plainText: file.name };
@@ -66,27 +57,6 @@ describe("composer attachment files", () => {
     expect(shouldHandleComposerAttachmentPaste({ ...input, plainText: "\r\n" })).toBe(false);
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("preserves text paste when an application adds a synthetic generic file", () => {
-    const file = new File(["clipboard"], "clipboard.rtf", { type: "application/rtf" });
-
-    expect(
-      shouldHandleComposerAttachmentPaste({
-        files: [file],
-        plainText: "Copied text",
-      }),
-    ).toBe(false);
-  });
-
-  it("claims SVG pastes even when text is present", () => {
-    const image = new File(["svg"], "diagram.svg", { type: "image/svg+xml" });
-    expect(
-      shouldHandleComposerAttachmentPaste({ files: [image], plainText: "Image caption" }),
-    ).toBe(true);
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("leaves a Word image-and-text clipboard to the text path, with or without Paste as Text", () => {
     const image = new File(["png"], "image.png", { type: "image/png" });
     const input = { files: [image], plainText: "Hello from Word", bypassAutoAttachment: true };

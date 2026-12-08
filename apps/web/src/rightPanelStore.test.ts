@@ -78,101 +78,6 @@ describe("rightPanelStore", () => {
     ).toEqual(["device", "diff", pr.id]);
   });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("reopens the active tab first after a bulk close", () => {
-    const store = useRightPanelStore.getState();
-    store.open(refA, "files");
-    store.open(refA, "diff");
-    store.open(refA, "device");
-    store.activateSurface(refA, "diff");
-    store.closeAllSurfaces(refA);
-
-    expect(
-      useClosedViewStore
-        .getState()
-        .entries.map((entry) => entry.kind === "panel-tab" && entry.surface.id),
-    ).toEqual(["diff", "device", "files"]);
-  });
-
-  it("does not save an incidental Files replacement when opening an existing file", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "src/app.ts");
-    store.open(refA, "files");
-    store.openFile(refA, "src/app.ts");
-
-    expect(useClosedViewStore.getState().entries).toEqual([]);
-  });
-
-  it("ignores session tabs without browser snapshots and records the empty browser tab", () => {
-    const store = useRightPanelStore.getState();
-    store.openBrowser(refA, "tab-1");
-    store.closeSurface(refA, "browser:tab-1");
-    expect(useClosedViewStore.getState().entries).toEqual([]);
-    store.openBrowser(refA, null);
-    store.closeSurface(refA, "browser:new");
-    expect(useClosedViewStore.getState().entries).toMatchObject([
-      { kind: "panel-tab", surface: { id: "browser:new", resourceId: null } },
-    ]);
-  });
-
-  it("keeps a dismissed device hidden after another file opens", () => {
-    const store = useRightPanelStore.getState();
-    const device = {
-      hostId: "nucbox",
-      deviceId: "emulator-5580",
-      name: "Pixel",
-      platform: "android",
-    } as const;
-    store.openFile(refA, "src/app.ts");
-    store.closeSurface(refA, "file:src/app.ts");
-    store.openDevice(refA, device);
-    store.closeSurface(refA, "device:nucbox:emulator-5580");
-
-    store.openFile(refA, "src/app.ts");
-    store.openDevice(refA, device, true);
-
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([expect.objectContaining({ id: "file:src/app.ts" })]);
-  });
-
-  it("records only closed tabs when a panel is hidden or a terminal tab closes", () => {
-    const store = useRightPanelStore.getState();
-    store.open(refA, "diff");
-    store.openFile(refA, "src/app.ts");
-    store.closeSurface(refA, "file:src/app.ts");
-    store.close(refA);
-    expect(useClosedViewStore.getState().entries).toMatchObject([
-      { kind: "panel-tab", threadRef: refA, surface: { id: "file:src/app.ts" } },
-    ]);
-    store.toggleVisibility(refA);
-    store.toggle(refA, "diff");
-    store.openTerminal(refA, "term-1");
-    store.closeSurface(refA, "terminal:term-1");
-    expect(useClosedViewStore.getState().entries).toMatchObject([
-      { kind: "panel-tab", threadRef: refA, surface: { id: "file:src/app.ts" } },
-    ]);
-    expect(useClosedViewStore.getState().entries).toHaveLength(1);
-  });
-
-=======
-  it("reopens the active tab first after a bulk close", () => {
-    const store = useRightPanelStore.getState();
-    store.open(refA, "files");
-    store.open(refA, "diff");
-    store.open(refA, "device");
-    store.activateSurface(refA, "diff");
-    store.closeAllSurfaces(refA);
-
-    expect(
-      useClosedViewStore
-        .getState()
-        .entries.map((entry) => entry.kind === "panel-tab" && entry.surface.id),
-    ).toEqual(["diff", "device", "files"]);
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("gives each host/device its own tab and preserves renamed tabs", () => {
     const store = useRightPanelStore.getState();
     const android = {
@@ -206,7 +111,6 @@ describe("rightPanelStore", () => {
     ).toEqual([expect.objectContaining({ target: ios })]);
   });
 
-<<<<<<< HEAD
   it.each(["one"])("keeps device tabs dismissed across reload after closing %s", (mode) => {
     const store = useRightPanelStore.getState();
     const target = {
@@ -239,92 +143,6 @@ describe("rightPanelStore", () => {
     ).toBe(true);
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("does not collide when two hosts expose the same device id", () => {
-    const store = useRightPanelStore.getState();
-    const device = { deviceId: "emulator-5554", name: "Pixel", platform: "android" } as const;
-    store.openDevice(refA, { ...device, hostId: "a:b" });
-    store.openDevice(refA, { ...device, hostId: "a" });
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toHaveLength(2);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
-    ).toHaveLength(0);
-  });
-
-  it.each(["one", "all", "others", "right"])(
-    "keeps device tabs dismissed across reload after closing %s",
-    (mode) => {
-      const store = useRightPanelStore.getState();
-      const target = {
-        hostId: "nucbox",
-        deviceId: "emulator-5580",
-        name: "Pixel",
-        platform: "android",
-      } as const;
-      store.open(refA, "files");
-      store.openDevice(refA, target);
-      if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-      if (mode === "all") store.closeAllSurfaces(refA);
-      if (mode === "others") store.closeOtherSurfaces(refA, "files");
-      if (mode === "right") store.closeSurfacesToRight(refA, "files");
-      const persisted = JSON.parse(
-        JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
-      );
-      useRightPanelStore.setState(migratePersistedRightPanelState(persisted));
-      store.openDevice(refA, target, true);
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-          (surface) => surface.kind === "device",
-        ),
-      ).toBe(false);
-      store.openDevice(refA, target);
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-          (surface) => surface.kind === "device",
-        ),
-      ).toBe(true);
-    },
-  );
-
-=======
-  it.each(["one", "all", "others", "right"])(
-    "keeps device tabs dismissed across reload after closing %s",
-    (mode) => {
-      const store = useRightPanelStore.getState();
-      const target = {
-        hostId: "nucbox",
-        deviceId: "emulator-5580",
-        name: "Pixel",
-        platform: "android",
-      } as const;
-      store.open(refA, "files");
-      store.openDevice(refA, target);
-      if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-      if (mode === "all") store.closeAllSurfaces(refA);
-      if (mode === "others") store.closeOtherSurfaces(refA, "files");
-      if (mode === "right") store.closeSurfacesToRight(refA, "files");
-      const persisted = JSON.parse(
-        JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
-      );
-      useRightPanelStore.setState(migratePersistedRightPanelState(persisted));
-      store.openDevice(refA, target, true);
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-          (surface) => surface.kind === "device",
-        ),
-      ).toBe(false);
-      store.openDevice(refA, target);
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-          (surface) => surface.kind === "device",
-        ),
-      ).toBe(true);
-    },
-  );
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
   const linkedPullRequest = pullRequestSurface({
     projectId: "project-a",
@@ -630,111 +448,6 @@ describe("rightPanelStore", () => {
     });
   });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("switches to a tab that already shows the folder instead of replacing it", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "apps");
-    store.openFile(refA, "apps/web/src", 12);
-
-    store.navigateFolder(refA, "file:apps/web/src", "apps", "apps/web/src");
-    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.activeSurfaceId).toBe("file:apps");
-    expect(state.surfaces).toEqual([
-      { id: "file:apps", kind: "file", relativePath: "apps", revealLine: null, revealRequestId: 1 },
-    ]);
-  });
-
-  it("keeps a file's tab when walking up from it, and comes back to it", () => {
-    const store = useRightPanelStore.getState();
-    const state = () =>
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.openFile(refA, "src/app.ts", 40);
-
-    store.navigateFolder(refA, "file:src/app.ts", "src", "src/app.ts", true);
-    expect(state().activeSurfaceId).toBe("file:src");
-    expect(state().surfaces).toEqual([
-      {
-        id: "file:src/app.ts",
-        kind: "file",
-        relativePath: "src/app.ts",
-        revealLine: 40,
-        revealRequestId: 1,
-      },
-      expect.objectContaining({ id: "file:src", folderTrail: "src/app.ts" }),
-    ]);
-
-    store.navigateFolder(refA, "file:src", "src/app.ts", "src/app.ts");
-    expect(state().activeSurfaceId).toBe("file:src/app.ts");
-    expect(state().surfaces).toEqual([
-      {
-        id: "file:src/app.ts",
-        kind: "file",
-        relativePath: "src/app.ts",
-        revealLine: 40,
-        revealRequestId: 1,
-      },
-    ]);
-  });
-
-  // regression: #15045 breadcrumb navigation from a closed tab must not resurrect it
-  it("ignores navigation from a tab that was closed", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "apps");
-    const before = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.navigateFolder(refA, "file:gone", "", "gone");
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toBe(
-      before,
-    );
-  });
-
-=======
-  it("switches to a tab that already shows the folder instead of replacing it", () => {
-    const store = useRightPanelStore.getState();
-    store.openFile(refA, "apps");
-    store.openFile(refA, "apps/web/src", 12);
-
-    store.navigateFolder(refA, "file:apps/web/src", "apps", "apps/web/src");
-    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.activeSurfaceId).toBe("file:apps");
-    expect(state.surfaces).toEqual([
-      { id: "file:apps", kind: "file", relativePath: "apps", revealLine: null, revealRequestId: 1 },
-    ]);
-  });
-
-  it("keeps a file's tab when walking up from it, and comes back to it", () => {
-    const store = useRightPanelStore.getState();
-    const state = () =>
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.openFile(refA, "src/app.ts", 40);
-
-    store.navigateFolder(refA, "file:src/app.ts", "src", "src/app.ts", true);
-    expect(state().activeSurfaceId).toBe("file:src");
-    expect(state().surfaces).toEqual([
-      {
-        id: "file:src/app.ts",
-        kind: "file",
-        relativePath: "src/app.ts",
-        revealLine: 40,
-        revealRequestId: 1,
-      },
-      expect.objectContaining({ id: "file:src", folderTrail: "src/app.ts" }),
-    ]);
-
-    store.navigateFolder(refA, "file:src", "src/app.ts", "src/app.ts");
-    expect(state().activeSurfaceId).toBe("file:src/app.ts");
-    expect(state().surfaces).toEqual([
-      {
-        id: "file:src/app.ts",
-        kind: "file",
-        relativePath: "src/app.ts",
-        revealLine: 40,
-        revealRequestId: 1,
-      },
-    ]);
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("replaces the standalone explorer with peer file surfaces", () => {
     useRightPanelStore.getState().open(refA, "files");
     useRightPanelStore.getState().openFile(refA, "src/index.ts");
@@ -802,79 +515,12 @@ describe("rightPanelStore", () => {
           kind: "file",
           relativePath: "src/index.ts",
           revealLine: null,
-<<<<<<< HEAD
           revealRequestId: expect.any(Number),
         },
       ],
     });
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          revealRequestId: 3,
-        },
-      ],
-    });
-  });
-
-  it("removes persisted file surfaces when their workspace no longer exists", () => {
-    useRightPanelStore.getState().openFile(refA, "src/index.ts");
-    useRightPanelStore.getState().open(refA, "device");
-    useRightPanelStore.getState().openFile(refA, "README.md");
-
-    useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "device",
-      surfaces: [{ id: "device", kind: "device" }],
-    });
-
-    useRightPanelStore.getState().openFile(refB, "conductor.json");
-    useRightPanelStore.getState().reconcileFileSurfaces(refB, false);
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB)).toEqual({
-      isOpen: false,
-      activeSurfaceId: null,
-      surfaces: [],
-    });
-  });
-
-  it("keeps attachment previews when their workspace is unavailable", () => {
-    const attachment = {
-      type: "file" as const,
-      id: "thread-A-attachment-pdf",
-      name: "report.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 42,
-    };
-    useRightPanelStore.getState().openFile(refA, "README.md");
-    useRightPanelStore.getState().openAttachment(refA, attachment);
-
-    useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "attachment:thread-A-attachment-pdf",
-      surfaces: [
-        {
-          id: "attachment:thread-A-attachment-pdf",
-          kind: "file",
-          relativePath: "report.pdf",
-          revealLine: null,
-          revealRequestId: 0,
-          attachment,
-        },
-      ],
-    });
-  });
-
-=======
-          revealRequestId: 3,
-        },
-      ],
-    });
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("tracks one surface per pull request", () => {
     const first = { projectId: "project-a", repository: "pingdotgg/t3code", number: 4909 };
     const second = { projectId: "project-a", repository: "pingdotgg/t3code", number: 4910 };
