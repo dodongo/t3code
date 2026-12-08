@@ -4150,7 +4150,6 @@ describe("OrchestratorMcpService thread lookup", () => {
               getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(target)),
               sendToThread: () =>
                 Effect.succeed({
-                  projection: idleThreadProjection(target),
                   run: {
                     id: RunId.make("run:sent"),
                     status: delivery === "queued" ? "queued" : "running",
@@ -4199,7 +4198,6 @@ describe("OrchestratorMcpService thread lookup", () => {
                 sendToThread: (input) => {
                   inputs.push(input);
                   return Effect.succeed({
-                    projection: idleThreadProjection(target),
                     run: { id: RunId.make("run:sent"), status: "running" },
                     delivery: "started",
                   } as never);
