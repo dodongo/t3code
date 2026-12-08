@@ -798,8 +798,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const hooks = yield* ForkHooks;
-      if (hooks.startIdleBackgroundNudge !== undefined) {
-        yield* hooks.startIdleBackgroundNudge(
+      if (hooks.startReactors !== undefined) {
+        yield* hooks.startReactors(
           yield* OrchestratorV2,
           yield* ProjectionStoreV2.ProjectionStoreV2,
         );

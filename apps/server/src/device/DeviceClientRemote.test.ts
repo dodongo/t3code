@@ -266,6 +266,22 @@ it.effect("layerRemote: remaps a dropped request and reconnects without closing 
   }).pipe(Effect.provide(Path.layer)),
 );
 
+it.effect("layerRemote: resends every thread's activity after reconnecting", () =>
+  Effect.gen(function* () {
+    const { remote, activity, disconnect } = yield* fixture();
+    yield* remote.list;
+    expect(yield* Queue.take(activity)).toEqual([]);
+    const busy = { threadId: ThreadId.make("busy"), holder: { title: "Busy" } };
+    const idle = { threadId: ThreadId.make("idle"), holder: null };
+    yield* remote.threadActivity([busy]);
+    expect(yield* Queue.take(activity)).toEqual([busy]);
+    yield* disconnect;
+    yield* remote.threadActivity([idle]).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("500 millis");
+    expect(yield* Queue.take(activity)).toEqual([busy, idle]);
+  }).pipe(Effect.provide(Path.layer)),
+);
+
 it.effect("layerRemote: preserves all encoded local client results", () =>
   checkParity(false).pipe(Effect.provide(Path.layer)),
 );

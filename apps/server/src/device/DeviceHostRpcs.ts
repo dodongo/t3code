@@ -95,6 +95,16 @@ export const DeviceHostRpcs = RpcGroup.make(
   Rpc.make("applySettings", {
     payload: { settings: DeviceConfiguration, initial: Schema.Boolean },
   }),
+  Rpc.make("threadActivity", {
+    payload: {
+      threads: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          holder: Schema.NullOr(Schema.Struct({ title: Schema.String })),
+        }),
+      ),
+    },
+  }),
   Rpc.make("deviceList", {
     payload: Schema.Struct({ threadId: ThreadId, input: DeviceListTool.parametersSchema }),
     success: DeviceListTool.successSchema,
@@ -142,6 +152,7 @@ export const handlers = DeviceHostRpcs.toLayer(
       state: () => client.stateStream,
       hubRoute: ({ hubPath, search }) => client.hubRoute(hubPath, search),
       applySettings: (input) => client.applySettings(input),
+      threadActivity: ({ threads }) => client.threadActivity(threads),
       deviceList: ({ threadId, input }) => client.device_list(threadId, input),
       deviceOpen: ({ threadId, workspaceRoot, input }) =>
         client.device_open(threadId, workspaceRoot, input),

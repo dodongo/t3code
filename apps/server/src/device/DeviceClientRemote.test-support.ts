@@ -96,6 +96,7 @@ export const fixture = Effect.fn("DeviceClientRemoteTest.fixture")(function* (
   const configureRelease = yield* Deferred.make<void>();
   if (!options.holdConfigure) yield* Deferred.succeed(configureRelease, undefined);
   const applied = yield* Queue.unbounded<DeviceSettingsPush>();
+  const activity = yield* Queue.unbounded<ReadonlyArray<DeviceClient.ThreadActivity>>();
   const settings = Context.get(
     yield* Layer.build(ServerSettingsService.layerTest()),
     ServerSettingsService,
@@ -178,6 +179,7 @@ export const fixture = Effect.fn("DeviceClientRemoteTest.fixture")(function* (
             helpers: { serveSimAxSettings: null, serveSimCli: null },
             agentDevice: null,
           }),
+        agentClaims: () => Effect.succeed([]),
         agentTarget: () => result({ agentDeviceId: deviceId, session: "session", args: [] }),
         agentLauncher: () => Effect.succeedSome("/work/agent-device"),
       }),
@@ -191,6 +193,10 @@ export const fixture = Effect.fn("DeviceClientRemoteTest.fixture")(function* (
         applySettings: Effect.fn("DeviceClient.DeviceClient.applySettings")(function* (next) {
           yield* local.applySettings(next);
           yield* Queue.offer(applied, next);
+        }),
+        threadActivity: Effect.fn("DeviceClient.DeviceClient.threadActivity")(function* (threads) {
+          yield* local.threadActivity(threads);
+          yield* Queue.offer(activity, threads);
         }),
       }),
     ),
@@ -342,6 +348,7 @@ export const fixture = Effect.fn("DeviceClientRemoteTest.fixture")(function* (
     configureEntered,
     configureRelease,
     applied,
+    activity,
     settingsChanges,
     settings,
   };

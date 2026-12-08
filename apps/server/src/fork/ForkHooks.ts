@@ -13,16 +13,17 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import type * as IdleBackgroundNudge from "./IdleBackgroundNudge.ts";
+import type { DeviceClient } from "../device/DeviceClient.ts";
 
 export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal", {
   message: Schema.String,
 }) {}
 
 interface ForkHooksShape {
-  readonly startIdleBackgroundNudge?: (
+  readonly startReactors?: (
     engine: Parameters<typeof IdleBackgroundNudge.run>[0],
     projections: Parameters<typeof IdleBackgroundNudge.run>[1],
-  ) => Effect.Effect<void, never, Scope.Scope | FileSystem.FileSystem | Path.Path>;
+  ) => Effect.Effect<void, never, Scope.Scope | FileSystem.FileSystem | Path.Path | DeviceClient>;
   readonly agentWorkspace: (input: {
     readonly request: "explicit" | "default";
     readonly profile?: string;
