@@ -760,6 +760,12 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getPruneBindings: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    { readonly queuedInput: boolean; readonly scheduled: boolean },
+    ProjectionStoreV2Error
+  >;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -12279,6 +12285,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getShellSnapshot: readOnReader(getShellSnapshot),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
+      getPruneBindings: readOnReader((threadId: ThreadId) =>
+        sql<{ queued_input: number; scheduled: number }>`
+          SELECT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+            WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
+              AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs AS run
+                WHERE run.run_id = item.run_id AND run.status <> 'queued'
+                  AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+              )
+          ) AS queued_input,
+          EXISTS (SELECT 1 FROM scheduled_tasks WHERE thread_id = ${threadId}) AS scheduled
+        `.pipe(
+          Effect.map(([row]) => ({
+            queuedInput: row?.queued_input !== 0,
+            scheduled: row?.scheduled !== 0,
+          })),
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+        ),
+      ),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
