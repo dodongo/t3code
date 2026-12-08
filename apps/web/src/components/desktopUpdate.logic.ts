@@ -277,7 +277,6 @@ export function getDesktopUpdateDisabledReason(
   );
 }
 
-/** A build that cannot update itself still learns of a newer stable release to rebuild from. */
 export function getDesktopStableReleaseToBuild(
   state: Pick<DesktopUpdateState, "enabled" | "availableVersion"> | null,
 ): string | null {
@@ -285,13 +284,7 @@ export function getDesktopStableReleaseToBuild(
 }
 
 export function getDesktopUpdateIdleTooltip(
-<<<<<<< HEAD
   state: DesktopUpdateState | null,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
-=======
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message" | "availableVersion"> | null,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   managedDenial?: string,
   resolve: MessageResolver = m,
 ) {

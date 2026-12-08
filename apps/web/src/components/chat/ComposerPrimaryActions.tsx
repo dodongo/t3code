@@ -386,19 +386,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const submitLabel = showResume
     ? gt`Resume thread`
     : isEditingQueuedMessage
-<<<<<<< HEAD
       ? gt`Update queued message`
-      : compactsBeforeSend
-        ? gt`Compact and send`
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      ? gt("Update queued message")
-      : compactsBeforeSend
-        ? gt("Compact and send")
-=======
-      ? gt("Update queued message")
       : compactTokens !== null
-        ? gt("Compact and send")
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+        ? gt`Compact and send`
         : isQueuing
           ? gt`Queue message`
           : isRunning
@@ -427,16 +417,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : gt`Click to queue, ${{ modifier }}-click to steer`;
   const submitTooltip =
     submitStatus ??
-<<<<<<< HEAD
-    (compactsBeforeSend
-      ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    (compactsBeforeSend
-      ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })
-=======
     (compactTokens !== null
-      ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+      ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
       : isRunning && !isEditingQueuedMessage && canSteer
         ? dispatchTooltip
         : submitLabel);
@@ -505,81 +487,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     </Tooltip>
   );
   return withStopButton(
-<<<<<<< HEAD
-    <div data-chat-composer-compact-send="true" className="flex items-center gap-2">
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground"
-            {...pointerFocusProps}
-            aria-pressed={!keepFullHistory}
-            aria-label={gt`Compact ${{ tokens: compactTokens }} tokens of history before sending`}
-            disabled={!canOperateThread}
-            onClick={onToggleKeepFullHistory}
-          />
-        }
-        label={
-          <>
-            <div>
-              {keepFullHistory
-                ? gt`Next send keeps all ${{ tokens: compactTokens }} tokens.`
-                : gt`Next send compacts ${{ tokens: compactTokens }} tokens first.`}
-            </div>
-            <div>
-              {keepFullHistory ? gt`Click to compact first` : gt`Click to keep full history`}
-            </div>
-          </>
-        }
-      >
-        <Minimize2Icon aria-hidden="true" />
-        <span className="@max-[480px]/composer-surface:hidden">
-          {keepFullHistory
-            ? gt({ context: "keep full history instead of compacting" })`Keep`
-            : gt({ context: "verb, compact history before sending" })`Compact`}
-        </span>
-        <span className="text-muted-foreground">{compactTokens}</span>
-      </SharedTooltipTrigger>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    <div data-chat-composer-compact-send="true" className="flex items-center gap-2">
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground"
-            {...pointerFocusProps}
-            aria-pressed={!keepFullHistory}
-            aria-label={gt("Compact {tokens} tokens of history before sending", {
-              tokens: compactTokens,
-            })}
-            disabled={!canOperateThread}
-            onClick={onToggleKeepFullHistory}
-          />
-        }
-        label={
-          <>
-            <div>
-              {keepFullHistory
-                ? gt("Next send keeps all {tokens} tokens.", { tokens: compactTokens })
-                : gt("Next send compacts {tokens} tokens first.", { tokens: compactTokens })}
-            </div>
-            <div>
-              {keepFullHistory ? gt("Click to compact first") : gt("Click to keep full history")}
-            </div>
-          </>
-        }
-      >
-        <Minimize2Icon aria-hidden="true" />
-        <span className="@max-[480px]/composer-surface:hidden">
-          {keepFullHistory
-            ? gt("Keep", { $context: "keep full history instead of compacting" })
-            : gt("Compact", { $context: "verb, compact history before sending" })}
-        </span>
-        <span className="text-muted-foreground">{compactTokens}</span>
-      </SharedTooltipTrigger>
-=======
     <>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       {children}
       {submit}
     </>,

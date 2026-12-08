@@ -289,17 +289,9 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
-<<<<<<< HEAD
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { useEnvironmentQueryRefresh } from "../state/query";
-import { revisionedQuery } from "../state/revisionedQuery";
-=======
-import { revisionedQuery } from "../state/revisionedQuery";
-import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -1751,20 +1743,14 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
-<<<<<<< HEAD
-  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
-    serverProjection,
-    serverThreadShell,
-  );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
-=======
   const sessionCacheHitPercent = deriveSessionCacheHitPercent(
     serverProjection?.providerTurns ?? [],
     activeProviderThread,
   );
-  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
+    serverProjection,
+    serverThreadShell,
+  );
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -2880,39 +2866,7 @@ export default function ChatView(props: ChatViewProps) {
     })
       ? activeContextWindow.usedTokens
       : null;
-<<<<<<< HEAD
-  const [fullHistoryThreadKeys, setFullHistoryThreadKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const keepFullHistory = fullHistoryThreadKeys.has(routeThreadKey);
-  const setKeepFullHistory = (threadKey: string, keep: boolean) => {
-    setFullHistoryThreadKeys((current) => {
-      if (current.has(threadKey) === keep) return current;
-      const next = new Set(current);
-      if (keep) next.add(threadKey);
-      else next.delete(threadKey);
-      return next;
-    });
-  };
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const [fullHistoryThreadKeys, setFullHistoryThreadKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const keepFullHistory = fullHistoryThreadKeys.has(routeThreadKey);
-  const setKeepFullHistory = (threadKey: string, keep: boolean) => {
-    setFullHistoryThreadKeys((current) => {
-      if (current.has(threadKey) === keep) return current;
-      const next = new Set(current);
-      if (keep) next.add(threadKey);
-      else next.delete(threadKey);
-      return next;
-    });
-  };
-  // While a question or approval owns the composer, its text answers that, not the agent.
-=======
-  // While a question or approval owns the composer, its text answers that, not the agent.
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const freshSessionCommandAvailable =
     freshSessionAvailable &&
     activePendingApproval === null &&

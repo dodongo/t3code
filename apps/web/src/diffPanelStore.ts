@@ -45,25 +45,15 @@ interface DiffPanelStoreState {
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
-<<<<<<< HEAD
-  selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
-  selectTurnRepository: (ref: ScopedThreadRef, turnId: RunId, repository: string | null) => void;
-  /** Records the checkout the commit came from; null is the thread's folder. */
-  selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
-  selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
-  selectTurnRepository: (ref: ScopedThreadRef, turnId: RunId, repository: string | null) => void;
-  selectCommit: (ref: ScopedThreadRef, sha: string) => void;
-=======
   selectTurn: (ref: ScopedThreadRef, turnId: RunId | null, filePath?: string) => void;
   selectTurnRepository: (
     ref: ScopedThreadRef,
     turnId: RunId | null,
     repository: string | null,
   ) => void;
-  selectCommit: (ref: ScopedThreadRef, sha: string) => void;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+  /** Records the checkout the commit came from; null is the thread's folder. */
+  selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
+  selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
   reconcileTurnSelection: (ref: ScopedThreadRef, availableTurnIds: ReadonlyArray<RunId>) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }

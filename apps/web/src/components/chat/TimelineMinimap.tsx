@@ -14,10 +14,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
-<<<<<<< HEAD
 import { observeResize } from "~/lib/observeResize";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import { createStore, useStore, type StoreApi } from "zustand";
 
 interface TimelineMinimapPosition {
@@ -25,12 +22,10 @@ interface TimelineMinimapPosition {
   readonly atEnd: boolean;
 }
 
-/** Where the timeline's viewport is, which only the minimap renders, so scrolling re-renders the minimap alone. */
 export type TimelineMinimapPositionStore = StoreApi<TimelineMinimapPosition>;
 
 export const createTimelineMinimapPositionStore = (): TimelineMinimapPositionStore =>
   createStore<TimelineMinimapPosition>(() => ({ currentIndex: null, atEnd: false }));
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
