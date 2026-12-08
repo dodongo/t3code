@@ -350,12 +350,28 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+interface SessionConfiguration {
+  readonly linkedEnvironments: boolean | undefined;
+  readonly agentConfigRevision: string | undefined;
+}
+
+function sessionConfigurationChanged(
+  previous: SessionConfiguration | null,
+  current: SessionConfiguration | null,
+): boolean {
+  return (
+    current !== null &&
+    (current.agentConfigRevision !== previous?.agentConfigRevision ||
+      (current.linkedEnvironments !== undefined &&
+        current.linkedEnvironments !== previous?.linkedEnvironments))
+  );
+}
+
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
-  /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
-  readonly openedWithLinkedEnvironments: boolean | null | undefined;
-  readonly linkedEnvironmentsByThread: ReadonlyMap<ThreadId, boolean | null>;
+  readonly openedWithConfiguration: SessionConfiguration | null;
+  readonly loadedConfigurationByThread: ReadonlyMap<ThreadId, SessionConfiguration | null>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -638,10 +654,14 @@ export const layerWithOptions = (
           );
         },
       );
-      const readLinkedEnvironments = Effect.gen(function* () {
-        if (options.configureMcp === false || Option.isNone(serverSettings)) return undefined;
+      const readSessionConfiguration = Effect.gen(function* () {
+        if (Option.isNone(serverSettings)) return null;
         return yield* serverSettings.value.getSettings.pipe(
-          Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+          Effect.map((settings): SessionConfiguration => ({
+            linkedEnvironments:
+              options.configureMcp === false ? undefined : settings.linkedEnvironmentsEnabled,
+            agentConfigRevision: settings.agentConfigRevision,
+          })),
           Effect.orElseSucceed(() => null),
         );
       });
@@ -2076,14 +2096,14 @@ export const layerWithOptions = (
           attachedThreadIds.delete(input.threadId);
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
           loadedProviderThreadKeyByThread.delete(input.threadId);
-          const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
-          linkedEnvironmentsByThread.delete(input.threadId);
+          const loadedConfigurationByThread = new Map(entry.loadedConfigurationByThread);
+          loadedConfigurationByThread.delete(input.threadId);
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
             attachedThreadIds,
             loadedProviderThreadKeyByThread,
-            linkedEnvironmentsByThread,
+            loadedConfigurationByThread,
           });
           return updated;
         });
@@ -2126,7 +2146,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
-        readonly linkedEnvironments: boolean | null | undefined;
+        readonly configuration: SessionConfiguration | null | undefined;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -2136,26 +2156,26 @@ export const layerWithOptions = (
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
           loadedProviderThreadKeyByThread.set(input.threadId, input.providerThreadKey);
-          const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
+          const loadedConfigurationByThread = new Map(entry.loadedConfigurationByThread);
           if (
-            input.linkedEnvironments !== undefined &&
-            !linkedEnvironmentsByThread.has(input.threadId)
+            input.configuration !== undefined &&
+            !loadedConfigurationByThread.has(input.threadId)
           ) {
-            linkedEnvironmentsByThread.set(input.threadId, input.linkedEnvironments);
+            loadedConfigurationByThread.set(input.threadId, input.configuration);
           }
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
             loadedProviderThreadKeyByThread,
-            linkedEnvironmentsByThread,
+            loadedConfigurationByThread,
           });
           return updated;
         });
 
       const loadNatively = <A, E>(load: Effect.Effect<A, E>) =>
-        readLinkedEnvironments.pipe(
-          Effect.flatMap((linkedEnvironments) =>
-            load.pipe(Effect.map((loaded) => ({ loaded, linkedEnvironments }))),
+        readSessionConfiguration.pipe(
+          Effect.flatMap((configuration) =>
+            load.pipe(Effect.map((loaded) => ({ loaded, configuration }))),
           ),
         );
 
@@ -2616,8 +2636,8 @@ export const layerWithOptions = (
                     if (latest?.runtime !== entry.runtime || !unloadsLoadedThread) {
                       return [false, current] as const;
                     }
-                    const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
-                    linkedEnvironmentsByThread.delete(input.threadId);
+                    const loadedConfigurationByThread = new Map(latest.loadedConfigurationByThread);
+                    loadedConfigurationByThread.delete(input.threadId);
                     // Session updates go to every attached thread, so a shared process that kept
                     // its finished threads attached wrote each update once per thread ever run.
                     const detach =
@@ -2633,7 +2653,7 @@ export const layerWithOptions = (
                       new Map(current).set(key, {
                         ...latest,
                         attachedThreadIds,
-                        linkedEnvironmentsByThread,
+                        loadedConfigurationByThread,
                       }),
                     ] as const;
                   }),
@@ -2689,8 +2709,8 @@ export const layerWithOptions = (
       );
 
       /** A shared runtime reloads only this idle thread so the others keep their processes. */
-      const unloadForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.unloadForLinkedEnvironments",
+      const unloadForConfigurationChange = Effect.fn(
+        "ProviderSessionManager.unloadForConfigurationChange",
       )(function* (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
@@ -2698,7 +2718,7 @@ export const layerWithOptions = (
       }) {
         const key = sessionKey(input.providerSessionId);
         const entry = (yield* Ref.get(sessions)).get(key);
-        const loadedWith = entry?.linkedEnvironmentsByThread.get(input.threadId);
+        const loadedWith = entry?.loadedConfigurationByThread.get(input.threadId);
         const unloadThread = entry?.runtime.unloadThread;
         if (
           entry === undefined ||
@@ -2709,8 +2729,8 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (typeof linkedEnvironments !== "boolean" || linkedEnvironments === loadedWith) return;
+        const configuration = yield* readSessionConfiguration;
+        if (!sessionConfigurationChanged(loadedWith, configuration)) return;
         yield* threadAttachment.withLock(
           threadAttachmentKey(input),
           Effect.gen(function* () {
@@ -2731,7 +2751,7 @@ export const layerWithOptions = (
               const latest = current.get(key);
               if (
                 latest?.runtime !== entry.runtime ||
-                latest.linkedEnvironmentsByThread.get(input.threadId) !== loadedWith ||
+                latest.loadedConfigurationByThread.get(input.threadId) !== loadedWith ||
                 hasBusyTurn(latest, input.providerThread.id)
               ) {
                 return [false, current] as const;
@@ -2752,13 +2772,13 @@ export const layerWithOptions = (
                 Ref.update(sessions, (current) => {
                   const latest = current.get(key);
                   if (latest?.runtime !== entry.runtime) return current;
-                  const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
-                  linkedEnvironmentsByThread.delete(input.threadId);
-                  return new Map(current).set(key, { ...latest, linkedEnvironmentsByThread });
+                  const loadedConfigurationByThread = new Map(latest.loadedConfigurationByThread);
+                  loadedConfigurationByThread.delete(input.threadId);
+                  return new Map(current).set(key, { ...latest, loadedConfigurationByThread });
                 }),
               ),
               Effect.catchCause((cause) =>
-                Effect.logWarning("orchestration-v2.driver-session.links-unload-failed", {
+                Effect.logWarning("orchestration-v2.driver-session.configuration-unload-failed", {
                   providerSessionId: input.providerSessionId,
                   threadId: input.threadId,
                   cause,
@@ -2769,25 +2789,18 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      const releaseForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.releaseForLinkedEnvironments",
+      const releaseForConfigurationChange = Effect.fn(
+        "ProviderSessionManager.releaseForConfigurationChange",
       )(function* (entry: LiveSessionEntry) {
         if (
           entry.supportsMultipleProviderThreads ||
           entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
           entry.busyTurns.size > 0
         ) {
           return;
         }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
-        ) {
-          return;
-        }
+        const configuration = yield* readSessionConfiguration;
+        if (!sessionConfigurationChanged(entry.openedWithConfiguration, configuration)) return;
         const providerSessionId = entry.runtime.providerSessionId;
         // Any activity during these reads bumps the generation and keeps the runtime.
         const generation = entry.idleGeneration;
@@ -2824,7 +2837,7 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail: "Provider session configuration changed. Reopening the provider session.",
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
@@ -3003,7 +3016,7 @@ export const layerWithOptions = (
               }),
             ).pipe(
               Effect.andThen(loadNatively(runtime.ensureThread(input))),
-              Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
+              Effect.tap(({ loaded: providerThread, configuration }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.threadId,
@@ -3013,7 +3026,7 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                   }),
-                  linkedEnvironments,
+                  configuration,
                 }),
               ),
               Effect.map(({ loaded }) => loaded),
@@ -3055,7 +3068,7 @@ export const layerWithOptions = (
                 }),
               ),
               Effect.andThen(
-                unloadForLinkedEnvironments({
+                unloadForConfigurationChange({
                   providerSessionId,
                   threadId,
                   providerThread: input.providerThread,
@@ -3066,13 +3079,13 @@ export const layerWithOptions = (
               ),
               Effect.flatMap((loaded) =>
                 loaded
-                  ? Effect.succeed({
-                      loaded: input.providerThread,
-                      linkedEnvironments: undefined,
-                    })
+                  ? Effect.succeed<{
+                      loaded: OrchestrationV2ProviderThread;
+                      configuration: SessionConfiguration | null | undefined;
+                    }>({ loaded: input.providerThread, configuration: undefined })
                   : loadNatively(runtime.resumeThread(input)),
               ),
-              Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
+              Effect.tap(({ loaded: providerThread, configuration }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId,
@@ -3086,7 +3099,7 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
-                  linkedEnvironments,
+                  configuration,
                 }),
               ),
               Effect.map(({ loaded }) => loaded),
@@ -3102,7 +3115,7 @@ export const layerWithOptions = (
               }),
             ).pipe(
               Effect.andThen(loadNatively(runtime.forkThread(input))),
-              Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
+              Effect.tap(({ loaded: providerThread, configuration }) =>
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.targetThreadId,
@@ -3116,7 +3129,7 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                   }),
-                  linkedEnvironments,
+                  configuration,
                 }),
               ),
               Effect.map(({ loaded }) => loaded),
@@ -3705,7 +3718,7 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              if (live !== undefined) yield* releaseForConfigurationChange(live);
               const deniedSkillsKey = input.runtimePolicy.deniedSkills?.join(",") ?? "";
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
@@ -3750,7 +3763,7 @@ export const layerWithOptions = (
                   cause: refusal,
                 });
               }
-              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
+              const openedWithConfiguration = yield* readSessionConfiguration;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3837,8 +3850,8 @@ export const layerWithOptions = (
                 attachedThreadIds: new Set([input.threadId]),
                 deniedSkillsKey,
                 loadedProviderThreadKeyByThread: new Map(),
-                openedWithLinkedEnvironments,
-                linkedEnvironmentsByThread: new Map(),
+                openedWithConfiguration,
+                loadedConfigurationByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
                     ? new Map()
@@ -4121,8 +4134,8 @@ export const layerWithOptions = (
                 entry.loadedProviderThreadKeyByThread,
               );
               loadedProviderThreadKeyByThread.delete(input.threadId);
-              const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
-              linkedEnvironmentsByThread.delete(input.threadId);
+              const loadedConfigurationByThread = new Map(entry.loadedConfigurationByThread);
+              loadedConfigurationByThread.delete(input.threadId);
               const mcpCredentialIdByThread =
                 input.revokeMcpCredential === true
                   ? (() => {
@@ -4142,7 +4155,7 @@ export const layerWithOptions = (
                 ...entry,
                 attachedThreadIds,
                 loadedProviderThreadKeyByThread,
-                linkedEnvironmentsByThread,
+                loadedConfigurationByThread,
                 mcpCredentialIdByThread,
                 idleThreadUnloads,
               };

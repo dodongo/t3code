@@ -1697,6 +1697,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   usageBudgetCommand: forkServerSettingsFields.usageBudgetCommand,
+  agentConfigRevision: forkServerSettingsFields.agentConfigRevision,
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2343,6 +2344,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
   ),
   usageBudgetCommand: forkServerSettingsPatchFields.usageBudgetCommand,
+  agentConfigRevision: forkServerSettingsPatchFields.agentConfigRevision,
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),

@@ -7,6 +7,34 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 
+describe("agentConfigRevision", () => {
+  it("stays absent in settings and patches when unset", () => {
+    expect(encodeServerSettings(decodeServerSettings({}))).not.toHaveProperty(
+      "agentConfigRevision",
+    );
+    expect(encodeServerSettingsPatch(decodeServerSettingsPatch({}))).not.toHaveProperty(
+      "agentConfigRevision",
+    );
+  });
+
+  it("trims and round-trips a revision in settings and patches", () => {
+    const agentConfigRevision = "a".repeat(200);
+    const input = { agentConfigRevision: ` ${agentConfigRevision} ` };
+    expect(encodeServerSettings(decodeServerSettings(input)).agentConfigRevision).toBe(
+      agentConfigRevision,
+    );
+    expect(encodeServerSettingsPatch(decodeServerSettingsPatch(input))).toEqual({
+      agentConfigRevision,
+    });
+  });
+
+  it.each(["", "  ", "a".repeat(201), null, 42])("rejects invalid revision %s", (revision) => {
+    const input = { agentConfigRevision: revision };
+    expect(() => decodeServerSettings(input)).toThrow();
+    expect(() => decodeServerSettingsPatch(input)).toThrow();
+  });
+});
+
 describe("delegation profiles", () => {
   const profile = { model: "openai:review-model", deniedSkills: [], checkout: "shared" };
 

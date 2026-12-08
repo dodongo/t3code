@@ -4307,6 +4307,26 @@ it.effect.each([
         yield* resumeSecondThread;
         assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread-second"]);
+        yield* settings.updateSettings({ agentConfigRevision: "deploy-1" });
+        assert.strictEqual(
+          yield* manager.open({
+            threadId: secondThreadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          }),
+          secondRuntime,
+        );
+        yield* resumeSecondThread;
+        assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
+        yield* resumeSecondThread;
+        assert.equal((yield* Ref.get(state)).resumeCount, resumeCount);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
+          "native-thread-second",
+          "native-thread-second",
+        ]);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
         const subscribe = firstRuntime.subscribeEvents;
         assert.isDefined(subscribe);
         if (subscribe === undefined) return;
@@ -4340,7 +4360,10 @@ it.effect.each([
         yield* resumeSecondThread;
         assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
 
-        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread-second"]);
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
+          "native-thread-second",
+          "native-thread-second",
+        ]);
 
         const reloadCases = [
           {
@@ -4380,6 +4403,7 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).closeCount, 0);
         assert.equal((yield* Ref.get(state)).interruptCount, 1);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
+          "native-thread-second",
           "native-thread-second",
           "native-thread",
         ]);
@@ -5116,6 +5140,185 @@ it.effect(
             state,
             idleTimeoutMs: 1000,
             capabilities: ExclusiveCapabilities,
+            serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each([
+  "idle",
+  "busy",
+  "background work",
+  "live request",
+  "pending task",
+  "listening server",
+  "non-resumable",
+] as const)(
+  "ProviderSessionManagerV2.open refreshes the agent config once the exclusive session is safe to reopen (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(scenario === "background work");
+      const listening = yield* Ref.make(scenario === "listening server");
+      const portDiscoveryLayer = Layer.mock(PortScanner.PortDiscovery)({
+        trackAgent: () => () => undefined,
+        hasAgentServerForThreads: () => Ref.get(listening),
+      });
+      const settings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.provide(ServerSettings.layerTest()),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-agent-config-refresh");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open;
+        assert.strictEqual(yield* open, runtime);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        if (scenario === "busy") {
+          yield* runtime.startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+            threadId,
+            runId,
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "server",
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+              text: "Run a turn.",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+        }
+        const pendingRequest =
+          scenario === "live request"
+            ? yield* makePendingRuntimeRequestEvents({
+                idAllocator,
+                threadId,
+                providerSessionId,
+                providerThread,
+                now,
+              })
+            : undefined;
+        if (pendingRequest !== undefined) yield* eventSink.write({ events: pendingRequest.events });
+        if (scenario === "pending task") {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                type: "provider-thread.updated",
+                threadId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: {
+                  ...providerThread,
+                  pendingBackgroundTasks: [{ taskId: "pending-task", kind: "command" }],
+                },
+              },
+            ],
+          });
+        }
+
+        yield* settings.updateSettings({ agentConfigRevision: "deploy-1" });
+
+        if (scenario !== "idle") {
+          assert.strictEqual(yield* open, runtime);
+          assert.equal((yield* Ref.get(state)).closeCount, 0);
+        }
+        if (scenario === "non-resumable") return;
+        if (scenario === "busy") {
+          const subscription = yield* runtime.subscribeEvents!;
+          yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
+            type: "turn.terminal",
+            driver: CODEX_DRIVER,
+            providerThreadId: providerThread.id,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: CODEX_DRIVER,
+              nativeTurnId: "native-agent-config-refresh-turn",
+            }),
+            runOrdinal: 1,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+          yield* subscription.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
+        }
+        yield* Ref.set(pendingWork, false);
+        yield* Ref.set(listening, false);
+        if (scenario === "pending task") {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                type: "provider-thread.updated",
+                threadId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: { ...providerThread, pendingBackgroundTasks: [] },
+              },
+            ],
+          });
+        }
+        if (pendingRequest !== undefined) {
+          const requestEvent = pendingRequest.events.find(
+            (event) => event.type === "runtime-request.updated",
+          )!;
+          yield* eventSink.write({
+            events: [
+              {
+                ...requestEvent,
+                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                payload: { ...requestEvent.payload, status: "resolved", resolvedAt: now },
+              },
+            ],
+          });
+        }
+
+        const refreshed = yield* open;
+        assert.notStrictEqual(refreshed, runtime);
+        assert.strictEqual(yield* open, refreshed);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        yield* settings.updateSettings({ agentConfigRevision: "deploy-2" });
+        assert.notStrictEqual(yield* open, refreshed);
+        assert.equal((yield* Ref.get(state)).openCount, 3);
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            capabilities: ExclusiveCapabilities,
+            hasPendingBackgroundWork: Ref.get(pendingWork),
+            canResumeAfterRestart: scenario !== "non-resumable",
+            portDiscoveryLayer,
             serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
           }),
         ),

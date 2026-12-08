@@ -116,7 +116,13 @@ export type DelegationSettings = typeof DelegationSettings.Type;
 
 const UsageBudgetCommand = Schema.Array(TrimmedNonEmptyString);
 
+const AgentConfigRevision = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+  description:
+    "Revision of the deployed agent setup. When it changes, each provider session reopens before its next turn.",
+});
+
 export const forkServerSettingsFields = {
+  agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
   voice: VoiceState.pipe(Schema.withDecodingDefault(Effect.succeed(VOICE_OFF))),
   delegation: DelegationSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({ providerByVendor: {}, profiles: {} })),
@@ -125,6 +131,7 @@ export const forkServerSettingsFields = {
 };
 
 export const forkServerSettingsPatchFields = {
+  agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
   voice: Schema.optionalKey(VoiceState),
   delegation: Schema.optionalKey(DelegationSettings),
   usageBudgetCommand: Schema.optionalKey(UsageBudgetCommand),
