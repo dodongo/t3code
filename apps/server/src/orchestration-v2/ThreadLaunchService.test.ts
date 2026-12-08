@@ -1063,6 +1063,7 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
           } as never),
   });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(
+    Layer.provide(ForkHooks.noop),
     Layer.provide(
       Layer.mergeAll(
         harness.layer,
