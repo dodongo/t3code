@@ -379,7 +379,7 @@ it.effect.each([
       assert.lengthOf(sent, 3);
       assert.equal(
         sent[2]?.text,
-        'Idle 8s, running: 1 task. Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn\'t wait on a running task. If you have none, tell each running child you have not told yet which part of its work you take, and do it. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.',
+        "Idle 8s, running: 1 task. Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. While a child runs, work with it: read what it changed since you last looked, check that against the user's words, and send it what you find, or tell it which part of its work you take and do that part. Ask the user anything you need. Reply only \"…\" when no child changed anything since you last looked and you have no other work.",
       );
       return;
     }
@@ -534,7 +534,7 @@ it.effect.each([
     assert.equal(prompt.dispatchMode.type, "queue_after_active");
     assert.equal(
       prompt.text,
-      `Idle 10s, running: ${codemode ? `3 tasks, subagent (${"R".repeat(49)}…), Watching pull request #42` : scenario === "subagent" ? "subagent (Build project)" : "1 task"}.${scenario === "slow command" ? " Past runs: `/r make` 65s-3m, `/r test` 90s." : ""} Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. If you have none, tell each running child you have not told yet which part of its work you take, and do it. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.`,
+      `Idle 10s, running: ${codemode ? `3 tasks, subagent (${"R".repeat(49)}…), Watching pull request #42` : scenario === "subagent" ? "subagent (Build project)" : "1 task"}.${scenario === "slow command" ? " Past runs: `/r make` 65s-3m, `/r test` 90s." : ""} Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. While a child runs, work with it: read what it changed since you last looked, check that against the user's words, and send it what you find, or tell it which part of its work you take and do that part. Ask the user anything you need. Reply only "…" when no child changed anything since you last looked and you have no other work.`,
     );
     if (scenario !== "own run") {
       yield* TestClock.adjust("2 minutes");

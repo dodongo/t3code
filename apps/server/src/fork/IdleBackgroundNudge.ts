@@ -117,7 +117,7 @@ const runningSummary = (
 type IdleStretch = { readonly runId: RunId; readonly seconds: number };
 
 const defaultInstructionText =
-  'Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn\'t wait on a running task. If you have none, tell each running child you have not told yet which part of its work you take, and do it. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.';
+  "Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. While a child runs, work with it: read what it changed since you last looked, check that against the user's words, and send it what you find, or tell it which part of its work you take and do that part. Ask the user anything you need. Reply only \"…\" when no child changed anything since you last looked and you have no other work.";
 
 type Reaction = { readonly threadId: ThreadId; readonly elapsed?: IdleStretch };
 
