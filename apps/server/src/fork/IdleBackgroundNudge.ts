@@ -121,6 +121,9 @@ const defaultInstructionText =
 
 type Reaction = { readonly threadId: ThreadId; readonly elapsed?: IdleStretch };
 
+const wakesAgent = ({ kind, awaited }: OrchestrationV2PendingBackgroundTask) =>
+  backgroundWorkHoldsCompletion([{ kind, awaited }]);
+
 export const run = Effect.fn("IdleBackgroundNudge.run")(function* (
   engine: Pick<OrchestratorV2["Service"], "dispatch" | "streamDomainEvents">,
   projections: Pick<
@@ -164,9 +167,7 @@ export const run = Effect.fn("IdleBackgroundNudge.run")(function* (
           Queue.offerAll(
             reactions,
             threads
-              .filter((thread) =>
-                backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
-              )
+              .filter((thread) => (thread.pendingBackgroundTasks ?? []).some(wakesAgent))
               .map(({ id }) => ({ threadId: id })),
           ),
         ),
@@ -198,9 +199,7 @@ export const run = Effect.fn("IdleBackgroundNudge.run")(function* (
               DateTime.toEpochMillis(thread.latestRunCompletedAt))
         )
           return;
-        const tasks = (thread.pendingBackgroundTasks ?? []).filter((task) =>
-          backgroundWorkHoldsCompletion([task]),
-        );
+        const tasks = (thread.pendingBackgroundTasks ?? []).filter(wakesAgent);
         if (tasks.length === 0) return;
         const latest = yield* projections.getRun(threadId, thread.latestRunId);
         if (

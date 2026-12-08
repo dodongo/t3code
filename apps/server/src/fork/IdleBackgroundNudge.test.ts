@@ -63,6 +63,7 @@ const firstRun: OrchestrationV2Run = {
 
 type Scenario =
   | "background_task"
+  | "detached"
   | "subagent"
   | "delegated"
   | "side chat"
@@ -92,6 +93,7 @@ type Scenario =
 
 it.effect.each([
   "background_task",
+  "detached",
   "subagent",
   "delegated",
   "side chat",
@@ -246,6 +248,7 @@ it.effect.each([
             scenario === "command" || scenario === "monitor" || scenario === "subagent"
               ? scenario
               : "background_task",
+          ...(scenario === "detached" ? { detached: true as const } : {}),
         },
         { taskId: "watch", kind: "monitor" },
         ...codemodeTasks,
@@ -515,6 +518,7 @@ it.effect.each([
     yield* TestClock.adjust("1 second");
     if (
       scenario !== "background_task" &&
+      scenario !== "detached" &&
       scenario !== "subagent" &&
       scenario !== "own run" &&
       scenario !== "snooze ended" &&
