@@ -15,8 +15,8 @@ describe(pruneBlocker, () => {
   it("accepts idle threads with terminal history", () => expect(pruneBlocker(idle, 1)).toBeNull());
   it("keeps deleted threads out of selection", () => expect(pruneBlocker(null, 1)).toBe("deleted"));
   it("reads every unfinished run status", () =>
-    expect(liveRunStatuses).toEqual(["preparing", "queued", "starting", "running", "waiting"]));
-  it.each(liveRunStatuses)("keeps a thread with a %s run", (status) =>
+    expect(liveRunStatuses()).toEqual(["preparing", "queued", "starting", "running", "waiting"]));
+  it.each(liveRunStatuses())("keeps a thread with a %s run", (status) =>
     expect(pruneBlocker({ ...idle, runStatuses: [status] }, 1)).toBe("active-run"),
   );
   it.each([

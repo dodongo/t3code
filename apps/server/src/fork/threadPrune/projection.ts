@@ -29,7 +29,7 @@ export const readPruneBlocker = Effect.fn("threadPrune.readBlocker")(function* (
   const { runs, runtimeRequests } = yield* store.getThreadRecords(
     threadId,
     ["runs", "runtimeRequests"],
-    { runStatuses: liveRunStatuses, runtimeRequestStatuses: ["pending"] },
+    { runStatuses: liveRunStatuses(), runtimeRequestStatuses: ["pending"] },
   );
   const shell = yield* store.getThreadShell(threadId);
   if (shell === null) return pruneBlocker(null, cutoff);

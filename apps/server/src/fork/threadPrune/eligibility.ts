@@ -1,9 +1,8 @@
 import { OrchestrationV2RunStatus } from "@t3tools/contracts";
 import { isTerminalRunStatus } from "../../orchestration-v2/ThreadManagementService.ts";
 
-export const liveRunStatuses = OrchestrationV2RunStatus.literals.filter(
-  (status) => !isTerminalRunStatus(status),
-);
+export const liveRunStatuses = () =>
+  OrchestrationV2RunStatus.literals.filter((status) => !isTerminalRunStatus(status));
 
 export interface PruneFacts {
   readonly updatedAt: number;
