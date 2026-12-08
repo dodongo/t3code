@@ -1,4 +1,5 @@
 import * as DeviceClient from "../device/DeviceClient.ts";
+import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
 import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -2200,6 +2201,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
+            [DEVICE_MOUNT_HEADER]: "1",
             ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
           };
           const initialize = yield* httpClient.post("/mcp", {

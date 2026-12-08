@@ -2144,6 +2144,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            ...mockDelegationTimeline(),
             hasReceipt: () => Effect.succeed(false),
             getThreadRecords: (threadId) =>
               Effect.succeed(
@@ -2213,7 +2214,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           const result = yield* service
             .delegateTask(scope, {
               task: "Add a line to a/README.md.",
-              userWords: ["Add a line to a/README.md."],
+              userWords: delegationUserWords,
               isolation: "worktree",
               mode: "async",
               clientRequestId: "worktree-several-repos-parent-branch",

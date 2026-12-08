@@ -5009,7 +5009,7 @@ it.effect.each([
       wakeMessage?.text,
       `Delegated task${title} in child thread ${child.childThreadId} [completed]:\n${expectedReport}`,
     );
-  }).pipe(Effect.provide(layerTest)),
+  }).pipe(Effect.provide(Layer.merge(layerTest, ProviderContinuationRequests.layer))),
 );
 
 it.effect.each([
@@ -5365,7 +5365,7 @@ it.effect.each([
       final.runs.find((run) => run.id === parentRunId)?.delegatedCompletion?.delivery?.taskIds,
       [taskB],
     );
-  }).pipe(Effect.provide(layerTest)),
+  }).pipe(Effect.provide(Layer.merge(layerTest, ProviderContinuationRequests.layer))),
 );
 
 it.effect.each(["untagged", "settled", "open"] as const)(
@@ -5541,5 +5541,5 @@ it.effect.each(["untagged", "settled", "open"] as const)(
             transfer.type === "subagent_result" && transfer.sourcePoint.runId === resumed.id,
         ),
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.provide(Layer.merge(layerTest, ProviderContinuationRequests.layer))),
 );
