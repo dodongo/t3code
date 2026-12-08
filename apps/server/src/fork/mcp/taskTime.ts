@@ -101,7 +101,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const childNotified = yield* steerDelegatedChild(
         task.childThreadId,
         `${taskId}:added:${added}`,
-        `You have ${minutes} more minutes for this task: ${timeLimitMinutes} minutes in total.`,
+        `Your time limit for this task is now ${timeLimitMinutes} minutes, ${minutes} more than before.`,
       ).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Delegated task added time was not announced", {
