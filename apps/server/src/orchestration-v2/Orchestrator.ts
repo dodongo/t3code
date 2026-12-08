@@ -508,12 +508,8 @@ export interface OrchestratorV2Shape {
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
-<<<<<<< ours
     command: DispatchCommand,
-=======
-    command: OrchestrationV2ServerCommand,
     delegatedFirstMessage?: string,
->>>>>>> theirs
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   readonly refreshPersistentChildSelection: <E>(input: {
     readonly parentThreadId: ThreadId;
@@ -18301,14 +18297,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-<<<<<<< ours
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
-=======
   const dispatchWithReceipt = Effect.fnUntraced(function* (
-    command: OrchestrationV2ServerCommand,
+    command: DispatchCommand,
     delegatedFirstMessage?: string,
   ) {
->>>>>>> theirs
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (

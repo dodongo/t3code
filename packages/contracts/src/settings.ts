@@ -11,11 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
-<<<<<<< ours
 import * as SchemaGetter from "effect/SchemaGetter";
-=======
 import { forkServerSettingsFields, forkServerSettingsPatchFields } from "./fork/serverSettings.ts";
->>>>>>> theirs
 import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
