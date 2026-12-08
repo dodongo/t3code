@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -129,6 +130,46 @@ it.effect(
         [{ threadId: holder, holder: { title: "Thread holder" } }],
       ]);
     }),
+);
+
+it.effect("reports nothing for a holder whose session closes while its reread is in flight", () =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const states = yield* Queue.unbounded<{
+      readonly sessions: ReadonlyArray<{ threadId: ThreadId }>;
+    }>();
+    const gate = yield* Deferred.make<void>();
+    const reads: Array<ThreadId> = [];
+    const reports: Array<ReadonlyArray<ThreadActivity>> = [];
+    yield* run(
+      { streamDomainEvents: Stream.fromQueue(events) },
+      {
+        getThreadShell: (threadId) =>
+          Effect.gen(function* () {
+            reads.push(threadId);
+            if (reads.length > 1) yield* Deferred.await(gate);
+            return shell(threadId, reads.length > 1 ? null : "run-1");
+          }),
+      },
+      {
+        stateStream: Stream.fromQueue(states) as never,
+        threadActivity: (threads) => Effect.sync(() => void reports.push(threads)),
+      },
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    const settle = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, {
+      discard: true,
+    });
+    yield* Queue.offer(states, { sessions: [{ threadId: holder }] });
+    yield* settle;
+    yield* Queue.offer(events, runUpdated(holder));
+    yield* settle;
+    assert.deepStrictEqual(reads, [holder, holder]);
+    yield* Queue.offer(states, { sessions: [] });
+    yield* settle;
+    yield* Deferred.succeed(gate, undefined);
+    yield* settle;
+    assert.deepStrictEqual(reports, [[{ threadId: holder, holder: { title: "Thread holder" } }]]);
+  }),
 );
 
 it.effect("reports a deleted or missing holder as idle", () =>

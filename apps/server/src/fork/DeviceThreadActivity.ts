@@ -63,7 +63,7 @@ export const run = Effect.fn("DeviceThreadActivity.run")(function* (
             undefined,
           ),
         );
-        if (thread === undefined) continue;
+        if (thread === undefined || !tracked.has(threadId)) continue;
         const holder =
           thread === null ||
           thread.deletedAt !== null ||
