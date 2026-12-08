@@ -675,6 +675,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           adapters,
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             isNonGitProject: () => Effect.succeed(true),
+            childWorktreeRepositories: () => Effect.undefined,
             prepareRun: () =>
               allowWorkspacePreparation
                 ? Effect.void
