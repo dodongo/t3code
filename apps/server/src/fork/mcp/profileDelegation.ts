@@ -828,11 +828,11 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     input: OrchestratorMcpThreadSendInput,
     key: string,
     delegatedTaskTitle: string,
+    { thread }: ThreadRecord,
     result: Effect.Success<
       ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
     >,
   ) {
-    const { thread } = yield* loadThread(input.threadId);
     const { delegationProfile, modelSelection } = thread;
     let title = thread.title;
     if (

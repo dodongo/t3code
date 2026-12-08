@@ -3619,6 +3619,7 @@ const make = Effect.gen(function* () {
         input,
         key,
         delegatedTaskTitle,
+        target,
         result,
       );
       return {
