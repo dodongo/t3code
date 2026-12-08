@@ -48,5 +48,10 @@
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "test": "a ref snapshot detects branch identity, ref and ancestry changes",
     "reason": "slow on clean upstream v0.1.14 too: 31 s alone there and 33 s on the fork, nearly all in git process spawns, so it times out under load. The fork does not change this test or the ref snapshot it covers."
+  },
+  {
+    "file": "apps/desktop/src/preview/LoopbackTunnel.test.ts",
+    "test": "forwards a port over the tunnel on the same local port until stopped",
+    "reason": "flaky upstream: it expects the tunnel to reuse the remote port number locally, and under load another process takes that port first (got local 60939 for remote 60936). The fork leaves this test and LoopbackTunnel.ts identical to v0.1.14."
   }
 ]
