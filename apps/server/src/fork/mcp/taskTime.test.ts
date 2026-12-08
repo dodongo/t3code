@@ -22,10 +22,11 @@ import { SqlClient } from "effect/sql/SqlClient";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
-import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
+import { liveThreadShell, liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -193,6 +194,29 @@ it.effect("t3_task_time reads elapsed seconds and includes time added by the par
       layer({
         records: [{ ...task("running", "running"), startedAt: DateTime.makeUnsafe(15_000) }],
       }),
+    ),
+  ),
+);
+
+it.effect("t3_task_time answers a caller whose turn already ended, unlike t3_task_add_time", () =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("12 seconds");
+    assert.deepEqual(yield* readTime(childId), {
+      task: { elapsedSeconds: 12, limitSeconds: 900 },
+    });
+    assert.include(JSON.stringify(yield* addTime("running", 5)), "no longer owns an active");
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layer(),
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed({
+              ...liveThreadShell(threadId, { activeRunId: null }),
+              status: "idle",
+            }),
+        }),
+      ),
     ),
   ),
 );

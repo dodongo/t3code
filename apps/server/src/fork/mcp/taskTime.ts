@@ -89,7 +89,7 @@ export const toolkit = Toolkit.make(
 );
 
 export const handlers = McpToolAccess.toLayer(toolkit, {
-  t3_task_time: McpToolAccess.actsAsCaller(() =>
+  t3_task_time: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const scope = yield* requireThreadScope(yield* McpInvocationContext, "t3_task_time");
       return {
