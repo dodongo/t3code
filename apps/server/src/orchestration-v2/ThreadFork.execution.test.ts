@@ -1472,7 +1472,6 @@ it.effect("a native fork whose source session is gone starts fresh with the sour
     assert.notInclude(notices[0], "BearerSyntheticSecret");
   }),
 );
-<<<<<<< HEAD
 
 it.effect(
   "a fork uses the fork support the source session negotiated, not the adapter's static capabilities",
@@ -1636,15 +1635,3 @@ it.effect(
       ),
     ),
 );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-it.effect("a native fork that fails before its last attempt still forks natively", () =>
-  Effect.gen(function* () {
-    const { projection, forkCalls } = yield* runForkWithFailingNativeSource(1);
-    assert.equal(forkCalls, 2);
-    assert.equal(projection.contextTransfers[0]?.status, "consumed");
-    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
-  }),
-);
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

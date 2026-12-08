@@ -166,7 +166,6 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
-<<<<<<< HEAD
   it.each([false])("reports CI that passes during registration once (required: %s)", (required) => {
     const green = detail({ checks: [{ ...check("test", "success"), required }] });
     for (const awaitingBaseline of ["all", "checks"] as const) {
@@ -181,62 +180,6 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.each([false, true])(
-    "reports CI that passes during registration once (required: %s)",
-    (required) => {
-      const green = detail({ checks: [{ ...check("test", "success"), required }] });
-      for (const awaitingBaseline of ["all", "checks"] as const) {
-        const first = evaluatePullRequestWatch(
-          watch({ awaitingBaseline, checksPending: true }),
-          green,
-          noRemarks,
-        );
-        assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required }]);
-        assert.isFalse(first.next.checksPending);
-        assert.deepEqual(evaluatePullRequestWatch(first.next, green, noRemarks).changes, []);
-      }
-    },
-  );
-
-  it("does not announce an unchanged required gate while optional CI still runs", () => {
-    const pending = detail({
-      checks: [{ ...check("test", "success"), required: true }, check("advisory", "pending")],
-    });
-    const first = evaluatePullRequestWatch(
-      watch({ awaitingBaseline: "all", checksPending: true }),
-      pending,
-      noRemarks,
-    );
-    assert.deepEqual(first.changes, []);
-    const green = {
-      ...pending,
-      checks: pending.checks.map((check) => ({ ...check, status: "success" as const })),
-    };
-    const finished = evaluatePullRequestWatch(first.next, green, noRemarks);
-    assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 2, required: false }]);
-    assert.deepEqual(evaluatePullRequestWatch(finished.next, green, noRemarks).changes, []);
-  });
-
-=======
-  it.each([false, true])(
-    "reports CI that passes during registration once (required: %s)",
-    (required) => {
-      const green = detail({ checks: [{ ...check("test", "success"), required }] });
-      for (const awaitingBaseline of ["all", "checks"] as const) {
-        const first = evaluatePullRequestWatch(
-          watch({ awaitingBaseline, checksPending: true }),
-          green,
-          noRemarks,
-        );
-        assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required }]);
-        assert.isFalse(first.next.checksPending);
-        assert.deepEqual(evaluatePullRequestWatch(first.next, green, noRemarks).changes, []);
-      }
-    },
-  );
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("baselines existing failures and conflicts, then reports new ones", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],
@@ -346,53 +289,7 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
-<<<<<<< HEAD
   it.each(["success"] as const)(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("reports a failure once the head SHA appears after a baseline without one", () => {
-    const waiting = evaluatePullRequestWatch(
-      watch({ awaitingBaseline: "all" }),
-      detail({ headSha: undefined, checks: [check("test", "pending")] }),
-      noRemarks,
-    );
-    assert.deepEqual(waiting.changes, []);
-    const failed = evaluatePullRequestWatch(
-      waiting.next,
-      detail({ checks: [check("test", "failure")] }),
-      noRemarks,
-    );
-    assert.deepEqual(failed.changes, [
-      { kind: "checks-failed", failed: [check("test", "failure")] },
-    ]);
-  });
-
-  it("keeps a baseline taken without a head SHA once the SHA appears", () => {
-    const green = detail({ checks: [check("test", "success")] });
-    const baseline = evaluatePullRequestWatch(
-      watch({ awaitingBaseline: "all" }),
-      { ...green, headSha: undefined },
-      noRemarks,
-    );
-    const known = evaluatePullRequestWatch(baseline.next, green, noRemarks);
-    assert.deepEqual(known.changes, []);
-    assert.equal(known.next.headSha, green.headSha);
-    const unknown = evaluatePullRequestWatch(
-      known.next,
-      { ...green, headSha: undefined },
-      noRemarks,
-    );
-    assert.equal(unknown.next.headSha, green.headSha);
-    assert.deepEqual(
-      evaluatePullRequestWatch(unknown.next, { ...green, headSha: "bbbbbbbbbb" }, noRemarks)
-        .changes,
-      [{ kind: "checks-passed", count: 1, required: false }],
-    );
-  });
-
-  it.each(["success", "failure"] as const)(
-=======
-  it.each(["success", "failure"] as const)(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "reports %s on checks that appear after a first read without any",
     (status) => {
       const empty = evaluatePullRequestWatch(
@@ -592,7 +489,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
-<<<<<<< HEAD
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",
@@ -607,41 +503,6 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("reports passed again when a required check shows up already passed", () => {
-    const required = (name: string, status: PullRequestCheck["status"]) => ({
-      ...check(name, status),
-      required: true,
-    });
-    const tests = detail({
-      checks: [required("Tests", "success"), check("Smoke Tests", "pending")],
-    });
-    const first = evaluatePullRequestWatch(watch(), tests, noRemarks);
-    assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: true }]);
-
-    const gated = detail({
-      checks: [
-        required("Tests", "success"),
-        check("Smoke Tests", "success"),
-        required("Smoke Tests Gate", "success"),
-      ],
-    });
-    const second = evaluatePullRequestWatch(first.next, gated, noRemarks);
-    assert.deepEqual(second.changes, [{ kind: "checks-passed", count: 2, required: true }]);
-    assert.deepEqual(evaluatePullRequestWatch(second.next, gated, noRemarks).changes, []);
-
-    const pending = detail({
-      checks: [required("Tests", "success"), required("Smoke Tests Gate", "pending")],
-    });
-    const waiting = evaluatePullRequestWatch(first.next, pending, noRemarks);
-    assert.deepEqual(waiting.changes, []);
-    assert.deepEqual(evaluatePullRequestWatch(waiting.next, gated, noRemarks).changes, [
-      { kind: "checks-passed", count: 2, required: true },
-    ]);
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
@@ -774,7 +635,6 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: false }]);
-<<<<<<< HEAD
     const both = detail({ checks: [check("test", "success"), check("e2e", "success")] });
     const second = evaluatePullRequestWatch(first.next, both, noRemarks);
     assert.deepEqual(second.changes, [{ kind: "checks-passed", count: 2, required: false }]);
@@ -803,44 +663,6 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    const both = detail({ checks: [check("test", "success"), check("lint", "success")] });
-    assert.deepEqual(evaluatePullRequestWatch(first.next, both, noRemarks).changes, []);
-  });
-
-  it("does not wake a watch saved before passed checks were recorded", () => {
-    const green = detail({ checks: [{ ...check("test", "success"), required: true }] });
-    const told = watch({ headSha: "aaaaaaaaaa", passed: true });
-    const saved = evaluatePullRequestWatch(told, green, noRemarks);
-    assert.deepEqual(saved.changes, []);
-    assert.deepEqual(saved.next.passedChecks, ["test"]);
-  });
-
-  it("keeps remarks for a later pass when the conversation was not read whole", () => {
-    const comments = [remark("reviewer", "2026-10-02T12:06:00Z")];
-    const partial = evaluatePullRequestWatch(watch(), detail(), null);
-    assert.deepEqual(partial.changes, []);
-    assert.equal(
-      evaluatePullRequestWatch(partial.next, detail(), comments).changes[0]?.kind,
-      "remarks",
-    );
-  });
-
-  it("reports a remark that shows up late with the same time as a reported one", () => {
-    const first = remark("reviewer", "2026-10-02T12:06:00Z");
-    const late = { ...remark("bot", "2026-10-02T12:06:00Z"), id: "late" };
-    const reported = evaluatePullRequestWatch(watch(), detail(), [first]);
-    const again = evaluatePullRequestWatch(reported.next, detail(), [first, late]);
-    assert.deepEqual(again.changes, [{ kind: "remarks", remarks: [late] }]);
-    assert.deepEqual(again.next.remarkIds, [first.id, "late"]);
-  });
-
-=======
-    const both = detail({ checks: [check("test", "success"), check("lint", "success")] });
-    assert.deepEqual(evaluatePullRequestWatch(first.next, both, noRemarks).changes, []);
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("reports edits after the watermark once and counts them toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({

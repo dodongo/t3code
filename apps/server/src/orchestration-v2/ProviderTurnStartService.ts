@@ -278,7 +278,6 @@ const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
-<<<<<<< HEAD
 // An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
 // any prompt. A failed reload is a failed resume that surfaced after the run began.
 const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
@@ -300,22 +299,6 @@ const nativeSessionLoadFailed = (error: unknown): boolean =>
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-// An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
-// any prompt. A failed reload is a failed resume that surfaced after the run began.
-const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
-  "session/load",
-  "session/resume",
-]);
-
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
-
-const nativeSessionLoadFailed = (error: unknown): boolean =>
-  (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
-  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
  * Rollback resets it: the newest accepted turn was rolled back (works without legacy-missing

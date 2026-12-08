@@ -1249,38 +1249,6 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, telemetry), undefined);
-<<<<<<< HEAD
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied), undefined);
-      assert.isDefined(capturedMcpServers);
-      const stdioServer = capturedMcpServers!.stdio[0];
-      const httpServer = capturedMcpServers!.http[0];
-      const stdioEnv =
-        stdioServer !== undefined && !("type" in stdioServer) ? (stdioServer.env ?? []) : [];
-      const httpHeaders =
-        httpServer !== undefined &&
-        "type" in httpServer &&
-        httpServer.type === "http" &&
-        Array.isArray(httpServer.headers)
-          ? httpServer.headers
-          : [];
-      assert.isTrue(
-        stdioEnv.some(
-          (entry) => entry.name === "T3_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
-        ),
-      );
-      assert.isTrue(
-        httpHeaders.some(
-          (entry) =>
-            typeof entry === "object" &&
-            entry !== null &&
-            "name" in entry &&
-            entry.name === "t3-tool-exposure" &&
-            "value" in entry &&
-            entry.value === "deferred-proxy",
-        ),
-      );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied), undefined);
       assert.isDefined(capturedMcpServers);
       const stdioServer = capturedMcpServers!.stdio[0];
@@ -1295,16 +1263,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           ? httpServer.headers
           : [];
       assert.isFalse(stdioEnv.some((entry) => entry.name === "T3_ACP_MCP_TOOL_EXPOSURE"));
-      assert.isFalse(
-        httpHeaders.some(
-          (entry) =>
-            typeof entry === "object" &&
-            entry !== null &&
-            "name" in entry &&
-            entry.name === "t3-tool-exposure",
-        ),
-      );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+      assert.isFalse(httpHeaders.some((entry) => entry.name === "t3-tool-exposure"));
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -1678,7 +1637,6 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
-<<<<<<< HEAD
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly runtimeMode?: "full-access" | "approval-required";
@@ -1706,18 +1664,6 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       readonly release: Deferred.Deferred<void>;
       readonly reconcileChecked: Deferred.Deferred<void>;
     };
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-    readonly steerDispatchGate?: {
-      readonly reached: Deferred.Deferred<void>;
-      readonly release: Deferred.Deferred<void>;
-    };
-    /** Finalization pauses here between marking the turn finalized and clearing it. */
-    readonly finalizeGate?: {
-      readonly reached: Deferred.Deferred<void>;
-      readonly release: Deferred.Deferred<void>;
-    };
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1846,16 +1792,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     defaultModel: Effect.undefined,
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
-<<<<<<< HEAD
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
   const baseFlavor =
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const adapter =
-=======
-  const finalizeGate = options?.finalizeGate;
-  const adapter =
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     options === undefined
       ? undefined
       : makeAntigravityAcpAdapterFlavor({
@@ -1870,7 +1809,6 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       ? yield* makeAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
-<<<<<<< HEAD
           flavor: {
             ...baseFlavor,
             ...(options?.hasPendingReply === undefined
@@ -1926,34 +1864,6 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                       }),
                 }),
           },
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          flavor: makeAntigravityAcpAdapterFlavor({
-            ...adapterOptions,
-            random: crypto,
-            fileSystem: yield* FileSystem.FileSystem,
-            path,
-            host: yield* ProviderHost.ProviderHost,
-          }),
-=======
-          flavor: {
-            ...makeAntigravityAcpAdapterFlavor({
-              ...adapterOptions,
-              random: crypto,
-              fileSystem: yield* FileSystem.FileSystem,
-              path,
-              host: yield* ProviderHost.ProviderHost,
-            }),
-            ...(finalizeGate === undefined
-              ? {}
-              : {
-                  executedModel: () =>
-                    Deferred.succeed(finalizeGate.reached, undefined).pipe(
-                      Effect.andThen(Deferred.await(finalizeGate.release)),
-                      Effect.as(undefined),
-                    ),
-                }),
-          },
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
           selfInvocation,
           ...(adapterOptions.continuationRequests === undefined
             ? {}
@@ -2444,154 +2354,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-<<<<<<< HEAD
-  // `waiting=false` lets the run end while the command keeps running, as with a daemon.
-  it.effect("ends the run when t3_background_wait releases a running command", () =>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  // A background command can finish while the initial prompt's final reply is still in flight,
-  // so the tool is already `completed` when session/prompt returns end_turn while its wake sits
-  // unread in the inbox.
-  it.effect(
-    "keeps the run open when a background command finishes before end_turn with an unread wake",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-pre-settle-" });
-        const generated = (kind: string) =>
-          path.join(
-            profile,
-            "antigravity-acp",
-            "brain",
-            "mock-session-1",
-            ".system_generated",
-            kind,
-          );
-        const writeFile = (directory: string, name: string, body: string) =>
-          fileSystem
-            .makeDirectory(directory, { recursive: true })
-            .pipe(Effect.andThen(fileSystem.writeFileString(path.join(directory, name), body)));
-        const cmd = {
-          toolCallId: "call_mix",
-          kind: "execute",
-          title: "python3 voice.py mix",
-          rawInput: { CommandLine: "python3 voice.py mix", WaitMsBeforeAsync: 10000 },
-        } as const;
-        yield* writeFile(
-          generated("messages"),
-          "msg-1.json",
-          JSON.stringify({
-            id: "msg-1",
-            priority: "MESSAGE_PRIORITY_HIGH",
-            sender: "mock-session-1/task-1",
-          }),
-        );
-        const { usage, offers, scheduledFinalizes, send, startTurn, until, throughPromptSettled } =
-          yield* openSessionWithRunningCommand({}, undefined, undefined, {
-            profileDirectory: profile,
-            initialToolCalls: [
-              { sessionUpdate: "tool_call", ...cmd, status: "in_progress" },
-              {
-                sessionUpdate: "tool_call_update",
-                ...cmd,
-                status: "completed",
-                rawOutput: { output: "mixed.mp4", exit_code: 0 },
-              },
-            ],
-          });
-        yield* startTurn(1, false);
-        yield* throughPromptSettled;
-        assert.equal(yield* Queue.take(scheduledFinalizes), "2 minutes");
-
-        yield* TestClock.adjust("9 seconds");
-        yield* send({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Mix finished." },
-        });
-        assert.equal(yield* Queue.take(scheduledFinalizes), "2 minutes");
-        yield* writeFile(generated("messages"), "read.json", JSON.stringify({ "msg-1": true }));
-        yield* writeFile(
-          generated("logs"),
-          "transcript.jsonl",
-          `${JSON.stringify({ step_index: 2, type: "PLANNER_RESPONSE", status: "DONE", content: "Mix finished." })}\n`,
-        );
-        yield* send(usage);
-        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
-        yield* TestClock.adjust("3 seconds");
-
-        const run = yield* until((event) => event.type === "turn.terminal");
-        const terminal = run.at(-1);
-        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
-        assert.include(JSON.stringify(run), "Mix finished.");
-        assert.lengthOf(offers, 0);
-      }).pipe(Effect.provide(layerSession)),
-  );
-
-  // agy names its background commands `<session>/task-<n>`; the agent passes that to
-  // t3_background_wait, which must not fail since the adapter already holds the run open.
-  it.effect("accepts t3_background_wait for a command it already tracks", () =>
-=======
-  // agy names its background commands `<session>/task-<n>`; the agent passes that to
-  // t3_background_wait, which must not fail since the adapter already holds the run open.
-  it.effect("accepts t3_background_wait for a command it already tracks", () =>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
-    Effect.gen(function* () {
-      const { session, providerThread, command, offers, send, startTurn, ...run } =
-        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
-      assert.isUndefined(session.providerSession.capabilities.tools.supportsBackgroundWait);
-      yield* startTurn(1, false);
-      const beforeRelease = yield* run.throughPromptSettled;
-      const originalCommandItem = beforeRelease.findLast(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
-      );
-      assert.isDefined(originalCommandItem);
-      const taskIds = ["mock-session-1/task-2"];
-      const released = yield* session.awaitBackgroundTasks!({
-        providerThread,
-        taskIds,
-        awaited: false,
-      });
-      assert.deepEqual(released.matched, taskIds);
-      yield* TestClock.adjust("5 seconds");
-      const settledEvents = yield* run.throughTerminal;
-      const terminal = settledEvents.at(-1);
-      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
-      assert.equal(run.cancels(), 0, "releasing a running command must not cancel it");
-      const itemAtSettle = [...beforeRelease, ...settledEvents].findLast(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
-      );
-      assert.equal(
-        itemAtSettle?.type === "turn_item.updated" && itemAtSettle.turnItem.status,
-        "running",
-        "releasing a running command must not mark its tool row completed before it finishes",
-      );
-
-      yield* send({
-        sessionUpdate: "tool_call_update",
-        ...command,
-        status: "completed",
-        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
-      });
-      const completedUpdate = (yield* run.until(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
-          event.turnItem.status === "completed",
-      )).at(-1);
-      assert.equal(
-        completedUpdate?.type === "turn_item.updated" && completedUpdate.turnItem.id,
-        originalCommandItem?.type === "turn_item.updated" && originalCommandItem.turnItem.id,
-        "eventual completion must update the released command's original row",
-      );
-      assert.include(JSON.stringify(completedUpdate), "Command exited with code 0.");
-      assert.lengthOf(offers, 1, "the released command still wakes the thread when it ends");
-    }).pipe(Effect.provide(layerSession)),
-  );
-
   // `waiting=false` lets the run end while the command keeps running, as with a daemon.
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
@@ -2647,60 +2409,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.include(JSON.stringify(completedUpdate), "Command exited with code 0.");
       assert.lengthOf(offers, 1, "the released command still wakes the thread when it ends");
-    }).pipe(Effect.provide(layerSession)),
-  );
-
-  it.effect("wakes the thread when a released command ends while its run finalizes", () =>
-    Effect.gen(function* () {
-      const finalizeGate = {
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const { session, providerThread, command, offers, send, startTurn, ...run } =
-        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 }, undefined, undefined, {
-          finalizeGate,
-        });
-      yield* startTurn(1, false);
-      yield* run.throughPromptSettled;
-      yield* session.awaitBackgroundTasks!({
-        providerThread,
-        taskIds: ["mock-session-1/task-2"],
-        awaited: false,
-      });
-      yield* TestClock.adjust("5 seconds");
-      yield* Deferred.await(finalizeGate.reached);
-      yield* send({
-        sessionUpdate: "tool_call_update",
-        ...command,
-        status: "completed",
-        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
-      });
-      yield* Deferred.succeed(finalizeGate.release, undefined);
-      yield* run.throughTerminal;
-      assert.lengthOf(offers, 1, "a completion during finalization still wakes the thread");
-    }).pipe(Effect.provide(layerSession)),
-  );
-
-  it.effect("fails a released command's row when its agent exits", () =>
-    Effect.gen(function* () {
-      const { session, providerThread, command, startTurn, ...run } =
-        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
-      yield* startTurn(1, false);
-      yield* run.throughPromptSettled;
-      yield* session.awaitBackgroundTasks!({
-        providerThread,
-        taskIds: ["mock-session-1/task-2"],
-        awaited: false,
-      });
-      yield* TestClock.adjust("5 seconds");
-      yield* run.throughTerminal;
-      yield* run.runtimeDies;
-      yield* run.until(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
-          event.turnItem.status === "failed",
-      );
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2787,126 +2495,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect.each([
-    { label: "steers alone preserve the inactivity deadline", providerProgress: false },
-    {
-      label: "provider progress after a steer extends the inactivity deadline",
-      providerProgress: true,
-    },
-  ])("$label", ({ providerProgress }) =>
-    Effect.gen(function* () {
-      const opened = yield* openSessionWithRunningCommand(
-        {},
-        undefined,
-        { agentVersion: "1.5.11", holdsFirstPrompt: true },
-        { initialToolCalls: [] },
-      );
-      yield* opened.startTurn(1, false);
-      const began = yield* opened.until(
-        (event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
-      );
-      const running = began.find((event) => event.type === "provider_turn.updated");
-      if (running === undefined) throw new Error("Missing provider turn");
-      const terminal = yield* opened.throughTerminal.pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      const steer = (id: string) =>
-        opened.session.steerTurn({
-          threadId: opened.threadId,
-          runId: RunId.make("run-antigravity-wake-1"),
-          providerThread: opened.providerThread,
-          providerTurnId: running.providerTurn.id,
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make(id),
-            text: "Are you still working?",
-            attachments: [],
-          },
-        });
-
-      yield* TestClock.adjust("13 minutes");
-      yield* steer("first-check-in");
-      yield* TestClock.adjust("1 minute");
-      yield* steer("second-check-in");
-      assert.lengthOf(opened.prompts, 3);
-      if (providerProgress) {
-        yield* opened.send({
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "Still working." },
-        });
-      }
-
-      yield* TestClock.adjust("59999 millis");
-      assert.isUndefined(terminal.pollUnsafe());
-      yield* TestClock.adjust("1 millis");
-      if (providerProgress) {
-        assert.isUndefined(terminal.pollUnsafe());
-        yield* TestClock.adjust("14 minutes");
-      }
-      assert.isDefined(terminal.pollUnsafe(), "the silent turn should retire at its deadline");
-      const failed = (yield* Fiber.join(terminal)).at(-1);
-      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
-      assert.include(failed?.type === "turn.terminal" && failed.failure?.message, "15 minutes");
-
-      yield* opened.releaseSteer;
-      yield* opened.startTurn(2, false);
-      const next = (yield* opened.throughTerminal).at(-1);
-      assert.equal(next?.type === "turn.terminal" && next.status, "completed");
-    }).pipe(Effect.provide(layerSession)),
-  );
-
-  it.effect("rejects a steer that has yet to dispatch when the silent turn times out", () =>
-    Effect.gen(function* () {
-      const steerDispatchGate = {
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const opened = yield* openSessionWithRunningCommand(
-        {},
-        undefined,
-        { agentVersion: "1.5.11", holdsFirstPrompt: true },
-        { initialToolCalls: [], steerDispatchGate },
-      );
-      yield* opened.startTurn(1, false);
-      const began = yield* opened.until(
-        (event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
-      );
-      const running = began.find((event) => event.type === "provider_turn.updated");
-      if (running === undefined) throw new Error("Missing provider turn");
-      const terminal = yield* opened.throughTerminal.pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
-
-      yield* TestClock.adjust("14 minutes");
-      const steer = yield* opened.session
-        .steerTurn({
-          threadId: opened.threadId,
-          runId: RunId.make("run-antigravity-wake-1"),
-          providerThread: opened.providerThread,
-          providerTurnId: running.providerTurn.id,
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make("check-in-before-deadline"),
-            text: "Are you still working?",
-            attachments: [],
-          },
-        })
-        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.await(steerDispatchGate.reached);
-
-      yield* TestClock.adjust("1 minute");
-      assert.isDefined(terminal.pollUnsafe());
-      const failed = (yield* Fiber.join(terminal)).at(-1);
-      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
-      assert.isDefined(steer.pollUnsafe(), "a steer awaiting dispatch should end with the turn");
-      assert.isTrue(Exit.isFailure(yield* Fiber.join(steer)));
-    }).pipe(Effect.provide(layerSession)),
-  );
-
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
@@ -2974,142 +2562,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-<<<<<<< HEAD
   describe("deferred mid-turn prompt steers", () => {
     const steerEvents = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
       events.flatMap((event) =>
         event.type === "steer.updated"
           ? [[event.messageId, event.status, event.atPromptStart ?? false] as const]
           : [],
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("steers a run held open by a detached subagent without stopping it", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
-      const records = (conversationId: string, kind: string) =>
-        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-      const write = (directory: string, name: string, value: unknown) =>
-        fileSystem
-          .makeDirectory(directory, { recursive: true })
-          .pipe(
-            Effect.andThen(
-              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
-            ),
-          );
-      yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
-      yield* write(records("child-1", "messages"), "launch.json", {
-        sender: "mock-session-1",
-        sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
-      });
-      const opened = yield* openSessionWithRunningCommand({}, profile, {
-        agentVersion: "1.5.11",
-        holdsFirstPrompt: false,
-      });
-      const { session, providerThread, usage, send, startTurn, until, throughPromptSettled } =
-        opened;
-      yield* startTurn(1, false);
-      const prompt = yield* throughPromptSettled;
-      const providerTurnId = prompt.flatMap((event) =>
-        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
-      )[0]!;
-      yield* TestClock.adjust("10 minutes");
-
-      yield* session.steerTurn({
-        threadId: ThreadId.make("thread-antigravity-wake"),
-        runId: RunId.make("run-antigravity-wake-1"),
-        providerThread,
-        providerTurnId,
-        message: {
-          messageId: MessageId.make("message-antigravity-steer"),
-          text: "Also check the footnotes",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      });
-      assert.equal(opened.cancels(), 0, "a steer must not cancel the agent's subagents");
-      assert.lengthOf(opened.prompts, 2);
-      yield* write(records("mock-session-1", "messages"), "report.json", { sender: "child-1" });
-      yield* send({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "I'll have the footnotes checked too." },
-      });
-      yield* send(usage);
-      yield* opened.releaseSteer;
-      const run = [...prompt, ...(yield* until((event) => event.type === "turn.terminal"))];
-      const terminal = run.at(-1);
-      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
-      assert.include(JSON.stringify(run), "I'll have the footnotes checked too.");
-      const subagentStatuses = run.flatMap((event) =>
-        event.type === "subagent.updated" ? [event.subagent.status] : [],
-=======
-  // agy answers a steered prompt only when the next one arrives, so a steered turn can stay open
-  // for hours; a child that reported meanwhile must not keep showing as running.
-  it.effect("idles a detached subagent that reports while a steered prompt is still open", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
-      const records = (conversationId: string, kind: string) =>
-        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-      const write = (directory: string, name: string, value: unknown) =>
-        fileSystem
-          .makeDirectory(directory, { recursive: true })
-          .pipe(
-            Effect.andThen(
-              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
-            ),
-          );
-      yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
-      yield* write(records("child-1", "messages"), "launch.json", {
-        sender: "mock-session-1",
-        sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
-      });
-      const opened = yield* openSessionWithRunningCommand({}, profile, {
-        agentVersion: "1.5.11",
-        holdsFirstPrompt: false,
-      });
-      const { session, providerThread, usage, send, startTurn, until, throughPromptSettled } =
-        opened;
-      yield* startTurn(1, false);
-      const prompt = yield* throughPromptSettled;
-      const providerTurnId = prompt.flatMap((event) =>
-        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
-      )[0]!;
-      const launched = prompt.findLast((event) => event.type === "subagent.updated");
-      assert.equal(launched?.type === "subagent.updated" && launched.subagent.status, "running");
-      yield* TestClock.adjust("10 minutes");
-
-      yield* session.steerTurn({
-        threadId: ThreadId.make("thread-antigravity-wake"),
-        runId: RunId.make("run-antigravity-wake-1"),
-        providerThread,
-        providerTurnId,
-        message: {
-          messageId: MessageId.make("message-antigravity-steer"),
-          text: "Also check the footnotes",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      });
-      assert.lengthOf(opened.prompts, 2);
-      yield* write(records("mock-session-1", "messages"), "report.json", { sender: "child-1" });
-      yield* write(records("mock-session-1", "subagents"), "child-1.json", {
-        state: "SUBAGENT_STATE_KILLED",
-      });
-      yield* send(usage);
-      // Events stay ordered, so an idle the usage update caused arrives before this reply.
-      yield* send({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Checking the footnotes now." },
-      });
-      const midTurn = yield* until((event) =>
-        JSON.stringify(event).includes("Checking the footnotes now."),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       );
-<<<<<<< HEAD
 
     const finalAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
       events.flatMap((event) =>
@@ -3469,23 +2928,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
   });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      assert.notInclude(subagentStatuses, "interrupted");
-      assert.equal(subagentStatuses.at(-1), "idle");
-    }).pipe(Effect.provide(layerSession)),
-  );
-=======
-      assert.include(
-        midTurn.flatMap((event) =>
-          event.type === "subagent.updated" ? [event.subagent.status] : [],
-        ),
-        "idle",
-        "a reported, killed subagent must leave running before the steered prompt settles",
-      );
-      yield* opened.releaseSteer;
-    }).pipe(Effect.provide(layerSession)),
-  );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report
   // lands in the parent's inbox with no session update. Only the agent's own reply follows.
@@ -3910,7 +3352,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-<<<<<<< HEAD
   it.effect(
     "reactivates a parked swarm worker in a later turn, streams new transcript items without duplication, and settles back to idle",
     () =>
@@ -4357,40 +3798,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("ends a continuation run whose replayed reply launched a subagent", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      // No records: nothing proves a child is at work, so none may hold a run open.
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
-      const { usage, offers, send, startTurn, throughTerminal } =
-        yield* openSessionWithRunningCommand({}, profile);
-      yield* startTurn(1, false);
-      yield* throughTerminal;
-      yield* send({
-        sessionUpdate: "tool_call",
-        toolCallId: "call_follow_up",
-        kind: "other",
-        title: "Run invoke_subagent",
-        status: "completed",
-        rawInput: { TypeName: "research", Role: "Checker", Prompt: "Check it" },
-      });
-      yield* send({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Started a checker." },
-      });
-      yield* send(usage);
-      assert.lengthOf(offers, 1, "the agent's own reply must wake the thread");
-      yield* offers[0]!.dispatchIfCurrent!(Effect.void);
-      yield* startTurn(2, true);
-      yield* TestClock.adjust("3 seconds");
-      const terminal = (yield* throughTerminal).at(-1);
-      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
-    }).pipe(Effect.provide(layerSession)),
-  );
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect.each([
     // session/cancel ends the agent's commands, so only Stop may send it.
     { ending: "Stop", cancels: 1, status: "interrupted" },
@@ -4437,7 +3844,6 @@ describe("AntigravityAdapterV2 executed model", () => {
         ".system_generated",
         "logs",
       );
-<<<<<<< HEAD
       yield* fileSystem.makeDirectory(logs, { recursive: true });
       yield* fileSystem.writeFileString(
         path.join(logs, "transcript.jsonl"),
@@ -4472,292 +3878,7 @@ describe("AntigravityAdapterV2 executed model", () => {
       assert.equal(
         completed?.type === "provider_turn.updated" && completed.providerTurn.model,
         "gemini-test-high",
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-antigravity-reads-",
-      });
-      const outside = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-antigravity-reads-outside-",
-      });
-      const served = path.join(workspace, "served.ts");
-      yield* fileSystem.writeFileString(served, "export {};");
-      const denied = path.join(outside, "secret.txt");
-      yield* fileSystem.writeFileString(denied, "secret");
-      const unseen = path.join(workspace, "unseen.ts");
-      const retried = path.join(workspace, "retried.ts");
-      const stepError = 'Model produced invalid output. ("model output error")';
-      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
-      let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
-      const instanceId = ProviderInstanceId.make("antigravity-subagent-reads-test");
-      const threadId = ThreadId.make("thread-antigravity-subagent-reads");
-      const adapter = yield* makeAntigravityAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
-            ...input,
-            childProcessSpawner,
-            spawn: {
-              command: process.execPath,
-              args: [mockAgentPath],
-              cwd: input.cwd,
-              env: { T3_ACP_ANTIGRAVITY: "1" },
-            },
-          }).pipe(
-            Effect.provideService(SecureRandom.SecureRandom, crypto),
-            Effect.map((runtime): RuntimeService => ({
-              ...runtime,
-              handleSessionUpdate: (handler) =>
-                Effect.sync(() => {
-                  sessionUpdate = handler;
-                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-              handleReadTextFile: (handler) =>
-                Effect.sync(() => {
-                  readTextFile = handler;
-                }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
-              // agy_acp_server announces a subagent's client_view_file on the parent session,
-              // never completes it, then fails every open call with the next step error.
-              prompt: () =>
-                Effect.gen(function* () {
-                  if (sessionUpdate === undefined || readTextFile === undefined) {
-                    return yield* Effect.die("the adapter must handle updates and reads");
-                  }
-                  const send = sessionUpdate;
-                  const handleRead = readTextFile;
-                  const update = (update: EffectAcpSchema.SessionUpdate) =>
-                    send(
-                      normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }),
-                    );
-                  // The agent's own view_file never reaches T3, so it must not take a served read.
-                  const reads = [
-                    ["call_native", served, "Running view_file"],
-                    ["call_served", served, "Running client_view_file"],
-                    ["call_missing", retried, "Running client_view_file"],
-                    ["call_retried", retried, "Running client_view_file"],
-                    ["call_denied", denied, "Running client_view_file"],
-                    ["call_unseen", unseen, "Running client_view_file"],
-                  ] as const;
-                  for (const [toolCallId, target, title] of reads) {
-                    yield* update({
-                      sessionUpdate: "tool_call",
-                      toolCallId,
-                      title,
-                      kind: "read",
-                      status: "in_progress",
-                      rawInput: { absolute_path: target },
-                      locations: [{ path: target }],
-                    });
-                  }
-                  const serve = (target: string) =>
-                    handleRead(
-                      { sessionId: "subagent-conversation", path: target },
-                      { requestId: `read-${target}`, method: "fs/read_text_file" },
-                    ).pipe(Effect.exit);
-                  yield* serve(served);
-                  yield* serve(retried);
-                  yield* fileSystem.writeFileString(retried, "export {};").pipe(Effect.orDie);
-                  yield* serve(retried);
-                  yield* serve(denied);
-                  for (const [toolCallId] of reads) {
-                    yield* update({
-                      sessionUpdate: "tool_call_update",
-                      toolCallId,
-                      status: "failed",
-                      rawOutput: stepError,
-                    });
-                  }
-                  return { stopReason: "end_turn" as const };
-                }),
-            })),
-          ),
-        withProcess: (_stop, task) => task,
-        defaultModel: Effect.undefined,
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
-      const session = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-antigravity-subagent-reads"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* session.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* session.startTurn({
-        appThread: {
-          createdBy: "user",
-          creationSource: "web",
-          id: threadId,
-          projectId: ProjectId.make("project-antigravity-subagent-reads"),
-          title: "Antigravity subagent reads",
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: workspace,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        threadId,
-        runId: RunId.make("run-antigravity-subagent-reads"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("attempt-antigravity-subagent-reads"),
-        rootNodeId: NodeId.make("node-antigravity-subagent-reads"),
-        providerThread,
-        message: {
-          createdBy: "user",
-          creationSource: "web",
-          messageId: MessageId.make("message-antigravity-subagent-reads"),
-          text: "review the codebase",
-          attachments: [],
-        },
-        modelSelection,
-        runtimePolicy,
-      });
-      const events = Array.from(
-        yield* session.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-        ),
-=======
-      yield* fileSystem.makeDirectory(logs, { recursive: true });
-      yield* fileSystem.writeFileString(
-        path.join(logs, "transcript.jsonl"),
-        [
-          { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE" },
-          {
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            model: "gemini-test-high",
-            content: "T3 READY",
-          },
-        ]
-          .map((line) => JSON.stringify(line))
-          .join("\n") + "\n",
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
       );
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      const read = (nativeId: string) => {
-        const event = events.findLast(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.nativeItemRef?.nativeId === nativeId,
-        );
-        return event?.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
-          ? { status: event.turnItem.status, output: event.turnItem.output }
-          : undefined;
-      };
-
-      const firstEvent = (nativeId: string, status: string) =>
-        events.findIndex(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.nativeItemRef?.nativeId === nativeId &&
-            event.turnItem.status === status,
-        );
-      // T3 completes a served read itself instead of leaving it running until the flush.
-      assert.isAbove(firstEvent("call_served", "completed"), -1);
-      assert.isBelow(firstEvent("call_served", "completed"), firstEvent("call_native", "failed"));
-      const failed = { status: "failed" as const, output: stepError };
-      assert.deepEqual(read("call_served"), { status: "completed", output: undefined });
-      assert.deepEqual(read("call_retried"), { status: "completed", output: undefined });
-      assert.deepEqual(read("call_native"), failed);
-      assert.deepEqual(read("call_missing"), failed);
-      assert.deepEqual(read("call_denied"), failed);
-      assert.deepEqual(read("call_unseen"), failed);
-=======
-      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
-        {},
-        undefined,
-        undefined,
-        { profileDirectory: profile, initialToolCalls: [] },
-      );
-      yield* startTurn(1, false);
-      const run = yield* throughTerminal;
-      const terminal = run.at(-1);
-      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
-      const completed = run.findLast(
-        (event) =>
-          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
-      );
-      assert.equal(
-        completed?.type === "provider_turn.updated" && completed.providerTurn.model,
-        "gemini-test-high",
-      );
-    }).pipe(Effect.provide(layerSession)),
-  );
-
-  // Token analytics read observedModel only from turnTokenUsage.models.
-  it.effect("reports the executed model in the completed provider turn's token usage", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-model-" });
-      const logs = path.join(
-        profile,
-        "antigravity-acp",
-        "brain",
-        "mock-session-1",
-        ".system_generated",
-        "logs",
-      );
-      yield* fileSystem.makeDirectory(logs, { recursive: true });
-      yield* fileSystem.writeFileString(
-        path.join(logs, "transcript.jsonl"),
-        [
-          { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE" },
-          {
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            model: "gemini-test-high",
-            content: "T3 READY",
-          },
-        ]
-          .map((line) => JSON.stringify(line))
-          .join("\n") + "\n",
-      );
-      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
-        {},
-        undefined,
-        undefined,
-        { profileDirectory: profile, initialToolCalls: [] },
-      );
-      yield* startTurn(1, false);
-      const run = yield* throughTerminal;
-      const completed = run.findLast(
-        (event) =>
-          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
-      );
-      const models =
-        completed?.type === "provider_turn.updated"
-          ? completed.providerTurn.turnTokenUsage?.models
-          : undefined;
-      assert.equal(models?.length, 1);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     }).pipe(Effect.provide(layerSession)),
   );
 });
@@ -5022,6 +4143,130 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
 });
 
 describe("AntigravityAdapterV2 session system prompt", () => {
+  it.effect.each(["1.5.1"])(
+    "carries PR linking once per turn on %s, which does not advertise a system prompt append",
+    (agentVersion) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
+        const requestLog = path.join(logs, "requests.ndjson");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
+        const instanceId = ProviderInstanceId.make("antigravity-system-prompt-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: {
+                  T3_ACP_ANTIGRAVITY: "1",
+                  T3_ACP_AGENT_VERSION: agentVersion,
+                  T3_ACP_REQUEST_LOG_PATH: requestLog,
+                  T3_ACP_HANG_PROMPT_FOREVER: "1",
+                },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                prompt: (request) =>
+                  Deferred.succeed(promptReceived, request).pipe(
+                    Effect.andThen(runtime.prompt(request)),
+                  ),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-sp-" });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const threadId = ThreadId.make("thread-antigravity-system-prompt");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-system-prompt"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        yield* session
+          .startTurn({
+            appThread: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project-antigravity-system-prompt"),
+              title: "Antigravity system prompt",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: providerThread.id,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            threadId,
+            runId: RunId.make("run-antigravity-system-prompt"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt-antigravity-system-prompt"),
+            rootNodeId: NodeId.make("node-antigravity-system-prompt"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-antigravity-system-prompt"),
+              text: "open a PR",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        const sent = JSON.stringify((yield* Deferred.await(promptReceived)).prompt);
+        const sessionNew = (yield* fileSystem.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as { method?: string; params?: { _meta?: unknown } })
+          .find((request) => request.method === "session/new");
+        const append = JSON.stringify(sessionNew?.params?._meta ?? null);
+        // Identity stays per turn either way.
+        assert.include(sent, "through the Antigravity harness, as gemini-test-low");
+        assert.notInclude(append, "systemPrompt");
+        assert.include(sent, "<pull_request_linking>");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each(["1.5.1", "1.5.23"])(
     "sends framing through the channel advertised by %s",
     (agentVersion) =>

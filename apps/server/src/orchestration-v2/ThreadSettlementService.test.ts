@@ -166,28 +166,7 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
-<<<<<<< HEAD
   it("keeps snoozed threads snoozed until a fresh failure or timer wake", () => {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("never settles, or keeps snoozed, a thread whose guest is waiting on the owner", () => {
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ pendingGuestMessageCount: 1 }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    const snoozed = shell({
-      snoozedUntil: at(60 * 60 * 1_000),
-      snoozedAt: at(-60 * 60 * 1_000),
-      pendingGuestMessageCount: 1,
-    });
-    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(false);
-  });
-
-  it("keeps snoozed threads parked until a fresh failure or timer wake", () => {
-=======
-  it("keeps snoozed threads parked until a fresh failure or timer wake", () => {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const snoozed = shell({
       snoozedUntil: at(60 * 60 * 1_000),
       snoozedAt: at(-60 * 60 * 1_000),
@@ -1565,7 +1544,6 @@ describe("ThreadSettlementServiceV2 worker", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
-<<<<<<< HEAD
   it.effect(
     "keeps a thread whose reused branch has a new open pull request in its project's repository",
     () =>
@@ -1638,46 +1616,6 @@ describe("ThreadSettlementServiceV2 worker", () => {
         }).pipe(Effect.provide(fixture.layer));
       }),
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("an archived thread's pull request does not settle a local thread on its branch", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(NOW));
-      const link = persistedLink("open", DateTime.makeUnsafe("2026-08-20T00:00:00.000Z"));
-      const owner = makeThread("archived-owner", {
-        branch: "feature",
-        archivedAt: DateTime.makeUnsafe("2026-08-29T00:00:00.000Z"),
-        pullRequests: [
-          { ...link, snapshot: { ...link.snapshot!, state: "merged", mergedAt: NOW } },
-        ],
-      });
-      const sibling = makeThread("local-sibling", {
-        branch: "feature",
-        createdAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
-        latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
-      });
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([owner, sibling]),
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          sidebarAutoSettleOnMerge: true,
-          sidebarAutoSettleAfterDays: null,
-        },
-        branchPullRequest: () => Effect.succeed(makeBranchPullRequest("merged")),
-      });
-
-      yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
-        yield* fixture.publishMerge;
-        yield* Queue.take(fixture.snapshotReads);
-        yield* reactor.drain;
-
-        expect(yield* Ref.get(fixture.commands)).toEqual([]);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  );
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("ThreadSettlementServiceV2 terminals", () => {
@@ -1793,7 +1731,6 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
-<<<<<<< HEAD
 
   it.effect("runs one settle script at a time", () =>
     Effect.gen(function* () {
@@ -1966,58 +1903,6 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it.effect("runs the settle script once when a settlement is re-emitted", () =>
-    Effect.gen(function* () {
-      const repeated = appThread("repeated-thread", "settled", "/worktrees/repeated");
-      const marker = appThread("marker-thread", "settled", "/worktrees/marker");
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([]),
-        currentThreads: [repeated, marker],
-        existingWorktreePaths: ["/worktrees/repeated", "/worktrees/marker"],
-      });
-
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        yield* fixture.publishEvent(settledEvent(repeated));
-        yield* fixture.publishEvent(settledEvent(repeated));
-        yield* fixture.publishEvent(settledEvent(marker));
-        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, repeated.id);
-        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, marker.id);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  );
-
-  it.effect("retries the settle script on a re-emitted settlement after a failed start", () =>
-    Effect.gen(function* () {
-      const thread = appThread("failed-start-thread", "settled", "/worktrees/failed-start");
-      const starts = yield* Ref.make(0);
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([]),
-        currentThreads: [thread],
-        existingWorktreePaths: ["/worktrees/failed-start"],
-        onScriptRun: () =>
-          Ref.updateAndGet(starts, (count) => count + 1).pipe(
-            Effect.flatMap((count) =>
-              count === 1 ? Effect.die(new Error("terminal failed to open")) : Effect.void,
-            ),
-          ),
-      });
-
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        yield* fixture.publishEvent(settledEvent(thread));
-        yield* fixture.publishEvent(settledEvent(thread));
-        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
-        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, thread.id);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  );
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("isSnoozed", () => {

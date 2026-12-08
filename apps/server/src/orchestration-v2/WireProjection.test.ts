@@ -13,25 +13,16 @@ import {
   TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  type OrchestrationV2StoredEvent,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
-import {
-  decodeMobileDetail,
-  decodeMobileHistory,
-  decodeMobileSnapshot,
-  decodeMobileStreamItem,
-} from "../../../../packages/contracts/src/fork/mobile-compat/response-codecs.test-support.ts";
-import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
-import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
@@ -39,22 +30,27 @@ import {
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  projectStoredEventForWire,
-=======
   projectStoredEventForWire,
   projectThreadProjectionForWire,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
-
-const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
-const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
+import * as Effect from "effect/Effect";
+import {
+  decodeMobileDetail,
+  decodeMobileHistory,
+  decodeMobileSnapshot,
+  decodeMobileStreamItem,
+} from "../../../../packages/contracts/src/fork/mobile-compat/response-codecs.test-support.ts";
+import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
+import * as Stream from "effect/Stream";
 
 const encodeDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
-const encodeHistory = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
 const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
+const encodeHistory = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
+const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
+const decodeTurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 
 const base = {
   id: TurnItemId.make("tool-1"),
@@ -157,97 +153,6 @@ describe("orchestration V2 wire projection", () => {
     expect(shell.latestVisibleMessage).toBeNull();
     expect(JSON.stringify(shell).length).toBeLessThan(2_000);
   });
-
-  it.effect(
-    "sends a browser secret card in a form clients built before browser delivery can decode",
-    () =>
-      Effect.gen(function* () {
-        const { toolName: _toolName, input: _input, ...shared } = base;
-        const card = {
-          ...shared,
-          id: TurnItemId.make("secret-1"),
-          type: "secret_request" as const,
-          title: "Secret request",
-          status: "cancelled" as const,
-          label: "Amazon password",
-          reason: "Sign in",
-          delivery: "browser" as const,
-          secretStatus: "cancelled" as const,
-        } satisfies OrchestrationV2TurnItem;
-        expect(projectTurnItemForDetail(card)).toBe(card);
-        const raw = encodeTurnItemJson(card);
-        expect(raw).toMatchObject({ delivery: "browser" });
-        expect(() => decodeMobileDetail({ item: raw })).toThrow();
-        const detail = encodeDetail({ item: projectTurnItemForDetail(card) });
-        expect(detail).toMatchObject({ item: { fillsBrowserField: true } });
-        expect(decodeMobileDetail(detail)).toMatchObject({ item: { id: card.id } });
-        const projection = projectThreadProjectionForWire({
-          ...idleThreadProjection(liveThreadShell(card.threadId)),
-          turnItems: [card],
-          visibleTurnItems: [
-            {
-              position: 0,
-              visibility: "local",
-              sourceThreadId: card.threadId,
-              sourceItemId: card.id,
-              item: card,
-            },
-          ],
-        });
-        const snapshot = encodeStreamItem({ kind: "snapshot", snapshotSequence: 1, projection });
-        expect(decodeMobileStreamItem(snapshot)).toMatchObject({
-          projection: { turnItems: [{ id: card.id }] },
-        });
-        const body = yield* encodeThreadSnapshotBody({ snapshotSequence: 1, projection }).pipe(
-          Effect.flatMap(Stream.runCollect),
-        );
-        expect(decodeMobileSnapshot(Buffer.concat(body).toString("utf8"))).toMatchObject({
-          projection: {
-            turnItems: [{ id: card.id }],
-            visibleTurnItems: [{ item: { id: card.id } }],
-          },
-        });
-        const history = encodeHistory({
-          snapshotSequence: 1,
-          items: [
-            {
-              position: 0,
-              visibility: "local",
-              sourceThreadId: card.threadId,
-              sourceItemId: card.id,
-              item: projectTurnItemForWire(card),
-            },
-          ],
-          nextCursor: null,
-          hasMoreHistory: false,
-        });
-        expect(decodeMobileHistory(history)).toMatchObject({ items: [{ item: { id: card.id } }] });
-        const stored = {
-          sequence: 1,
-          commandId: null,
-          event: {
-            id: EventId.make("secret-event"),
-            type: "turn-item.updated",
-            threadId: card.threadId,
-            occurredAt: card.updatedAt,
-            payload: card,
-          },
-        } satisfies OrchestrationV2StoredEvent;
-        for (const event of [
-          projectDomainEventForWire(stored.event),
-          projectStoredEventForWire(stored).event,
-        ]) {
-          expect(
-            decodeMobileStreamItem(encodeStreamItem({ kind: "event", sequence: 1, event })),
-          ).toMatchObject({ event: { payload: { id: card.id } } });
-        }
-
-        const fileCard = { ...card, delivery: "file" as const };
-        expect(decodeMobileDetail(encodeDetail({ item: fileCard }))).toMatchObject({
-          item: { delivery: "file" },
-        });
-      }),
-  );
 
   it("omits even small dynamic tool results while retaining input", () => {
     const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
@@ -444,6 +349,97 @@ describe("orchestration V2 wire projection", () => {
     expect(event.payload.output).toBe(output);
     expect(projectDomainEventForWire(projected)).toEqual(projected);
   });
+
+  it.effect(
+    "sends a browser secret card in a form clients built before browser delivery can decode",
+    () =>
+      Effect.gen(function* () {
+        const { toolName: _toolName, input: _input, ...shared } = base;
+        const card = {
+          ...shared,
+          id: TurnItemId.make("secret-1"),
+          type: "secret_request" as const,
+          title: "Secret request",
+          status: "cancelled" as const,
+          label: "Amazon password",
+          reason: "Sign in",
+          delivery: "browser" as const,
+          secretStatus: "cancelled" as const,
+        } satisfies OrchestrationV2TurnItem;
+        expect(projectTurnItemForDetail(card)).toBe(card);
+        const raw = encodeTurnItemJson(card);
+        expect(raw).toMatchObject({ delivery: "browser" });
+        expect(() => decodeMobileDetail({ item: raw })).toThrow();
+        const detail = encodeDetail({ item: projectTurnItemForDetail(card) });
+        expect(detail).toMatchObject({ item: { fillsBrowserField: true } });
+        expect(decodeMobileDetail(detail)).toMatchObject({ item: { id: card.id } });
+        const projection = projectThreadProjectionForWire({
+          ...idleThreadProjection(liveThreadShell(card.threadId)),
+          turnItems: [card],
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: card.threadId,
+              sourceItemId: card.id,
+              item: card,
+            },
+          ],
+        });
+        const snapshot = encodeStreamItem({ kind: "snapshot", snapshotSequence: 1, projection });
+        expect(decodeMobileStreamItem(snapshot)).toMatchObject({
+          projection: { turnItems: [{ id: card.id }] },
+        });
+        const body = yield* encodeThreadSnapshotBody({ snapshotSequence: 1, projection }).pipe(
+          Effect.flatMap(Stream.runCollect),
+        );
+        expect(decodeMobileSnapshot(Buffer.concat(body).toString("utf8"))).toMatchObject({
+          projection: {
+            turnItems: [{ id: card.id }],
+            visibleTurnItems: [{ item: { id: card.id } }],
+          },
+        });
+        const history = encodeHistory({
+          snapshotSequence: 1,
+          items: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: card.threadId,
+              sourceItemId: card.id,
+              item: projectTurnItemForWire(card),
+            },
+          ],
+          nextCursor: null,
+          hasMoreHistory: false,
+        });
+        expect(decodeMobileHistory(history)).toMatchObject({ items: [{ item: { id: card.id } }] });
+        const stored = {
+          sequence: 1,
+          commandId: null,
+          event: {
+            id: EventId.make("secret-event"),
+            type: "turn-item.updated",
+            threadId: card.threadId,
+            occurredAt: card.updatedAt,
+            payload: card,
+          },
+        } satisfies OrchestrationV2StoredEvent;
+        for (const event of [
+          projectDomainEventForWire(stored.event),
+          projectStoredEventForWire(stored).event,
+        ]) {
+          expect(
+            decodeMobileStreamItem(encodeStreamItem({ kind: "event", sequence: 1, event })),
+          ).toMatchObject({ event: { payload: { id: card.id } } });
+        }
+
+        const fileCard = { ...card, delivery: "file" as const };
+        expect(decodeMobileDetail(encodeDetail({ item: fileCard }))).toMatchObject({
+          item: { delivery: "file" },
+        });
+      }),
+  );
 });
 
 describe("live body deduper", () => {

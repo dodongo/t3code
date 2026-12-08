@@ -92,12 +92,8 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-<<<<<<< HEAD
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import { skillDenyListRefusal } from "./RuntimePolicy.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -589,24 +585,12 @@ export const layerWithOptions = (
               if (Option.isNone(project))
                 return {
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
-<<<<<<< HEAD
-                  device:
-                    settings.enableDeviceSupport &&
-                    !deviceOverridden &&
-                    settings.enableAgentDeviceAccess,
+                  device: deviceAccessWithoutProject(settings),
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
                     resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                   ),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-                  device:
-                    settings.enableDeviceSupport &&
-                    !deviceOverridden &&
-                    settings.enableAgentDeviceAccess,
-=======
-                  device: deviceAccessWithoutProject(settings),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
@@ -3706,10 +3690,7 @@ export const layerWithOptions = (
                 expectedDriver: input.expectedDriver,
               };
               if (existing !== undefined) {
-<<<<<<< HEAD
                 yield* checkDriver(target, existing.runtime.driver);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
                 if (existing.deniedSkillsKey !== deniedSkillsKey) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
@@ -3717,7 +3698,6 @@ export const layerWithOptions = (
                     cause: "Provider session was started with a different skill deny list.",
                   });
                 }
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
@@ -3736,31 +3716,8 @@ export const layerWithOptions = (
                 return existing.exposedRuntime;
               }
 
-<<<<<<< HEAD
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-              const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
-              );
-=======
-              const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderSessionOpenError({
-                      instanceId: input.modelSelection.instanceId,
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
-              );
               const refusal = skillDenyListRefusal(adapter, input.runtimePolicy);
               if (refusal !== undefined) {
                 return yield* new ProviderSessionOpenError({
@@ -3769,7 +3726,6 @@ export const layerWithOptions = (
                   cause: refusal,
                 });
               }
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
                 input.threadId,

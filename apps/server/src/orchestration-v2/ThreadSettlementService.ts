@@ -305,17 +305,7 @@ function autoSettlementConfigured(settings: import("@t3tools/contracts").ServerS
   );
 }
 
-<<<<<<< HEAD
 function autoSettlementSettingsKey(settings: import("@t3tools/contracts").ServerSettings): string {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-/** @internal Exported for tests. */
-export function autoSettlementSettingsKey(
-  settings: import("@t3tools/contracts").ServerSettings,
-): string {
-=======
-/** @internal Exported for tests. */
-function autoSettlementSettingsKey(settings: import("@t3tools/contracts").ServerSettings): string {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   return JSON.stringify([
     settings.sidebarAutoSettleOnMerge,
     settings.sidebarAutoSettleAfterDays,

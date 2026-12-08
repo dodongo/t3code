@@ -11159,43 +11159,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (row) => row.id === message.runId,
       );
     if (run === undefined || run.delegatedTaskId !== undefined) return;
-<<<<<<< HEAD
-    // A wake continues the follow-up whose run started the held work, else the latest, while it
-    // is open, as it continues the original task.
-    const latestFollowupId =
-      command.notification === undefined
-        ? undefined
-        : yield* Effect.gen(function* () {
-            const records = yield* projectionStore
-              .getThreadRecords(command.threadId, ["runs", "providerThreads"])
-              .pipe(mapDispatchError(command));
-            const workRunIds = new Set(
-              records.providerThreads.flatMap((thread) =>
-                (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-                  task.runId !== undefined && backgroundWorkHoldsCompletion([task])
-                    ? [task.runId]
-                    : [],
-                ),
-              ),
-            );
-            const followups = records.runs
-              .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
-              .toSorted((a, b) => b.ordinal - a.ordinal);
-            return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
-              ?.delegatedTaskId;
-          });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    // A wake continues the latest follow-up while it is open, as it continues the original task.
-    const latestFollowupId =
-      command.notification === undefined
-        ? undefined
-        : (yield* projectionStore
-            .getThreadRecords(command.threadId, ["runs"])
-            .pipe(mapDispatchError(command))).runs
-            .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
-            .toSorted((a, b) => b.ordinal - a.ordinal)[0]?.delegatedTaskId;
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.
@@ -11226,6 +11189,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         taskId = openFollowups.find(
           (task) => task.id === runs[0]?.delegatedTaskId && task.cancelledRunId === undefined,
         )?.id;
+      }
+      if (command.notification !== undefined) {
+        const { runs, providerThreads } = yield* projectionStore
+          .getThreadRecords(child.id, ["runs", "providerThreads"])
+          .pipe(mapDispatchError(command));
+        const workRunIds = new Set(
+          providerThreads.flatMap((thread) =>
+            (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+              task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
+            ),
+          ),
+        );
+        const eligibleTaskIds = new Set(
+          openFollowups.filter((task) => task.cancelledRunId === undefined).map((task) => task.id),
+        );
+        taskId = runs
+          .filter(
+            (candidate) =>
+              candidate.id !== run.id &&
+              workRunIds.has(candidate.id) &&
+              candidate.delegatedTaskId !== undefined &&
+              eligibleTaskIds.has(candidate.delegatedTaskId),
+          )
+          .toSorted((a, b) => b.ordinal - a.ordinal)[0]?.delegatedTaskId;
       }
       if (taskId === undefined) {
         const { owner } = yield* consolidateFollowups(parentThreadId, child.id, openFollowups);
@@ -17097,19 +17084,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { superseded } = yield* consolidateFollowups(
       parentThreadId,
       childThreadId,
-<<<<<<< HEAD
-      openTasks.map((task) => task.id),
-      {
-        unsettled: openTasks.some(
-          (task) => task.id === forkedFrom.nodeId && task.cancelledRunId === undefined,
-        ),
-      },
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      openTasks.map((task) => task.id),
-=======
       followups,
       options?.settledContinuationOf,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     );
     const tasks = openTasks.filter((task) => !superseded.has(task.id));
     const inheritedByTask = yield* Effect.forEach(tasks, (task) =>
@@ -17424,15 +17400,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
-<<<<<<< HEAD
     cascadeIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    sideChatIds: ReadonlyArray<ThreadId>,
-=======
-    sideChatIds: ReadonlyArray<ThreadId>,
     delegatedFirstMessage?: string,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -18059,12 +18029,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
-<<<<<<< HEAD
     pendingRestartStop?: PendingRestartStop,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     delegatedFirstMessage?: string,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -18117,13 +18083,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-<<<<<<< HEAD
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
-=======
-    const plan = yield* dispatchOnce(command, sideChatIds, delegatedFirstMessage).pipe(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+    const plan = yield* dispatchOnce(
+      command,
+      cascadeIds,
+      pendingRestartStop,
+      delegatedFirstMessage,
+    ).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -18382,19 +18347,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-<<<<<<< HEAD
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
-=======
-  // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (
     command: OrchestrationV2ServerCommand,
     delegatedFirstMessage?: string,
   ) {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -18412,7 +18369,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command, [], undefined, delegatedFirstMessage),
+      dispatchWithReceiptEffect(command, [], undefined, undefined, delegatedFirstMessage),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
@@ -18656,8 +18613,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ),
               Effect.andThen(
-<<<<<<< HEAD
                 Effect.gen(function* () {
+                  if (taskCancellation) return;
                   // A newer run that ended since has its own reaction decide on the queue.
                   if (afterCaptureFailure) {
                     const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
@@ -18668,19 +18625,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...(run.status === "failed" ? { failedRunId: run.id } : {}),
                   });
                 }),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-                startNextQueuedRun(threadId, {
-                  endedRunId: run.id,
-                  ...(run.status === "failed" ? { failedRunId: run.id } : {}),
-                }),
-=======
-                taskCancellation
-                  ? Effect.void
-                  : startNextQueuedRun(threadId, {
-                      endedRunId: run.id,
-                      ...(run.status === "failed" ? { failedRunId: run.id } : {}),
-                    }),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
               ),
             ),
           )
@@ -19249,26 +19193,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const followUpRun = stoppedChild.runs
               .filter((run) => run.delegatedTaskId === input.taskId)
               .toSorted((a, b) => b.ordinal - a.ordinal)[0];
-<<<<<<< HEAD
-            const activeRun = child.runs
-              .filter(isLiveRun)
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-            const monitorRunIds = new Set(
-              child.messages
-                .filter((message) => message.notification?.source.kind === "monitor")
-                .map((message) => message.runId),
-            );
-            const activeRun = child.runs
-              .filter((run) => isLiveRun(run) && !monitorRunIds.has(run.id))
-=======
-            const monitorRunIds = new Set(
-              stoppedChild.messages
-                .filter((message) => message.notification?.source.kind === "monitor")
-                .map((message) => message.runId),
-            );
             const activeRun = stoppedChild.runs
-              .filter((run) => isLiveRun(run) && !monitorRunIds.has(run.id))
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+              .filter(isLiveRun)
               .toSorted((a, b) => b.ordinal - a.ordinal)[0];
             const cancelledRun =
               followUpRun ?? activeRun ?? progressAfterTurn(stoppedChild).resultRun;

@@ -376,7 +376,6 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
   }).pipe(Effect.provide(layerSql)),
 );
 
-<<<<<<< HEAD
 it.effect("sql: pull request sweeps decode only threads written since the last read", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -428,26 +427,6 @@ it.effect("sql: pull request sweeps decode only threads written since the last r
   }).pipe(Effect.provide(layerSql)),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect("sql: an unsettled-only shell read skips settled threads", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const open = yield* createThread("unsettled-open");
-    const reopened = yield* createThread("unsettled-reopened", { settledOverride: "active" });
-    yield* createThread("unsettled-manual", { settledOverride: "settled", settledAt: old });
-    yield* createThread("unsettled-auto", { settledAt: old });
-    yield* createThread("unsettled-archived", { archivedAt: old });
-
-    const shell = yield* store.getShellSnapshot({ location: "active", unsettledOnly: true });
-    assert.deepEqual(new Set(shell.threads.map((thread) => thread.id)), new Set([open, reopened]));
-    assert.equal(shell.archivedThreads.length, 0);
-    const all = yield* store.getShellSnapshot({ location: "active" });
-    assert.equal(all.threads.length, 4);
-  }).pipe(Effect.provide(layerSql)),
-);
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("sql: a subagent thread becomes a candidate once its parent is done", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
