@@ -2708,6 +2708,39 @@ export const layerWithOptions = (
         },
       );
 
+      const probePendingWork = <E>(probe: Effect.Effect<boolean, E> | undefined) =>
+        probe === undefined
+          ? Effect.succeed(false)
+          : probe.pipe(Effect.catchCause(() => Effect.succeed(true)));
+
+      // Pending live requests and background tasks die with the provider process.
+      const hasUnfinishedRecords = (
+        threadIds: Iterable<ThreadId>,
+        providerSessionId: ProviderSessionId,
+      ) =>
+        Effect.forEach(threadIds, (threadId) =>
+          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
+            runtimeRequestStatuses: ["pending"],
+          }),
+        ).pipe(
+          Effect.map((projections) =>
+            projections.some(
+              (projection) =>
+                projection.runtimeRequests.some(
+                  (request) =>
+                    request.responseCapability.type === "live" &&
+                    request.responseCapability.providerSessionId === providerSessionId,
+                ) ||
+                projection.providerThreads.some(
+                  (providerThread) =>
+                    providerThread.providerSessionId === providerSessionId &&
+                    (providerThread.pendingBackgroundTasks ?? []).length > 0,
+                ),
+            ),
+          ),
+          Effect.orElseSucceed(() => true),
+        );
+
       /** A shared runtime reloads only this idle thread so the others keep their processes. */
       const unloadForConfigurationChange = Effect.fn(
         "ProviderSessionManager.unloadForConfigurationChange",
@@ -2736,18 +2769,18 @@ export const layerWithOptions = (
           Effect.gen(function* () {
             if (hasBusyTurn(entry, input.providerThread.id)) return;
             // Unloading ends the thread's background work; a failed probe keeps it loaded too.
+            // The thread probe can miss a native child that outlives its turn, so any runtime work keeps it.
             const hasPendingWork =
-              entry.runtime.hasPendingBackgroundWorkForThread === undefined
-                ? false
-                : yield* entry.runtime
-                    .hasPendingBackgroundWorkForThread(input.providerThread, {
-                      includeSubagents: true,
-                    })
-                    .pipe(Effect.catchCause(() => Effect.succeed(true)));
+              (yield* probePendingWork(entry.runtime.hasPendingBackgroundWork)) ||
+              (yield* probePendingWork(
+                entry.runtime.hasPendingBackgroundWorkForThread?.(input.providerThread, {
+                  includeSubagents: true,
+                }),
+              ));
             if (hasPendingWork || (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               return;
             // Forget the load first so a timed-out unload still resumes natively next turn.
-            const unloading = yield* Ref.modify(sessions, (current) => {
+            const forgetLoad = Ref.modify(sessions, (current) => {
               const latest = current.get(key);
               if (
                 latest?.runtime !== entry.runtime ||
@@ -2765,6 +2798,13 @@ export const layerWithOptions = (
                 new Map(current).set(key, { ...latest, loadedProviderThreadKeyByThread }),
               ] as const;
             });
+            const unloading = yield* hasUnfinishedRecords(
+              [input.threadId],
+              entry.runtime.providerSessionId,
+            ).pipe(
+              Effect.flatMap((unfinished) => (unfinished ? Effect.succeed(false) : forgetLoad)),
+              entry.requestEventPermit.withPermits(1),
+            );
             if (!unloading) return;
             yield* unloadThread({ providerThread: input.providerThread }).pipe(
               Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
@@ -2804,42 +2844,15 @@ export const layerWithOptions = (
         const providerSessionId = entry.runtime.providerSessionId;
         // Any activity during these reads bumps the generation and keeps the runtime.
         const generation = entry.idleGeneration;
-        const hasPendingWork =
-          entry.runtime.hasPendingBackgroundWork === undefined
-            ? false
-            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
-                Effect.catchCause(() => Effect.succeed(true)),
-              );
+        const hasPendingWork = yield* probePendingWork(entry.runtime.hasPendingBackgroundWork);
         if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
         // Checked under the request permit so a runless request mid-persist is not cancelled.
-        const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
-            runtimeRequestStatuses: ["pending"],
-          }),
-        ).pipe(
-          Effect.map((projections) =>
-            projections.some(
-              (projection) =>
-                projection.runtimeRequests.some(
-                  (request) =>
-                    request.responseCapability.type === "live" &&
-                    request.responseCapability.providerSessionId === providerSessionId,
-                ) ||
-                projection.providerThreads.some(
-                  (providerThread) =>
-                    providerThread.providerSessionId === providerSessionId &&
-                    (providerThread.pendingBackgroundTasks ?? []).length > 0,
-                ),
-            ),
-          ),
-          Effect.orElseSucceed(() => true),
-        );
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
           detail: "Provider session configuration changed. Reopening the provider session.",
           onlyIfIdleGeneration: generation,
-          keepIf: hasUnfinishedRecords,
+          keepIf: hasUnfinishedRecords(entry.attachedThreadIds, providerSessionId),
         }).pipe(logReleaseFailure(providerSessionId));
       });
 

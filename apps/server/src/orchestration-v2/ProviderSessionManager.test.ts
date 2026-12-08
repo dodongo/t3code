@@ -5147,6 +5147,116 @@ it.effect(
     }),
 );
 
+it.effect.each(["runtime background work", "live request", "pending task"] as const)(
+  "ProviderSessionManagerV2 keeps a shared thread loaded across an agent config change until its %s clears",
+  (scenario) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const runtimeWork = yield* Ref.make(scenario === "runtime background work");
+      const settings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.provide(ServerSettings.layerTest()),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-shared-agent-config-refresh");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open;
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        const resume = runtime.resumeThread({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* resume;
+        const pendingTasks = (pendingBackgroundTasks: ReadonlyArray<{ taskId: string }>) =>
+          Effect.gen(function* () {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: CODEX_DRIVER,
+                  occurredAt: now,
+                  payload: {
+                    ...providerThread,
+                    pendingBackgroundTasks: pendingBackgroundTasks.map(({ taskId }) => ({
+                      taskId,
+                      kind: "command" as const,
+                    })),
+                  },
+                },
+              ],
+            });
+          });
+        const pendingRequest =
+          scenario === "live request"
+            ? yield* makePendingRuntimeRequestEvents({
+                idAllocator,
+                threadId,
+                providerSessionId,
+                providerThread,
+                now,
+              })
+            : undefined;
+        if (pendingRequest !== undefined) yield* eventSink.write({ events: pendingRequest.events });
+        if (scenario === "pending task") yield* pendingTasks([{ taskId: "pending-shell" }]);
+
+        yield* settings.updateSettings({ agentConfigRevision: "deploy-1" });
+        assert.strictEqual(yield* open, runtime);
+        yield* resume;
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+
+        yield* Ref.set(runtimeWork, false);
+        if (scenario === "pending task") yield* pendingTasks([]);
+        if (pendingRequest !== undefined) {
+          const requestEvent = pendingRequest.events.find(
+            (event) => event.type === "runtime-request.updated",
+          )!;
+          yield* eventSink.write({
+            events: [
+              {
+                ...requestEvent,
+                id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                payload: { ...requestEvent.payload, status: "resolved", resolvedAt: now },
+              },
+            ],
+          });
+        }
+        assert.strictEqual(yield* open, runtime);
+        yield* resume;
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            hasPendingBackgroundWork: Ref.get(runtimeWork),
+            hasPendingBackgroundWorkForThread: Effect.succeed(false),
+            serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect.each([
   "idle",
   "busy",
