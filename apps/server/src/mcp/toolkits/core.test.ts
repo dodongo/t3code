@@ -59,14 +59,7 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 
-import {
-  client,
-  clientScope,
-  declaredFailure,
-  scheduledTask,
-  scope,
-  threadId,
-} from "./core.test-support.ts";
+import { client, clientScope, declaredFailure, scope, threadId } from "./core.test-support.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(NodeServices.layer),

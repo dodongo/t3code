@@ -784,6 +784,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
 // it, even when they share a millisecond and the later one picks another model.
 it.effect.each([
   "Claude cancels it twice",
+  "Claude cancels it and the user stops",
   "the Claude process exits",
   "the fork refuses after restart",
 ] as const)("handles an unread steer when %s", (outcome) =>

@@ -2213,6 +2213,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           const result = yield* service
             .delegateTask(scope, {
               task: "Add a line to a/README.md.",
+              userWords: ["Add a line to a/README.md."],
               isolation: "worktree",
               mode: "async",
               clientRequestId: "worktree-several-repos-parent-branch",
