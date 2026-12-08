@@ -5,6 +5,8 @@ import {
   OrchestratorMcpThreadSendInput,
   resolveProjectProviderInstanceEnabled,
   type CommandId,
+  type NodeId,
+  type OrchestratorMcpDelegateTaskResult,
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationV2Run,
@@ -47,6 +49,7 @@ import {
 import type { OrchestratorV2DispatchResult } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { requireSkillDenyListSupport } from "../../orchestration-v2/RuntimePolicy.ts";
+import type { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -725,8 +728,103 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     Effect.orElseSucceed(() => undefined),
   );
 
+  const beforeThreadSend = Effect.fnUntraced(function* (
+    target: ThreadRecord,
+    input: OrchestratorMcpThreadSendInput,
+    commandId: CommandId,
+  ) {
+    const { delegationProfile: profile } = target.thread;
+    const hasReceipt =
+      input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
+    if (profile != null && !(yield* hasReceipt ?? Effect.succeed(false))) {
+      yield* readDelegationSettings;
+    }
+    yield* beforeAgentRun(
+      forkHooks,
+      {
+        kind: "send",
+        targetThreadId: input.threadId,
+        parentThreadId: target.thread.lineage.parentThreadId,
+        ...(profile === undefined ? {} : { profile }),
+      },
+      hasReceipt,
+    );
+  });
+
+  const finishDelegation = ({
+    awaitTask,
+    readTask,
+    threadLaunch,
+  }: {
+    threadLaunch: ThreadLaunchService["Service"];
+    awaitTask: (
+      scope: McpThreadInvocationScope,
+      taskId: NodeId,
+      key: string,
+      timeout: number | undefined,
+      restore: RestoreInterruptibility,
+    ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+    readTask: (
+      scope: McpThreadInvocationScope,
+      taskId: NodeId,
+      timedOut: boolean,
+      acknowledge: boolean,
+    ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  }) =>
+    Effect.fn("OrchestratorMcpService.finishDelegation")(function* (
+      scope: McpThreadInvocationScope,
+      input: OrchestratorMcpDelegateTaskInput,
+      key: string,
+      commandId: CommandId,
+      result: OrchestratorV2DispatchResult,
+      restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
+        effect,
+    ) {
+      const taskEvent = result.storedEvents.find(
+        (stored) =>
+          stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
+      );
+      if (taskEvent?.event.type !== "subagent.updated") {
+        return yield* failure(
+          "orchestration_error",
+          "Delegated task command did not produce a task projection.",
+        );
+      }
+      const { id: taskId, childThreadId, driver } = taskEvent.event.payload;
+      if (childThreadId !== null && !result.replayed) {
+        const childRunEvent = result.storedEvents.find(
+          (stored) =>
+            stored.event.type === "run.created" && stored.event.threadId === childThreadId,
+        );
+        if (
+          childRunEvent?.event.type === "run.created" &&
+          childRunEvent.event.payload.workspacePreparation !== undefined
+        ) {
+          yield* threadLaunch.prepareRun({
+            commandId,
+            threadId: childThreadId,
+            runId: childRunEvent.event.payload.id,
+          });
+        }
+      }
+      const response = yield* input.mode === "wait"
+        ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
+        : restore(readTask(scope, taskId, false, true));
+      return driver === "antigravity" &&
+        (input.profile !== undefined ||
+          result.storedEvents.some(
+            ({ event }) =>
+              event.type === "thread.created" &&
+              event.threadId === childThreadId &&
+              Boolean(event.payload.deniedSkills?.length),
+          ))
+        ? { ...response, notice: ANTIGRAVITY_SKILL_NOTICE }
+        : response;
+    });
+
   return {
-    readDelegationSettings,
+    beforeThreadSend,
+    finishDelegation,
     readCapabilitySettings,
     listProfileCapabilities,
     plan,

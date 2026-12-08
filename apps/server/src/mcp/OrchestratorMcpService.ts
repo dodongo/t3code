@@ -1,5 +1,4 @@
 import { checkAgentWorkspace } from "../fork/agentWorktrees/check.ts";
-import { agentRunHooks, beforeAgentRun } from "../fork/beforeAgentRun.ts";
 import { makeSecretTools, type SecretTools } from "../fork/mcp/secretTools.ts";
 import { makeDelegationWorkspace } from "../fork/mcp/delegationWorkspace.ts";
 import { delegatedPrompt, verifyDelegationUserWords } from "../fork/mcp/delegatedPrompt.ts";
@@ -118,7 +117,6 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
-import type { OrchestratorV2DispatchResult } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
@@ -151,11 +149,7 @@ import {
   threadNotFound,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import {
-  advertisedModel,
-  antigravitySuffixedModel,
-  ANTIGRAVITY_SKILL_NOTICE,
-} from "./delegationProfiles.ts";
+import { advertisedModel, antigravitySuffixedModel } from "./delegationProfiles.ts";
 
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -1439,7 +1433,6 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
-  const forkHooks = yield* agentRunHooks;
   const delegationWorkspace = yield* makeDelegationWorkspace;
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -2314,59 +2307,7 @@ const make = Effect.gen(function* () {
     return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
   });
 
-  /**
-   * A task that runs in a linked environment, answered from its row here:
-   * the follower records its result once its thread there ends.
-   */
-  const finishDelegation = Effect.fn("OrchestratorMcpService.finishDelegation")(function* (
-    scope: McpThreadInvocationScope,
-    input: OrchestratorMcpDelegateTaskInput,
-    key: string,
-    commandId: CommandId,
-    result: OrchestratorV2DispatchResult,
-    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
-      effect,
-  ) {
-    const taskEvent = result.storedEvents.find(
-      (stored) =>
-        stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
-    );
-    if (taskEvent?.event.type !== "subagent.updated") {
-      return yield* failure(
-        "orchestration_error",
-        "Delegated task command did not produce a task projection.",
-      );
-    }
-    const { id: taskId, childThreadId, driver } = taskEvent.event.payload;
-    if (childThreadId !== null && !result.replayed) {
-      const childRunEvent = result.storedEvents.find(
-        (stored) => stored.event.type === "run.created" && stored.event.threadId === childThreadId,
-      );
-      if (
-        childRunEvent?.event.type === "run.created" &&
-        childRunEvent.event.payload.workspacePreparation !== undefined
-      ) {
-        yield* threadLaunch.prepareRun({
-          commandId,
-          threadId: childThreadId,
-          runId: childRunEvent.event.payload.id,
-        });
-      }
-    }
-    const response = yield* input.mode === "wait"
-      ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
-      : restore(readTask(scope, taskId, false, true));
-    return driver === "antigravity" &&
-      (input.profile !== undefined ||
-        result.storedEvents.some(
-          ({ event }) =>
-            event.type === "thread.created" &&
-            event.threadId === childThreadId &&
-            Boolean(event.payload.deniedSkills?.length),
-        ))
-      ? { ...response, notice: ANTIGRAVITY_SKILL_NOTICE }
-      : response;
-  });
+  const finishDelegation = profiles.finishDelegation({ awaitTask, readTask, threadLaunch });
 
   const readRemoteTask = Effect.fn("OrchestratorMcpService.readRemoteTask")(function* (
     scope: McpThreadInvocationScope,
@@ -3930,22 +3871,7 @@ const make = Effect.gen(function* () {
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
-      const { delegationProfile: profile } = target.thread;
-      const hasReceipt =
-        input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
-      if (profile != null && !(yield* hasReceipt ?? Effect.succeed(false))) {
-        yield* profiles.readDelegationSettings;
-      }
-      yield* beforeAgentRun(
-        forkHooks,
-        {
-          kind: "send",
-          targetThreadId: input.threadId,
-          parentThreadId: target.thread.lineage.parentThreadId,
-          ...(profile === undefined ? {} : { profile }),
-        },
-        hasReceipt,
-      );
+      yield* profiles.beforeThreadSend(target, input, commandId);
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
