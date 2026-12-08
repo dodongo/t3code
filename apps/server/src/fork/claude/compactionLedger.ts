@@ -43,6 +43,12 @@ function isClaudeCompactionKeptCopy(ledger: ClaudeCompactionLedger, message: SDK
 export function makeClaudeCompactionLedger() {
   const ledgers = new Map<string, ClaudeCompactionLedger>();
   return {
+    move(fromId: string, toId: string) {
+      const ledger = ledgers.get(fromId);
+      if (ledger === undefined) return;
+      ledgers.delete(fromId);
+      ledgers.set(toId, ledger);
+    },
     copyCursor(nativeThreadId: string, messageId: string) {
       return ledgers.get(nativeThreadId)?.copyCursorByMessageId.get(messageId);
     },

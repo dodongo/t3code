@@ -19712,140 +19712,156 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect("skips the messages a compaction keeps when Claude re-sends them", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const assistant = (uuid: string, id: string, block: unknown) =>
-        claudeSdkFrame({
-          type: "assistant",
-          uuid,
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: { id, model: "claude-sonnet-4-6", content: [block] },
-        });
-      const toolResult = (uuid: string) =>
-        claudeSdkFrame({
-          type: "user",
-          uuid,
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          message: {
-            role: "user",
-            content: [{ type: "tool_result", tool_use_id: "kept-tool", content: "OK" }],
-          },
-        });
-      const keptMessage = [
-        assistant("kept-text", "kept-message", { type: "text", text: "Checked." }),
-        assistant("kept-call", "kept-message", {
-          type: "tool_use",
-          id: "kept-tool",
-          name: "Bash",
-          input: { command: "true" },
-        }),
-        toolResult("kept-result"),
-        assistant("fetch-call", "fetch-message", {
-          type: "tool_use",
-          id: "fetch-tool",
-          name: "WebFetch",
-          input: { url: "https://example.com" },
-        }),
-        claudeSdkFrame({
-          type: "user",
-          uuid: "fetch-placeholder",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          tool_use_result: { detachedToolCall: true },
-          message: {
-            role: "user",
-            content: [{ type: "tool_result", tool_use_id: "fetch-tool", content: "Running." }],
-          },
-        }),
-      ];
-      const runTurn = (attempt: string, frames: ReadonlyArray<SDKMessage>) =>
-        Effect.gen(function* () {
-          const start = harness.events.length;
-          yield* harness.runtime.startTurn(
-            makeClaudeTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make(attempt),
-              text: "Continue.",
-              attachments: [],
-            }),
+  it.effect.each([{ adopted: false }, { adopted: true }] as const)(
+    "skips the messages a compaction keeps when Claude re-sends them, adopted: $adopted",
+    ({ adopted }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        let sessionId = WAKE_NATIVE_SESSION;
+        const assistant = (uuid: string, id: string, block: unknown) =>
+          claudeSdkFrame({
+            type: "assistant",
+            uuid,
+            session_id: sessionId,
+            parent_tool_use_id: null,
+            message: { id, model: "claude-sonnet-4-6", content: [block] },
+          });
+        const toolResult = (uuid: string) =>
+          claudeSdkFrame({
+            type: "user",
+            uuid,
+            session_id: sessionId,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "kept-tool", content: "OK" }],
+            },
+          });
+        const keptMessage = [
+          assistant("kept-text", "kept-message", { type: "text", text: "Checked." }),
+          assistant("kept-call", "kept-message", {
+            type: "tool_use",
+            id: "kept-tool",
+            name: "Bash",
+            input: { command: "true" },
+          }),
+          toolResult("kept-result"),
+          assistant("fetch-call", "fetch-message", {
+            type: "tool_use",
+            id: "fetch-tool",
+            name: "WebFetch",
+            input: { url: "https://example.com" },
+          }),
+          claudeSdkFrame({
+            type: "user",
+            uuid: "fetch-placeholder",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            tool_use_result: { detachedToolCall: true },
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "fetch-tool", content: "Running." }],
+            },
+          }),
+        ];
+        const runTurn = (attempt: string, frames: ReadonlyArray<SDKMessage>) =>
+          Effect.gen(function* () {
+            const start = harness.events.length;
+            yield* harness.runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId: harness.threadId,
+                providerThread: harness.providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(attempt),
+                text: "Continue.",
+                attachments: [],
+              }),
+            );
+            for (const frame of frames) yield* Queue.offer(harness.sdkMessages, frame);
+            yield* Queue.offer(
+              harness.sdkMessages,
+              makeResultFrame({ uuid: `${attempt}-result`, result: "" }),
+            );
+            yield* Queue.take(harness.terminalReceipts);
+            return harness.events.slice(start);
+          });
+        const items = (events: typeof harness.events) =>
+          new Set(
+            events.flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type !== "compaction"
+                ? [event.turnItem.nativeItemRef?.nativeId]
+                : [],
+            ),
           );
-          for (const frame of frames) yield* Queue.offer(harness.sdkMessages, frame);
-          yield* Queue.offer(
-            harness.sdkMessages,
-            makeResultFrame({ uuid: `${attempt}-result`, result: "" }),
-          );
-          yield* Queue.take(harness.terminalReceipts);
-          return harness.events.slice(start);
-        });
-      const items = (events: typeof harness.events) =>
-        new Set(
-          events.flatMap((event) =>
-            event.type === "turn_item.updated" && event.turnItem.type !== "compaction"
-              ? [event.turnItem.nativeItemRef?.nativeId]
-              : [],
-          ),
-        );
 
-      const first = yield* runTurn("attempt-before-compaction", keptMessage);
-      assert.includeMembers([...items(first)], ["kept-text", "kept-tool"]);
+        const first = yield* runTurn("attempt-before-compaction", keptMessage);
+        assert.includeMembers([...items(first)], ["kept-text", "kept-tool"]);
 
-      const started = assistant("started", "started-message", { type: "text", text: "Started." });
-      const second = yield* runTurn("attempt-after-compaction", [
-        started,
-        claudeSdkFrame({
+        const started = assistant("started", "started-message", { type: "text", text: "Started." });
+        const boundary = claudeSdkFrame({
           type: "system",
           subtype: "compact_boundary",
           compact_metadata: { trigger: "auto", pre_tokens: 2_000, post_tokens: 400 },
           uuid: "kept-boundary",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        assistant("kept-text-copy", "kept-message", { type: "text", text: "Checked." }),
-        assistant("kept-call-copy", "kept-message", {
-          type: "tool_use",
-          id: "kept-tool",
-          name: "Bash",
-          input: { command: "true" },
-        }),
-        toolResult("kept-result-copy"),
-        assistant("started-copy", "started-message", { type: "text", text: "Started." }),
-        assistant("after", "after-message", { type: "text", text: "Done." }),
-        claudeSdkFrame({
-          type: "user",
-          uuid: "fetch-result",
-          session_id: WAKE_NATIVE_SESSION,
-          parent_tool_use_id: null,
-          tool_use_result: { code: 200 },
-          message: {
-            role: "user",
-            content: [{ type: "tool_result", tool_use_id: "fetch-tool", content: "Fetched." }],
-          },
-        }),
-      ]);
-      assert.deepEqual([...items(second)], ["started", "after", "fetch-tool"]);
-      assert.equal(
-        second
-          .flatMap((event) =>
-            event.type === "provider_turn.updated" ? [event.providerTurn.nativeTurnRef] : [],
-          )
-          .at(-1)?.nativeId,
-        "after",
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+          session_id: sessionId,
+        });
+        if (adopted) sessionId = "adopted-native-session";
+        const adoption = adopted
+          ? [
+              claudeSdkFrame({
+                type: "system",
+                subtype: "init",
+                session_id: sessionId,
+                uuid: "00000000-0000-4000-8000-000000000701",
+              }),
+            ]
+          : [];
+        const second = yield* runTurn("attempt-after-compaction", [
+          started,
+          boundary,
+          ...adoption,
+          assistant("kept-text-copy", "kept-message", { type: "text", text: "Checked." }),
+          assistant("kept-call-copy", "kept-message", {
+            type: "tool_use",
+            id: "kept-tool",
+            name: "Bash",
+            input: { command: "true" },
+          }),
+          toolResult("kept-result-copy"),
+          assistant("started-copy", "started-message", { type: "text", text: "Started." }),
+          assistant("after", "after-message", { type: "text", text: "Done." }),
+          claudeSdkFrame({
+            type: "user",
+            uuid: "fetch-result",
+            session_id: sessionId,
+            parent_tool_use_id: null,
+            tool_use_result: { code: 200 },
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "fetch-tool", content: "Fetched." }],
+            },
+          }),
+        ]);
+        assert.deepEqual([...items(second)], ["started", "after", "fetch-tool"]);
+        assert.equal(
+          second
+            .flatMap((event) =>
+              event.type === "provider_turn.updated" ? [event.providerTurn.nativeTurnRef] : [],
+            )
+            .at(-1)?.nativeId,
+          "after",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("answers later window lookups with the capped window Claude applies", () =>
