@@ -77,27 +77,6 @@ const DelegationProfile = rejectUnknownProfileFields(
 );
 
 const TimeLimit = Schema.Struct({
-  reminders: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        percent: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 })),
-        text: PolicyInstructionText,
-      }),
-    )
-      .check(
-        Schema.isMaxLength(99),
-        Schema.makeFilter(
-          (reminders) =>
-            reminders.every(
-              (reminder, index) => (reminders[index - 1]?.percent ?? 0) < reminder.percent,
-            ) || "Reminder percentages must be in strictly increasing order.",
-        ),
-      )
-      .annotate({
-        description:
-          "Reminders ordered by percentage of the time limit. Defaults to reminders at 75% and 90%. An empty list disables reminders.",
-      }),
-  ),
   firstMessageText: Schema.optionalKey(
     PolicyInstructionText.annotate({
       description:

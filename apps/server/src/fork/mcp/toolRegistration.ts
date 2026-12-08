@@ -11,6 +11,7 @@ import { layerFill, PreviewFillToolkit } from "./previewFill.ts";
 import * as ThreadPrune from "../threadPrune/toolkit.ts";
 import * as DelegatedTaskTime from "../delegatedTaskTime.ts";
 import * as TaskTime from "./taskTime.ts";
+import { ForkReadModel } from "../ReadModel.ts";
 
 export const registrations = (register: typeof toolkitRegistration) => ({
   previewFill: register(PreviewFillToolkit, layerFill).pipe(
@@ -26,6 +27,6 @@ export const registrations = (register: typeof toolkitRegistration) => ({
   ),
   threadPrune: register(ThreadPrune.toolkit, ThreadPrune.handlers),
   taskTime: register(TaskTime.toolkit, TaskTime.handlers).pipe(
-    Layer.provide(DelegatedTaskTime.layer),
+    Layer.provide(Layer.merge(DelegatedTaskTime.layer, ForkReadModel.layer)),
   ),
 });

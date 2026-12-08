@@ -16,13 +16,22 @@ import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSession
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { addedTimeNotice, steerDelegatedChild } from "../DelegatedTaskTimeLimitReactor.ts";
-import { DelegatedTaskTime } from "../delegatedTaskTime.ts";
+import { DelegatedTaskTime, readTaskTime } from "../delegatedTaskTime.ts";
+import { ForkReadModel } from "../ReadModel.ts";
 
 const orchestrationFailure = ({ message }: { readonly message: string }) =>
   Effect.fail(new OrchestratorMcpFailure({ code: "orchestration_error", message }));
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const taskTimeErrors = {
+  ProjectionStoreSetupError: orchestrationFailure,
+  ProjectionStoreApplyEventError: orchestrationFailure,
+  ProjectionStoreThreadNotFoundError: orchestrationFailure,
+  ProjectionStoreReadError: orchestrationFailure,
+  ServerSettingsError: orchestrationFailure,
+};
 
 export const toolkit = Toolkit.make(
   Tool.make("t3_task_add_time", {
@@ -54,9 +63,42 @@ export const toolkit = Toolkit.make(
     .annotate(Tool.Title, "Add time to a delegated task")
     .annotate(Tool.Destructive, false)
     .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
+  Tool.make("t3_task_time", {
+    description:
+      "Read elapsed time for this task or since the latest human message, and the task limit if set, in seconds.",
+    success: Schema.Struct({
+      task: Schema.NullOr(
+        Schema.Struct({ elapsedSeconds: Schema.Int, limitSeconds: Schema.NullOr(Schema.Int) }),
+      ),
+    }),
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [
+      McpInvocationContext,
+      ProjectionStoreV2,
+      ServerSettingsService,
+      DelegatedTaskTime,
+      ForkReadModel,
+      ThreadManagementService,
+    ],
+  })
+    .annotate(Tool.Title, "Read delegated task time")
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
 );
 
 export const handlers = McpToolAccess.toLayer(toolkit, {
+  t3_task_time: McpToolAccess.actsAsCaller(() =>
+    Effect.gen(function* () {
+      const scope = yield* requireThreadScope(yield* McpInvocationContext, "t3_task_time");
+      return {
+        task: yield* readTaskTime(scope.thread.threadId).pipe(
+          Effect.catchTags({ SqlError: orchestrationFailure }),
+        ),
+      };
+    }).pipe(Effect.catchTags(taskTimeErrors)),
+  ),
   t3_task_add_time: McpToolAccess.actsAsCaller(({ taskId, minutes }) =>
     Effect.gen(function* () {
       const scope = yield* requireThreadScope(yield* McpInvocationContext, "t3_task_add_time");
@@ -111,14 +153,6 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         ),
       );
       return { taskId, timeLimitMinutes, childNotified };
-    }).pipe(
-      Effect.catchTags({
-        ProjectionStoreSetupError: orchestrationFailure,
-        ProjectionStoreApplyEventError: orchestrationFailure,
-        ProjectionStoreThreadNotFoundError: orchestrationFailure,
-        ProjectionStoreReadError: orchestrationFailure,
-        ServerSettingsError: orchestrationFailure,
-      }),
-    ),
+    }).pipe(Effect.catchTags(taskTimeErrors)),
   ),
 });

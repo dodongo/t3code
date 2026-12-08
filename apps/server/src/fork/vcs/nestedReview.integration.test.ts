@@ -57,7 +57,7 @@ const initRepoWithCommit = (cwd: string) =>
   });
 
 class NestedReviewFixture extends Context.Service<NestedReviewFixture, { readonly cwd: string }>()(
-  "test/NestedReviewFixture",
+  "t3/fork/vcs/nestedReview.integration.test/NestedReviewFixture",
 ) {}
 
 const layerFixture = Layer.effect(
