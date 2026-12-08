@@ -8,22 +8,22 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as CheckpointDiffs from "./checkpointDiffs.ts";
+import { createFakeGit } from "./fakeGit.test-support.ts";
 
-const layerGitContract = Layer.merge(VcsProcess.layer, CheckpointDiffs.layer).pipe(
-  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
-);
+const makeTestLayer = (fakeGit: ReturnType<typeof createFakeGit>) =>
+  Layer.merge(fakeGit.layer, CheckpointDiffs.layer).pipe(
+    Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+  );
 
 it.effect(
   "diffs each moved nested repository of a folder of repositories in its own repository",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const fakeGit = createFakeGit();
+    return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const git = (cwd: string, args: ReadonlyArray<string>) =>
-        driver.execute({ operation: "test", cwd, args });
       const commitFiles = Effect.fn("commitFiles")(function* (
         cwd: string,
         files: Record<string, string>,
@@ -33,14 +33,11 @@ it.effect(
           yield* fileSystem.makeDirectory(path.dirname(path.join(cwd, file)), { recursive: true });
           yield* fileSystem.writeFileString(path.join(cwd, file), contents);
         }
-        yield* git(cwd, ["add", "."]);
-        yield* git(cwd, ["commit", "-m", message]);
+        fakeGit.commit(cwd, message);
       });
       const makeRepository = Effect.fn("makeRepository")(function* (cwd: string) {
         yield* fileSystem.makeDirectory(cwd, { recursive: true });
-        yield* git(cwd, ["init", "-b", "main"]);
-        yield* git(cwd, ["config", "user.email", "test@test.com"]);
-        yield* git(cwd, ["config", "user.name", "Test"]);
+        fakeGit.initRepo(cwd, "main");
       });
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-nested-repositories-" });
       const app = path.join(root, "app");
@@ -49,9 +46,9 @@ it.effect(
       const bulk = path.join(root, "bulk");
       yield* makeRepository(bulk);
       yield* commitFiles(bulk, { "seed.txt": "seed\n" }, "initial");
-      const bulkBefore = (yield* git(bulk, ["rev-parse", "--short=12", "HEAD"])).stdout.trim();
-      yield* git(app, ["worktree", "add", "-q", "--detach", "../app.worktrees/3"]);
-      yield* git(app, ["worktree", "add", "-q", "--detach", "../app.worktrees/4"]);
+      const bulkBefore = fakeGit.head(bulk, 12);
+      fakeGit.addWorktree(app, path.join(root, "app.worktrees/3"), { detach: true });
+      fakeGit.addWorktree(app, path.join(root, "app.worktrees/4"), { detach: true });
       yield* makeRepository(root);
       yield* commitFiles(root, { "notes.txt": "notes\n" }, "track checkouts");
       const [before, after] = ["before", "after"].map((name) =>
@@ -59,18 +56,18 @@ it.effect(
       ) as [CheckpointRef, CheckpointRef];
       yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: before });
 
-      yield* git(app, ["worktree", "add", "-q", "-b", "feature", "../app.worktrees/1"]);
+      fakeGit.addWorktree(app, path.join(root, "app.worktrees/1"), { branch: "feature" });
       yield* commitFiles(
         path.join(root, "app.worktrees/1"),
         { "feature.txt": "feature\n" },
         "feature",
       );
-      yield* git(app, ["worktree", "add", "-q", "-b", "untouched", "../app.worktrees/2"]);
-      yield* git(app, ["mv", "src/old.txt", "src/new.txt"]);
-      yield* git(app, ["commit", "-m", "rename"]);
-      yield* git(path.join(root, "app.worktrees/4"), ["checkout", "-q", "--detach", "main"]);
+      fakeGit.addWorktree(app, path.join(root, "app.worktrees/2"), { branch: "untouched" });
+      yield* fileSystem.rename(path.join(app, "src/old.txt"), path.join(app, "src/new.txt"));
+      fakeGit.commit(app, "rename");
+      fakeGit.checkout(path.join(root, "app.worktrees/4"), "main", { detach: true });
       const reused = path.join(root, "app.worktrees/3");
-      yield* git(reused, ["checkout", "-q", "-b", "reuse", "main"]);
+      fakeGit.checkout(reused, "main", { newBranch: "reuse" });
       yield* commitFiles(reused, { "reuse.txt": "reuse\n" }, "reuse");
       yield* commitFiles(
         bulk,
@@ -94,7 +91,7 @@ it.effect(
       assert.notInclude(atLimitPatch, "Checkout bulk");
 
       yield* commitFiles(bulk, { "seed.txt": "replacement\nsecond line\n" }, "replace seed");
-      const bulkAfter = (yield* git(bulk, ["rev-parse", "--short=12", "HEAD"])).stdout.trim();
+      const bulkAfter = fakeGit.head(bulk, 12);
       yield* fileSystem.writeFileString(path.join(root, "notes.txt"), "notes\nmore\n");
       yield* driver.checkpoints.captureCheckpoint({
         cwd: root,
@@ -171,10 +168,8 @@ it.effect(
         assert.notInclude(filtered, "reuse.txt");
       }
 
-      // Reusing slot 1 for a different branch and deleting the landed branch keeps the recorded
-      // checkpoint branch label (never showing the unrelated reused branch name or losing the label).
       const slot1 = path.join(root, "app.worktrees/1");
-      yield* git(slot1, ["checkout", "-q", "-b", "later-unrelated", "main"]);
+      fakeGit.checkout(slot1, "main", { newBranch: "later-unrelated" });
       const afterReuseNumstat = yield* driver.checkpoints.diffCheckpoints({
         ...refs,
         ignoreWhitespace: false,
@@ -183,7 +178,7 @@ it.effect(
       assert.include(afterReuseNumstat, "1\t0\tapp [feature #1]/feature.txt");
       assert.notInclude(afterReuseNumstat, "later-unrelated");
 
-      yield* git(app, ["branch", "-D", "feature"]);
+      fakeGit.deleteBranch(app, "feature");
       const afterDeleteNumstat = yield* driver.checkpoints.diffCheckpoints({
         ...refs,
         ignoreWhitespace: false,
@@ -191,56 +186,46 @@ it.effect(
       });
       assert.include(afterDeleteNumstat, "1\t0\tapp [feature #1]/feature.txt");
       assert.notInclude(afterDeleteNumstat, "later-unrelated");
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(fakeGit)));
+  },
 );
 
 it.effect.each(["rewritten", "unreadable", "submodule"] as const)(
   "summarizes a %s gitlink move",
-  (scenario) =>
-    Effect.gen(function* () {
+  (scenario) => {
+    const fakeGit = createFakeGit();
+    return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const git = (cwd: string, args: ReadonlyArray<string>) =>
-        driver.execute({ operation: "test", cwd, args });
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-gitlink-move-" });
       const nested = path.join(root, "app.worktrees", "2");
       yield* fileSystem.makeDirectory(nested, { recursive: true });
       for (const cwd of [root, nested]) {
-        yield* git(cwd, ["init", "-b", "main"]);
-        yield* git(cwd, ["config", "user.email", "test@test.com"]);
-        yield* git(cwd, ["config", "user.name", "Test"]);
+        fakeGit.initRepo(cwd, "main");
       }
       yield* fileSystem.writeFileString(path.join(nested, "file.txt"), "original\n");
-      yield* git(nested, ["add", "file.txt"]);
-      yield* git(nested, ["commit", "-m", "original"]);
+      fakeGit.commit(nested, "original");
       const before = CheckpointRef.make("refs/t3/checkpoints/before");
       const after = CheckpointRef.make("refs/t3/checkpoints/after");
-      const initialCommit = (yield* git(nested, ["rev-parse", "HEAD"])).stdout.trim();
+      const initialCommit = fakeGit.head(nested);
       const oldCommit =
         scenario === "unreadable" ? "1".repeat(initialCommit.length) : initialCommit;
       if (scenario === "submodule") {
-        yield* git(root, ["submodule", "add", "./app.worktrees/2", "app.worktrees/2"]);
-        yield* git(root, ["submodule", "absorbgitdirs"]);
+        fakeGit.addSubmodule(root, "app.worktrees/2");
       } else {
-        yield* git(root, [
-          "update-index",
-          "--add",
-          "--cacheinfo",
-          `160000,${oldCommit},app.worktrees/2`,
-        ]);
+        fakeGit.setGitlink(root, "app.worktrees/2", oldCommit);
       }
-      yield* git(root, ["commit", "-m", "old checkout"]);
-      yield* git(root, ["update-ref", before, "HEAD"]);
+      fakeGit.commit(root, "old checkout", { scan: false });
+      fakeGit.updateRef(root, before, "HEAD");
 
-      if (scenario === "rewritten") yield* git(nested, ["switch", "--orphan", "feature"]);
+      if (scenario === "rewritten") fakeGit.checkout(nested, "feature", { orphan: true });
       yield* fileSystem.writeFileString(path.join(nested, "file.txt"), "updated\n");
-      yield* git(nested, ["add", "file.txt"]);
-      yield* git(nested, ["commit", "-m", "updated"]);
-      const newCommit = (yield* git(nested, ["rev-parse", "--short=12", "HEAD"])).stdout.trim();
-      yield* git(root, ["add", "app.worktrees/2"]);
-      yield* git(root, ["commit", "-m", "new checkout"]);
-      yield* git(root, ["update-ref", after, "HEAD"]);
+      fakeGit.commit(nested, "updated");
+      const newCommit = fakeGit.head(nested, 12);
+      fakeGit.setGitlink(root, "app.worktrees/2", fakeGit.head(nested));
+      fakeGit.commit(root, "new checkout", { scan: false });
+      fakeGit.updateRef(root, after, "HEAD");
       const patch = yield* driver.checkpoints.diffCheckpoints({
         cwd: root,
         fromCheckpointRef: before,
@@ -261,5 +246,6 @@ it.effect.each(["rewritten", "unreadable", "submodule"] as const)(
       assert.notInclude(patch, "Subproject commit");
       if (scenario === "rewritten") assert.include(patch, "+  +1 -1  file.txt\n");
       else assert.notInclude(patch, "file.txt");
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(fakeGit)));
+  },
 );
