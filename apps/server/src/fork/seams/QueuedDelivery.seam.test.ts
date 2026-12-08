@@ -401,7 +401,7 @@ it.effect.each(["idle", "new active run"] as const)(
       assert.isDefined(prompt);
       assert.equal(
         prompt.text,
-        `Idle 10s, running: 1 task. Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. If a child agent is still working, ask it what part you can take off its plate, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.`,
+        `Idle 10s, running: 1 task. Treat this check as a message from the user. Answer any user message you have not answered yet. Then do any work that doesn't wait on a running task. If a child agent is still working, ask it what part you can take off its plate, a reviewer which part it will not reach, and do that. Ask the user anything you need. Reply only "…" if neither you nor a child has work you can take on right now.`,
       );
       assert.equal(
         projection.runs.find(({ userMessageId }) => userMessageId === prompt.id)?.status,
