@@ -64,23 +64,22 @@ const make = Effect.fnUntraced(function* (
   const changes = yield* PubSub.unbounded<NodeId>();
   const tasks = yield* KeyedLock.make<NodeId>();
   const fileWrites = yield* Semaphore.make(1);
-  const addMinutes = Effect.fn("DelegatedTaskTime.addMinutes")(function* (
-    taskId: NodeId,
-    minutes: number,
-    profileDeadlineMs: number,
-  ) {
-    const now = yield* Clock.currentTimeMillis;
-    const kept = Object.fromEntries(
-      Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
-    );
-    const previous = kept[taskId]?.minutes ?? 0;
-    if (now >= profileDeadlineMs + previous * 60_000) return undefined;
-    const total = previous + minutes;
-    const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
-    yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
-    yield* PubSub.publish(changes, taskId);
-    return total;
-  });
+  const addMinutes = Effect.fn("DelegatedTaskTime.addMinutes")(
+    function* (taskId: NodeId, minutes: number, profileDeadlineMs: number) {
+      const now = yield* Clock.currentTimeMillis;
+      const kept = Object.fromEntries(
+        Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
+      );
+      const previous = kept[taskId]?.minutes ?? 0;
+      if (now >= profileDeadlineMs + previous * 60_000) return undefined;
+      const total = previous + minutes;
+      const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
+      yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
+      yield* PubSub.publish(changes, taskId);
+      return total;
+    },
+    (effect, taskId) => tasks.withLock(taskId, fileWrites.withPermit(effect)),
+  );
   return DelegatedTaskTime.of({
     addedMinutes: Effect.fn("DelegatedTaskTime.addedMinutes")(
       function* (taskId: NodeId) {
@@ -91,8 +90,7 @@ const make = Effect.fnUntraced(function* (
       ),
       Effect.orElseSucceed(() => 0),
     ),
-    addMinutes: (taskId, minutes, profileDeadlineMs) =>
-      tasks.withLock(taskId, fileWrites.withPermit(addMinutes(taskId, minutes, profileDeadlineMs))),
+    addMinutes,
     changes: Stream.fromPubSub(changes),
     withDeadlineDecision: tasks.withLock,
   });
