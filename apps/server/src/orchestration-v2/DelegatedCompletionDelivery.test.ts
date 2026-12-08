@@ -62,9 +62,8 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as DelegatedTaskTime from "../fork/delegatedTaskTime.ts";
+import { ForkReadModel } from "../fork/ReadModel.ts";
 import { start as startTimeLimit } from "../fork/DelegatedTaskTimeLimitReactor.ts";
-import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 
@@ -133,6 +132,7 @@ const layerTest = Layer.mergeAll(
   RuntimeLayer.layerEventSink,
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
+  ForkReadModel.layer,
   EffectOutbox.layer,
 ).pipe(
   Layer.provideMerge(Layer.merge(RuntimeLayer.layerProjectService, WorktreeSetupTracker.layer)),
@@ -4212,7 +4212,6 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
         },
       });
       const attempts: Array<unknown> = [];
-      const unused = () => Effect.die("Deadline test does not call provider operations");
       yield* startTimeLimit().pipe(
         Effect.provideService(Orchestrator.OrchestratorV2, {
           ...orchestrator,
@@ -4227,79 +4226,27 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
           },
         }),
         Effect.provide(
-          Layer.mergeAll(
-            DelegatedTaskTime.layerMemory,
-            ServerSettings.layerTest({
-              delegation: {
-                profiles: {
-                  worker: {
-                    model: "openai:worker",
-                    checkout: "shared",
-                    deniedSkills: [],
-                    timeLimitMinutes: 1,
-                  },
+          ServerSettings.layerTest({
+            delegation: {
+              profiles: {
+                worker: {
+                  model: "openai:worker",
+                  checkout: "shared",
+                  deniedSkills: [],
+                  timeLimitMinutes: 1,
                 },
               },
-            }),
-            Layer.mock(ProviderSessionManagerV2)({
-              get: () =>
-                Effect.succeedSome({
-                  instanceId: modelSelection.instanceId,
-                  driver,
-                  providerSessionId,
-                  events: Stream.empty,
-                  providerSession: {
-                    id: providerSessionId,
-                    driver,
-                    providerInstanceId: modelSelection.instanceId,
-                    status: "running",
-                    cwd: "/workspace",
-                    model: null,
-                    capabilities: CodexProviderCapabilitiesV2,
-                    createdAt: now,
-                    updatedAt: now,
-                    lastError: null,
-                    extensionStatuses: [],
-                  },
-                  ensureThread: unused,
-                  resumeThread: unused,
-                  startTurn: unused,
-                  steerTurn: unused,
-                  interruptTurn: unused,
-                  respondToRuntimeRequest: unused,
-                  readThreadSnapshot: unused,
-                  rollbackThread: unused,
-                  forkThread: unused,
-                }),
-            }),
-          ),
+            },
+          }),
         ),
       );
-      const sends = kind === "initial" || kind === "wake";
-      yield* TestClock.adjust("44 seconds");
-      assert.lengthOf(attempts, 0);
+      const stops = kind === "initial" || kind === "wake";
+      yield* TestClock.adjust("59 seconds");
+      assert.isEmpty(attempts);
       yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, sends ? 1 : 0);
-      yield* TestClock.adjust("8 seconds");
-      assert.lengthOf(attempts, sends ? 1 : 0);
-      yield* TestClock.adjust("1 second");
-      assert.lengthOf(attempts, sends ? 2 : 0);
-      yield* TestClock.adjust("6 seconds");
       assert.deepEqual(
         attempts,
-        sends
-          ? [
-              {
-                messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:75`),
-                dispatchMode: { type: "steer_active", targetRunId: activeId },
-              },
-              {
-                messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:90`),
-                dispatchMode: { type: "steer_active", targetRunId: activeId },
-              },
-              { type: "run.interrupt", runId: activeId, reason: "time limit" },
-            ]
-          : [],
+        stops ? [{ type: "run.interrupt", runId: activeId, reason: "time limit" }] : [],
       );
     }).pipe(Effect.provide(layerTest)),
 );

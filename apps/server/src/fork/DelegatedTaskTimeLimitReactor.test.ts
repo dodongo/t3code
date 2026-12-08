@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   DelegationProfileName,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -29,14 +30,16 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
+import { HandlersLayer } from "../mcp/McpToolAccess.ts";
+import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
+import { handlers, toolkit } from "./mcp/taskTime.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DelegatedTaskTime from "./delegatedTaskTime.ts";
-import { start, addedTimeNotice, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
+import { ForkReadModel } from "./ReadModel.ts";
+import { start, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
 
 const parentId = ThreadId.make("parent");
 const childId = ThreadId.make("child");
@@ -123,21 +126,6 @@ const thread: OrchestrationV2AppThread = {
   deletedAt: null,
 };
 
-it("addedTimeNotice: renders the default and configured added-time text", () => {
-  const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };
-  assert.equal(
-    addedTimeNotice(16, 1, defaultDelegation),
-    "Your time limit for this task is now 16 minutes, 1 more than before.",
-  );
-  assert.equal(
-    addedTimeNotice(25, 10, {
-      ...defaultDelegation,
-      timeLimit: { addedTimeText: "{addedMinutes} added, {minutes} in total, {minutes} max." },
-    }),
-    "10 added, 25 in total, 25 max.",
-  );
-});
-
 it("timeLimitNotice: renders configured text and the default notice", () => {
   const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };
   assert.equal(
@@ -166,7 +154,8 @@ type Scenario =
   | "starting"
   | "queued"
   | "second-run"
-  | "added-time";
+  | "parent-send"
+  | "other-send";
 
 it.effect.each([
   "running",
@@ -181,7 +170,8 @@ it.effect.each([
   "starting",
   "queued",
   "second-run",
-  "added-time",
+  "parent-send",
+  "other-send",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -263,52 +253,15 @@ it.effect.each([
     }
     const attempts: OrchestrationV2ServerCommand[] = [];
     const delivered = new Set<string>();
-    const unused = () => Effect.die("Unexpected provider operation");
-    const deps = Layer.mergeAll(
-      Layer.mock(OrchestratorV2)({
-        streamDomainEvents: Stream.fromQueue(events),
-        dispatch: (command) =>
-          Effect.sync(() => {
-            attempts.push(command);
-            delivered.add(command.commandId);
-            return { sequence: 1, storedEvents: [] };
-          }),
-      }),
-      Layer.mock(ProviderSessionManagerV2)({
-        get: () =>
-          Effect.succeedSome({
-            instanceId,
-            driver,
-            providerSessionId,
-            events: Stream.empty,
-            providerSession: {
-              id: providerSessionId,
-              driver,
-              providerInstanceId: instanceId,
-              status: "running",
-              cwd: "/project",
-              model: null,
-              capabilities: {
-                ...CodexProviderCapabilitiesV2,
-                turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: true },
-              },
-              createdAt: timestamp,
-              updatedAt: timestamp,
-              lastError: null,
-              extensionStatuses: [],
-            },
-            ensureThread: unused,
-            resumeThread: unused,
-            startTurn: unused,
-            steerTurn: unused,
-            interruptTurn: unused,
-            respondToRuntimeRequest: unused,
-            readThreadSnapshot: unused,
-            rollbackThread: unused,
-            forkThread: unused,
-          }),
-      }),
-    );
+    const deps = Layer.mock(OrchestratorV2)({
+      streamDomainEvents: Stream.fromQueue(events),
+      dispatch: (command) =>
+        Effect.sync(() => {
+          attempts.push(command);
+          delivered.add(command.commandId);
+          return { sequence: 1, storedEvents: [] };
+        }),
+    });
     const startReactor = start().pipe(Effect.provide(deps));
     if (scenario === "restart") {
       yield* TestClock.adjust("61 seconds");
@@ -321,15 +274,55 @@ it.effect.each([
       return;
     }
     yield* startReactor;
-    if (scenario === "added-time") {
+    if (scenario === "parent-send" || scenario === "other-send") {
       yield* TestClock.adjust("55 seconds");
       assert.isEmpty(attempts);
-      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, 60_000);
-      yield* TestClock.adjust("64 seconds");
-      assert.isEmpty(attempts);
+      const at = yield* DateTime.now;
+      yield* publish({
+        type: "message.updated",
+        ...base(childId),
+        occurredAt: at,
+        payload: {
+          id: MessageId.make("message:mcp:session:thread-send:update"),
+          threadId: childId,
+          runId: run.id,
+          nodeId: rootNodeId,
+          role: "user",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: scenario === "parent-send" ? parentId : ThreadId.make("sibling"),
+          text: "Update the work.",
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+      yield* TestClock.adjust("4 seconds");
+      const [read] = yield* Effect.gen(function* () {
+        const tools = yield* toolkit;
+        return yield* tools.handle("t3_task_time", {}).pipe(Effect.flatMap(Stream.runCollect));
+      }).pipe(
+        Effect.provide(Layer.merge(HandlersLayer.layer(handlers), liveThreadsLayer)),
+        Effect.provideService(McpInvocationContext, {
+          environmentId: EnvironmentId.make("environment"),
+          requestNamespace: "session",
+          thread: { threadId: childId, providerSessionId, providerInstanceId: instanceId },
+          client: undefined,
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 1,
+        }),
+      );
+      assert.deepEqual(read?.result, {
+        task: { elapsedSeconds: scenario === "parent-send" ? 4 : 59, limitSeconds: 60 },
+      });
       yield* TestClock.adjust("1 second");
-      yield* publish({ type: "run.updated", ...base(childId), payload: run });
-      yield* TestClock.adjust("1 second");
+      if (scenario === "parent-send") {
+        assert.isEmpty(attempts);
+        yield* TestClock.adjust("54 seconds");
+        assert.isEmpty(attempts);
+        yield* TestClock.adjust("1 second");
+      }
       assert.deepEqual(
         attempts.map(({ type }) => type),
         ["run.interrupt"],
@@ -449,7 +442,10 @@ it.effect.each([
           Layer.provide(NodeCrypto.layerDigest),
           Layer.provide(Sqlite.layerMemory),
         ),
-        DelegatedTaskTime.layerMemory,
+        ForkReadModel.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(Sqlite.layerMemory),
+        ),
         ServerSettings.layerTest({
           delegation: {
             profiles: {

@@ -80,13 +80,7 @@ const TimeLimit = Schema.Struct({
   firstMessageText: Schema.optionalKey(
     PolicyInstructionText.annotate({
       description:
-        "Time limit notice appended to the delegated task's first message. Use {minutes} to insert the configured time limit in minutes.",
-    }),
-  ),
-  addedTimeText: Schema.optionalKey(
-    PolicyInstructionText.annotate({
-      description:
-        "Message sent to a delegated task when its parent adds time. Use {minutes} for the new time limit and {addedMinutes} for the minutes added.",
+        "Notice for a delegated task's first message and for new or updated tasks sent by its parent. Use {minutes} to insert the profile's time limit in minutes.",
     }),
   ),
 });

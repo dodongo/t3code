@@ -28,7 +28,10 @@ it("DelegationSettings: ignores the removed time limit key in existing settings"
         addedTimeText,
       },
     }).timeLimit,
-  ).toEqual({ firstMessageText, addedTimeText });
+  ).toEqual({ firstMessageText });
+  expect(
+    decode({ providerByVendor: {}, profiles: {}, timeLimit: { firstMessageText } }).timeLimit,
+  ).toEqual({ firstMessageText });
 });
 
 it("DelegationSettings: rejects invalid time limit text", () => {
@@ -36,9 +39,6 @@ it("DelegationSettings: rejects invalid time limit text", () => {
   expect(decode(base).timeLimit).toBeUndefined();
   for (const text of ["", " \n", "x".repeat(3501)]) {
     expect(() => decode({ ...base, timeLimit: { firstMessageText: text } })).toThrow(
-      Schema.SchemaError,
-    );
-    expect(() => decode({ ...base, timeLimit: { addedTimeText: text } })).toThrow(
       Schema.SchemaError,
     );
   }

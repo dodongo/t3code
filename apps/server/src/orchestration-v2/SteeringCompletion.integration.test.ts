@@ -1203,7 +1203,9 @@ it.effect("force sends multiple queued messages and can force send a requeued me
           createdBy: "user",
           creationSource: "web",
         });
+      const queuedAt = yield* DateTime.now;
       for (const text of ["one", "two", "remaining"]) yield* queue(text, `queue-${text}`);
+      yield* TestClock.adjust("1 second");
       const promote = Effect.fn("test.promote")(function* (text: string, commandId: string) {
         const projection = yield* orchestrator.getThreadProjection(threadId);
         const queued = projection.runs.find(
@@ -1242,6 +1244,10 @@ it.effect("force sends multiple queued messages and can force send a requeued me
         [MessageId.make("message:remaining")],
       );
       for (const text of ["one", "two"]) {
+        assert.deepEqual(
+          final.messages.find((message) => message.id === `message:${text}`)?.createdAt,
+          queuedAt,
+        );
         const items = final.turnItems.filter(
           (item) => item.type === "user_message" && item.messageId === `message:${text}`,
         );

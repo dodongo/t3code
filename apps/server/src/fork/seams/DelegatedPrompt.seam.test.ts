@@ -23,6 +23,7 @@ import {
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadSendResult,
   ProjectId,
   RunId,
   ProviderDriverKind,
@@ -37,6 +38,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -61,6 +63,9 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { ForkReadModel } from "../ReadModel.ts";
+import * as TaskTime from "../mcp/taskTime.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -87,6 +92,7 @@ const userWordsSection =
 const delegatedPrompt = "Inspect the delegated API boundary and return the result.";
 const decodeCapabilitiesResult = Schema.decodeUnknownEffect(OrchestratorMcpCapabilitiesResult);
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
+const decodeThreadSend = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 const decodeToolFailure = Schema.decodeEffect(Schema.fromJsonString(OrchestratorMcpFailure));
 const codexSelection = {
   instanceId: codexInstanceId,
@@ -216,7 +222,13 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
         Layer.provideMerge(settingsLayer),
       );
-      const layerTest = layerOrchestratorToolkit.pipe(
+      const layerTest = Layer.merge(
+        layerOrchestratorToolkit,
+        McpHttpServer.toolkitRegistration(TaskTime.toolkit, TaskTime.handlers).pipe(
+          Layer.provide(Layer.merge(ForkReadModel.layer, ProjectionStore.layer)),
+          Layer.provide(database),
+        ),
+      ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(threads),
         Layer.provide(registry),
@@ -338,14 +350,65 @@ describe("orchestrator MCP toolkit", () => {
                   : `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 20 minutes.`,
             );
             if (firstMessageText !== undefined) {
+              const childThreadId = localChild(spawned.childThreadId);
+              const readTime = () =>
+                invoke(
+                  "t3_task_time",
+                  {},
+                  {
+                    ...invocation,
+                    requestNamespace: "profile-child-session",
+                    thread: {
+                      threadId: childThreadId,
+                      providerSessionId: "profile-child-session",
+                      providerInstanceId: reviewer,
+                    },
+                  },
+                ).pipe(Effect.map((response) => response.structuredContent));
+              yield* TestClock.adjust("11 seconds");
+              expect(yield* readTime()).toEqual({
+                task: { elapsedSeconds: 11, limitSeconds: 1_200 },
+              });
+              const followUp = {
+                threadId: childThreadId,
+                message: `${userWordsSection}Task:\nCheck the revised request.`,
+                mode: "queue",
+                clientRequestId: "timed-follow-up",
+              };
+              const sent = yield* invoke("t3_thread_send", followUp);
+              expect(sent.isError, JSON.stringify(sent.content)).not.toBe(true);
+              const delivery = yield* decodeThreadSend(sent.structuredContent);
+              const queued = (yield* orchestrator.getThreadProjection(childThreadId)).messages.find(
+                (message) => message.id === delivery.messageId,
+              );
+              expect(queued?.senderThreadId).toBe(parentThreadId);
+              expect(queued?.text).toBe(
+                `Return your work within 20 minutes.\n\n${followUp.message}`,
+              );
+              yield* TestClock.adjust("3 seconds");
+              expect(yield* readTime()).toEqual({
+                task: { elapsedSeconds: 3, limitSeconds: 1_200 },
+              });
               const { delegation } = yield* settings.getSettings;
               yield* settings.updateSettings({
                 delegation: { ...delegation, timeLimit: { firstMessageText: "Changed notice." } },
               });
+              const retriedSend = yield* invoke("t3_thread_send", followUp);
+              expect(yield* decodeThreadSend(retriedSend.structuredContent)).toEqual(delivery);
+              yield* TestClock.adjust("1 second");
+              expect(yield* readTime()).toEqual({
+                task: { elapsedSeconds: 4, limitSeconds: 1_200 },
+              });
               const retried = yield* invoke("delegate_task", taskOnlyRequest);
-              expect(yield* decodeDelegateTaskResult(retried.structuredContent)).toEqual(spawned);
+              expect(yield* decodeDelegateTaskResult(retried.structuredContent)).toEqual({
+                ...spawned,
+                hasPendingChildRuns: true,
+              });
               const child = yield* orchestrator.getThreadProjection(
                 localChild(spawned.childThreadId),
+              );
+              expect(child.messages.filter((message) => message.id === delivery.messageId)).toEqual(
+                [queued],
               );
               expect(child.messages.find((message) => message.role === "user")?.text).toBe(
                 `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 20 minutes.`,

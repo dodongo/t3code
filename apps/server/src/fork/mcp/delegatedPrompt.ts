@@ -89,7 +89,10 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
               (row === launchRow ||
                 (thread.lineage.relationshipToParent === "subagent" &&
                   message.senderThreadId === thread.lineage.parentThreadId))
-            ? forwardedUserWords(message.text)
+            ? forwardedUserWords(
+                message.text,
+                row !== launchRow && /^message:mcp:[^:]*:thread-send:/u.test(message.id),
+              )
             : [];
       for (const source of sources) {
         for (const [index, pattern] of pending) {
@@ -114,8 +117,16 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
   return verbatim;
 });
 
-const forwardedUserWords = (text: string): ReadonlyArray<string> => {
-  const [header, ...lines] = text.split("\n");
+const forwardedUserWords = (
+  text: string,
+  mayStartWithTimeLimit: boolean,
+): ReadonlyArray<string> => {
+  const headerLine = "User's words:\n";
+  const afterNotice = mayStartWithTimeLimit ? text.indexOf(`\n\n${headerLine}`) : -1;
+  const body =
+    text.startsWith(headerLine) || afterNotice === -1 ? text : text.slice(afterNotice + 2);
+  const [header, ...lines] = body.split("\n");
+
   if (header !== "User's words:") return [];
   const quotes: string[] = [];
   let quote: string[] = [];

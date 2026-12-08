@@ -56,6 +56,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
+import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
 
 const encodeThreadSendInput = Schema.encodeEffect(
   Schema.fromJsonString(OrchestratorMcpThreadSendInput),
@@ -729,17 +730,19 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     Effect.orElseSucceed(() => undefined),
   );
 
-  const beforeThreadSend = Effect.fnUntraced(function* (
+  const prepareThreadSend = Effect.fnUntraced(function* (
     target: ThreadRecord,
     input: OrchestratorMcpThreadSendInput,
     commandId: CommandId,
+    senderThreadId: ThreadId | undefined,
   ) {
     const { delegationProfile: profile } = target.thread;
     const hasReceipt =
       input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
-    if (profile != null && !(yield* hasReceipt ?? Effect.succeed(false))) {
-      yield* readDelegationSettings;
-    }
+    const delegation =
+      profile === undefined || (yield* hasReceipt ?? Effect.succeed(false))
+        ? undefined
+        : (yield* readDelegationSettings).settings.delegation;
     yield* beforeAgentRun(
       forkHooks,
       {
@@ -750,6 +753,17 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       },
       hasReceipt,
     );
+    if (
+      delegation !== undefined &&
+      profile !== undefined &&
+      target.thread.lineage.relationshipToParent === "subagent" &&
+      target.thread.lineage.parentThreadId === senderThreadId
+    ) {
+      const minutes = delegation.profiles[profile]?.timeLimitMinutes;
+      if (minutes !== undefined)
+        return `${timeLimitNotice(minutes, delegation)}\n\n${input.message}`;
+    }
+    return input.message;
   });
 
   const finishDelegation = ({
@@ -912,7 +926,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
 
   return {
     dispatchDelegation,
-    beforeThreadSend,
+    prepareThreadSend,
     finishThreadSend,
     finishDelegation,
     readCapabilitySettings,

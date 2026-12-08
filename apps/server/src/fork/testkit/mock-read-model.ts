@@ -16,6 +16,7 @@ export function mockReadModel(input: {
         parentThreadId: input.thread?.parentThreadId ?? null,
         isDelegatedChild: input.thread !== undefined,
       }),
+    latestParentThreadSendAt: () => Effect.succeed(null),
     latestHumanMessageAt: () => Effect.succeed(null),
     completedReviewRuns: (_, limit) =>
       Effect.succeed(

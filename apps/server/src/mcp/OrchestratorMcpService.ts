@@ -3566,7 +3566,7 @@ const make = Effect.gen(function* () {
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
-      yield* profiles.beforeThreadSend(target, input, commandId);
+      const text = yield* profiles.prepareThreadSend(target, input, commandId, parent?.thread.id);
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
@@ -3592,7 +3592,7 @@ const make = Effect.gen(function* () {
             ? { linkedSender: scope.client.senderThread }
             : {}),
           messageId,
-          text: input.message,
+          text,
           delegatedTaskTitle,
           attachments: [],
           mode,

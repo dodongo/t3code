@@ -10,7 +10,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskTimeLimitReactor from "./fork/DelegatedTaskTimeLimitReactor.ts";
-import * as DelegatedTaskTime from "./fork/delegatedTaskTime.ts";
+import { ForkReadModel } from "./fork/ReadModel.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -815,7 +815,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(DelegatedTaskTimeLimitReactor.start()).pipe(
     Layer.provide(ProjectionStoreV2.layer),
-    Layer.provide(DelegatedTaskTime.layer),
+    Layer.provide(ForkReadModel.layer),
     Layer.provide(layerServerSettings),
   ),
   Layer.effectDiscard(

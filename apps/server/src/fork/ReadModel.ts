@@ -20,6 +20,11 @@ export class ForkReadModel extends Context.Service<
       },
       Error
     >;
+    readonly latestParentThreadSendAt: (
+      threadId: ThreadId,
+      parentThreadId: ThreadId,
+      startedAt: DateTime.Utc,
+    ) => Effect.Effect<number | null, SqlError>;
     readonly latestHumanMessageAt: (threadId: ThreadId) => Effect.Effect<number | null, SqlError>;
     readonly completedReviewRuns: (
       id: ThreadId,
@@ -53,6 +58,23 @@ export class ForkReadModel extends Context.Service<
             isDelegatedChild: thread.lineage.relationshipToParent === "subagent",
           };
         }),
+        latestParentThreadSendAt: Effect.fn("ForkReadModel.latestParentThreadSendAt")(
+          function* (threadId, parentThreadId, startedAt) {
+            const [message] = yield* sql<{ readonly created_at: string }>`
+              SELECT created_at FROM orchestration_v2_projection_messages
+              WHERE thread_id = ${threadId}
+                AND role = 'user' AND created_at >= ${DateTime.formatIso(startedAt)}
+                AND message_id GLOB 'message:mcp:*:thread-send:*'
+                AND json_extract(payload_json, '$.createdBy') = 'agent'
+                AND json_extract(payload_json, '$.creationSource') = 'mcp'
+                AND json_extract(payload_json, '$.senderThreadId') = ${parentThreadId}
+              ORDER BY created_at DESC, message_id DESC LIMIT 1
+            `.pipe(readOnly);
+            return message === undefined
+              ? null
+              : DateTime.toEpochMillis(DateTime.makeUnsafe(message.created_at));
+          },
+        ),
         latestHumanMessageAt: Effect.fn("ForkReadModel.latestHumanMessageAt")(function* (threadId) {
           const [message] = yield* sql<{ readonly created_at: string }>`
             SELECT created_at FROM orchestration_v2_projection_messages
