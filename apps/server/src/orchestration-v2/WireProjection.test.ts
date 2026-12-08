@@ -35,10 +35,7 @@ import {
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
-<<<<<<< ours
-=======
   projectStoredEventForWire,
->>>>>>> theirs
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";

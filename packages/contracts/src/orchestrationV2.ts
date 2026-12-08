@@ -1,10 +1,7 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
-<<<<<<< ours
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
-=======
 import * as Context from "effect/Context";
->>>>>>> theirs
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

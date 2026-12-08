@@ -10330,12 +10330,7 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
     Layer.mergeAll(
       layerWorkflowAgentThreadsDependencies,
       Layer.succeed(WorkflowForge, unavailableForge),
-<<<<<<< ours
-=======
       ForkHooks.noop,
-      NodeCrypto.layer,
-      ServerSettings.layerTest(),
->>>>>>> theirs
     ),
   ),
 );
