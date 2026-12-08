@@ -21,9 +21,19 @@ class ThreadPruneFailedError extends Schema.TaggedError<
 
 export const threadPruneCommand = Command.make("prune", {
   ...projectLocationFlags,
-  days: Flag.Int("days").pipe(Flag.withSchema(pruneDays), Flag.withDefault(90)),
-  apply: Flag.Boolean("apply"),
-  json: Flag.Boolean("json"),
+  days: Flag.Int("days").pipe(
+    Flag.withSchema(pruneDays),
+    Flag.withDescription("Delete threads idle for at least this many days, 30 or more."),
+    Flag.withDefault(90),
+  ),
+  apply: Flag.Boolean("apply").pipe(
+    Flag.withDescription("Delete the listed threads. Without it, prune only lists them."),
+    Flag.withDefault(false),
+  ),
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print JSON instead of text."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription(
     "Preview thread families idle for at least this many days. Pass --apply to delete them.",

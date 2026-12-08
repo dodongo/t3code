@@ -5,6 +5,9 @@ import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import { Command } from "effect/cli";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { threadCommand } from "../../cli/thread.ts";
 
 it.effect("thread prune rejects retention below 30 days before signing in", () =>
@@ -18,6 +21,20 @@ it.effect("thread prune rejects retention below 30 days before signing in", () =
           expect(error.errors[0]?.message).toMatch(/greater than or equal to 30|>= 30/);
         }
       }),
+    ),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  ),
+);
+
+it.effect("thread prune lists without --apply or --json", () =>
+  Command.runWith(threadCommand, { version: "0.0.0" })([
+    "prune",
+    "--base-dir",
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prune-")),
+  ]).pipe(
+    Effect.flip,
+    Effect.tap((error) =>
+      Effect.sync(() => expect(error._tag).toBe("ThreadServerNotRunningError")),
     ),
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
   ),
