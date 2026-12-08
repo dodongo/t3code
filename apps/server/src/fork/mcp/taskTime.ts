@@ -13,6 +13,7 @@ import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { steerDelegatedChild } from "../DelegatedTaskTimeLimitReactor.ts";
 import { DelegatedTaskTime } from "../delegatedTaskTime.ts";
@@ -47,6 +48,7 @@ export const toolkit = Toolkit.make(
       DelegatedTaskTime,
       OrchestratorV2,
       ProviderSessionManagerV2,
+      ThreadManagementService,
     ],
   })
     .annotate(Tool.Title, "Add time to a delegated task")
