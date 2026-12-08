@@ -122,6 +122,7 @@ const layerDeviceServiceMock = DeviceClient.layerLocal.pipe(
       state: Effect.succeed(state),
       list: Effect.succeed(state),
       agentReadinessIfSupported: () => Effect.succeed(readiness),
+      agentClaims: () => Effect.succeed([]),
       open: (input) =>
         Effect.succeed({
           threadId: input.threadId,
@@ -365,6 +366,7 @@ describe("device targeting across hosts", () => {
           state: Effect.succeed(multiHostState),
           list: Effect.succeed({ ...multiHostState, sessions }),
           agentReadinessIfSupported: () => Effect.succeed(readiness),
+          agentClaims: () => Effect.succeed([]),
           open: (input) =>
             Effect.sync(() => {
               opened.push({ hostId: input.hostId ?? "local", deviceId: input.deviceId });
