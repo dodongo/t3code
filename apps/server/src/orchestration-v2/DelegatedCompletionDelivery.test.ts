@@ -130,6 +130,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
 const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
+  ProjectionStore.layer,
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,
 ).pipe(
@@ -5008,7 +5009,7 @@ it.effect.each([
       wakeMessage?.text,
       `Delegated task${title} in child thread ${child.childThreadId} [completed]:\n${expectedReport}`,
     );
-  }),
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([
@@ -5364,7 +5365,7 @@ it.effect.each([
       final.runs.find((run) => run.id === parentRunId)?.delegatedCompletion?.delivery?.taskIds,
       [taskB],
     );
-  }),
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["untagged", "settled", "open"] as const)(
@@ -5540,5 +5541,5 @@ it.effect.each(["untagged", "settled", "open"] as const)(
             transfer.type === "subagent_result" && transfer.sourcePoint.runId === resumed.id,
         ),
       );
-    }),
+    }).pipe(Effect.provide(layerTest)),
 );

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   DelegationProfileName,
@@ -535,7 +536,10 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       Layer.merge(
-        ProjectionStore.layer.pipe(Layer.provide(Sqlite.layerMemory)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(Sqlite.layerMemory),
+        ),
         ServerSettings.layerTest({
           delegation: {
             profiles: {

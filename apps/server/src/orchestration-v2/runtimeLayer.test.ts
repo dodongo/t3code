@@ -10323,6 +10323,7 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
         getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-agents")),
       }),
       Layer.succeed(WorkflowForge, unavailableForge),
+      ForkHooks.noop,
       NodeCrypto.layer,
       ServerSettings.layerTest(),
     ),
@@ -13220,5 +13221,5 @@ it.effect.each(["ordinary queue", "superseded delegate", "live queued delegate"]
       assert.equal(started?.status, "starting");
       assert.deepEqual(started?.modelSelection, queuedSelection);
       assert.deepEqual(after.thread.modelSelection, queuedSelection);
-    }),
+    }).pipe(Effect.provide(layerTest)),
 );

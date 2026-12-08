@@ -2152,32 +2152,36 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
-          Layer.mock(DeviceService.DeviceService)({
-            locateSession: () => Effect.succeedNone,
-            sessionsForThread: (tid) =>
-              Effect.succeed([
-                {
-                  threadId: tid,
-                  hostId: "local",
-                  deviceId: DeviceId.make("phone"),
-                  platform: "ios",
-                  openedAt: "2026-10-23T00:00:00Z",
-                },
-              ]),
-            screenshot: () =>
-              Effect.succeed({
-                device: {
-                  hostId: "local",
-                  id: DeviceId.make("phone"),
-                  platform: "ios" as const,
-                  name: "iPhone",
-                  version: "18.0",
-                  booted: true,
-                  physical: false,
-                },
-                png: pngBytes,
+          DeviceClient.layerLocal.pipe(
+            Layer.provide(
+              Layer.mock(DeviceService.DeviceService)({
+                locateSession: () => Effect.succeedNone,
+                sessionsForThread: (tid) =>
+                  Effect.succeed([
+                    {
+                      threadId: tid,
+                      hostId: "local",
+                      deviceId: DeviceId.make("phone"),
+                      platform: "ios",
+                      openedAt: "2026-10-23T00:00:00Z",
+                    },
+                  ]),
+                screenshot: () =>
+                  Effect.succeed({
+                    device: {
+                      hostId: "local",
+                      id: DeviceId.make("phone"),
+                      platform: "ios" as const,
+                      name: "iPhone",
+                      version: "18.0",
+                      booted: true,
+                      physical: false,
+                    },
+                    png: pngBytes,
+                  }),
               }),
-          }),
+            ),
+          ),
         ),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-proxy-test-" })),

@@ -286,6 +286,8 @@ function makeHarness(options: HarnessOptions = {}) {
       Layer.mergeAll(
         layerExternalServices,
         layerLaunchThreads,
+        layerRegistry,
+        ForkHooks.noop,
         layerReceipts,
         layerOrchestrator,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),

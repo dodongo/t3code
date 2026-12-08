@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +23,7 @@ const layer = Layer.mergeAll(
       },
     },
   }),
-).pipe(Layer.provideMerge(layerMemory));
+).pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provideMerge(layerMemory));
 
 it.effect(
   "t3_review_approvals: returns approvals from the newest 50 completed runs of every review loop profile without delivering a child result",

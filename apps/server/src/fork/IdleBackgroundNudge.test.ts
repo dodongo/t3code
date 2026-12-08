@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -596,7 +597,10 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        ProjectionStore.layer.pipe(Layer.provide(Sqlite.layerMemory)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(Sqlite.layerMemory),
+        ),
         ServerSettingsService.layerTest(),
         Layer.succeed(HostProcess.Environment, { XDG_STATE_HOME: "/state" }),
         FileSystem.layerNoop({

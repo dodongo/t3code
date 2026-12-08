@@ -11012,7 +11012,11 @@ it.effect("keeps the original delegated skill policy on restart and replay", () 
     yield* store.apply(updated);
     const restored = yield* Effect.flatMap(ProjectionStore.ProjectionStoreV2, (fresh) =>
       fresh.getThread(threadId),
-    ).pipe(Effect.provide(Layer.fresh(ProjectionStore.layer)));
+    ).pipe(
+      Effect.provide(
+        Layer.fresh(ProjectionStore.layer).pipe(Layer.provide(NodeCrypto.layerDigest)),
+      ),
+    );
     const replayed = ProjectionStore.applyToProjection(
       ProjectionStore.emptyProjection(created),
       updated,
@@ -11022,7 +11026,7 @@ it.effect("keeps the original delegated skill policy on restart and replay", () 
       assert.deepEqual(thread.deniedSkills, ["git-work", "internal:private"]);
       assert.equal(thread.delegationProfile, "worker");
     }
-  }),
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect(
@@ -11172,5 +11176,5 @@ it.effect(
         `EXPLAIN QUERY PLAN ${read}`,
       )).map((row) => row.detail);
       assert.isTrue(plan.some((detail) => detail.includes("turn_items_thread_type_idx")));
-    }),
+    }).pipe(Effect.provide(layerTest)),
 );

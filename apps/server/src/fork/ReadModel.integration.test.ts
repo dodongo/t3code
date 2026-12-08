@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -58,7 +59,10 @@ it.effect(
       expect(yield* store.completedReviewRuns(reviewer, 1)).toEqual(["review-2"]);
     }).pipe(
       Effect.provide(
-        Layer.merge(ForkReadModel.layer, Maintenance.layer).pipe(Layer.provideMerge(layerMemory)),
+        Layer.merge(ForkReadModel.layer, Maintenance.layer).pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provideMerge(layerMemory),
+        ),
       ),
     ),
 );

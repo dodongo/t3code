@@ -86,7 +86,7 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
     TaskFolderStore.layer.pipe(Layer.provide(Layer.merge(FileSystem.layerNoop({}), Path.layer))),
     EventSink.layer.pipe(Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer))),
     ProjectionStore.layer,
-  ).pipe(Layer.provide(Sqlite.layerMemory));
+  ).pipe(Layer.provide(Digest.layerWebCrypto), Layer.provide(Sqlite.layerMemory));
   const dependencies = Layer.mergeAll(
     stores,
     ThreadCommandExecutor.layer,
