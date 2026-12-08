@@ -1,3 +1,22 @@
+import {
+  applyClaudeSkillDeny,
+  resolveClaudeSkillDeny,
+  verifyClaudeSkillDenials,
+  type ClaudeSkillDenyPolicy,
+} from "../../fork/claude/skillDeny.ts";
+import { makeClaudeCompactionLedger } from "../../fork/claude/compactionLedger.ts";
+import { CLAUDE_T3_MCP_SERVER, claudeMcpEnvironment } from "../../fork/claude/mcpEnvironment.ts";
+import {
+  claudeContextLimits,
+  claudeEffectiveContextLimits,
+  type ClaudeContextLimits,
+} from "../../fork/claude/contextLimits.ts";
+import { claudeApiRetryErrorName } from "../../fork/claude/apiRetryErrorName.ts";
+import {
+  claudePendingBackgroundTask,
+  claudeRosterDefersGoal,
+  isClaudeOpaqueBackgroundTaskType,
+} from "../../fork/claude/backgroundTasks.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -103,7 +122,6 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
-  SkillName,
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
@@ -244,7 +262,6 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
-  ClaudeSkillDenyRefusalError,
   makeProviderFailure,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
@@ -286,11 +303,6 @@ function claudePromptCacheTtlMs(
   if (cacheCreation.ephemeral_1h_input_tokens > 0) return 60 * 60_000;
   if (cacheCreation.ephemeral_5m_input_tokens > 0) return 5 * 60_000;
   return undefined;
-}
-
-interface ClaudeContextLimits {
-  readonly maxTokens: number;
-  readonly autoCompactThreshold?: number;
 }
 
 function optionalClaudeUsageTokenCount(value: unknown): number | undefined {
@@ -2042,38 +2054,12 @@ export const layerQueryRunner: Layer.Layer<
                     });
                   }
                 }
-                const deniedSkills = input.deniedSkills;
-                if (deniedSkills?.length) {
-                  const commands = yield* Effect.tryPromise({
-                    try: () => queryRuntime.supportedCommands(),
-                    catch: (cause) => queryRunnerError(cause, "verifySkillDenials"),
-                  }).pipe(
-                    Effect.timeoutOrElse({
-                      duration: CLAUDE_BOOT_TIMEOUT,
-                      orElse: () =>
-                        Effect.fail(
-                          queryRunnerError(
-                            new Error(
-                              `Claude did not verify skill denials: ${deniedSkills.join(", ")}.`,
-                            ),
-                            "verifySkillDenials",
-                          ),
-                        ),
-                    }),
-                  );
-                  const denied = new Set(deniedSkills);
-                  const visible = commands.find(
-                    (command) =>
-                      denied.has(command.name) ||
-                      command.aliases?.some((alias) => denied.has(alias)),
-                  );
-                  if (visible !== undefined) {
-                    return yield* queryRunnerError(
-                      new Error(`Claude still advertises a denied skill as /${visible.name}.`),
-                      "verifySkillDenials",
-                    );
-                  }
-                }
+                yield* verifyClaudeSkillDenials(
+                  input.deniedSkills,
+                  () => queryRuntime.supportedCommands(),
+                  CLAUDE_BOOT_TIMEOUT,
+                  (cause) => queryRunnerError(cause, "verifySkillDenials"),
+                );
                 yield* logProtocolEvent({
                   direction: "outgoing",
                   stage: "decoded",
@@ -2305,14 +2291,7 @@ export const layerQueryRunner: Layer.Layer<
         contextLimits: Effect.tryPromise({
           try: () => queryRuntime.getContextUsage({ detail: "summary" }),
           catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-        }).pipe(
-          Effect.map((usage): ClaudeContextLimits => ({
-            maxTokens: usage.maxTokens,
-            ...(usage.isAutoCompactEnabled && usage.autoCompactThreshold !== undefined
-              ? { autoCompactThreshold: usage.autoCompactThreshold }
-              : {}),
-          })),
-        ),
+        }).pipe(Effect.map(claudeContextLimits)),
         readMcpResource: ({ server, uri }) =>
           Effect.tryPromise({
             try: () => queryRuntime.readMcpResource(server, uri),
@@ -2695,11 +2674,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-interface ClaudeSkillDenyPolicy {
-  readonly names: readonly string[];
-  readonly readRules: readonly string[];
-}
-
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2825,25 +2799,11 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const skillRules = skillDeny?.names.map((name) => `Skill(${name})`) ?? [];
-  const denyRules = [...skillRules, ...(skillDeny?.readRules ?? [])];
-  const disallowedTools = [...(input.disallowedTools ?? []), ...denyRules];
-  const flagSettings =
-    typeof effectiveQuerySettings === "object" ? effectiveQuerySettings : undefined;
-  const enforcedSettings =
-    skillDeny === undefined
-      ? effectiveQuerySettings
-      : {
-          ...flagSettings,
-          skillOverrides: {
-            ...flagSettings?.skillOverrides,
-            ...Object.fromEntries(skillDeny.names.map((name) => [name, "off" as const])),
-          },
-          permissions: {
-            ...flagSettings?.permissions,
-            deny: [...new Set([...(flagSettings?.permissions?.deny ?? []), ...denyRules])],
-          },
-        };
+  const { disallowedTools, enforcedSettings } = applyClaudeSkillDeny(
+    skillDeny,
+    effectiveQuerySettings,
+    input.disallowedTools,
+  );
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3035,7 +2995,6 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
 ];
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
-const CLAUDE_T3_MCP_SERVER = "t3-code";
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
@@ -3132,19 +3091,6 @@ function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], 
           },
         }),
   } as ClaudeHttpMcpServer;
-}
-
-export function claudeMcpEnvironment(
-  mcpServers: ClaudeQueryOptions["mcpServers"],
-): Record<string, string> {
-  const server = mcpServers?.[CLAUDE_T3_MCP_SERVER];
-  if (server?.type !== "http") return {};
-  const authorization = server.headers?.Authorization;
-  if (authorization === undefined) return {};
-  return {
-    T3_MCP_URL: server.url,
-    T3_MCP_BEARER_TOKEN: authorization.replace(/^Bearer /i, ""),
-  };
 }
 
 function providerSession(input: {
@@ -4529,66 +4475,12 @@ function commandInputFromClaudeTool(toolName: string, input: ClaudeNativeToolInp
 }
 
 // background_tasks_changed can include subagents already counted by their lifecycle.
-const CLAUDE_OPAQUE_BACKGROUND_TASK_KINDS: ReadonlyMap<
-  string,
-  Exclude<OrchestrationV2PendingBackgroundTask["kind"], "subagent">
-> = new Map([
-  ["local_bash", "command"],
-  ["mcp_task", "background_task"],
-]);
-
-// Claude Code 2.1.326 defers its goal Stop hook for these subagent types and for local_bash,
-// whose tasks the roster holds as commands and monitors. It does not wait for an mcp_task.
 const CLAUDE_GOAL_DEFERRING_TASK_TYPES: ReadonlySet<string> = new Set([
   "local_agent",
   "remote_agent",
   "in_process_teammate",
   "local_workflow",
 ]);
-const CLAUDE_GOAL_DEFERRING_ROSTER_KINDS: ReadonlySet<
-  OrchestrationV2PendingBackgroundTask["kind"]
-> = new Set(["command", "monitor"]);
-
-function claudeRosterDefersGoal(
-  roster: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>,
-): boolean {
-  return Array.from(roster.values()).some((task) =>
-    CLAUDE_GOAL_DEFERRING_ROSTER_KINDS.has(task.kind),
-  );
-}
-
-function isClaudeOpaqueBackgroundTaskType(taskType: string | null | undefined): boolean {
-  return typeof taskType === "string" && CLAUDE_OPAQUE_BACKGROUND_TASK_KINDS.has(taskType);
-}
-
-function claudePendingBackgroundTask(input: {
-  readonly taskId: string;
-  readonly taskType: string | null;
-  // Only the launching Monitor tool distinguishes a local_bash Monitor from background Bash.
-  readonly startedByMonitor: boolean;
-  readonly description: string | undefined;
-  // Undeclared SDK field: the subagent whose own background work this is.
-  readonly parentTaskId: unknown;
-  readonly toolUseId: string | undefined;
-}): OrchestrationV2PendingBackgroundTask {
-  return {
-    taskId: input.taskId,
-    kind: input.startedByMonitor
-      ? "monitor"
-      : ((input.taskType === null
-          ? undefined
-          : CLAUDE_OPAQUE_BACKGROUND_TASK_KINDS.get(input.taskType)) ?? "background_task"),
-    ...(input.taskType === "mcp_task" ? { detached: true } : {}),
-    ...(input.description !== undefined && input.description.trim().length > 0
-      ? { description: input.description }
-      : {}),
-    ...(typeof input.parentTaskId === "string" && input.parentTaskId.trim().length > 0
-      ? { parentTaskId: input.parentTaskId }
-      : {}),
-    ...(input.toolUseId === undefined ? {} : { nativeItemId: input.toolUseId }),
-  };
-}
-
 function claudeTaskTypeFromSdkMessage(message: SDKMessage): string | null {
   if (typeof message !== "object" || message === null) {
     return null;
@@ -4648,48 +4540,6 @@ function isClaudeLocalCommandEcho(message: SDKMessage): boolean {
   if (message.type !== "user" || !("isReplay" in message) || !message.isReplay) return false;
   const content = message.message.content;
   return typeof content === "string" && content.startsWith("<local-command-stdout>");
-}
-
-interface ClaudeCompactionLedger {
-  compactions: number;
-  readonly firstSeenAt: Map<string, number>;
-  readonly copyCursorByMessageId: Map<string, string>;
-}
-
-function claudeRootFrameIds(message: SDKMessage): ReadonlyArray<string> {
-  if (message.type === "assistant" && message.parent_tool_use_id === null) {
-    return [`message:${message.message.id}`];
-  }
-  if (message.type === "user" && message.parent_tool_use_id === null) {
-    const content = message.message.content;
-    const kind =
-      typeof message.tool_use_result === "object" &&
-      message.tool_use_result !== null &&
-      Reflect.get(message.tool_use_result, "detachedToolCall") === true
-        ? "detached"
-        : "result";
-    return typeof content === "string"
-      ? []
-      : content.flatMap((block) =>
-          block.type === "tool_result" ? [`${kind}:${block.tool_use_id}`] : [],
-        );
-  }
-  return [];
-}
-
-// Claude Code re-sends the messages a compaction keeps under new uuids, with their original
-// message and tool call ids, so any id first seen before the latest compaction marks a copy.
-function isClaudeCompactionKeptCopy(ledger: ClaudeCompactionLedger, message: SDKMessage): boolean {
-  const ids = claudeRootFrameIds(message);
-  const isCopy =
-    ids.length > 0 &&
-    ids.every((id) => (ledger.firstSeenAt.get(id) ?? ledger.compactions) < ledger.compactions);
-  if (!isCopy) {
-    for (const id of ids) {
-      if (!ledger.firstSeenAt.has(id)) ledger.firstSeenAt.set(id, ledger.compactions);
-    }
-  }
-  return isCopy;
 }
 
 function claudePendingBackgroundTasksFromRoster(
@@ -5771,12 +5621,7 @@ function providerFailureFromResult(
 }
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
-  const errorName =
-    message.error !== "unknown"
-      ? message.error.replaceAll("_", " ")
-      : message.error_status === null
-        ? "request failed without a response"
-        : `request failed (HTTP ${Math.trunc(message.error_status)})`;
+  const errorName = claudeApiRetryErrorName(message);
   return makeProviderFailure({
     message: `Claude API ${errorName}.`,
     code:
@@ -6811,100 +6656,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     return "";
   });
 
-  const resolveSkillDeny = Effect.fn("ClaudeAdapterV2.resolveSkillDeny")(function* (
-    names: readonly string[],
-    cwd: string | null,
-  ) {
-    if (names.length === 0) return undefined;
-    const isSkillName = Schema.is(SkillName);
-    const refuse = (skillName: string, source: ClaudeSkillDenyRefusalError["source"]) =>
-      new ClaudeSkillDenyRefusalError({ skillName, source });
-    for (const name of names) {
-      if (!isSkillName(name)) {
-        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-          driver: CLAUDE_PROVIDER,
-          detail: "The Claude skill deny list has an invalid skill name",
-        });
-      }
-      if (/^mcp__.+__.+$/.test(name)) return yield* refuse(name, "MCP");
-      if (name.includes(":")) return yield* refuse(name, "plugin or MCP namespace");
-    }
-    const workingDirectory = path.resolve(cwd ?? ".");
-    const configDirectory = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim();
-    const resolvedHome =
-      configDirectory && adapterOptions.settings.homePath.trim() === ""
-        ? path.resolve(workingDirectory, configDirectory)
-        : homePath;
-    const managedDirectory =
-      hostPlatform === "darwin"
-        ? "/Library/Application Support/ClaudeCode"
-        : hostPlatform === "win32"
-          ? path.join(adapterOptions.environment.ProgramFiles ?? "C:/Program Files", "ClaudeCode")
-          : "/etc/claude-code";
-    const roots = new Set([resolvedHome, path.join(managedDirectory, ".claude")]);
-    const checkoutRoot = yield* claudeLocalSettingsDirectory(workingDirectory).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-    roots.add(path.join(checkoutRoot, ".claude"));
-    for (const start of [
-      workingDirectory,
-      attachmentsDir,
-      ...claudeLaunchArgDirectories(adapterOptions.settings.launchArgs),
-    ]) {
-      for (
-        let directory = path.resolve(workingDirectory, start);
-        ;
-        directory = path.dirname(directory)
-      ) {
-        roots.add(path.join(directory, ".claude"));
-        if (
-          path.dirname(directory) === directory ||
-          (yield* fileSystem.exists(path.join(directory, ".git")))
-        )
-          break;
-      }
-    }
-    const readRules = new Set<string>();
-    for (const name of names) {
-      let found = false;
-      for (const root of roots) {
-        const directory = path.join(root, "skills", name);
-        const legacyCommand = path.join(root, "commands", `${name}.md`);
-        for (const candidate of [path.join(directory, "SKILL.md"), legacyCommand]) {
-          if (!(yield* fileSystem.exists(candidate))) continue;
-          found = true;
-          const isDirectorySkill = candidate !== legacyCommand;
-          if (
-            isDirectorySkill &&
-            (yield* fileSystem.exists(path.join(directory, ".claude-plugin", "plugin.json")))
-          ) {
-            return yield* refuse(name, "skill-directory plugin");
-          }
-          const deniedPath = isDirectorySkill ? directory : candidate;
-          const canonicalPath = yield* fileSystem.realPath(deniedPath);
-          const canonicalFile = yield* fileSystem.realPath(candidate);
-          for (const absolute of [deniedPath, canonicalPath, canonicalFile]) {
-            const normalized =
-              hostPlatform === "win32"
-                ? absolute
-                    .replaceAll("\\", "/")
-                    .replace(/^([a-zA-Z]):/, (_drive, letter: string) => `/${letter.toLowerCase()}`)
-                : absolute;
-            if (!normalized.startsWith("/") || /[\\*?()[\]{}]/.test(normalized)) {
-              return yield* refuse(name, "unsupported permission path");
-            }
-            const suffix = isDirectorySkill && absolute !== canonicalFile ? "/**" : "";
-            readRules.add(`Read(/${normalized}${suffix})`);
-          }
-        }
-      }
-      if (!found) return yield* refuse(name, "unknown");
-      readRules.add(`Read(.claude/skills/${name}/**)`);
-      readRules.add(`Read(.claude/commands/${name}.md)`);
-    }
-    return { names, readRules: [...readRules] } satisfies ClaudeSkillDenyPolicy;
-  });
+  const resolveSkillDeny = (names: readonly string[], cwd: string | null) =>
+    resolveClaudeSkillDeny(names, cwd, { ...adapterOptions, homePath, hostPlatform });
 
   const userInvocableSkills = (cwd: string | null, deniedSkills: ReadonlySet<string>) =>
     discoverClaudeSkills(
@@ -7135,7 +6888,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
-        const compactionLedgers = new Map<string, ClaudeCompactionLedger>();
+        const compactionLedgers = makeClaudeCompactionLedger();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
@@ -7616,15 +7369,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Only message_start marks the request start; an assistant snapshot
           // arrives after generation, so it leaves the cache expiry unknown.
           if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
-          const maxTokens =
-            context.contextLimits?.maxTokens ?? claudeContextWindow(context.input.modelSelection);
-          const configuredWindow = Number(context.autoCompactWindow);
-          const autoCompactThreshold =
-            context.contextLimits === undefined
-              ? configuredWindow > 0 && (maxTokens === null || configuredWindow < maxTokens)
-                ? configuredWindow - 33_000
-                : undefined
-              : context.contextLimits.autoCompactThreshold;
+          const { maxTokens, autoCompactThreshold } = claudeEffectiveContextLimits(
+            context.contextLimits,
+            context.contextLimits?.maxTokens ?? claudeContextWindow(context.input.modelSelection),
+            context.autoCompactWindow,
+          );
           const tokenUsage =
             typeof usage === "number"
               ? {
@@ -12638,9 +12387,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor =
-                compactionLedgers
-                  .get(context.nativeThreadId)
-                  ?.copyCursorByMessageId.get(message.message.id) ?? message.uuid;
+                compactionLedgers.copyCursor(context.nativeThreadId, message.message.id) ??
+                message.uuid;
               context.latestAssistantRateLimit =
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
@@ -15141,17 +14889,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ) {
                     context.emittedMessageUuids.add(message.uuid);
                   }
-                  const ledger = compactionLedgers.get(context.nativeThreadId) ?? {
-                    compactions: 0,
-                    firstSeenAt: new Map(),
-                    copyCursorByMessageId: new Map(),
-                  };
-                  compactionLedgers.set(context.nativeThreadId, ledger);
-                  if (message.type === "system" && message.subtype === "compact_boundary") {
-                    ledger.compactions += 1;
-                  } else if (isClaudeCompactionKeptCopy(ledger, message)) {
+                  if (compactionLedgers.observe(context.nativeThreadId, message)) {
                     if (message.type !== "assistant") return Effect.void;
-                    ledger.copyCursorByMessageId.set(message.message.id, message.uuid);
                     return Ref.get(activeTurn).pipe(
                       Effect.map((turn) => {
                         if (turn?.nativeThreadId === context.nativeThreadId) {

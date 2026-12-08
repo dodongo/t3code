@@ -712,30 +712,6 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       readOnlyToolNames,
     );
   });
-
-  it("gives the agent's commands the t3-code endpoint and bearer token", () => {
-    const { mcpServers } = ClaudeAdapterV2.claudeMcpQueryOverrides({
-      mcpSession: mcpSessionFor(ThreadId.make("thread-claude-mcp-env")),
-      readOnlySandbox: false,
-    });
-    assert.deepEqual(ClaudeAdapterV2.claudeMcpEnvironment(mcpServers), {
-      T3_MCP_URL: "http://127.0.0.1:43123/mcp",
-      T3_MCP_BEARER_TOKEN: "secret-claude-token",
-    });
-    assert.deepEqual(ClaudeAdapterV2.claudeMcpEnvironment(undefined), {});
-    assert.deepEqual(
-      ClaudeAdapterV2.claudeMcpEnvironment({
-        "t3-code": { type: "stdio", command: "t3" },
-      }),
-      {},
-    );
-    assert.deepEqual(
-      ClaudeAdapterV2.claudeMcpEnvironment({
-        "t3-code": { type: "http", url: "http://127.0.0.1:1/mcp" },
-      }),
-      {},
-    );
-  });
 });
 
 describe("ClaudeAdapterV2 native protocol logging", () => {
