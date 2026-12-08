@@ -19,13 +19,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-<<<<<<< HEAD
-import * as NodeURL from "node:url";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { Type } from "typebox";
 
 const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
@@ -523,10 +518,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
-  pi.on("session_start", (_event, ctx) => {
-    ctx.ui.setStatus(${JSON.stringify(PI_T3_SESSION_CWD_STATUS_KEY)}, ctx.cwd);
-  });
-
   let reconcileMcpDiscovery: ((ctx: Pick<ExtensionContext, "model">) => void) | undefined;
   // Keep the note in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
@@ -545,6 +536,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const token = env(TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
+      if (ctx.cwd) ctx.ui.setStatus(${JSON.stringify(PI_T3_SESSION_CWD_STATUS_KEY)}, ctx.cwd);
       ctx.ui.notify(
         "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
         "warning",
@@ -675,7 +667,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       .filter((tool) => registered.has(ALIAS_PREFIX + tool.name) &&
         followsPublicTool(tool.name, registered, loaded) &&
         (!loaded.includes("mcp__t3-code__" + tool.name) ||
-          (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))))
+          (!eagerSchemas && deferTools && loaded.includes(ALIAS_PREFIX + tool.name))))
       .map((tool) => ALIAS_PREFIX + tool.name);
     const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
     const added = aliases.filter((name) => !loaded.includes(name));
@@ -704,6 +696,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
+    if (ctx.cwd) ctx.ui.setStatus(${JSON.stringify(PI_T3_SESSION_CWD_STATUS_KEY)}, ctx.cwd);
     reconcileDiscovery(ctx);
     try {
       await ensureStarted();
@@ -712,7 +705,5 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       ctx.ui.notify(\`t3-code MCP unavailable: \${message}\`, "warning");
     }
   });
-
-
 }
 `;

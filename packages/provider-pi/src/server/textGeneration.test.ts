@@ -215,7 +215,7 @@ it.effect.each([
       assert.deepEqual(
         pi.received.map((record) => record["type"]),
         [
-          ...(model === "default" ? ["get_state"] : ["get_available_models", "set_model"]),
+          ...(model === "default" ? [] : ["get_available_models", "set_model"]),
           ...(expected === undefined ? [] : ["set_thinking_level"]),
           "prompt",
           "get_last_assistant_text",
@@ -227,48 +227,6 @@ it.effect.each([
       );
     }),
 );
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-it.effect("generates at Pi's default level when Pi rejects the saved thinking level", () =>
-  Effect.gen(function* () {
-    const pi = yield* makeFakePi(
-      JSON.stringify({ subject: "Update README", body: "" }),
-      undefined,
-      [],
-      undefined,
-      "1.4.0",
-      'Thinking level "max" is not supported by demo/demo-model',
-    );
-    const textGeneration = yield* makePiTextGeneration(
-      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-      {},
-    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
-
-    const result = yield* textGeneration.generateCommitMessage({
-      cwd: process.cwd(),
-      branch: "main",
-      stagedSummary: "M README.md",
-      stagedPatch: "diff --git a/README.md b/README.md",
-      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "demo/demo-model", [
-        { id: "thinking", value: "max" },
-      ]),
-    });
-
-    assert.equal(result.subject, "Update README");
-    assert.deepEqual(
-      pi.received.map((record) => record["type"]),
-      [
-        "get_available_models",
-        "set_model",
-        "set_thinking_level",
-        "prompt",
-        "get_last_assistant_text",
-      ],
-    );
-  }),
-);
-=======
 
 it.effect.each([
   {
@@ -318,4 +276,3 @@ it.effect.each([
     );
   }),
 );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
