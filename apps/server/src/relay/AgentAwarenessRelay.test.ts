@@ -763,7 +763,6 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state ?? null, null);
     }),
   );
-<<<<<<< ours
 
   it.effect("stops publishing after the relay rejects the link until it is relinked", () =>
     Effect.gen(function* () {
@@ -828,7 +827,8 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.equal(publications.length, 2);
     }),
-=======
+  );
+
   it.effect("publishes a held completion when its background item ends, not on tool output", () =>
     Effect.gen(function* () {
       const { deliver, now, publications, relay, run, shellReads } = yield* makeProjectedRelay(
@@ -1042,7 +1042,6 @@ describe("AgentAwarenessRelay", () => {
         ),
       ),
     ),
->>>>>>> theirs
   );
 });
 

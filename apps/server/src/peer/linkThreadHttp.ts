@@ -132,18 +132,13 @@ const historyRoute = HttpRouter.add(
     const cursor = admitted.params.get("cursor");
     if (!cursor) return refusal(400, "invalid_request");
     const threads = yield* ThreadManagement.ThreadManagementService;
-<<<<<<< ours
     const compactIds = admitted.params.get("compactIds") === "1";
     const body = yield* threads.getThreadHistoryPage(admitted.threadId, cursor).pipe(
       Effect.map((page) => (compactIds ? { ...page, idTable: true as const } : page)),
       Effect.flatMap(encodeHistoryPage),
+      preservePeerDelivery,
       Effect.option,
     );
-=======
-    const body = yield* threads
-      .getThreadHistoryPage(admitted.threadId, cursor)
-      .pipe(Effect.flatMap(encodeHistoryPage), preservePeerDelivery, Effect.option);
->>>>>>> theirs
     if (body._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
       HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),
