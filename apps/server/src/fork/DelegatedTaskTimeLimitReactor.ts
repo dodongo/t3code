@@ -33,8 +33,8 @@ const defaultReminders = [
     text: "You have used 75% of your time limit. Wrap up and return your result before time runs out.",
   },
   {
-    percent: 95,
-    text: "You have used 95% of your time limit. Stop now and return your best result.",
+    percent: 90,
+    text: "You have used 90% of your time limit. Return your best result now, and list the work still left so it can be scheduled.",
   },
 ] as const;
 

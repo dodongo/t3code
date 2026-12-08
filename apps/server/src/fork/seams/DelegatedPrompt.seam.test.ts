@@ -334,7 +334,7 @@ describe("orchestrator MCP toolkit", () => {
               timeLimitMinutes === undefined
                 ? `${userWordsSection}Task:\n${delegatedPrompt}`
                 : firstMessageText === undefined
-                  ? `${userWordsSection}Task:\n${delegatedPrompt}\n\nTime limit: you have 15 minutes for this task, with reminders at 75% and 95%. Plan to return your result before it runs out.`
+                  ? `${userWordsSection}Task:\n${delegatedPrompt}\n\nTime limit: you have 15 minutes for this task, with reminders at 75% and 90%. Plan to return your result before it runs out.`
                   : `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 20 minutes.`,
             );
             if (firstMessageText !== undefined) {

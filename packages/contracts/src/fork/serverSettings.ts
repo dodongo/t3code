@@ -114,7 +114,7 @@ const TimeLimit = Schema.Struct({
       )
       .annotate({
         description:
-          "Reminders ordered by percentage of the time limit. Defaults to reminders at 75% and 95%. An empty list disables reminders.",
+          "Reminders ordered by percentage of the time limit. Defaults to reminders at 75% and 90%. An empty list disables reminders.",
       }),
   ),
   firstMessageText: Schema.optionalKey(

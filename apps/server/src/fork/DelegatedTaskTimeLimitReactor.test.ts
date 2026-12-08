@@ -128,7 +128,7 @@ it("timeLimitNotice: renders configured text and the default reminder schedule",
   const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };
   assert.equal(
     timeLimitNotice(17, defaultDelegation),
-    "Time limit: you have 17 minutes for this task, with reminders at 75% and 95%. Plan to return your result before it runs out.",
+    "Time limit: you have 17 minutes for this task, with reminders at 75% and 90%. Plan to return your result before it runs out.",
   );
   assert.equal(
     timeLimitNotice(9, {
@@ -415,11 +415,11 @@ it.effect.each([
     const stops =
       sends || scenario === "unsupported" || scenario === "no-turn" || scenario === "starting";
     assert.lengthOf(attempts, sends ? 1 : 0);
-    yield* TestClock.adjust("11 seconds");
+    yield* TestClock.adjust("8 seconds");
     assert.lengthOf(attempts, sends ? 1 : 0);
     yield* TestClock.adjust("1 second");
     assert.lengthOf(attempts, sends ? 2 : 0);
-    yield* TestClock.adjust("3 seconds");
+    yield* TestClock.adjust("6 seconds");
     assert.lengthOf(attempts, (sends ? 2 : 0) + (stops ? 1 : 0));
     if (scenario === "waiting" || scenario === "waiting-run" || scenario === "queued") {
       if (scenario === "waiting")
@@ -438,19 +438,19 @@ it.effect.each([
     }
     if (sends) {
       assert.isTrue(attempts[0]?.commandId.endsWith(":task:75"));
-      assert.isTrue(attempts[1]?.commandId.endsWith(":task:95"));
+      assert.isTrue(attempts[1]?.commandId.endsWith(":task:90"));
       assert.isTrue(attempts[2]?.commandId.endsWith(":task:100:child-run"));
       assert.lengthOf(delivered, scenario === "queue-race" ? 2 : 3);
     }
     for (const command of attempts) {
       if (command.type === "message.dispatch") {
         assert.equal(command.threadId, childId);
-        const stage = command.commandId.endsWith(":95") ? 95 : 75;
+        const stage = command.commandId.endsWith(":90") ? 90 : 75;
         assert.isTrue(command.commandId.endsWith(`:${stage}`));
         assert.equal(
           command.text,
-          stage === 95
-            ? "You have used 95% of your time limit. Stop now and return your best result."
+          stage === 90
+            ? "You have used 90% of your time limit. Return your best result now, and list the work still left so it can be scheduled."
             : "You have used 75% of your time limit. Wrap up and return your result before time runs out.",
         );
         assert.deepEqual(command.dispatchMode, {
