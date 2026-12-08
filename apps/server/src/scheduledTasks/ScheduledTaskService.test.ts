@@ -407,7 +407,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       Effect.gen(function* () {
         yield* Layer.build(
           Layer.provideMerge(
-            ScheduledTaskService.layer,
+            layerScheduledTaskWithNoopHooks,
             Layer.mergeAll(
               ManagedPolicy.layerTest(),
               Layer.mock(ThreadLaunchService.ThreadLaunchService)({
@@ -903,10 +903,9 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-<<<<<<< ours
 it.effect("a launch that fails because the project is gone records that reason", () =>
   Effect.gen(function* () {
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = layerScheduledTaskWithNoopHooks.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -954,7 +953,8 @@ it.effect("a launch that fails because the project is gone records that reason",
       assert.equal(task.lastRunError, "Project no longer exists.");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-=======
+);
+
 it.effect.each([
   { createdBy: "user", threadMode: "continue" },
   { createdBy: "agent", threadMode: "continue" },
@@ -1072,7 +1072,6 @@ it.effect.each([
         ),
       ),
     ),
->>>>>>> theirs
 );
 
 it.effect("refuses saving an enabled task above the policy ceiling", () =>

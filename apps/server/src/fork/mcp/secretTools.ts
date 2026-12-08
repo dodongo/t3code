@@ -30,6 +30,7 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
+const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const DEFAULT_SHOW_SECRET_MS = 60 * 1_000;
 const SHOW_SECRET_CARD_NOTE = "Nothing to enter here: Decline closes this card.";
 
@@ -171,10 +172,18 @@ export const makeSecretTools = Effect.fnUntraced(function* (
                 ),
               );
             const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
+            const current = projection.runs.find((candidate) => candidate.id === runId);
             if (item?.type === "secret_request" && item.secretStatus !== "pending") {
+              if (
+                item.secretStatus === "cancelled" &&
+                current !== undefined &&
+                !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                current.rootNodeId === nodeId
+              ) {
+                return "cancelled_in_run" as const;
+              }
               return item.secretStatus;
             }
-            const current = projection.runs.find((candidate) => candidate.id === runId);
             if (
               current === undefined ||
               ThreadManagementService.isTerminalRunStatus(current.status)
@@ -200,8 +209,15 @@ export const makeSecretTools = Effect.fnUntraced(function* (
         ),
       (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
     );
+    if (Option.isSome(answered) && answered.value === "cancelled_in_run") {
+      yield* threadManagement
+        .awaitActiveSteerDelivery(threadId)
+        .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
+    }
     const status = Option.isSome(answered)
-      ? answered.value
+      ? answered.value === "cancelled_in_run"
+        ? ("cancelled" as const)
+        : answered.value
       : yield* threadManagement
           .getThreadRecords(threadId, ["turnItems"], {
             turnItemTypes: ["secret_request"],

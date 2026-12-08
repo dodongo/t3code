@@ -3,13 +3,9 @@ import {
   EnvironmentId,
   EventId,
   type OrchestrationV2StoredEvent,
-  type OrchestrationV2TurnItem,
-  OrchestrationV2ThreadStreamItem,
-<<<<<<< ours
-  OrchestrationV2TurnItem,
-=======
   OrchestrationV2GetTurnItemResult,
->>>>>>> theirs
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -36,12 +32,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { TestClock } from "effect/testing";
 
-<<<<<<< ours
-import * as ServerHttp from "../http.ts";
-
-=======
 import { decodeMobileDetail } from "../../../../packages/contracts/src/fork/mobile-compat/response-codecs.test-support.ts";
->>>>>>> theirs
+import * as ServerHttp from "../http.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -320,7 +312,6 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-<<<<<<< ours
 const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
 
 it.effect(
@@ -461,7 +452,8 @@ it.effect(
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-=======
+);
+
 const encodeClientDetail = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 
 it.effect("preserves browser delivery between peers and encodes it for stable mobile", () =>
@@ -522,5 +514,4 @@ it.effect("preserves browser delivery between peers and encodes it for stable mo
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
->>>>>>> theirs
 );

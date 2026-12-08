@@ -776,9 +776,6 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ).toBe(true);
 
-<<<<<<< ours
-        const recordReadCountBefore = threadRecordReads.length;
-=======
         if (cancelHeld) {
           const childThreadId = localChild(delegated.childThreadId);
           const otherCall = yield* invoke("t3_thread_send", {
@@ -890,7 +887,7 @@ describe("orchestrator MCP toolkit", () => {
           return;
         }
 
->>>>>>> theirs
+        const recordReadCountBefore = threadRecordReads.length;
         const pendingStatusCall = yield* invoke("task_status", {
           taskId: delegated.taskId,
         });
