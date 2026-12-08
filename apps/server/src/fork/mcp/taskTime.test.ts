@@ -68,6 +68,21 @@ const invocation = {
   issuedAt: 1,
 };
 
+const filteredSubagents = (
+  records: readonly OrchestrationV2Subagent[],
+  filter?: {
+    readonly subagentIds?: readonly string[];
+    readonly subagentChildThreadIds?: readonly string[];
+  },
+) => ({
+  subagents: records.filter(
+    (record) =>
+      filter?.subagentIds?.includes(record.id) === true ||
+      (record.childThreadId !== null &&
+        filter?.subagentChildThreadIds?.includes(record.childThreadId) === true),
+  ),
+});
+
 const layer = ({
   records = subagents,
   dispatched = [],
@@ -95,7 +110,8 @@ const layer = ({
     }),
     Layer.mock(ForkReadModel)({ latestHumanMessageAt: () => Effect.succeed(null) }),
     Layer.mock(ProjectionStoreV2)({
-      getThreadRecords: () => Effect.succeed({ subagents: records } as never),
+      getThreadRecords: (_threadId, _fields, filter) =>
+        Effect.succeed(filteredSubagents(records, filter) as never),
       getThread: (id) =>
         Effect.succeed({
           id,
@@ -344,7 +360,8 @@ it.effect("a time-limit stop rechecks added time under the deadline lock", () =>
           Layer.mock(ProjectionStoreV2)({
             listActiveSubagentThreadIds: () => Effect.succeed([childId]),
             getThread: () => Effect.succeed(child),
-            getThreadRecords: () => Effect.succeed({ subagents } as never),
+            getThreadRecords: (_threadId, _fields, filter) =>
+              Effect.succeed(filteredSubagents(subagents, filter) as never),
             getRunningTurnContext: () => Effect.succeed(running as never),
           }),
           Layer.mock(OrchestratorV2)({

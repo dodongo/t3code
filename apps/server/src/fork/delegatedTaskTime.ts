@@ -26,7 +26,9 @@ export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime"
   const { parentThreadId } = child.lineage;
   if (parentThreadId === null || child.archivedAt !== null || child.deletedAt !== null) return null;
 
-  const { subagents } = yield* projections.getThreadRecords(parentThreadId, ["subagents"]);
+  const { subagents } = yield* projections.getThreadRecords(parentThreadId, ["subagents"], {
+    subagentChildThreadIds: [threadId],
+  });
   const task = subagents.find(
     (task) =>
       task.childThreadId === threadId &&

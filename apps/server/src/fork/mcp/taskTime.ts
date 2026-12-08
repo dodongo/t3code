@@ -103,9 +103,11 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
     Effect.gen(function* () {
       const scope = yield* requireThreadScope(yield* McpInvocationContext, "t3_task_add_time");
       const projections = yield* ProjectionStoreV2;
-      const { subagents } = yield* projections.getThreadRecords(scope.thread.threadId, [
-        "subagents",
-      ]);
+      const { subagents } = yield* projections.getThreadRecords(
+        scope.thread.threadId,
+        ["subagents"],
+        { subagentIds: [taskId] },
+      );
       const task = subagents.find(({ id }) => id === taskId);
       if (task === undefined || task.origin !== "app_owned" || task.childThreadId === null) {
         return yield* invalid(`Task ${taskId} is not a delegated task of this thread.`);
