@@ -3722,7 +3722,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* git(cwd, ["add", "sub"]);
             yield* writeTextFile(subPath, "sub.txt", "dirty\n");
 
-            const driver = yield* GitVcsDriver.GitVcsDriver;
+            const forkDriver = yield* GitVcsDriver.GitVcsDriver;
+            const nestedPreview = yield* forkDriver.getReviewDiffPreview({
+              cwd,
+              sourceKind: "working-tree",
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            assert.deepStrictEqual(
+              nestedPreview.sources[0]!.files?.map((file) => file.path),
+              ["sub/sub.txt"],
+            );
+
+            const driver = yield* makeGitVcsDriverCore();
             const worktreePreview = yield* driver.getReviewDiffPreview({
               cwd,
               sourceKind: "working-tree",
@@ -3747,7 +3759,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isDefined(brSub);
             assert.isUndefined(brSub!.fingerprint);
 
-            const commitPreview = yield* driver.getReviewDiffPreview({
+            const commitPreview = yield* forkDriver.getReviewDiffPreview({
               cwd,
               commitSha: bumpCommitSha,
               metadataOnly: true,
