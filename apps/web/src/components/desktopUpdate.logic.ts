@@ -291,7 +291,7 @@ export function getDesktopUpdateIdleTooltip(
   const stableRelease = getDesktopStableReleaseToBuild(state);
   if (managedDenial === undefined && stableRelease !== null) {
     return {
-      title: resolve(msg("T3 Code {version} available", { version: stableRelease })),
+      title: resolve(msg`T3 Code ${{ version: stableRelease }} available`),
       detail: state?.message ?? null,
     };
   }

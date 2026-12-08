@@ -175,7 +175,6 @@ it("labels codemode work by its script and shows the whole script in details", a
   await using screen = await render(
     <ThreadNow
       attention={null}
-      syncPhase={null}
       goal={null}
       work={backgroundWorkNowItem({
         environmentId: EnvironmentId.make("test"),

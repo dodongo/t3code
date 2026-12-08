@@ -156,7 +156,7 @@ export function isEnvironmentSettingCustomized(
 }
 
 /** Matches resolveProjectSettings order. */
-function settingInheritanceLayers(
+export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,

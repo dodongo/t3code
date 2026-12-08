@@ -40,7 +40,7 @@ function ContextMeter({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const meter = useContextWindowMeter(usage);
   return (
     <Meter
-      label={gt("Context")}
+      label={gt`Context`}
       fill={meter.fill}
       tone={meter.tone}
       tick={meter.tick}
@@ -56,17 +56,17 @@ function CacheMeter({ percent }: { readonly percent: number }) {
   const formatted = percent.toFixed(1);
   return (
     <Meter
-      label={gt("Cache")}
-      unit={gt("cache")}
+      label={gt`Cache`}
+      unit={gt`cache`}
       fill={null}
       tone={null}
       value={`${Math.round(percent)}%`}
       tooltip={
         <>
           <span className="text-foreground">
-            {gt("Cache: {percent}% of this session's prompt tokens", { percent: formatted })}
+            {gt`Cache: ${{ percent: formatted }}% of this session's prompt tokens`}
           </span>
-          <span className="text-muted-foreground">{gt("Current session")}</span>
+          <span className="text-muted-foreground">{gt`Current session`}</span>
         </>
       }
     />
@@ -81,31 +81,31 @@ function BudgetMeters({ budget }: { readonly budget: UsageBudgetStatus }) {
   const override =
     budget.overrideUntil !== null ? (
       <span className="text-muted-foreground">
-        {gt("Limits overridden until {time}", {
+        {gt`Limits overridden until ${{
           time: formatUpcomingTimestamp(budget.overrideUntil, timestampFormat, now),
-        })}
+        }}`}
       </span>
     ) : null;
   return (
     <>
       <SpendMeter
-        label={gt("Hour")}
-        unit={gt("hr")}
-        period={gt("Last 60 minutes")}
+        label={gt`Hour`}
+        unit={gt`hr`}
+        period={gt`Last 60 minutes`}
         window={budget.hour}
         details={override}
       />
       <SpendMeter
-        label={gt("Today")}
-        unit={gt("today")}
-        period={gt("Today")}
+        label={gt`Today`}
+        unit={gt`today`}
+        period={gt`Today`}
         window={budget.day}
         details={
           <>
             <span className="text-muted-foreground">
-              {gt("Resets {time}", {
+              {gt`Resets ${{
                 time: formatUpcomingTimestamp(budget.day.resetsAt, timestampFormat, now),
-              })}
+              }}`}
             </span>
             {override}
           </>
@@ -154,20 +154,13 @@ function SpendMeter({
         <>
           <span className="text-foreground">
             {hardLimitUsd !== null
-              ? gt("{period}: ${cost} of ${limit}", {
-                  period,
-                  cost: costUsd.toFixed(2),
-                  limit: hardLimitUsd.toFixed(2),
-                })
-              : gt("{period}: ${cost}", {
-                  period,
-                  cost: costUsd.toFixed(2),
-                })}
+              ? gt`${{ period }}: $${{ cost: costUsd.toFixed(2) }} of $${{ limit: hardLimitUsd.toFixed(2) }}`
+              : gt`${{ period }}: $${{ cost: costUsd.toFixed(2) }}`}
           </span>
-          <span className="text-muted-foreground">{gt("All sessions on this machine")}</span>
+          <span className="text-muted-foreground">{gt`All sessions on this machine`}</span>
           {softLimitUsd !== null ? (
             <span className="text-muted-foreground">
-              {gt("Warns at ${limit}", { limit: softLimitUsd.toFixed(2) })}
+              {gt`Warns at $${{ limit: softLimitUsd.toFixed(2) }}`}
             </span>
           ) : null}
           {details}
