@@ -45,6 +45,7 @@ import { isMissingExecutable } from "@t3tools/source-control-core/server/discove
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { CheckpointDiffHooks } from "../fork/vcs/CheckpointDiffHooks.ts";
+import { NestedReviewHooks } from "../fork/vcs/nestedReview.ts";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -3054,7 +3055,7 @@ export const makeVcsDriver = Effect.gen(function* () {
 });
 
 export const make = Effect.gen(function* () {
-  const git = yield* makeGitVcsDriverCore();
+  const git = yield* makeGitVcsDriverCore().pipe(Effect.provide(NestedReviewHooks.layer));
   return GitVcsDriver.of(git);
 });
 
