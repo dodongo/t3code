@@ -958,14 +958,20 @@ describe("PullRequestSyncReactor", () => {
 
         yield* Effect.gen(function* () {
           const reactor = yield* startAndSweep(fixture);
+          yield* Ref.set(fixture.summaryCalls, []);
+          const agent = ThreadId.make("agent");
+          yield* Queue.offer(fixture.domainEvents, commandRan(agent, mergeCommand));
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+            [7],
+          );
           yield* Ref.set(state, "merged");
           yield* Ref.set(fixture.summaryCalls, []);
+          yield* Ref.set(invalidated, []);
 
-          const agent = ThreadId.make("agent");
-          yield* Queue.offerAll(fixture.domainEvents, [
-            commandRan(agent, mergeCommand),
-            runUpdated(agent, "cancelled", false),
-          ]);
+          yield* Queue.offer(fixture.domainEvents, runUpdated(agent, "cancelled", false));
           yield* TestClock.adjust(1);
           yield* reactor.drain;
           assert.deepStrictEqual(yield* Ref.get(fixture.summaryCalls), []);
