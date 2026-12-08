@@ -53,5 +53,10 @@
     "file": "apps/desktop/src/preview/LoopbackTunnel.test.ts",
     "test": "forwards a port over the tunnel on the same local port until stopped",
     "reason": "flaky upstream: it expects the tunnel to reuse the remote port number locally, and under load another process takes that port first (got local 60939 for remote 60936). The fork leaves this test and LoopbackTunnel.ts identical to v0.1.14."
+  },
+  {
+    "file": "apps/server/src/workflows/WorkflowRuntime.test.ts",
+    "test": "a load that cannot find a helper counts it among the files it imports",
+    "reason": "macOS: the test keeps the /var temp path while the loader resolves /private/var; upstream v0.1.15 code, fails every run on this Mac."
   }
 ]

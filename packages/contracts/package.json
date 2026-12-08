@@ -26,7 +26,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@dotfiles/device": "github:dodongo/dotfiles#3ba4132d4ee40ac84590f7b8d9a35dc2fd683a0a&path:/capabilities/mcp-servers/device",
+    "@dotfiles/device": "github:dodongo/dotfiles#ca2d068a3b2f5c69db822955cdf175e0ecdcf280&path:/capabilities/mcp-servers/device",
     "effect": "catalog:"
   },
   "devDependencies": {
