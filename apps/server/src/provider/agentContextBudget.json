@@ -1,11 +1,5 @@
 {
-<<<<<<< ours
-  "claudeSystemAppendBytes": 6348,
-  "codexAdditionalContextBytes": 7936,
-  "mcpToolListJsonBytes": 63243
-=======
   "claudeSystemAppendBytes": 540,
   "codexAdditionalContextBytes": 603,
-  "mcpToolListJsonBytes": 69641
->>>>>>> theirs
+  "mcpToolListJsonBytes": 69340
 }
