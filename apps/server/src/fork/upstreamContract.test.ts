@@ -99,8 +99,8 @@ const forkPromptDeviations: ReadonlyArray<{
 }> = [
   {
     path: "packages/provider-core/src/server/orchestrationInstructions.ts",
-    declaration: "T3_CODE_ORCHESTRATION_SECTIONS",
-    upstreamText: "upstreamPrompts/T3_CODE_ORCHESTRATION_SECTIONS.txt",
+    declaration: "t3CodeOrchestrationSections",
+    upstreamText: "upstreamPrompts/t3CodeOrchestrationSections.txt",
   },
   {
     path: "packages/provider-core/src/server/orchestrationInstructions.ts",
