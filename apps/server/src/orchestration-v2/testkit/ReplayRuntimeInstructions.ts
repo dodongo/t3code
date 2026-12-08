@@ -321,17 +321,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
         const sendsNotes = recordedNotes || deliveredNotes.get(promptSessionId) !== expected;
         pendingPrompt = {
           sessionId: promptSessionId,
-<<<<<<< HEAD
-          // Recorders normalize the notes they keep, so a recorded block stands for this model's.
-          notes: recordedNotes !== undefined || resend ? expected : undefined,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          // Recorders normalize the notes they keep, so a recorded block stands for this model's.
-          notes: recordedNotes !== undefined || resend ? expected : undefined,
-          compact: false,
-=======
           notes: sendsNotes ? expected : undefined,
-          compact: false,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
           compactionsAtSend: compactionCounts.get(promptSessionId) ?? 0,
         };
         if (!sendsNotes || lastText === expected) return entry;

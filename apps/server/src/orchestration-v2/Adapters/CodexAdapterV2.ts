@@ -950,21 +950,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
-<<<<<<< HEAD
-    readonly agentFeedback?: AgentFeedbackMode;
-    readonly browserToolsAvailable?: boolean;
-    readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    readonly agentFeedback?: AgentFeedbackMode;
-    readonly browserToolsAvailable?: boolean;
-    readonly deviceToolsAvailable?: boolean;
-    /** ChatGPT token sharing does not accept service tiers. */
-    readonly omitServiceTier?: boolean;
-=======
-    /** ChatGPT token sharing does not accept service tiers. */
-    readonly omitServiceTier?: boolean;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
@@ -1015,37 +1001,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     );
     const t3Context =
       input.hasT3Mcp === true
-<<<<<<< HEAD
-        ? buildCodexAdditionalContext(
-            {
-              model: input.modelSelection.model,
-              reasoningEffort: effort ?? undefined,
-              agentFeedback: input.agentFeedback ?? "off",
-            },
-            {
-              browser: input.browserToolsAvailable ?? true,
-              device: input.deviceToolsAvailable ?? false,
-              nativeSubagents: input.subscriptionSharing !== true,
-            },
-          )
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        ? buildCodexAdditionalContext(
-            {
-              model: input.modelSelection.model,
-              reasoningEffort: effort ?? undefined,
-              agentFeedback: input.agentFeedback ?? "off",
-            },
-            {
-              browser: input.browserToolsAvailable ?? true,
-              device: input.deviceToolsAvailable ?? false,
-            },
-          )
-=======
         ? buildCodexAdditionalContext({
             model: input.modelSelection.model,
             reasoningEffort: effort ?? undefined,
           })
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         : undefined;
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
@@ -8484,19 +8443,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
-<<<<<<< HEAD
-              agentFeedback: turnInput.agentFeedback ?? "off",
-              browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
-              deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-              agentFeedback: turnInput.agentFeedback ?? "off",
-              browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
-              deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
-              omitServiceTier: adapterOptions.resolveRuntime !== undefined,
-=======
-              omitServiceTier: adapterOptions.resolveRuntime !== undefined,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });

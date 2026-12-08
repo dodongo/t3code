@@ -1742,17 +1742,11 @@ const make = Effect.gen(function* () {
             const boundWorktreePath = current?.thread.worktreePath ?? null;
             // A retry prepares the workspace the accepted launch asked for, not the
             // retry's own strategy, whose defaults may resolve differently.
-<<<<<<< HEAD
-            const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
+            const accepted = currentRun?.workspacePreparation;
             const retryStrategy =
               Option.isSome(launchReceipt) && accepted?.type === "root"
                 ? accepted
                 : workspaceStrategy;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-            const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
-=======
-            const accepted = currentRun?.workspacePreparation;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             const preparationStrategy: ThreadLaunchWorkspaceStrategy =
               Option.isSome(launchReceipt) &&
               (accepted?.type === "worktree" || accepted?.type === "existing_worktree")

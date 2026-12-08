@@ -74,9 +74,9 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
-import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -174,22 +174,16 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        ProviderAdapterRegistry.layerFromAdapters([]),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
-<<<<<<< HEAD
         Layer.mock(ThreadWorktreeRestore)({
           markSetupPending: () => Effect.void,
           pendingSetup: () => Effect.undefined,
           setupDone: () => Effect.void,
           runSetupOnce: (_worktreePath, setup) => setup,
         }),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        Layer.mock(ThreadWorktreeRestore)({ takeRecreated: () => Effect.undefined }),
-=======
-        Layer.mock(ThreadWorktreeRestore)({ takeRecreated: () => Effect.undefined }),
-        ProviderAdapterRegistry.layerFromAdapters([]),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
@@ -525,7 +519,6 @@ function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly skillPolicy?: {
     readonly driver: "codex" | "antigravity";
-    readonly deniedSkills: readonly string[];
     readonly supported?: boolean;
   };
   readonly manualContinuation?: boolean;
@@ -1248,7 +1241,7 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(
-    (_request: Parameters<ProviderSessionManager.ProviderSessionManagerV2Shape["open"]>[0]) =>
+    (_request?: Parameters<ProviderSessionManager.ProviderSessionManagerV2Shape["open"]>[0]) =>
       input.sideChat !== undefined
         ? Effect.succeed(sideChatSession as never)
         : input.interruptOpen === true
@@ -1348,6 +1341,8 @@ function makeLocalCommandHarness(input: {
       Effect.succeed({
         cwd: thread.worktreePath ?? "/tmp/native-account-command",
         runtimeMode: thread.runtimeMode,
+        deniedSkills: thread.deniedSkills ?? [],
+        delegationProfile: thread.delegationProfile,
       } as never),
   );
   const updateWorktreeSubmodules = vi.fn<
@@ -1523,18 +1518,9 @@ function makeLocalCommandHarness(input: {
           turnCompleted: () => Effect.void,
           runSettled: (report) => Effect.sync(() => void settledRuns.push(report.status)),
         }),
-        input.skillPolicy === undefined
-          ? Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: resolveRuntimePolicy })
-          : Layer.mock(RuntimePolicy.RuntimePolicyV2)({
-              resolve: ({ thread }) =>
-                Effect.succeed({
-                  runtimeMode: thread.runtimeMode,
-                  interactionMode: thread.interactionMode,
-                  cwd: thread.worktreePath,
-                  deniedSkills: thread.deniedSkills ?? [],
-                  delegationProfile: thread.delegationProfile,
-                }),
-            }),
+        Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+          resolve: resolveRuntimePolicy,
+        }),
       ),
     ),
   );
@@ -1606,7 +1592,7 @@ effectIt.effect.each([
     return Effect.gen(function* () {
       yield* harness.start;
       if (skillPolicy.allowed) {
-        expect(harness.open.mock.calls[0]?.[0].runtimePolicy.deniedSkills).toEqual(
+        expect(harness.open.mock.calls[0]?.[0]?.runtimePolicy.deniedSkills).toEqual(
           skillPolicy.deniedSkills,
         );
       } else {
@@ -1904,7 +1890,7 @@ effectIt.effect(
           failReadsAfterRunning: true,
         });
         const open = harness.open.getMockImplementation()!;
-        harness.open.mockImplementation((request) =>
+        harness.open.mockImplementation(() =>
           Effect.gen(function* () {
             expect(yield* git(worktreePath, ["branch", "--show-current"])).toBe("feature/restore");
             expect(yield* git(worktreePath, ["rev-parse", "HEAD"])).toBe(expected.tip);
@@ -1922,7 +1908,7 @@ effectIt.effect(
               ).toBe(expected.upstream);
             }
             expect(yield* branchConfig("t3-merge-base")).toBe(expected.base);
-            return yield* open(request);
+            return yield* open();
           }).pipe(Effect.orDie),
         );
 
@@ -2185,7 +2171,6 @@ effectIt.effect(
     }),
 );
 
-<<<<<<< HEAD
 const ran = { status: "completed", checkpoint: "ready" };
 const removed = { status: "cancelled", checkpoint: null };
 // A queued message whose prompt now belongs to the run at `ordinal`.
@@ -2272,65 +2257,6 @@ effectIt.effect.each([
   }),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it("finds abandoned turns in a long history reading each record a bounded number of times", () => {
-  let reads = 0;
-  const counted = <T extends object>(record: T): T =>
-    new Proxy(record, {
-      get: (target, key, receiver) => {
-        reads += 1;
-        return Reflect.get(target, key, receiver);
-      },
-    });
-  const providerThreadId = ProviderThreadId.make("provider-thread-long-history");
-  const endings = ["failed", "interrupted", "cancelled"] as const;
-  const runs = [];
-  const attempts = [];
-  const providerTurns = [];
-  for (let index = 0; index < 2_000; index += 1) {
-    // Every tenth run ended without completing, after a steering restart.
-    const status = index % 10 === 0 ? endings[(index / 10) % endings.length]! : "completed";
-    const attemptIds = status === "completed" ? [`a${index}`] : [`a${index}-steered`, `a${index}`];
-    runs.push({
-      id: `r${index}`,
-      ordinal: index + 1,
-      status,
-      providerThreadId,
-      activeAttemptId: attemptIds.at(-1),
-    });
-    for (const attemptId of attemptIds) {
-      attempts.push({ id: attemptId, runId: `r${index}` });
-      const running = attemptId === "a10-steered" || attemptId === "a20" || attemptId === "a21";
-      providerTurns.push({
-        id: `t-${attemptId}`,
-        providerThreadId,
-        runAttemptId: attemptId,
-        status: running ? "running" : "completed",
-      });
-    }
-  }
-  const projection = {
-    runs: runs.map(counted),
-    attempts: attempts.map(counted),
-    providerTurns: providerTurns.map(counted),
-  } as unknown as Parameters<typeof ProviderTurnStart.abandonedProviderTurns>[0];
-
-  const abandoned = ProviderTurnStart.abandonedProviderTurns(
-    projection,
-    { ordinal: 2_001 },
-    providerThreadId,
-  );
-
-  expect(abandoned.map(({ turn, run }) => [turn.id, run.id])).toEqual([
-    ["t-a10-steered", "r10"],
-    ["t-a20", "r20"],
-  ]);
-  const records = runs.length + attempts.length + providerTurns.length;
-  expect(reads).toBeLessThanOrEqual(4 * records);
-});
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 effectIt.effect("sends new steering text when restarting a manual continuation", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
@@ -2591,12 +2517,12 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
           .pipe(Effect.as({} as never), Effect.orDie),
       );
       const open = harness.open.getMockImplementation()!;
-      harness.open.mockImplementation((request) =>
+      harness.open.mockImplementation(() =>
         Effect.gen(function* () {
           expect(yield* fileSystem.exists(worktreePath).pipe(Effect.orDie)).toBe(true);
           yield* Deferred.succeed(openEntered, undefined);
           if (order === "startup-first") yield* Deferred.await(release);
-          return yield* open(request);
+          return yield* open();
         }),
       );
       let cleanupEntered = false;
@@ -2699,10 +2625,8 @@ effectIt.effect.each([
         failReadsAfterRunning: true,
       });
       const open = harness.open.getMockImplementation()!;
-      harness.open.mockImplementation((request) =>
-        Effect.sync(() => order.push("provider session opened")).pipe(
-          Effect.andThen(open(request)),
-        ),
+      harness.open.mockImplementation(() =>
+        Effect.sync(() => order.push("provider session opened")).pipe(Effect.andThen(open())),
       );
       // The reservation CheckpointRollbackServiceV2.execute holds around its
       // isolation check, provider rollback, and git restore of `restorePath`.

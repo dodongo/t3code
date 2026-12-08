@@ -39,13 +39,8 @@ import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
-<<<<<<< HEAD
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-  readAntigravityExecutedModel,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
@@ -88,7 +83,6 @@ const AntigravityProviderCapabilitiesV2 = {
   tools: {
     ...AcpProviderCapabilitiesV2.tools,
     supportsMcpTools: true,
-    supportsBackgroundWait: true,
   },
   subagents: {
     ...AcpProviderCapabilitiesV2.subagents,
@@ -290,16 +284,8 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
-<<<<<<< HEAD
-    // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
-    deferMcpTools: "proxy",
-    sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
-=======
     omitAcpMcpFallbackInstructions: true,
     appendsSystemPrompt: antigravityAppendsSystemPrompt,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
@@ -388,19 +374,9 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-<<<<<<< HEAD
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          watchPromptOutcome: (sessionId: string) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
-=======
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             readAntigravityChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,

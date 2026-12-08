@@ -17,12 +17,7 @@ import {
   boundedTimelineEncodedBytes,
   computeLatestLocalTurnOrdinal,
   decodeThreadHistoryCursor,
-<<<<<<< HEAD
   OLDER_THREAD_HISTORY_PAGE_POLICY,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  encodeThreadHistoryCursor,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
   selectHistoryPageFromCursor,

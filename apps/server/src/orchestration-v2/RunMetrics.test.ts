@@ -109,26 +109,6 @@ describe("makeRunOutcomeRecorder", () => {
       assert.strictEqual(histogramSum("t3_run_duration"), 600_000);
     }),
   );
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it.effect("does not count a rollback of a run that already finished", () =>
-    Effect.gen(function* () {
-      // A fresh recorder stands in for a restart, which forgets the runs already counted.
-      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
-      yield* record([
-        runUpdated(1, "p2", {
-          id: RunId.make("run:metrics:rolled-back"),
-          status: "rolled_back",
-          startedAt: at("2026-10-19T12:00:30.000Z"),
-          completedAt: at("2026-10-20T09:00:00.000Z"),
-        }),
-      ]);
-
-      assert.deepStrictEqual(yield* runSnapshots("p2"), []);
-    }),
-  );
-=======
 
   it.effect("labels a run on Antigravity's default model with the default's family", () =>
     Effect.gen(function* () {
@@ -153,7 +133,6 @@ describe("makeRunOutcomeRecorder", () => {
       assert.strictEqual(counter?.attributes?.["modelFamily"], "gemini");
     }),
   );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("EventSink run outcomes", () => {

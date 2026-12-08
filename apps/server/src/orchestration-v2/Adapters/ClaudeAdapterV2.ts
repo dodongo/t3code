@@ -1881,16 +1881,12 @@ export const layerQueryRunner: Layer.Layer<
               }
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
-<<<<<<< HEAD
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,
             input.threadId,
           ),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
           ...claudeMcpEnvironment(mcpServers),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
@@ -2699,64 +2695,10 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-<<<<<<< HEAD
-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for t3_background_wait.
-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
-
-### Background work you wait on
-
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. Load deferred tools with ToolSearch first.
-`;
-
-// Claude 5.1+ returns text written before a tool call as a progress update, which the API
-// returns only as a summary.
-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
-### Text the user must read mid-turn
-
-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
-`;
-
-// Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-// Claude Code defers MCP tools behind ToolSearch, so the agent only finds
-// t3_background_wait when the system prompt says when to reach for it.
-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
-
-### Background work you wait on
-
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
-`;
-
-// Claude 5.1+ returns text written before a tool call as a progress update, which the API
-// returns only as a summary.
-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
-### Text the user must read mid-turn
-
-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
-`;
-
-// Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
-=======
 interface ClaudeSkillDenyPolicy {
   readonly names: readonly string[];
   readonly readRules: readonly string[];
 }
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -2960,31 +2902,12 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-<<<<<<< HEAD
-        }) +
-          (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
-            ? ""
-            : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (deviceInstructions
-                ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        }) +
-          (input.mcpServers === undefined
-            ? ""
-            : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (deviceInstructions
-                ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
-=======
-          agentFeedback: input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off"),
+          agentFeedback:
+            input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
+              ? "off"
+              : (input.agentFeedback ?? "off"),
         }),
         ...(input.instructions ? [input.instructions] : []),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -3167,7 +3090,6 @@ export function claudeMcpQueryOverrides(input: {
   };
 }
 
-<<<<<<< HEAD
 function claudeUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
 ): NonNullable<ClaudeQueryOptions["mcpServers"]> {
@@ -3212,13 +3134,10 @@ function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], 
   } as ClaudeHttpMcpServer;
 }
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-/** The t3-code server's endpoint and bearer token, for commands the agent runs. */
 export function claudeMcpEnvironment(
   mcpServers: ClaudeQueryOptions["mcpServers"],
 ): Record<string, string> {
-  const server = mcpServers?.["t3-code"];
+  const server = mcpServers?.[CLAUDE_T3_MCP_SERVER];
   if (server?.type !== "http") return {};
   const authorization = server.headers?.Authorization;
   if (authorization === undefined) return {};
@@ -3228,7 +3147,6 @@ export function claudeMcpEnvironment(
   };
 }
 
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 function providerSession(input: {
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   readonly providerInstanceId: ProviderInstanceId;
@@ -4299,6 +4217,16 @@ const decodeClaudeSubagentCacheSettings = Schema.decodeUnknownEffect(
     ),
   ),
 );
+const decodeClaudeCompactSettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      autoCompactEnabled: Schema.optionalKey(Schema.Unknown),
+      autoCompactWindow: Schema.optionalKey(Schema.Unknown),
+      modelSettings: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+);
+const decodeClaudeCompactWindow = Schema.decodeUnknownOption(Schema.Int);
 const decodeClaudeEnvSettings = Schema.decodeUnknownEffect(
   fromLenientJson(
     Schema.StructWithRest(
@@ -6011,6 +5939,7 @@ interface ActiveClaudeTurnContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   contextLimits: ClaudeContextLimits | undefined;
+  readonly autoCompactWindow: string;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
@@ -6702,29 +6631,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const appliedContextWindows = new Map<string, number>();
   // Results report the model's full window; outside the catalog it is the fallback source.
   const reportedContextWindows = new Map<string, number>();
-<<<<<<< HEAD
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
   const claudeApiModelId = (modelSelection: ModelSelection): string =>
     compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     appliedContextWindows.get(claudeApiModelId(modelSelection)) ??
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
-<<<<<<< HEAD
-    claudeReportedContextWindow(
-      reportedContextWindows,
-      compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId,
-    ) ??
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    reportedContextWindows.get(
-      compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId,
-    ) ??
-=======
-    reportedContextWindows.get(claudeApiModelId(modelSelection)) ??
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+    claudeReportedContextWindow(reportedContextWindows, claudeApiModelId(modelSelection)) ??
     null;
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
@@ -6831,6 +6745,71 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     resolveClaudeEnv(cwd, launchArgSettings, "ENABLE_TOOL_SEARCH").pipe(
       Effect.map(claudeToolSearchOverride),
     );
+
+  const resolveAutoCompactWindow = Effect.fn("ClaudeAdapterV2.resolveAutoCompactWindow")(function* (
+    cwd: string | null,
+    modelSelection: ModelSelection,
+    launchArgSettings: ClaudeSdkSettings | undefined,
+  ) {
+    for (const name of ["DISABLE_COMPACT", "DISABLE_AUTO_COMPACT"]) {
+      const value = yield* resolveClaudeEnv(cwd, launchArgSettings, name);
+      if (value !== undefined && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()))
+        return "";
+    }
+    const launchEnabled = launchArgSettings?.autoCompactEnabled;
+    let autoCompactEnabled = typeof launchEnabled === "boolean" ? launchEnabled : undefined;
+    for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
+      if (autoCompactEnabled !== undefined) break;
+      const settings = yield* fileSystem.readFileString(settingsFile).pipe(
+        Effect.flatMap(decodeClaudeCompactSettings),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (typeof settings?.autoCompactEnabled === "boolean") {
+        autoCompactEnabled = settings.autoCompactEnabled;
+      }
+    }
+    if (autoCompactEnabled === false) return "";
+    if (adapterOptions.settings.autoCompactWindow !== "")
+      return adapterOptions.settings.autoCompactWindow;
+    const validWindow = (value: unknown) => {
+      const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
+      return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000
+        ? String(selected)
+        : undefined;
+    };
+    const envValue = yield* resolveClaudeEnv(
+      cwd,
+      launchArgSettings,
+      "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    );
+    const envWindow = envValue === undefined ? undefined : validWindow(Number(envValue));
+    if (envWindow !== undefined) return envWindow;
+    const model = compileClaudeModelSelection(modelSelection).apiModelId.replace(/\[1m\]$/i, "");
+    const windowFrom = (settings: unknown) => {
+      if (typeof settings !== "object" || settings === null) return undefined;
+      const models = Reflect.get(settings, "modelSettings");
+      const modelSetting =
+        typeof models === "object" && models !== null ? Reflect.get(models, model) : undefined;
+      const modelWindow =
+        typeof modelSetting === "object" && modelSetting !== null
+          ? Reflect.get(modelSetting, "autoCompactWindow")
+          : undefined;
+      return modelWindow === "auto"
+        ? ""
+        : (validWindow(modelWindow) ?? validWindow(Reflect.get(settings, "autoCompactWindow")));
+    };
+    const launchWindow = windowFrom(launchArgSettings);
+    if (launchWindow !== undefined) return launchWindow;
+    for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
+      const settings = yield* fileSystem.readFileString(settingsFile).pipe(
+        Effect.flatMap(decodeClaudeCompactSettings),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const value = windowFrom(settings);
+      if (value !== undefined) return value;
+    }
+    return "";
+  });
 
   const resolveSkillDeny = Effect.fn("ClaudeAdapterV2.resolveSkillDeny")(function* (
     names: readonly string[],
@@ -7639,7 +7618,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
           const maxTokens =
             context.contextLimits?.maxTokens ?? claudeContextWindow(context.input.modelSelection);
-          const autoCompactThreshold = context.contextLimits?.autoCompactThreshold;
+          const configuredWindow = Number(context.autoCompactWindow);
+          const autoCompactThreshold =
+            context.contextLimits === undefined
+              ? configuredWindow > 0 && (maxTokens === null || configuredWindow < maxTokens)
+                ? configuredWindow - 33_000
+                : undefined
+              : context.contextLimits.autoCompactThreshold;
           const tokenUsage =
             typeof usage === "number"
               ? {
@@ -14970,19 +14955,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-<<<<<<< HEAD
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
-          const queryOptions = makeClaudeQueryOptions({
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          const queryOptions = makeClaudeQueryOptions({
-=======
           const queryOptionsInput = {
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -15481,9 +15460,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     );
             const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
             yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
+            const autoCompactWindow = yield* resolveAutoCompactWindow(
+              querySession.settingsCwd,
+              turnInput.modelSelection,
+              querySession.launchArgSettings,
+            );
             const context: ActiveClaudeTurnContext = {
               input: turnInput,
               contextLimits: undefined,
+              autoCompactWindow,
               queryPolicy: querySession.queryPolicy,
               nativeThreadId,
               nativeTurnId,
@@ -15999,7 +15984,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
-            const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
+            const skills = yield* userInvocableSkills(
+              currentTurn.input.runtimePolicy.cwd,
+              deniedSkillsForTurn(currentTurn.input),
+            );
             if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                 driver: CLAUDE_PROVIDER,
@@ -16059,15 +16047,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
-=======
-              skills: yield* userInvocableSkills(
-                currentTurn.input.runtimePolicy.cwd,
-                deniedSkillsForTurn(currentTurn.input),
-              ),
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),
