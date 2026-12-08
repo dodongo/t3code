@@ -2,7 +2,7 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type { ProjectionStoreV2Shape } from "../../orchestration-v2/ProjectionStore.ts";
-import { pruneBlocker } from "./eligibility.ts";
+import { liveRunStatuses, pruneBlocker } from "./eligibility.ts";
 
 export const readPruneBlocker = Effect.fn("threadPrune.readBlocker")(function* (
   store: ProjectionStoreV2Shape,
@@ -26,10 +26,11 @@ export const readPruneBlocker = Effect.fn("threadPrune.readBlocker")(function* (
     cutoff,
   );
   if (preliminary !== null) return preliminary;
-  const { runs, runtimeRequests } = yield* store.getThreadRecords(threadId, [
-    "runs",
-    "runtimeRequests",
-  ]);
+  const { runs, runtimeRequests } = yield* store.getThreadRecords(
+    threadId,
+    ["runs", "runtimeRequests"],
+    { runStatuses: liveRunStatuses, runtimeRequestStatuses: ["pending"] },
+  );
   const shell = yield* store.getThreadShell(threadId);
   if (shell === null) return pruneBlocker(null, cutoff);
   const bindings = yield* store.getPruneBindings(threadId);
@@ -40,9 +41,7 @@ export const readPruneBlocker = Effect.fn("threadPrune.readBlocker")(function* (
       runStatuses: runs.map((run) => run.status),
       ...bindings,
       pendingBackground: (shell.pendingBackgroundTasks?.length ?? 0) > 0,
-      pendingRequest:
-        shell.pendingRuntimeRequest !== null ||
-        runtimeRequests.some((request) => request.status === "pending"),
+      pendingRequest: shell.pendingRuntimeRequest !== null || runtimeRequests.length > 0,
     },
     cutoff,
   );

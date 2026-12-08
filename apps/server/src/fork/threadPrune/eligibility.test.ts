@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { pruneBlocker, type PruneFacts } from "./eligibility.ts";
+import { liveRunStatuses, pruneBlocker, type PruneFacts } from "./eligibility.ts";
 
 const idle: PruneFacts = {
   updatedAt: 0,
@@ -14,6 +14,11 @@ const idle: PruneFacts = {
 describe(pruneBlocker, () => {
   it("accepts idle threads with terminal history", () => expect(pruneBlocker(idle, 1)).toBeNull());
   it("keeps deleted threads out of selection", () => expect(pruneBlocker(null, 1)).toBe("deleted"));
+  it("reads every unfinished run status", () =>
+    expect(liveRunStatuses).toEqual(["preparing", "queued", "starting", "running", "waiting"]));
+  it.each(liveRunStatuses)("keeps a thread with a %s run", (status) =>
+    expect(pruneBlocker({ ...idle, runStatuses: [status] }, 1)).toBe("active-run"),
+  );
   it.each([
     [{ updatedAt: 1 }, "recent"],
     [{ pinned: true }, "pinned"],
