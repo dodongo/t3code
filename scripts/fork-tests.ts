@@ -3,16 +3,14 @@
 // fork-known-failures.json, refuses a Node major other than package.json's
 // engines, and stops individual processes that go idle.
 //
-//   node scripts/fork-tests.ts [vitest args]   run tests without the known failures
+//   node scripts/fork-tests.ts --gate          run the fork's own tests within the pre-push budget
+//   node scripts/fork-tests.ts <files>         spot-check upstream test files without the known failures
+//   node scripts/fork-tests.ts                 run the full suite, only after a rebase onto a release
 //   node scripts/fork-tests.ts --recheck       run only the known failures, to drop fixed ones
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { integrationTestFile, selectPostPushTests } from "./changed-test-selection.ts";
 
 export interface KnownFailure {
   readonly file: string;
@@ -21,28 +19,37 @@ export interface KnownFailure {
 }
 
 const root = NodePath.resolve(import.meta.dirname, "..");
-export const forkTestRoots = ["apps/server/src/fork/", "packages/contracts/src/fork/"] as const;
-export const postPushSeamFiles = [
-  "apps/server/src/orchestration-v2/SteeringCompletion.integration.test.ts",
-  "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
-  "apps/server/src/orchestration-v2/SelectionRestart.integration.test.ts",
-  "apps/server/src/mcp/OrchestratorMcpService.test.ts",
-];
 
-export function postPushTestFiles(): ReadonlyArray<string> {
-  return [
-    ...postPushSeamFiles,
-    ...forkTestRoots.flatMap((dir) =>
-      NodeFS.readdirSync(NodePath.join(root, dir), { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && integrationTestFile.test(entry.name))
-        .map((entry) =>
-          NodePath.relative(root, NodePath.join(entry.parentPath, entry.name))
-            .split(NodePath.sep)
-            .join("/"),
-        )
-        .sort(),
-    ),
-  ];
+/** Wall-clock budget for the whole gate run. A slower run fails the push. */
+export const gateBudgetMs = 60_000;
+/** Per-test limit in the gate, stretched only while the machine is overloaded. */
+export const gateTestLimitMs = 2_000;
+const testFile = /\.test\.[cm]?[jt]sx?$/;
+
+/** The fork's own tests: test files added or renamed since the upstream release tag. */
+export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
+  const fields = nameStatus.split("\0").filter(Boolean);
+  const files: Array<string> = [];
+  for (let index = 0; index < fields.length;) {
+    const status = fields[index]!;
+    const paths = status.startsWith("R") ? 2 : 1;
+    const path = fields[index + paths];
+    if (path === undefined) throw new Error(`Truncated git diff entry: ${status}`);
+    if ((status === "A" || status.startsWith("R")) && testFile.test(path)) files.push(path);
+    index += paths + 1;
+  }
+  return files.sort();
+}
+
+function gitOutput(args: ReadonlyArray<string>): string {
+  const result = NodeChildProcess.spawnSync("git", ["-c", "core.quotePath=false", ...args], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} exited with ${result.status}: ${result.stderr.trim()}`);
+  }
+  return result.stdout;
 }
 
 const targetedIdleLimitMs = 30_000;
@@ -296,6 +303,39 @@ async function runFullSuite(filterArgs: ReadonlyArray<string>): Promise<number> 
   return aggregateExitCode(reports.map(({ code }) => code));
 }
 
+async function runGate(): Promise<number> {
+  const started = performance.now();
+  const base = gitOutput(["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]).trim();
+  const files = forkTestFiles(
+    gitOutput(["diff", "--name-status", "-z", "--find-renames", "--diff-filter=AR", base, "HEAD"]),
+  );
+  if (files.length === 0) throw new Error(`No fork test files found since ${base}.`);
+  const budget = AbortSignal.timeout(gateBudgetMs);
+  const code = await runTests(
+    vitePlus,
+    [...vitestRunArgs, "--fileParallelism", ...files],
+    {
+      ...fullSuiteEnvironment(process.env),
+      FORK_TEST_LIMIT_MS: String(gateTestLimitMs),
+      T3CODE_RENDER_REPORT_DIR: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-renders-")),
+    },
+    "fork gate",
+    targetedIdleLimitMs,
+    budget,
+  );
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  if (budget.aborted) {
+    console.error(
+      `fork-tests: the fork's ${files.length} test files ran past the ${gateBudgetMs / 1000} s budget; make the slowest ones faster.`,
+    );
+    return 1;
+  }
+  console.log(
+    `fork-tests: ${files.length} fork test files since ${base}: exit ${code}, ${seconds}s`,
+  );
+  return code;
+}
+
 async function main(argv: ReadonlyArray<string>): Promise<number> {
   requireEnginesNode();
   const failures = readKnownFailures(
@@ -320,22 +360,11 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (argv.some((arg) => arg === "-t" || arg.startsWith("--testNamePattern"))) {
     throw new Error("fork-tests sets -t itself; run vp test directly to filter by name.");
   }
-  const filterArgs = failures.length === 0 ? [] : ["-t", skipPattern(failures)];
-  if (argv[0] === "--post-push") {
-    if (argv.length > 2) throw new Error("Usage: fork-tests --post-push [ref]");
-
-    const files = await selectPostPushTests(
-      root,
-      Option.fromNullishOr(argv[1]),
-      postPushTestFiles(),
-    ).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
-    for (const file of files) {
-      if (!NodeFS.statSync(NodePath.join(root, file), { throwIfNoEntry: false })?.isFile()) {
-        throw new Error(`Post-push list names a missing test file: ${file}`);
-      }
-    }
-    return runVitest([...files, ...filterArgs]);
+  if (argv[0] === "--gate") {
+    if (argv.length > 1) throw new Error("Usage: fork-tests --gate");
+    return runGate();
   }
+  const filterArgs = failures.length === 0 ? [] : ["-t", skipPattern(failures)];
   return argv.length === 0 ? runFullSuite(filterArgs) : runVitest([...argv, ...filterArgs]);
 }
 

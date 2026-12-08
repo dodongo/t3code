@@ -4,24 +4,20 @@ import { forkTestTimeLimit, loadScaledLimit } from "./testTimeLimit.ts";
 
 describe("loadScaledLimit", () => {
   it("keeps the limit while the load fits the CPUs", () => {
-    expect(loadScaledLimit(2_000, 9, 18)).toBe(2_000);
-    expect(loadScaledLimit(2_000, 18, 18)).toBe(2_000);
+    expect(loadScaledLimit(1_000, 9, 18)).toBe(1_000);
+    expect(loadScaledLimit(1_000, 18, 18)).toBe(1_000);
   });
 
   it("stretches the limit by the load per CPU", () => {
-    expect(loadScaledLimit(2_000, 27, 18)).toBe(3_000);
+    expect(loadScaledLimit(1_000, 27, 18)).toBe(1_500);
   });
 });
 
 describe("forkTestTimeLimit", () => {
-  it("fails only a fork test that runs past its limit", () => {
-    const fork = "/repo/apps/server/src/fork/example.test.ts";
-    expect(() => forkTestTimeLimit(fork, "slow", 2_001, 2_000)).toThrow(
-      "slow took 2001.0 ms (fork test limit: 2000 ms)",
+  it("fails a test that runs past its limit", () => {
+    expect(() => forkTestTimeLimit("slow", 1_001, 1_000)).toThrow(
+      "slow took 1001.0 ms (fork test limit: 1000 ms)",
     );
-    expect(() => forkTestTimeLimit(fork, "fast", 2_000, 2_000)).not.toThrow();
-    expect(() =>
-      forkTestTimeLimit("/repo/apps/server/src/mcp/example.test.ts", "slow", 9_000, 2_000),
-    ).not.toThrow();
+    expect(() => forkTestTimeLimit("fast", 1_000, 1_000)).not.toThrow();
   });
 });

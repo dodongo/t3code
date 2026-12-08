@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   aggregateExitCode,
+  forkTestFiles,
   fullProcessPlan,
   fullSuiteEnvironment,
   readKnownFailures,
@@ -75,6 +76,29 @@ describe("skipPattern", () => {
     );
     assert.isFalse(pattern.test("suite reads (a) file."));
     assert.isTrue(pattern.test("suite reads a file"));
+  });
+});
+
+describe("forkTestFiles", () => {
+  it("keeps added and renamed test files and drops other changes", () => {
+    const nameStatus = [
+      ["A", "apps/server/src/fork/b.test.ts"],
+      ["A", "apps/server/src/fork/helper.ts"],
+      ["R100", "apps/web/old.test.tsx", "apps/web/src/new.browser.test.tsx"],
+      ["A", "apps/server/src/fork/a.integration.test.ts"],
+    ]
+      .flat()
+      .map((field) => `${field}\0`)
+      .join("");
+    assert.deepEqual(forkTestFiles(nameStatus), [
+      "apps/server/src/fork/a.integration.test.ts",
+      "apps/server/src/fork/b.test.ts",
+      "apps/web/src/new.browser.test.tsx",
+    ]);
+  });
+
+  it("fails on a truncated rename entry", () => {
+    assert.throws(() => forkTestFiles("R100\0apps/web/old.test.tsx\0"), "Truncated");
   });
 });
 
