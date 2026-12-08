@@ -38,10 +38,5 @@
     "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
     "test": "runs background Git in its own lane so user commands never queue behind it",
     "reason": "Upstream v0.1.12 also observes three background commands instead of six on this macOS runner. Clean v0.1.13 evidence: review-evidence/upstream-full-t3-4.log:30."
-  },
-  {
-    "file": "apps/server/src/serverSettings.test.ts",
-    "test": "publishes edits made before the restored settings watch is registered",
-    "reason": "Flaky upstream: the published change still holds the old responseStreamingMode. Run alone 15 times, it failed 6 times on clean v0.1.14 (c0eed7328d) and 4 times on fork dg/custom 5eb7560f43."
   }
 ]

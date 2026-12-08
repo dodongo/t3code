@@ -469,11 +469,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 
   it.effect.each([
-    { label: "valid", contents: '{"responseStreamingMode":"paragraph"}', readFirst: false },
-    { label: "malformed", contents: '{"defaultAutoPull": tru', readFirst: true },
+    { label: "valid", invalidEdit: undefined },
+    { label: "malformed", invalidEdit: '{"defaultAutoPull": tru' },
   ])(
-    "retries settings.json and publishes a $label edit after start cannot read it",
-    ({ contents, readFirst }) =>
+    "retries settings.json after start cannot read it and handles a $label edit",
+    ({ invalidEdit }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
@@ -515,16 +515,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
           const startError = yield* Effect.flip(service.start);
           assert.equal(startError.operation, "read-file");
-          assert.equal((yield* Effect.flip(service.getSettings)).operation, "read-file");
+          assert.equal((yield* service.getSettings).defaultRuntimeMode, "full-access");
 
           unreadable = false;
-          yield* fs.writeFileString(settingsPath, contents);
-          const current = readFirst ? yield* service.getSettings : undefined;
+          if (invalidEdit !== undefined) {
+            yield* fs.writeFileString(settingsPath, invalidEdit);
+            yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
+            yield* TestClock.adjust("1 second");
+            const snapshot = yield* service.getSettingsSnapshot;
+            assert.equal(Option.getOrThrow(snapshot.problem).runningOn, "kept-settings");
+            assert.equal(snapshot.settings.defaultRuntimeMode, "full-access");
+            assert.isUndefined(firstChange.pollUnsafe());
+          }
+          yield* fs.writeFileString(
+            settingsPath,
+            '{"defaultRuntimeMode":"approval-required","responseStreamingMode":"paragraph"}',
+          );
           yield* Queue.offer(events, { _tag: "Update", path: "settings.json" });
           yield* TestClock.adjust("1 second");
           const changed = Option.getOrThrow(yield* Fiber.join(firstChange));
-          assert.deepEqual(changed, current ?? (yield* service.getSettings));
-          assert.equal(changed.defaultRuntimeMode, readFirst ? "approval-required" : "full-access");
+          assert.deepEqual(changed, yield* service.getSettings);
+          assert.equal(changed.defaultRuntimeMode, "approval-required");
+          assert.equal(changed.responseStreamingMode, "paragraph");
         }).pipe(Effect.provide(settingsLayer));
       }),
   );
@@ -2019,21 +2031,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
         )
       `;
-      yield* fileSystem.writeFileString(
-        serverConfig.settingsPath,
-        '{"defaultRuntimeMode":"full-access"}',
-      );
-      assert.equal((yield* serverSettings.getSettings).defaultRuntimeMode, "full-access");
-      const changes = yield* serverSettings.subscribeChanges;
       yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
 
       yield* serverSettings.start;
       const { settings, problem: fileProblem } = yield* serverSettings.getSettingsSnapshot;
       const problem = Option.getOrThrow(fileProblem);
-      assert.equal(
-        Option.getOrThrow(yield* Stream.runHead(changes)).defaultRuntimeMode,
-        "approval-required",
-      );
+      assert.equal((yield* serverSettings.getSettings).defaultRuntimeMode, "approval-required");
       assert.equal(problem.path, serverConfig.settingsPath);
       assert.equal(problem.runningOn, "defaults");
       assert.isNotEmpty(problem.issues);
