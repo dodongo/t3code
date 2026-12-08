@@ -126,6 +126,16 @@ it.effect("t3_task_add_time adds up minutes on a running task and refuses a fini
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("adding time to one task does not wait on another task's stop decision", () =>
+  Effect.gen(function* () {
+    const taskTime = yield* DelegatedTaskTime.DelegatedTaskTime;
+    yield* taskTime
+      .withDeadlineDecision(NodeId.make("stopping"), Effect.never)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    assert.equal(yield* taskTime.addMinutes(NodeId.make("extended"), 5, 60_000), 5);
+  }).pipe(Effect.provide(DelegatedTaskTime.layerMemory)),
+);
+
 it.effect("a time-limit stop rechecks added time under the deadline lock", () =>
   Effect.gen(function* () {
     let reads = 0;
@@ -146,6 +156,8 @@ it.effect("a time-limit stop rechecks added time under the deadline lock", () =>
         Layer.mergeAll(
           Layer.mock(DelegatedTaskTime.DelegatedTaskTime)({
             addedMinutes: () => Effect.sync(() => (reads++ === 0 ? 0 : 1)),
+            changes: Stream.never,
+            withDeadlineDecision: (_taskId, decide) => decide,
           }),
           ServerSettings.layerTest({
             delegation: {

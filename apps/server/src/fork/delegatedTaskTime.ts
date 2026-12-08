@@ -1,5 +1,6 @@
 import { NodeId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,14 +22,6 @@ const AddedTime = Schema.Record(
 type AddedTime = typeof AddedTime.Type;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AddedTimeJson = Schema.fromJsonString(AddedTime);
-const deadlines = Semaphore.makeUnsafe(1);
-
-/**
- * Runs a time-limit stop decision so that no parent extends a task between the check of its
- * deadline and the stop.
- */
-export const withDeadlineDecision = <A, E, R>(decide: Effect.Effect<A, E, R>) =>
-  deadlines.withPermits(1)(decide);
 
 /** Minutes parents added to delegated tasks' profile time limits. */
 export class DelegatedTaskTime extends Context.Service<
@@ -48,6 +41,14 @@ export class DelegatedTaskTime extends Context.Service<
     ) => Effect.Effect<number | undefined, DelegatedTaskTimeError>;
     /** The id of each task that got added time. */
     readonly changes: Stream.Stream<NodeId>;
+    /**
+     * Runs a time-limit stop decision for one task so that no parent extends it between the
+     * check of its deadline and the stop.
+     */
+    readonly withDeadlineDecision: <A, E, R>(
+      taskId: NodeId,
+      decide: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("t3/fork/delegatedTaskTime") {}
 
@@ -61,6 +62,25 @@ const make = Effect.fnUntraced(function* (
   write: (added: AddedTime) => Effect.Effect<void, DelegatedTaskTimeError>,
 ) {
   const changes = yield* PubSub.unbounded<NodeId>();
+  const tasks = yield* KeyedLock.make<NodeId>();
+  const fileWrites = yield* Semaphore.make(1);
+  const addMinutes = Effect.fn("DelegatedTaskTime.addMinutes")(function* (
+    taskId: NodeId,
+    minutes: number,
+    profileDeadlineMs: number,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const kept = Object.fromEntries(
+      Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
+    );
+    const previous = kept[taskId]?.minutes ?? 0;
+    if (now >= profileDeadlineMs + previous * 60_000) return undefined;
+    const total = previous + minutes;
+    const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
+    yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
+    yield* PubSub.publish(changes, taskId);
+    return total;
+  });
   return DelegatedTaskTime.of({
     addedMinutes: Effect.fn("DelegatedTaskTime.addedMinutes")(
       function* (taskId: NodeId) {
@@ -71,24 +91,10 @@ const make = Effect.fnUntraced(function* (
       ),
       Effect.orElseSucceed(() => 0),
     ),
-    addMinutes: Effect.fn("DelegatedTaskTime.addMinutes")(function* (
-      taskId: NodeId,
-      minutes: number,
-      profileDeadlineMs: number,
-    ) {
-      const now = yield* Clock.currentTimeMillis;
-      const kept = Object.fromEntries(
-        Object.entries(yield* read).filter(([, entry]) => entry.keepUntilMs > now),
-      );
-      const previous = kept[taskId]?.minutes ?? 0;
-      if (now >= profileDeadlineMs + previous * 60_000) return undefined;
-      const total = previous + minutes;
-      const keepUntilMs = profileDeadlineMs + total * 60_000 + DAY_MS;
-      yield* write({ ...kept, [taskId]: { minutes: total, keepUntilMs } });
-      yield* PubSub.publish(changes, taskId);
-      return total;
-    }, withDeadlineDecision),
+    addMinutes: (taskId, minutes, profileDeadlineMs) =>
+      tasks.withLock(taskId, fileWrites.withPermit(addMinutes(taskId, minutes, profileDeadlineMs))),
     changes: Stream.fromPubSub(changes),
+    withDeadlineDecision: tasks.withLock,
   });
 });
 

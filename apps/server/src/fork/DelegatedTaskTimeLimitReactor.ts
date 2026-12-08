@@ -21,7 +21,7 @@ import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionMan
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
-import { DelegatedTaskTime, withDeadlineDecision } from "./delegatedTaskTime.ts";
+import { DelegatedTaskTime } from "./delegatedTaskTime.ts";
 
 const messagePrefix = "message:delegated-task-time-limit:";
 
@@ -250,7 +250,8 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                 return;
               }
               const runId = target.id;
-              const stopped = yield* withDeadlineDecision(
+              const stopped = yield* taskTime.withDeadlineDecision(
+                task.id,
                 Effect.gen(function* () {
                   const extended = profileLimit + (yield* taskTime.addedMinutes(task.id));
                   if ((yield* Clock.currentTimeMillis) < startedAt + extended * 60_000)
