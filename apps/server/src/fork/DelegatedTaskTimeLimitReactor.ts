@@ -98,7 +98,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
         const reactions = yield* KeyedLock.makeRunner<ThreadId>();
         const tracked = new Map<
           ThreadId,
-          { taskId: NodeId; handledPercent: number; stopped: Set<RunId> }
+          { taskId: NodeId; limit: number; handledPercent: number; stopped: Set<RunId> }
         >();
         const logFailure = (cause: unknown) =>
           Effect.logWarning("Delegated task time limit reaction failed", { cause });
@@ -161,12 +161,18 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
             yield* FiberMap.remove(timers, threadId);
             return;
           }
-          const limit = profileLimit + (yield* taskTime.addedMinutes(task.id));
+          const added = yield* taskTime.addedMinutes(task.id);
+          const limit = profileLimit + added;
           const previous = tracked.get(threadId);
           const state =
-            previous?.taskId === task.id
+            previous?.taskId === task.id && previous.limit === limit
               ? previous
-              : { taskId: task.id, handledPercent: 0, stopped: new Set<RunId>() };
+              : {
+                  taskId: task.id,
+                  limit,
+                  handledPercent: 0,
+                  stopped: previous?.taskId === task.id ? previous.stopped : new Set<RunId>(),
+                };
           tracked.set(threadId, state);
           if (task.status === "waiting") {
             yield* FiberMap.remove(timers, threadId);
@@ -264,7 +270,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
             } else if (reminder !== undefined) {
               const steered = yield* steerDelegatedChild(
                 threadId,
-                `${task.id}:${reminder.percent}`,
+                `${task.id}:${added > 0 ? `${limit}:` : ""}${reminder.percent}`,
                 reminder.text,
               ).pipe(
                 Effect.catch((cause) =>

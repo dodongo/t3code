@@ -62,6 +62,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as DelegatedTaskTime from "../fork/delegatedTaskTime.ts";
 import { start as startTimeLimit } from "../fork/DelegatedTaskTimeLimitReactor.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
@@ -4226,7 +4227,8 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
           },
         }),
         Effect.provide(
-          Layer.merge(
+          Layer.mergeAll(
+            DelegatedTaskTime.layerMemory,
             ServerSettings.layerTest({
               delegation: {
                 profiles: {
@@ -4278,11 +4280,11 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
       assert.lengthOf(attempts, 0);
       yield* TestClock.adjust("1 second");
       assert.lengthOf(attempts, sends ? 1 : 0);
-      yield* TestClock.adjust("11 seconds");
+      yield* TestClock.adjust("8 seconds");
       assert.lengthOf(attempts, sends ? 1 : 0);
       yield* TestClock.adjust("1 second");
       assert.lengthOf(attempts, sends ? 2 : 0);
-      yield* TestClock.adjust("3 seconds");
+      yield* TestClock.adjust("6 seconds");
       assert.deepEqual(
         attempts,
         sends
@@ -4292,7 +4294,7 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
                 dispatchMode: { type: "steer_active", targetRunId: activeId },
               },
               {
-                messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:95`),
+                messageId: MessageId.make(`message:delegated-task-time-limit:${task.id}:90`),
                 dispatchMode: { type: "steer_active", targetRunId: activeId },
               },
               { type: "run.interrupt", runId: activeId, reason: "time limit" },

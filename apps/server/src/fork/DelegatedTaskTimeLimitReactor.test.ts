@@ -168,7 +168,8 @@ type Scenario =
   | "starting"
   | "queued"
   | "second-run"
-  | "added-time";
+  | "added-time"
+  | "added-after-final";
 
 it.effect.each([
   "live reminders",
@@ -188,6 +189,7 @@ it.effect.each([
   "queued",
   "second-run",
   "added-time",
+  "added-after-final",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -363,11 +365,32 @@ it.effect.each([
       yield* TestClock.adjust("1 second");
       assert.deepEqual(
         attempts.map(({ commandId }) => commandId),
-        ["server:delegated-task-time-limit:task:75"],
+        ["server:delegated-task-time-limit:task:2:75"],
       );
       yield* TestClock.adjust("30 seconds");
       assert.equal(attempts.at(-1)?.type, "run.interrupt");
       assert.lengthOf(attempts, 3);
+      return;
+    }
+    if (scenario === "added-after-final") {
+      yield* TestClock.adjust("55 seconds");
+      assert.lengthOf(attempts, 2);
+      yield* (yield* DelegatedTaskTime.DelegatedTaskTime).addMinutes(taskId, 1, 60_000);
+      yield* TestClock.adjust("34 seconds");
+      assert.lengthOf(attempts, 2);
+      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("18 seconds");
+      yield* TestClock.adjust("12 seconds");
+      assert.deepEqual(
+        attempts.map(({ commandId }) => commandId),
+        [
+          "server:delegated-task-time-limit:task:75",
+          "server:delegated-task-time-limit:task:90",
+          "server:delegated-task-time-limit:task:2:75",
+          "server:delegated-task-time-limit:task:2:90",
+          "server:delegated-task-time-limit:task:100:child-run",
+        ],
+      );
       return;
     }
     if (scenario === "no reminders") {

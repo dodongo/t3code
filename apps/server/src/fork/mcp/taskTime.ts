@@ -27,7 +27,7 @@ const invalid = (message: string) =>
 export const toolkit = Toolkit.make(
   Tool.make("t3_task_add_time", {
     description:
-      "Add minutes to the time limit of one of your running delegated tasks. Add time only when it pays for itself, such as for performance work that saves more time later, or for a child close to a result as its time runs out. A task that already stopped continues on its thread with `t3_thread_send`, which starts a new task with the profile's time limit.",
+      "Add minutes to a running delegated task's time limit, only when it pays off, such as for performance work or a child close to a result. A stopped task continues with `t3_thread_send` under a new limit.",
     parameters: Schema.Struct({
       taskId: NodeId,
       minutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 120 })),

@@ -1,4 +1,5 @@
 import { NodeId } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -94,14 +95,12 @@ export const layer = Layer.effect(
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed<AddedTime>({})),
       Effect.mapError((cause) => new DelegatedTaskTimeError({ message: `${file}: ${cause}` })),
     );
-    const partial = `${file}.partial`;
-    const write = Effect.fn("DelegatedTaskTime.write")(
-      function* (added: AddedTime) {
-        yield* fs.writeFileString(partial, JSON.stringify(added));
-        yield* fs.rename(partial, file);
-      },
-      Effect.mapError((cause) => new DelegatedTaskTimeError({ message: `${file}: ${cause}` })),
-    );
+    const write = (added: AddedTime) =>
+      writeFileStringAtomically({ filePath: file, contents: JSON.stringify(added) }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError((cause) => new DelegatedTaskTimeError({ message: `${file}: ${cause}` })),
+      );
     return make(read, write);
   }),
 );
