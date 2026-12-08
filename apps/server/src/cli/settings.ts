@@ -7,7 +7,7 @@ import * as CliError from "effect/cli/CliError";
 
 import { expandHomePath } from "../os-jank.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { decodeSettingsFile, describeIssues } from "../serverSettings.ts";
+import { decodeSettingsFile, describeIssues } from "../fork/settings/decodeSettingsFile.ts";
 
 const checkCommand = Command.make("check", {
   file: Argument.String("file").pipe(Argument.withDescription("Settings file to validate.")),

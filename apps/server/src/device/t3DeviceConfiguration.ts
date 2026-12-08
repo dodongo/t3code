@@ -6,11 +6,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
-import {
-  materializeStoredSecrets,
-  readSettingsFileFromDisk,
-  watchSettingsFile,
-} from "../serverSettings.ts";
+import { materializeStoredSecrets } from "../fork/settings/materializeStoredSecrets.ts";
+import { readSettingsFileFromDisk } from "../fork/settings/settingsFileReader.ts";
+import { watchSettingsFile } from "../fork/settings/watchSettingsFile.ts";
 import { deviceConfigurationFromSettings } from "@dotfiles/device/DeviceEnvironment";
 import { DeviceConfigurationSource } from "@dotfiles/device/DeviceServer";
 
