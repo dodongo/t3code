@@ -1,7 +1,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
-import { wireShape } from "./wire-shape.test-support.ts";
+import { optInCompactCodecRoots, wireShape } from "./wire-shape.test-support.ts";
 
 const [, , tag] = process.argv;
 if (!tag?.startsWith("mobile-ios-build/production/")) {
@@ -67,11 +67,31 @@ try {
   for (const file of sourceModules) {
     pinnedExports[file] = Object.keys(await import(NodePath.join(contracts, `${file}.ts`))).sort();
   }
-  const wire = `{\n  "release": ${JSON.stringify({ tag, commit })},\n  "methods": ${JSON.stringify(shape.methods)},\n  "roots": ${JSON.stringify(shape.roots)},\n  "sourceExports": ${JSON.stringify(pinnedExports)},\n  "nodes": [\n    ${shape.nodes.map((node) => JSON.stringify(node)).join(",\n    ")}\n  ]\n}\n`;
-  const wirePath = NodePath.join(tree, "wire.json");
-  NodeFS.writeFileSync(wirePath, wire);
-  run([NodePath.join(cwd, "node_modules/.bin/vp"), "fmt", wirePath]);
   const pinned = NodePath.join(import.meta.dir, "pinned");
+  const writeWire = (file, { nodes, ...metadata }) => {
+    const header = { release: { tag, commit }, ...metadata };
+    const wire = `{
+  ${Object.entries(header)
+    .map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+    .join(",\n  ")},
+  "nodes": [
+    ${nodes.map((node) => JSON.stringify(node)).join(",\n    ")}
+  ]
+}
+`;
+    const path = NodePath.join(tree, file);
+    NodeFS.writeFileSync(path, wire);
+    run([NodePath.join(cwd, "node_modules/.bin/vp"), "fmt", path]);
+    return path;
+  };
+  const wirePath = writeWire("wire.json", { ...shape, sourceExports: pinnedExports });
+  const { roots, nodes } = wireShape(
+    WS_METHODS,
+    WsRpcGroup.requests,
+    schemas,
+    optInCompactCodecRoots,
+  );
+  const compactWirePath = writeWire("compact-response-wire.json", { roots, nodes });
   for (const file of sourceModules) {
     const source = NodeFS.readFileSync(NodePath.join(contracts, `${file}.ts`), "utf8");
     NodeFS.writeFileSync(
@@ -105,6 +125,7 @@ try {
   NodeFS.writeFileSync(bundle, JSON.stringify({ release: { tag, commit }, source }));
   run([NodePath.join(cwd, "node_modules/.bin/vp"), "fmt", bundle]);
   NodeFS.renameSync(wirePath, NodePath.join(pinned, "wire.json"));
+  NodeFS.renameSync(compactWirePath, NodePath.join(pinned, "compact-response-wire.json"));
 } finally {
   NodeFS.rmSync(tree, { recursive: true });
 }

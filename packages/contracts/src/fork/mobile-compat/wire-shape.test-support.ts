@@ -1,6 +1,18 @@
 import type * as SchemaAST from "effect/SchemaAST";
-import type { Schema } from "effect";
+import { Schema } from "effect";
 import { RpcSchema, type Rpc } from "effect/rpc";
+
+export const optInCompactCodecRoots = new Set([
+  "index.OrchestrationV2ArchivedShellSnapshot",
+  "index.OrchestrationV2OlderSettledThreadsPage",
+  "index.OrchestrationV2ShellStreamItem",
+  "index.OrchestrationV2ThreadFamily",
+  "orchestration.getArchivedShellSnapshot response",
+  "orchestration.getOlderSettledThreads response",
+  "orchestration.getThreadFamily response",
+  "orchestration.subscribeShell stream item",
+  "server.updateSettings response",
+]);
 
 export type WireNode = {
   kind: string;
@@ -17,6 +29,7 @@ export function wireShape(
     Pick<Rpc.AnyWithProps, "payloadSchema" | "successSchema" | "errorSchema">
   >,
   schemas: Readonly<Record<string, Schema.Constraint>>,
+  jsonResponseRoots?: ReadonlySet<string>,
 ) {
   const nodes: WireNode[] = [];
   const ids = new Map<SchemaAST.AST, number>();
@@ -25,8 +38,9 @@ export function wireShape(
     const last = ast.encoding?.at(-1);
     return last ? encoded(last.to) : ast;
   };
-  const visit = (raw: SchemaAST.AST): number => {
-    const ast = encoded(raw);
+  const visit = (raw: SchemaAST.AST, legacyCompactCodec = false): number => {
+    const wire = encoded(raw);
+    const ast = legacyCompactCodec && wire._tag === "Declaration" ? raw : wire;
     const existing = ids.get(ast);
     if (existing !== undefined) return existing;
     const id = nodes.length;
@@ -50,7 +64,7 @@ export function wireShape(
         break;
       case "Arrays":
         node.value = String(ast.elements.length);
-        node.children = [...ast.elements, ...ast.rest].map(visit);
+        node.children = [...ast.elements, ...ast.rest].map((child) => visit(child));
         break;
       case "Union":
         node.children = ast.types.flatMap(function flatten(member): number[] {
@@ -65,10 +79,10 @@ export function wireShape(
         break;
       case "Declaration":
         node.value = String(ast.annotations?.identifier ?? ast.annotations?.expected ?? "");
-        node.children = ast.typeParameters.map(visit);
+        node.children = ast.typeParameters.map((child) => visit(child));
         break;
       case "TemplateLiteral":
-        node.children = ast.parts.map(visit);
+        node.children = ast.parts.map((child) => visit(child));
         break;
       case "Enum":
         node.value = JSON.stringify(ast.enums);
@@ -76,15 +90,22 @@ export function wireShape(
     }
     return id;
   };
-  for (const [name, schema] of Object.entries(schemas)) roots[name] = visit(schema.ast);
+  const addRoot = (name: string, schema: Schema.Constraint) => {
+    if (jsonResponseRoots !== undefined && !jsonResponseRoots.has(name)) return;
+    roots[name] =
+      jsonResponseRoots === undefined
+        ? visit(schema.ast)
+        : visit(Schema.toCodecJson(schema).ast, true);
+  };
+  for (const [name, schema] of Object.entries(schemas)) addRoot(name, schema);
   for (const [name, rpc] of requests) {
-    roots[`${name} request`] = visit(rpc.payloadSchema.ast);
-    roots[`${name} error`] = visit(rpc.errorSchema.ast);
+    addRoot(`${name} request`, rpc.payloadSchema);
+    addRoot(`${name} error`, rpc.errorSchema);
     if (RpcSchema.isStreamSchema(rpc.successSchema)) {
-      roots[`${name} stream item`] = visit(rpc.successSchema.success.ast);
-      roots[`${name} stream error`] = visit(rpc.successSchema.error.ast);
+      addRoot(`${name} stream item`, rpc.successSchema.success);
+      addRoot(`${name} stream error`, rpc.successSchema.error);
     } else {
-      roots[`${name} response`] = visit(rpc.successSchema.ast);
+      addRoot(`${name} response`, rpc.successSchema);
     }
   }
   return { methods, roots, nodes };
