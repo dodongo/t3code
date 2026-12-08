@@ -13,15 +13,7 @@ import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-<<<<<<< HEAD
-import * as ProcessRunner from "../processRunner.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as ProcessLauncher from "../process/ProcessLauncher.ts";
-import * as ProcessRunner from "../processRunner.ts";
-=======
-import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as PortScanner from "./PortScanner.ts";
 
 vi.mock("@t3tools/provider-core/server/processGroup", { spy: true });

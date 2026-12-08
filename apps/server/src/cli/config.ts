@@ -280,12 +280,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
-<<<<<<< HEAD
     readonly prepareDirectories?: boolean;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     readonly stateDirName?: ServerConfig.DeriveServerPathsOptions["stateDirName"];
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     readonly selectAutomaticPort?: (
       preferred: number,
       host: string | undefined,
@@ -575,16 +571,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
 export const resolveCliAuthConfig = (
   flags: CliAuthLocationFlags,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
-<<<<<<< HEAD
-  options?: { readonly quietLogs?: boolean; readonly prepareDirectories?: boolean },
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  options?: { readonly quietLogs?: boolean },
-=======
   options?: {
     readonly quietLogs?: boolean;
+    readonly prepareDirectories?: boolean;
     readonly stateDirName?: ServerConfig.DeriveServerPathsOptions["stateDirName"];
   },
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 ) => {
   const resolved = resolveServerConfig(
     {
@@ -603,12 +594,7 @@ export const resolveCliAuthConfig = (
       lan: Option.none(),
     },
     cliLogLevel,
-<<<<<<< HEAD
     options,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
-    options?.stateDirName === undefined ? undefined : { stateDirName: options.stateDirName },
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   );
   // Logs go to stdout, where --json and --token-only print, and resolving can
   // log, for example when it sweeps abandoned attachment uploads.

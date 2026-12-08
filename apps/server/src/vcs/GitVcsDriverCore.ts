@@ -5619,12 +5619,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     onlyPath: string | undefined,
     allowPartial: boolean,
     knownIndexPath?: string,
-<<<<<<< HEAD
     gitConfigArgs: ReadonlyArray<string> = [],
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     extractNestedRepos = false,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -5733,6 +5729,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pathArgs: ReadonlyArray<string>,
     onlyPath?: string,
     extractNestedRepos = false,
+    gitConfigArgs: ReadonlyArray<string> = [],
   ) =>
     prepareUntrackedReviewIndexOrReason(
       cwd,
@@ -5740,6 +5737,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       onlyPath,
       true,
       undefined,
+      gitConfigArgs,
       extractNestedRepos,
     ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
@@ -5749,7 +5747,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const stageResult = yield* executeGit(
       "GitVcsDriver.listNestedRepositories.stage",
       repositoryRoot,
-      ["ls-files", "--stage", "-z"],
+      [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "--stage", "-z"],
       { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
     ).pipe(Effect.orElseSucceed(() => null));
     if (stageResult === null || stageResult.exitCode !== 0 || stageResult.stdoutTruncated) {
@@ -5827,7 +5825,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const statusResult = yield* executeGit(
           "GitVcsDriver.nestedReviewDiff.status",
           nestedCwd,
-          ["status", "--porcelain=v1", "-z"],
+          [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "status", "--porcelain=v1", "-z"],
           { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
         );
         if (statusResult.exitCode !== 0 || statusResult.stdout.length === 0) {
@@ -5848,6 +5846,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             )
           : nestedPath);
       const nestedDiffArgs = [
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "-c",
         "diff.relative=false",
         "-c",
@@ -5876,6 +5875,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 nestedCwd,
                 nestedPathArgs,
                 options.file?.innerPath,
+                false,
+                WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
               );
         const statArgs = [...nestedDiffArgs, "--raw", "--numstat", "-z"];
         let statResult = yield* executeGit(
@@ -6112,12 +6113,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             undefined,
             false,
             options?.indexPath,
-<<<<<<< HEAD
             WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
             true,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
           );
     if ("unavailable" in untracked) {
       const count = remembered?.roots === rootsKey ? remembered.count + 1 : 1;
@@ -6147,13 +6144,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
         // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-<<<<<<< HEAD
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        ["diff-index", "-M", "--numstat", "-z", ref, "--"],
-=======
-        ["diff-index", "-M", "--numstat", "-z", ref, "--", ...trackedExcludePathspecs],
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "diff-index",
+          "-M",
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+          ...trackedExcludePathspecs,
+        ],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,

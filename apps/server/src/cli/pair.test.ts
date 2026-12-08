@@ -38,22 +38,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-<<<<<<< HEAD
 import { ServePortOccupiedError } from "./pair.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import {
-  DevServerNotProxiableError,
-  resolveTailscaleLocalTarget,
-  ServePortOccupiedError,
-  TailscaleServeTargetRefusedError,
-} from "./pair.ts";
-=======
-import {
-  resolveTailscaleLocalTarget,
-  ServePortOccupiedError,
-  TailscaleServeTargetRefusedError,
-} from "./pair.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -68,46 +53,6 @@ const baseState = {
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-describe("pair tailscale local target", () => {
-  it("proxies the dev web port for dev servers", () => {
-    expect(resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://localhost:5733/" })).toEqual(
-      { localPort: 5_733 },
-    );
-    // tailscale serve defaults to loopback, so non-loopback dev servers need an explicit target.
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://192.168.1.10:5733/" }),
-    ).toEqual({ localPort: 5_733, localHost: "192.168.1.10" });
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[fd7a:115c::1]:5733/" }),
-    ).toEqual({ localPort: 5_733, localHost: "[fd7a:115c::1]" });
-  });
-
-  it("rejects HTTPS dev URLs, which tailscale serve cannot proxy", () => {
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "https://localhost:5733/" }),
-    ).toBeInstanceOf(DevServerNotProxiableError);
-  });
-});
-
-=======
-describe("pair tailscale local target", () => {
-  it("proxies the dev web port for dev servers", () => {
-    expect(resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://localhost:5733/" })).toEqual(
-      { localPort: 5_733 },
-    );
-    // tailscale serve defaults to loopback, so non-loopback dev servers need an explicit target.
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://192.168.1.10:5733/" }),
-    ).toEqual({ localPort: 5_733, localHost: "192.168.1.10" });
-    expect(
-      resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[fd7a:115c::1]:5733/" }),
-    ).toEqual({ localPort: 5_733, localHost: "[fd7a:115c::1]" });
-  });
-});
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
 
 const provideCliTestLayers = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -769,7 +714,6 @@ describe("auth scope options", () => {
 });
 
 describe("auth pairing create --base-url", () => {
-<<<<<<< HEAD
   it.effect.each(["http://192.168.1.5:3773"])("prints a pair URL for %s", (baseUrl) =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
@@ -794,129 +738,3 @@ describe("auth pairing create --base-url", () => {
     }),
   );
 });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect.each(["192.168.1.5:3773", "localhost:3773", "ftp://localhost:3773"])(
-    "rejects %s before issuing a token",
-    (baseUrl) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
-        const error = yield* runCli([
-          "auth",
-          "pairing",
-          "create",
-          "--base-dir",
-          baseDir,
-          "--base-url",
-          baseUrl,
-        ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
-
-        if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
-          assert.fail(`Expected ShowHelp, got ${String(error)}`);
-        }
-        const flagError = error.errors[0];
-        if (flagError?._tag !== "InvalidValue") {
-          assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
-        }
-        assert.equal(flagError.option, "base-url");
-        assert.equal(flagError.value, baseUrl);
-
-        const listOutput = yield* captureStdout(
-          runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
-        );
-        assert.deepEqual(JSON.parse(listOutput), []);
-      }),
-  );
-
-  it.effect.each(["http://192.168.1.5:3773", "https://example.com", "http:localhost:3773"])(
-    "prints a pair URL for %s",
-    (baseUrl) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
-        const output = yield* captureStdout(
-          runCli([
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            baseDir,
-            "--base-url",
-            baseUrl,
-            "--json",
-          ]),
-        );
-        const issued = JSON.parse(output) as {
-          readonly credential: string;
-          readonly pairUrl: string;
-        };
-
-        assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
-      }),
-  );
-});
-
-describe("scripted auth output", () => {
-  it.effect.each(
-    [
-      ["auth", "session", "issue", "--token-only"],
-      ["auth", "session", "list", "--json"],
-      ["auth", "pairing", "list", "--json"],
-    ].map((command) => ({ command, label: command.join(" ") })),
-  )("prints only the result for $label after removing an abandoned upload", ({ command }) =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-quiet-test-"));
-      const attachmentsDir = NodePath.join(baseDir, "userdata", "attachments");
-      NodeFS.mkdirSync(attachmentsDir, { recursive: true });
-      // An abandoned upload makes config resolution log that it removed it.
-      const abandoned = NodePath.join(attachmentsDir, "abandoned.part");
-      NodeFS.writeFileSync(abandoned, "");
-      const jan2020Seconds = 1_577_836_800;
-      NodeFS.utimesSync(abandoned, jan2020Seconds, jan2020Seconds);
-      // The sweep reads Clock, so a week past the upload's mtime makes it expired.
-      yield* TestClock.setTime((jan2020Seconds + 7 * 24 * 60 * 60) * 1000);
-
-      const lines = yield* provideCliTestLayers(
-        Effect.gen(function* () {
-          yield* runCli([...command, "--base-dir", baseDir]);
-          return yield* TestConsole.logLines;
-        }),
-      );
-
-      assert.isFalse(NodeFS.existsSync(abandoned));
-      assert.lengthOf(lines, 1);
-      const output = String(lines[0]);
-      if (command.includes("--json")) {
-        assert.deepEqual(JSON.parse(output), []);
-      } else {
-        assert.match(output.trim(), /^[\w-]+\.[\w-]+/);
-      }
-    }),
-  );
-});
-=======
-  it.effect.each(["http://192.168.1.5:3773", "https://example.com", "http:localhost:3773"])(
-    "prints a pair URL for %s",
-    (baseUrl) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
-        const output = yield* captureStdout(
-          runCli([
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            baseDir,
-            "--base-url",
-            baseUrl,
-            "--json",
-          ]),
-        );
-        const issued = JSON.parse(output) as {
-          readonly credential: string;
-          readonly pairUrl: string;
-        };
-
-        assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
-      }),
-  );
-});
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

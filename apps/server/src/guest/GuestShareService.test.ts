@@ -5,12 +5,7 @@ import {
   ChatAttachmentId,
   CommandId,
   EventId,
-<<<<<<< HEAD
   GUEST_SHARE_TTL_MS,
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  GuestShareId,
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   type GuestStreamEvent,
   MessageId,
   type OrchestrationV2ThreadHistoryPage,
@@ -24,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

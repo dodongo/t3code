@@ -398,12 +398,8 @@ export const make = Effect.gen(function* () {
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-<<<<<<< HEAD
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
   const httpClient = yield* HttpClient.HttpClient;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;

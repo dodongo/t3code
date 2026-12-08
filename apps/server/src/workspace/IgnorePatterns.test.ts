@@ -45,24 +45,10 @@ describe("parseIgnoreFile", () => {
     expect(decide("\\!bang\n\\#hash\nstar\\*", "starx")).toBeUndefined();
     expect(decide("dist/", "dist")).toBeUndefined();
     expect(decide("dist/", "dist", true)).toBe("ignored");
-<<<<<<< HEAD
     expect(decide("dir\\\\/", "dir\\", true)).toBe("ignored");
     expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  });
-
-  it("drops trailing spaces unless a backslash escapes them, like git", () => {
-    expect(decide("build  ", "build")).toBe("ignored");
-    expect(decide("keep\\ ", "keep ")).toBe("ignored");
-    expect(decide("dir\\\\ ", "dir\\")).toBe("ignored");
-  });
-
-=======
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("matches adversarial patterns in linear time", () => {
     // A backtracking regex takes seconds to reject this pair; the vitest timeout catches that.
     const pattern = `${"a*".repeat(20)}b\n`;

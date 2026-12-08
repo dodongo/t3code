@@ -1,11 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off - the spawner's checks are node:fs/promises calls, which the test spies on.
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as NodeFSP from "node:fs/promises";
-
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -13,12 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-<<<<<<< HEAD
 import * as Redacted from "effect/Redacted";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as Path from "effect/Path";
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  OrchestratorMcpRequestSecretInput,
   ProjectId,
   type OrchestrationV2ServerCommand,
   SecretProviderId,
@@ -15,13 +16,7 @@ import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as Effect from "effect/Effect";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-=======
-import * as Exit from "effect/Exit";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
@@ -37,6 +32,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 import * as SecretPipe from "./secretPipe.ts";
+
+const decodeSecretInput = Schema.decodeUnknownEffect(OrchestratorMcpRequestSecretInput);
+const decodeSecretInputExit = Schema.decodeUnknownExit(OrchestratorMcpRequestSecretInput);
 
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
@@ -442,28 +440,6 @@ it.effect("refuses an answer once the agent that asked has stopped", () =>
   ),
 );
 
-<<<<<<< HEAD
-const SECRET_FILE_TTL_MS = 24 * 60 * 60 * 1000;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect("a used value that cannot be deleted is not handed out", () =>
-  withService(
-    ({ service }) =>
-      Effect.gen(function* () {
-        yield* service.answer({
-          threadId,
-          turnItemId,
-          answer: { type: "save", secret: "ghp_secret" },
-        });
-        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
-        const failed = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
-        assert.include(failed.message, "Could not use");
-      }),
-    { removeFails: true },
-  ),
-);
-
-const SECRET_FILE_TTL_MS = 24 * 60 * 60 * 1000;
-=======
 it.effect("nothing a user types is ever written to the secret store", () =>
   withService(({ service, stored }) =>
     Effect.gen(function* () {
@@ -494,7 +470,6 @@ it.effect("a ref left unused for a day is gone", () =>
     }),
   ),
 );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 it.effect("a file request streams its value once through an owner-only pipe", () =>
   Effect.gen(function* () {
@@ -528,24 +503,15 @@ it.effect("a file request streams its value once through an owner-only pipe", ()
           const ref = SecretRef.make(`secret-ref:${path.basename(file)}`);
           const reused = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
           assert.equal(reused.reason, "ref_unavailable");
-<<<<<<< HEAD
-          return file;
         }),
       { delivery: "file", directory },
     );
-
-    const { mtime } = yield* fs.stat(file);
-    yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS);
-    yield* withService(() => Effect.void, { directory });
-    assert.isTrue(yield* fs.exists(file));
-    yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
-    yield* withService(() => Effect.void, { directory });
-    assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a fields request keeps each value apart and delivers one file per field", () =>
+it.effect("a fields request keeps each value apart and delivers one one-use pipe per field", () =>
   Effect.gen(function* () {
+    if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
     yield* withService(
@@ -591,206 +557,12 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
           { name: "password", label: "Password" },
         ],
       },
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a secret the card promised to keep from the agent is never written to a file", () =>
-  withService(({ service, stored }) =>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          return file;
-        }),
-      { delivery: "file", directory },
-    );
-
-    const { mtime } = yield* fs.stat(file);
-    yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS);
-    yield* withService(() => Effect.void, { directory });
-    assert.isTrue(yield* fs.exists(file));
-    yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
-    yield* withService(() => Effect.void, { directory });
-    assert.isFalse(yield* fs.exists(file));
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a fields request keeps each value apart and delivers one file per field", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
-    yield* withService(
-      ({ service, stored, dispatched }) =>
-        Effect.gen(function* () {
-          const answer = (values: Record<string, string>) =>
-            service.answer({ threadId, turnItemId, answer: { type: "save", values } });
-          // An older client answers with one secret; a partial answer is just as wrong.
-          for (const wrong of [
-            service.answer({ threadId, turnItemId, answer: { type: "save", secret: "pw" } }),
-            answer({ email: "qa@acme.dev" }),
-            answer({ email: "qa@acme.dev", password: "pw", extra: "x" }),
-          ]) {
-            assert.equal((yield* wrong.pipe(Effect.flip)).reason, "fields_mismatch");
-          }
-          assert.deepEqual(valuesOf(stored), []);
-          // A failed record removes every field's value, not just the first.
-          const failed = yield* answer({ email: "qa@acme.dev", password: "pw" }).pipe(Effect.flip);
-          assert.equal(failed.reason, "record_failed");
-          assert.deepEqual(valuesOf(stored), []);
-
-          yield* answer({ email: "qa@acme.dev", password: "hunter2" });
-          assert.include(dispatched[0] as object, { secretStatus: "saved", delivery: "file" });
-          assert.deepEqual((dispatched[0] as { fields?: unknown }).fields, [
-            { name: "email", label: "Email" },
-            { name: "password", label: "Password" },
-          ]);
-          assert.notInclude(JSON.stringify(dispatched), "hunter2");
-          const saved = yield* service.saveToFile({ threadId, turnItemId });
-          assert.isTrue("files" in saved);
-          const files = "files" in saved ? saved.files : {};
-          assert.deepEqual(Object.keys(files), ["email", "password"]);
-          assert.equal(yield* fs.readFileString(files.email ?? ""), "qa@acme.dev");
-          assert.equal(yield* fs.readFileString(files.password ?? ""), "hunter2");
-          assert.deepEqual(valuesOf(stored), []);
-        }),
-      {
-        delivery: "file",
-        directory,
-        failedRecords: 1,
-        fields: [
-          { name: "email", label: "Email" },
-          { name: "password", label: "Password" },
-        ],
-      },
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("two racing answers to a fields card never mix their values", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
-    yield* withService(
-      ({ service }) =>
-        Effect.gen(function* () {
-          const answer = (who: string) =>
-            service.answer({
-              threadId,
-              turnItemId,
-              answer: { type: "save", values: { email: `${who}@acme.dev`, password: `${who}-pw` } },
-            });
-          const results = yield* Effect.forEach([answer("a"), answer("b")], Effect.result, {
-            concurrency: "unbounded",
-          });
-          assert.deepEqual(results.map((result) => result._tag).toSorted(), ["Failure", "Success"]);
-          const saved = yield* service.saveToFile({ threadId, turnItemId });
-          const files = "files" in saved ? saved.files : {};
-          const email = yield* fs.readFileString(files.email ?? "");
-          const password = yield* fs.readFileString(files.password ?? "");
-          assert.equal(password, `${email.split("@")[0]}-pw`);
-        }),
-      {
-        delivery: "file",
-        directory,
-        fields: [
-          { name: "email", label: "Email" },
-          { name: "password", label: "Password" },
-        ],
-      },
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a fields answer interrupted between two values keeps neither", () =>
-  Effect.gen(function* () {
-    const firstStored = yield* Deferred.make<void>();
-    yield* withService(
-      ({ service, stored }) =>
-        Effect.gen(function* () {
-          const fiber = yield* service
-            .answer({
-              threadId,
-              turnItemId,
-              answer: { type: "save", values: { email: "a@acme.dev", password: "a-pw" } },
-            })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(firstStored);
-          yield* Fiber.interrupt(fiber);
-          assert.deepEqual(valuesOf(stored), []);
-        }),
-      {
-        afterCreate: Deferred.succeed(firstStored, undefined).pipe(Effect.andThen(Effect.never)),
-        fields: [
-          { name: "email", label: "Email" },
-          { name: "password", label: "Password" },
-        ],
-      },
-    );
-  }),
-);
-
-it.effect("a failed file write keeps the value, so the request can retry", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
-    yield* withService(
-      ({ service }) =>
-        Effect.gen(function* () {
-          yield* service.answer({
-            threadId,
-            turnItemId,
-            answer: { type: "save", secret: "cf_token" },
-          });
-          const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
-          const name = ref.slice("secret-ref:".length);
-          // A non-empty directory where the partial file goes makes the write fail.
-          const partial = path.join(directory, "files", `${name}.partial`);
-          yield* fs.makeDirectory(path.join(partial, "block"), { recursive: true });
-          const failed = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
-          assert.equal(failed.reason, "store_failed");
-          yield* fs.remove(partial, { recursive: true });
-          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
-          assert.equal(yield* fs.readFileString(file), "cf_token");
-        }),
-      { delivery: "file", directory },
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a file is not delivered while its stored copy cannot be removed", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
-    yield* withService(
-      ({ service }) =>
-        Effect.gen(function* () {
-          yield* service.answer({
-            threadId,
-            turnItemId,
-            answer: { type: "save", secret: "cf_token" },
-          });
-          const first = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
-          assert.equal(first.reason, "consume_failed");
-          // A retry finds the file but still will not hand it out until the removal works.
-          const retried = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
-          assert.equal(retried.reason, "consume_failed");
-        }),
-      { delivery: "file", directory, removeFails: true },
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a secret the card promised to keep from the agent is never written to a file", () =>
-  withService(({ service, stored }) =>
-=======
-        }),
-      { delivery: "file", directory },
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a secret the card promised to keep from the agent is never served to a command", () =>
   withService(({ service }) =>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     Effect.gen(function* () {
       yield* service.answer({
         threadId,
@@ -853,57 +625,6 @@ it.effect("a pasted secret streams once through a pipe, with no card", () =>
     assert.isFalse(recorded.some((value) => value.includes("4829")));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-it.effect("a pasted secret keeps its exact bytes from the tool input to the file", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
-    const pasted = "  pa ss\tword\t ";
-    const input = yield* decodeSecretInput({
-      label: "Staging password",
-      reason: "Signs in the QA account.",
-      value: pasted,
-    });
-    assert.equal(input.value, pasted);
-    const empty = decodeSecretInputExit({
-      label: "Staging password",
-      reason: "Signs in the QA account.",
-      value: "",
-    });
-    assert.isTrue(Exit.isFailure(empty));
-    for (const url of ["https://?state=x", "javascript:alert(1)"]) {
-      assert.isTrue(
-        Exit.isFailure(decodeSecretInputExit({ label: "Code", reason: "Sign in.", url })),
-        url,
-      );
-    }
-    const file = yield* withService(
-      ({ service }) =>
-        service.savePasted({
-          threadId,
-          requestNamespace: "session-a",
-          requestKey: "key-1",
-          value: input.value!,
-        }),
-      { directory },
-    );
-    assert.equal(yield* fs.readFileString(file), pasted);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("a pasted secret is refused without a secrets directory", () =>
-  withService(({ service }) =>
-    Effect.gen(function* () {
-      const failed = yield* service
-        .savePasted({ threadId, requestNamespace: "session-a", requestKey: "key-1", value: "4829" })
-        .pipe(Effect.flip);
-      assert.equal(failed.reason, "store_failed");
-    }),
-  ),
-);
-=======
 
 it.effect("a pasted secret keeps its exact bytes in the tool input", () =>
   Effect.gen(function* () {
@@ -967,4 +688,3 @@ it.effect("plaintext values older versions left on disk are removed at startup",
     assert.deepEqual(yield* fs.readDirectory(path.join(directory, "files")), []);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

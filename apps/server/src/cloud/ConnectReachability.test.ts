@@ -1,14 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - reads the user guide to check its anchors.
 import * as NodeNet from "node:net";
-<<<<<<< HEAD
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-import { T3_CONNECT_TROUBLESHOOTING_SECTIONS } from "@t3tools/contracts";
-=======
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -42,7 +35,7 @@ const connected = {
   origin: null,
   protocol: "quic",
 };
-
+const notConnected = { pid: 1, readyConnections: 0, hostname: null, origin: null, protocol: null };
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
   connector: connected,
@@ -197,29 +190,10 @@ const lookupFailed = (code: string) =>
           }),
         }),
       }),
-<<<<<<< HEAD
     }),
   );
 
 describe("ConnectReachability DNS failures", () => {
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    );
-
-  it.effect("reports a getaddrinfo EBUSY as a DNS failure", () =>
-    Effect.gen(function* () {
-      using _connect = mockEdgeConnect();
-      const layer = reachabilityLayer(lookupFailed("EBUSY"), () => Effect.succeed(false));
-      const result = yield* ConnectReachability.ConnectReachability.use(
-        (reachability) => reachability.check,
-      ).pipe(Effect.provide(layer));
-      expect(result).toMatchObject({ status: "unreachable", cause: "dns_failed" });
-    }),
-  );
-
-=======
-    );
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   // A local "not found" cached before the relay published the record looks like a missing
   // record. Public DNS tells them apart.
   it.effect("says whether the name exists in public DNS", () =>
@@ -249,7 +223,6 @@ describe("ConnectReachability DNS failures", () => {
     }),
   );
 });
-<<<<<<< HEAD
 
 describe("ConnectReachability endpoint probe", () => {
   it.effect("reports a redirect as the endpoint's answer without following it", () =>
@@ -342,27 +315,3 @@ describe("ConnectReachability tailscale and edge probes", () => {
     }),
   );
 });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-describe("T3 Connect troubleshooting links", () => {
-  it("each section names a heading in the user guide", () => {
-    const guide = NodeFS.readFileSync(
-      new URL("../../../../docs/user/t3-connect-troubleshooting.md", import.meta.url),
-      "utf8",
-    );
-    // GitHub's heading anchors: lowercase, drop punctuation, spaces become hyphens.
-    const anchors = new Set(
-      [...guide.matchAll(/^#{2,3} (.+)$/gm)].map(([, heading]) =>
-        heading!
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N} _-]/gu, "")
-          .replace(/ /g, "-"),
-      ),
-    );
-    for (const section of T3_CONNECT_TROUBLESHOOTING_SECTIONS) {
-      expect(anchors, section).toContain(section);
-    }
-  });
-});
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)

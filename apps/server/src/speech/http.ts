@@ -174,7 +174,6 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
-<<<<<<< HEAD
         "unloadModel",
         Effect.fn("environment.voice.unloadModel")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
@@ -182,8 +181,6 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
         "prepareSpeech",
         Effect.fn("environment.voice.prepareSpeech")(function* (args) {
           yield* guard(args.endpoint.name);
@@ -198,7 +195,6 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         "models",
         Effect.fn("environment.voice.models")(function* (args) {
           yield* guard(args.endpoint.name);

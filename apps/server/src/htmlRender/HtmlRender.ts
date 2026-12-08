@@ -42,13 +42,9 @@ import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
-<<<<<<< HEAD
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as ServerSettings from "../serverSettings.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -222,14 +218,8 @@ export class HtmlRender extends Context.Service<
       input: HtmlRenderSource & {
         readonly threadId: ThreadId;
         readonly title: string;
-<<<<<<< HEAD
-        readonly height: number;
-        readonly localImages: boolean;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        readonly height: number;
-=======
         readonly height?: number | undefined;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+        readonly localImages: boolean;
       },
     ) => Effect.Effect<
       HtmlRenderReference,
@@ -722,14 +712,8 @@ const make = Effect.gen(function* () {
     input: HtmlRenderSource & {
       readonly threadId: ThreadId;
       readonly title: string;
-<<<<<<< HEAD
-      readonly height: number;
-      readonly localImages: boolean;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      readonly height: number;
-=======
       readonly height?: number | undefined;
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+      readonly localImages: boolean;
     },
   ) {
     const source = yield* readSource(input);
@@ -807,25 +791,16 @@ const make = Effect.gen(function* () {
       MAX_PREVIEW_WIDTH,
       Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
     );
-<<<<<<< HEAD
     const viewerTheme =
       input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
-    const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    const appearance = input.appearance ?? "dark";
-=======
-    const { appearance, colors } = yield* resolvePreviewTheme(input.appearance);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+    const { appearance, colors } = yield* resolvePreviewTheme(
+      input.appearance ?? viewerTheme?.appearance,
+    );
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source, input.localImages);
     const executable = yield* previewBrowser.executable;
-<<<<<<< HEAD
-    const baseTheme = htmlRenderTheme(
-      appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
-      appearance,
-      HTML_RENDER_MEASURE_FONTS,
-    );
+    const baseTheme = htmlRenderTheme(colors, appearance, HTML_RENDER_MEASURE_FONTS);
     const theme =
       viewerTheme?.appearance === appearance
         ? {
@@ -840,15 +815,6 @@ const make = Effect.gen(function* () {
             ),
           }
         : baseTheme;
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-    const theme = htmlRenderTheme(
-      appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
-      appearance,
-      HTML_RENDER_MEASURE_FONTS,
-    );
-=======
-    const theme = htmlRenderTheme(colors, appearance, HTML_RENDER_MEASURE_FONTS);
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     const screenshot = yield* launching(executable, (noSandbox) =>
       HeadlessChrome.captureHtmlScreenshot({
         executable,

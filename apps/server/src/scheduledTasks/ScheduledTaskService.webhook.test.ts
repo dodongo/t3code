@@ -28,16 +28,10 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { renderWebhookPrompt } from "./webhookTemplate.ts";
-import { RelayClientTracer, withRelayClientTracing } from "@t3tools/shared/relayTracing";
-=======
 
 const layerScheduledTaskWithNoopHooks = ScheduledTaskService.layer.pipe(
   Layer.provide(ForkHooks.noop),
 );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 

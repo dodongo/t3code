@@ -209,64 +209,6 @@ describe("server browser element refs", () => {
     expect(await page.locator("li").count()).toBe(5);
   });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("tells a click target that matches nothing from one that never becomes clickable", async () => {
-    await page.setContent(`<button hidden>hidden</button>`);
-    const failure = (selector: string) =>
-      ServerBrowserPage.click(page, { selector, timeoutMs: 500 }).then(
-        () => expect.unreachable(),
-        ServerBrowserPage.toOperationError,
-      );
-
-    const absent = await failure(".definitely-no-such-t3-target");
-    expect(absent.tag).toBe("PreviewAutomationTimeoutError");
-    expect(absent.message).toBe(
-      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
-    );
-    expect(absent.cause).toMatchObject({ name: "TimeoutError" });
-    const hidden = await failure("button");
-    expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
-    expect(hidden.message).toBe(
-      'The click may have happened; check the page before retrying. "button" still matches an element after the timeout. Playwright last saw: element is not visible.',
-    );
-  });
-
-  it("gives a late target only the click's remaining time, not a fresh timeout", async () => {
-    await page.setContent(`<script>
-      setTimeout(() => document.body.insertAdjacentHTML("beforeend",
-        '<button id="save" disabled onclick="document.body.dataset.clicked = 1">Save</button>'), 1000);
-      setTimeout(() => document.querySelector("#save").disabled = false, 2500);
-    </script>`);
-    await expect(
-      ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 2_000 }),
-    ).rejects.toThrow();
-    expect(await page.locator("body").getAttribute("data-clicked")).toBeNull();
-  });
-
-=======
-  it("tells a click target that matches nothing from one that never becomes clickable", async () => {
-    await page.setContent(`<button hidden>hidden</button>`);
-    const failure = (selector: string) =>
-      ServerBrowserPage.click(page, { selector, timeoutMs: 500 }).then(
-        () => expect.unreachable(),
-        ServerBrowserPage.toOperationError,
-      );
-
-    const absent = await failure(".definitely-no-such-t3-target");
-    expect(absent.tag).toBe("PreviewAutomationTimeoutError");
-    expect(absent.message).toBe(
-      'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
-    );
-    expect(absent.cause).toMatchObject({ name: "TimeoutError" });
-    const hidden = await failure("button");
-    expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
-    expect(hidden.message).toBe(
-      'The click may have happened; check the page before retrying. "button" still matches an element after the timeout. Playwright last saw: element is not visible.',
-    );
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("does not retarget a removed ref to a replacement node", async () => {
     await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
@@ -356,26 +298,6 @@ describe("server browser element refs", () => {
     expect(await page.locator("#pw").inputValue()).toBe("next");
   });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it("masks dotted values in page text next to punctuation, with odd spaces, and at the cut", async () => {
-    await page.setContent(`
-      <input type="password" aria-label="PIN" value="123">
-      <input type="password" aria-label="Phrase" value="open&nbsp;sesame">
-      <p>PIN: 123. Code (123) id 1234</p>
-      <p>open&nbsp;sesame</p>`);
-    const text = (await takeSnapshot()).visibleText;
-    expect(text).toContain("PIN: ••••••••. Code (••••••••) id 1234");
-    expect(text).not.toMatch(/open|sesame/);
-    await page.setContent(`
-      <p>${"x".repeat(19_995)}long-secret</p>
-      <input type="password" aria-label="Long" value="long-secret">`);
-    const cut = (await takeSnapshot()).visibleText;
-    expect(cut.length).toBe(20_000);
-    expect(cut.slice(-8)).toBe("xxx•••••");
-  });
-
-=======
   describe("fill with a value the user typed", () => {
     const LOGIN = "https://login.example.test";
     const openLogin = async () => {
@@ -465,7 +387,6 @@ describe("server browser element refs", () => {
     });
   });
 
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it("shows a data: link or blocked data: navigation by media type only", async () => {
     // Chromium keeps raw spaces and quotes in both, so a payload can't be cut at either.
     await page.setContent(`
@@ -547,22 +468,6 @@ describe("server browser element refs", () => {
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("returns the result of a top-level await expression that reloads the page", async () => {
-    await page.route("http://preview.test/", (route) =>
-      route.fulfill({ contentType: "text/html", body: "<title>Ready</title>" }),
-    );
-    await page.goto("http://preview.test/");
-    const result = await ServerBrowserPage.evaluate(
-      cdp,
-      { expression: "await 0; location.reload(); ({ clicked: true })" },
-      5_000,
-    );
-    expect(result).toEqual({ clicked: true });
-  });
-=======
 
   it("runScript supports page.route, waitForResponse, and open(url) with automatic cleanup", async () => {
     const result = await ServerBrowserPage.runScript(
@@ -614,7 +519,6 @@ describe("server browser element refs", () => {
       ),
     ).rejects.toThrow("did not finish within 50ms");
   });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("server browser snapshot screenshot", () => {

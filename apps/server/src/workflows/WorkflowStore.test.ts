@@ -222,7 +222,6 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepThread("r2", "write", "thread-1", null, "turn-1");
       yield* store.stepStarted("r2", "review", "agent");
       yield* store.stepThread("r2", "review", "thread-2", "env-b", "turn-2");
-<<<<<<< HEAD
       yield* store.stepStarted("r3", "write", "agent");
       yield* store.stepThread("r3", "write", "thread-3", null, "turn-3");
       yield* store.stepStarted("r3", "check", "step");
@@ -258,120 +257,6 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
   ),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      assert.deepStrictEqual(yield* store.latestThread("r2"), {
-        threadId: "thread-2",
-        environmentId: "env-b",
-      });
-    }),
-  ),
-);
-
-it.effect("a long step result is cut without leaving half an emoji", () =>
-  withStore(
-    Effect.gen(function* () {
-      const store = yield* WorkflowStore.WorkflowStore;
-      yield* store.stepStarted("r1", "write", "step");
-      yield* store.stepResult("r1", "write", `${"a".repeat(7_998)}\u{1F680}tail`);
-      const [step] = yield* store.steps("r1");
-      // The cut is of the JSON text, which opens with a quote.
-      assert.equal(WorkflowStore.jsonValue(step?.result_json ?? "null"), `"${"a".repeat(7_998)}…`);
-    }),
-  ),
-);
-
-it.effect("what a long agent step said is cut without leaving half an emoji", () =>
-  withStore(
-    Effect.gen(function* () {
-      const store = yield* WorkflowStore.WorkflowStore;
-      yield* store.stepStarted("r1", "write", "agent");
-      yield* store.stepResult("r1", "write", null, `${"a".repeat(7_999)}\u{1F680}tail`);
-      const [step] = yield* store.steps("r1");
-      assert.equal(step?.said, `${"a".repeat(7_999)}…`);
-    }),
-  ),
-);
-
-it.effect("a long failure detail is cut without leaving half an emoji", () =>
-  withStore(
-    Effect.gen(function* () {
-      const store = yield* WorkflowStore.WorkflowStore;
-      yield* store.runStarted({
-        runId: "r1",
-        workflow: "fail",
-        version: 1,
-        engineTag: "fail@1",
-        idempotencyKey: "k",
-        input: {},
-      });
-      yield* store.stepStarted("r1", "work", "step");
-      const detail = `${"a".repeat(1_999)}\u{1F680}tail`;
-      yield* store.stepEnded("r1", "work", "failed", detail);
-      yield* store.runPaused("r1", detail);
-      const [step] = yield* store.steps("r1");
-      const run = yield* store.run("r1");
-      assert.equal(step?.detail, "a".repeat(1_999));
-      assert.equal(run?.detail, "a".repeat(1_999));
-    }),
-  ),
-);
-
-it.effect("a long run title is cut without leaving half an emoji", () =>
-  withStore(
-    Effect.gen(function* () {
-      const store = yield* WorkflowStore.WorkflowStore;
-      yield* store.runStarted({
-        runId: "r1",
-        workflow: "titled",
-        version: 1,
-        engineTag: "titled@1",
-        idempotencyKey: "k",
-        input: {},
-      });
-      yield* store.runTitle("r1", `${"a".repeat(199)}\u{1F680}tail`);
-      const run = yield* store.run("r1");
-      assert.equal(run?.title, "a".repeat(199));
-    }),
-  ),
-);
-
-it.effect("a long reference title is cut without leaving half an emoji", () =>
-  withStore(
-    Effect.gen(function* () {
-      const store = yield* WorkflowStore.WorkflowStore;
-      const issue = { kind: "issue", address: { scope: "me/app", key: "1" } };
-      const split = { ...issue, key: "split", title: `${"a".repeat(299)}\u{1F680}tail` };
-      yield* store.referenceNoted("r1", "read", split);
-      yield* store.referenceNoted("r1", "read", {
-        ...issue,
-        key: "whole",
-        title: `${"a".repeat(298)}\u{1F680}tail`,
-      });
-      assert.deepStrictEqual(
-        (yield* store.references("r1")).map((reference) => reference.title),
-        ["a".repeat(299), `${"a".repeat(298)}\u{1F680}`],
-      );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const told = yield* PubSub.subscribe(store.changes);
-          yield* store.referenceNoted("r1", "read", split);
-          assert.equal(yield* PubSub.remaining(told), 0);
-        }),
-      );
-    }),
-  ),
-);
-
-=======
-      assert.deepStrictEqual(yield* store.latestThread("r2"), {
-        threadId: "thread-2",
-        environmentId: "env-b",
-      });
-    }),
-  ),
-);
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("one buffered signal goes to one wait, and a claimed wait keeps what woke it", () =>
   withStore(
     Effect.gen(function* () {
@@ -901,65 +786,6 @@ const pools = Effect.fnUntraced(function* (runIds: ReadonlyArray<string>) {
   };
 });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect("two paused runs that asked for different limits both get back in", () =>
-  withStore(
-    Effect.gen(function* () {
-      const { ask, pause, resume, leave, held } = yield* pools(["a", "b"]);
-      assert.deepStrictEqual([yield* ask("a", "one", 2), yield* ask("a", "two", 2)], [true, true]);
-      yield* pause("a");
-      // The pool is empty while `a` is out, so the lock goes in, and pauses there too.
-      assert.isTrue(yield* ask("b", "lock", 1));
-      yield* pause("b");
-      assert.deepStrictEqual(yield* resume("a"), ["a/one", "a/two"]);
-      // The lock waits for the pool to be empty, holding nothing meanwhile.
-      assert.deepStrictEqual(yield* resume("b"), []);
-      assert.deepStrictEqual(yield* held, ["a/one", "a/two"]);
-      assert.deepStrictEqual(yield* leave("a", "one"), []);
-      assert.deepStrictEqual(yield* leave("a", "two"), ["b/lock"]);
-    }),
-  ),
-);
-
-it.effect("resumed the other way round, the lock goes first and the other run after it", () =>
-  withStore(
-    Effect.gen(function* () {
-      const { ask, pause, resume, leave, held } = yield* pools(["a", "b"]);
-      yield* ask("a", "one", 2);
-      yield* ask("a", "two", 2);
-      yield* pause("a");
-      yield* ask("b", "lock", 1);
-      yield* pause("b");
-      assert.deepStrictEqual(yield* resume("b"), ["b/lock"]);
-      // Not one of its two beside the lock: all of them, once the lock is out.
-      assert.deepStrictEqual(yield* resume("a"), []);
-      assert.deepStrictEqual(yield* held, ["b/lock"]);
-      assert.deepStrictEqual(yield* leave("b", "lock"), ["a/one", "a/two"]);
-    }),
-  ),
-);
-
-=======
-it.effect("resumed the other way round, the lock goes first and the other run after it", () =>
-  withStore(
-    Effect.gen(function* () {
-      const { ask, pause, resume, leave, held } = yield* pools(["a", "b"]);
-      yield* ask("a", "one", 2);
-      yield* ask("a", "two", 2);
-      yield* pause("a");
-      yield* ask("b", "lock", 1);
-      yield* pause("b");
-      assert.deepStrictEqual(yield* resume("b"), ["b/lock"]);
-      // Not one of its two beside the lock: all of them, once the lock is out.
-      assert.deepStrictEqual(yield* resume("a"), []);
-      assert.deepStrictEqual(yield* held, ["b/lock"]);
-      assert.deepStrictEqual(yield* leave("b", "lock"), ["a/one", "a/two"]);
-    }),
-  ),
-);
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("a resumed run takes back every place it had or none, ahead of whoever is queued", () =>
   withStore(
     Effect.gen(function* () {

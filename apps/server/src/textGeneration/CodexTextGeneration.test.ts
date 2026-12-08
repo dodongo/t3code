@@ -341,7 +341,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-<<<<<<< HEAD
   it.effect.each([
     { cliVersion: "0.166.0", expected: true },
     { cliVersion: "0.149.0", expected: false },
@@ -369,57 +368,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 
   it.effect("does not generate when Codex cannot list its MCP servers", () =>
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("turns off an MCP server that launch args define without dropping its transport", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs: `-c 'mcp_servers.t3-code.url="http://127.0.0.1:1/mcp"' -c 'mcp_servers.t3-code.enabled=true'`,
-        mcpServers: [{ name: "t3-code", enabled: true }],
-        requireMcpServersOff: ["t3-code"],
-        requireArg:
-          "--config features.apps=false --config mcp_servers.t3-code.enabled=false --ephemeral",
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Remove default shapes");
-        }),
-    ),
-  );
-
-  it.effect("keeps MCP servers off when launch args set their own mcp_servers table", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs: `-c 'mcp_servers={"my.server"={command="echo",enabled=true}}'`,
-        mcpServers: [
-          { name: "my.server", enabled: true },
-          { name: "my server", enabled: true },
-        ],
-        requireArg:
-          '--config features.apps=false --config mcp_servers={"my.server"={enabled=false},"my server"={enabled=false}} --config mcp_servers.my server.enabled=false --ephemeral',
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Remove default shapes");
-        }),
-    ),
-  );
-
-  it.effect("still generates when Codex cannot list its MCP servers", () =>
-=======
-  it.effect("still generates when Codex cannot list its MCP servers", () =>
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     withFakeCodexEnv(
       {
         output: JSON.stringify({ branch: "remove-default-shapes" }),
@@ -427,7 +375,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       },
       (textGeneration) =>
         Effect.gen(function* () {
-<<<<<<< HEAD
           const error = yield* textGeneration
             .generateBranchName({
               cwd: process.cwd(),
@@ -440,50 +387,6 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-          const result = yield* textGeneration.generateBranchName({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.branch).toBe("remove-default-shapes");
-        }),
-    ),
-  );
-
-  it.effect("keeps plugins and apps off over launch args that turn them on", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs:
-          "--config features.plugins=true --config features.apps=true --config features.connectors=true",
-        requireArg:
-          "--config features.plugins=true --config features.apps=true --config features.connectors=true --config features.connectors=false --config features.plugins=false --config features.apps=false --ephemeral",
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const result = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.title).toBe("Remove default shapes");
-        }),
-    ),
-  );
-
-=======
-          const result = yield* textGeneration.generateBranchName({
-            cwd: process.cwd(),
-            message: "Remove default shapes from characters",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          });
-          expect(result.branch).toBe("remove-default-shapes");
-        }),
-    ),
-  );
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("keeps user hooks off over launch args that turn them on", () =>
     withFakeCodexEnv(
       {

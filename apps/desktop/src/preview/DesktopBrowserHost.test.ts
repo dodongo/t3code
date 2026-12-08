@@ -297,7 +297,6 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-<<<<<<< HEAD
   it.effect(
     "hands the renderer the viewer size until the server lets go, exits, or the guest goes",
     () =>
@@ -324,26 +323,6 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("replays an explicit hidden report before announcing another tab", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const other = { ...key, tabId: "tab-2" };
-      host.setShown(key, false);
-      host.attach(key, makeDebuggee().tab);
-      host.setShown(other, true);
-      host.attach(other, makeDebuggee().tab);
-
-      expect(yield* takeEvents(host, 3)).toEqual([
-        { type: "attached", ...key },
-        { type: "shown", ...key, shown: false },
-        { type: "attached", ...other },
-      ]);
-    }),
-  );
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("drops replies from a relay the server released", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
@@ -682,7 +661,6 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-<<<<<<< HEAD
   // regression: #44003 agent typing into a cross-site iframe field was refused while the preview was unfocused
   it.effect("types into the cross-site frame holding an unfocused guest's focus", () =>
     Effect.gen(function* () {
@@ -732,153 +710,6 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("keeps a guest focused while any of its screencasts runs", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
-        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-
-      // Two viewers, or a viewer and a recording, each on its own session.
-      yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
-      yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
-      expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
-      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "t3-preview-page-1" });
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      yield* TestClock.adjust("1 minute");
-      expect(debuggee.focusEmulation).toEqual([true]);
-
-      yield* raw({
-        id: 6,
-        method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-2" },
-      });
-      yield* TestClock.adjust("1 minute");
-      expect(debuggee.focusEmulation).toEqual([true, false]);
-    }),
-  );
-
-  it.effect("finds the frame under the mouse only on a guest the window does not show", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const move = (id: number) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({
-              id,
-              method: "Input.dispatchMouseEvent",
-              params: { id, type: "mouseMoved", x: 5, y: 5 },
-              sessionId: "t3-preview-page",
-            }),
-          }),
-        );
-
-      // No cross-site frame is attached yet.
-      yield* move(1);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Input.dispatchMouseEvent"]);
-      debuggee.release();
-
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "FRAME-SESSION",
-        targetInfo: { targetId: "FRAME", type: "iframe" },
-      });
-      yield* move(2);
-      yield* settle;
-      expect(debuggee.methods.at(-1)).toBe("Page.getLayoutMetrics");
-      // A lookup that fails leaves the event on the page.
-      debuggee.releaseFirst();
-      yield* settle;
-      expect(debuggee.methods.at(-1)).toBe("Input.dispatchMouseEvent");
-      debuggee.release();
-
-      host.setShown(key, true);
-      yield* move(3);
-      yield* settle;
-      debuggee.release();
-      host.setShown(key, false);
-      debuggee.emit("Target.detachedFromTarget", { sessionId: "FRAME-SESSION" });
-      yield* move(4);
-      yield* settle;
-      expect(debuggee.methods.slice(-2)).toEqual([
-        "Input.dispatchMouseEvent",
-        "Input.dispatchMouseEvent",
-      ]);
-      expect(debuggee.methods.filter((method) => method === "Page.getLayoutMetrics")).toHaveLength(
-        1,
-      );
-    }),
-  );
-
-  it.effect("fails mouse input whose frame detaches before taking it, then moves on", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const lookup: Record<string, unknown> = {
-        "Page.getLayoutMetrics": { cssLayoutViewport: { pageX: 0, pageY: 0 } },
-        "DOM.getNodeForLocation": { backendNodeId: 1 },
-        "DOM.describeNode": { node: { frameId: "FRAME" } },
-        "DOM.getBoxModel": { model: { content: [0, 0, 100, 0, 100, 100, 0, 100] } },
-      };
-      const debuggee = makeDebuggee({ answer: (method) => lookup[method] });
-      host.attach(key, debuggee.tab);
-      const errors: Array<string> = [];
-      yield* host.events.pipe(
-        Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            if (event.type !== "cdp") return;
-            const { error } = decodeCdpError(event.message);
-            if (error) errors.push(error.message);
-          }),
-        ),
-        Effect.forkScoped,
-      );
-      yield* Effect.yieldNow;
-      const mouse = (id: number, type: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({
-              id,
-              method: "Input.dispatchMouseEvent",
-              params: { id, type, x: 5, y: 5 },
-              sessionId: "t3-preview-page",
-            }),
-          }),
-        );
-
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "FRAME-SESSION",
-        targetInfo: { targetId: "FRAME", type: "iframe" },
-      });
-      yield* mouse(1, "mousePressed");
-      yield* settle;
-      expect(debuggee.sessionIds).toEqual(["FRAME-SESSION"]);
-
-      // Chromium never acknowledges input on a frame that detaches first.
-      debuggee.emit("Target.detachedFromTarget", { sessionId: "FRAME-SESSION" });
-      yield* settle;
-      expect(errors).toEqual([expect.stringContaining("went away before it took this input")]);
-      yield* mouse(2, "mouseReleased");
-      yield* settle;
-      expect(debuggee.sessionIds).toEqual(["FRAME-SESSION", undefined]);
-    }),
-  );
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("paints a hidden guest only while the screenshot it is taking is pending", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

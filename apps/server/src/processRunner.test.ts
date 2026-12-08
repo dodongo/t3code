@@ -1,11 +1,4 @@
-<<<<<<< HEAD
 // @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper and watch commands through a FIFO.
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-// @effect-diagnostics nodeBuiltinImport:off - A test kills the helper mid-handoff and watches its child through a FIFO.
-import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
-=======
-// @effect-diagnostics nodeBuiltinImport:off - A test kills the helper mid-handoff and watches its child through a FIFO.
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -295,50 +288,9 @@ describe("ProcessRunner.layer", () => {
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
-<<<<<<< HEAD
   // External launches unref their command so it outlives the server's graceful shutdown.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "leaves an unreferenced command running when the server closes the helper",
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "runs in the server's working directory and fails stdin a command never reads",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const result = yield* runner.run({ command: "pwd", args: [] });
-        const error = yield* runner
-          .run({ command: "true", args: [], stdin: "x".repeat(16 * 1024 * 1024) })
-          .pipe(Effect.flip);
-
-        expect(result.stdout.trim()).toBe(process.cwd());
-        expect(error._tag).toBe("ProcessStdinError");
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "rejects a NUL byte in an environment value without echoing the value",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const error = yield* runner
-          .run({ command: "true", args: [], env: { T3_TOKEN: "secret\0value" } })
-          .pipe(Effect.flip);
-
-        expect(error._tag).toBe("ProcessSpawnError");
-        expect((error.cause as PlatformError.PlatformError).reason._tag).toBe("BadArgument");
-        expect(String(error.cause)).toContain("T3_TOKEN");
-        expect(String(error.cause)).not.toContain("secret");
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
-  );
-
-  // Descendants keep writing after the leader exits; losing the helper must not truncate that.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "delivers output written after the helper process dies",
-=======
-  // Descendants keep writing after the leader exits; losing the helper must not truncate that.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "delivers output written after the helper process dies",
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -422,173 +374,10 @@ describe("ProcessRunner.layer", () => {
     "keeps launching commands after the helper's socket directory is deleted",
     () =>
       Effect.gen(function* () {
-<<<<<<< HEAD
         const fs = yield* FileSystem.FileSystem;
         const tmpdir = yield* fs.makeTempDirectoryScoped();
         vi.stubEnv("TMPDIR", tmpdir);
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              const emit = helper.emit.bind(helper);
-              helper.emit = ((event: string, ...rest: Array<unknown>) => {
-                const [message, socket] = rest as [{ type?: string; fd?: number }, NodeNet.Socket?];
-                if (event !== "message" || message.type !== "stdio" || message.fd !== 1) {
-                  return emit(event, ...rest);
-                }
-                socket?.destroy();
-                return emit(event, message, undefined);
-              }) as typeof helper.emit;
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
-
-        const error = yield* runner.run({ command: "echo", args: ["output"] }).pipe(Effect.flip);
-
-        expect(error._tag).toBe("ProcessSpawnError");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "replaces a helper that stops answering",
-    () =>
-      Effect.gen(function* () {
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const launcher = yield* ProcessLauncher.ProcessLauncher;
-        const parentPid = runner
-          .run({ command: "sh", args: ["-c", "echo $PPID"] })
-          .pipe(Effect.map((result) => expectHelperPid(result.stdout)));
-        const helper = yield* parentPid;
-        expect(yield* launcher.currentPid).toBe(helper);
-        process.kill(helper, "SIGSTOP");
-        const error = yield* runner.run({ command: "true", args: [] }).pipe(Effect.flip);
-        const replacement = yield* parentPid;
-
-        expect(error._tag).toBe("ProcessSpawnError");
-        expect(replacement).not.toBe(helper);
-        expect(replacement).not.toBe(process.pid);
-        expect(yield* launcher.currentPid).toBe(replacement);
-      }).pipe(
-        Effect.provide(
-          ProcessRunner.layer.pipe(
-            Layer.provideMerge(Layer.effectContext(ProcessLauncher.make("1 second"))),
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-      ),
-  );
-
-  // Under load the server reads the helper's replies late; that is not a hung helper.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "keeps a helper whose replies wait behind a busy server",
-    () =>
-      Effect.gen(function* () {
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        let blocked = false;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              helper.on("message", (event: { readonly type: string }) => {
-                if (event.type !== "pid" || blocked) return;
-                blocked = true;
-                // Holds the server's event loop past the reply deadline, as a loaded server does.
-                NodeChildProcess.execFileSync("sleep", ["1.5"]);
-              });
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-=======
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              const emit = helper.emit.bind(helper);
-              helper.emit = ((event: string, ...rest: Array<unknown>) => {
-                const [message, socket] = rest as [{ type?: string; fd?: number }, NodeNet.Socket?];
-                if (event !== "message" || message.type !== "stdio" || message.fd !== 1) {
-                  return emit(event, ...rest);
-                }
-                socket?.destroy();
-                return emit(event, message, undefined);
-              }) as typeof helper.emit;
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const runner = Context.get(yield* Layer.build(layerLaunched), ProcessRunner.ProcessRunner);
-
-        const error = yield* runner.run({ command: "echo", args: ["output"] }).pipe(Effect.flip);
-
-        expect(error._tag).toBe("ProcessSpawnError");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  // Under load the server reads the helper's replies late; that is not a hung helper.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "keeps a helper whose replies wait behind a busy server",
-    () =>
-      Effect.gen(function* () {
-        const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
-          "node:child_process",
-        );
-        const spawn = childProcess.spawn;
-        let blocked = false;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
-              const helper = spawn(...args);
-              helper.on("message", (event: { readonly type: string }) => {
-                if (event.type !== "pid" || blocked) return;
-                blocked = true;
-                // Holds the server's event loop past the reply deadline, as a loaded server does.
-                NodeChildProcess.execFileSync("sleep", ["1.5"]);
-              });
-              return helper;
-            }) as typeof spawn;
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = spawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
         const runner = Context.get(
           yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
           ProcessRunner.ProcessRunner,

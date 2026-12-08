@@ -1,19 +1,10 @@
-<<<<<<< HEAD
 import {
   AgentToolsListError,
-  GitCommandError,
-  OrchestrationDispatchCommandError,
-} from "@t3tools/contracts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
-=======
-import {
   GitCommandError,
   OrchestrationDispatchCommandError,
   UsageBudgetError,
 } from "@t3tools/contracts";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";

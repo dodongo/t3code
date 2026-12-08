@@ -28,14 +28,8 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
-<<<<<<< HEAD
-import * as ProcessRunner from "../processRunner.ts";
-import { withoutParentSpan } from "../serverActivation.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import * as ProcessRunner from "../processRunner.ts";
-=======
 import * as ProcessRunner from "@t3tools/shared/processRunner";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
+import { withoutParentSpan } from "../serverActivation.ts";
 
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
