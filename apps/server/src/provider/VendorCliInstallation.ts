@@ -1,5 +1,5 @@
 import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CommandResolutionCache,

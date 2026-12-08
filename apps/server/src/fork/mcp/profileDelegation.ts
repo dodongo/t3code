@@ -832,8 +832,9 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
     >,
   ) {
-    const { delegationProfile, modelSelection } = result.projection.thread;
-    let title = result.projection.thread.title;
+    const { thread } = yield* loadThread(input.threadId);
+    const { delegationProfile, modelSelection } = thread;
+    let title = thread.title;
     if (
       input.title !== undefined &&
       result.delivery === "started" &&

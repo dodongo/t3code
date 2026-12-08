@@ -5975,7 +5975,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     isPathWithinRoot,
     isUnbornHeadStderr,
     readEmptyTreeHash,
-    parseReviewNumstat,
+    parseReviewNumstat: (stdout) => parseReviewNumstatWithMeta(stdout).files,
     metadataLimit: REVIEW_METADATA_MAX_OUTPUT_BYTES,
     prepareUntrackedReviewIndex,
   });

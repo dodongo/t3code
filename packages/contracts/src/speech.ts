@@ -442,6 +442,6 @@ export type VoiceState = typeof VoiceState.Type;
 export const VOICE_OFF: VoiceState = { mode: "off", threadId: null, setAt: "" };
 
 const SPEECH_SYNTHESIS_MAX_CHARS = 2_000;
-export const SpeechSynthesisRequest = Schema.Struct({
+export const VoiceSpeechRequest = Schema.Struct({
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(SPEECH_SYNTHESIS_MAX_CHARS)),
 });

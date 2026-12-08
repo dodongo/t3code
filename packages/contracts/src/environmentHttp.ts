@@ -89,7 +89,7 @@ import {
   EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
-  SpeechSynthesisRequest,
+  VoiceSpeechRequest,
 } from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
@@ -1140,7 +1140,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
   .add(
     HttpApiEndpoint.post("speak", "/api/voice/speech", {
       headers: OptionalBearerHeaders,
-      payload: SpeechSynthesisRequest,
+      payload: VoiceSpeechRequest,
       success: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     }).middleware(EnvironmentAuthenticatedAuth),

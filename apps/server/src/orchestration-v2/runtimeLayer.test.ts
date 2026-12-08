@@ -10555,7 +10555,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       }).pipe(
         Effect.provide(
           WorkflowAgentThreads.layer.pipe(
-            Layer.provide(Layer.mergeAll(layerWorkflowAgentThreadsDependencies, hungTracker)),
+            Layer.provide(
+              Layer.mergeAll(layerWorkflowAgentThreadsDependencies, hungTracker, ForkHooks.noop),
+            ),
           ),
         ),
       );

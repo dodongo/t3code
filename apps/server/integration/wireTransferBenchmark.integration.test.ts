@@ -104,7 +104,8 @@ import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.t
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
 import * as ServerConfigModule from "../src/config.ts";
-import * as DeviceService from "../src/device/DeviceService.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
+import * as DeviceClient from "../src/device/DeviceClient.ts";
 import * as ProcessDiagnostics from "../src/diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "../src/diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "../src/diagnostics/TraceDiagnostics.ts";
@@ -152,7 +153,7 @@ import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
 import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
 import * as ExternalLauncher from "../src/process/externalLauncher.ts";
-import * as ProcessRunner from "../src/processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as AgentSessionImporter from "../src/project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../src/project/AgentSessionScanner.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
@@ -1332,7 +1333,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({}),
         Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
         Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
-        Layer.mock(DeviceService.DeviceService)({}),
+        DeviceClient.layerLocal.pipe(Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({}))),
         Layer.mock(EnvironmentTheme.EnvironmentThemeService)({ streamChanges: Stream.never }),
         Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
         Layer.mock(McpAppRequests.McpAppRequests)({}),
