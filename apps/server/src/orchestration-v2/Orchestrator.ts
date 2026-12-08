@@ -17476,7 +17476,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           );
         });
-        // Checked under the thread lock: a message sent since the client looked keeps the thread.
         if (command.onlyIfIdleBefore !== undefined) {
           const cutoff = Date.parse(command.onlyIfIdleBefore);
           for (const threadId of [command.threadId, ...cascadeIds]) {
@@ -17486,6 +17485,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (pruneBlocker !== null) return { events: [], effects: [], pruneBlocker };
           }
         }
+        // Checked under the thread lock: a message sent since the client looked keeps the thread.
         if (command.onlyIfUnused === true) {
           const usage = yield* projectionStore
             .getThreadRecords(command.threadId, ["runs", "messages"])

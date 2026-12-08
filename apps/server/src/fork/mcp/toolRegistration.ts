@@ -19,10 +19,8 @@ export const registrations = (register: typeof toolkitRegistration) => ({
     Layer.provide(OrchestratorMcpService.layer),
     Layer.provide(CuaDriver.layerLive),
   ),
-  reviewApprovals: Layer.merge(
-    register(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
-      Layer.provide(ReviewApprovals.layerReadModel),
-    ),
-    register(ThreadPrune.toolkit, ThreadPrune.handlers),
+  reviewApprovals: register(ReviewApprovals.toolkit, ReviewApprovals.handlers).pipe(
+    Layer.provide(ReviewApprovals.layerReadModel),
   ),
+  threadPrune: register(ThreadPrune.toolkit, ThreadPrune.handlers),
 });

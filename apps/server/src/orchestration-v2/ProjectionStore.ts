@@ -759,13 +759,13 @@ export interface ProjectionStoreV2Shape {
     ProjectionStoreV2Error
   >;
   /** Threads that are not deleted, archived ones included. */
+  readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getPruneBindings: (
     threadId: ThreadId,
   ) => Effect.Effect<
     { readonly queuedInput: boolean; readonly scheduled: boolean },
     ProjectionStoreV2Error
   >;
-  readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,

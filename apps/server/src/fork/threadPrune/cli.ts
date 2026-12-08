@@ -1,14 +1,23 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Runtime from "effect/Runtime";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import { projectLocationFlags } from "../../cli/config.ts";
-import {
-  printJson,
-  reportThreadErrors,
-  ThreadUsageError,
-  withThreadTools,
-} from "../../cli/thread.ts";
+import { printJson, reportThreadErrors, withThreadTools } from "../../cli/thread.ts";
 import { pruneClientLabel, pruneDays, pruneResult } from "./protocol.ts";
+
+class ThreadPruneFailedError extends Schema.TaggedError<
+  ThreadPruneFailedError,
+  { readonly brand: unique symbol }
+>()("ThreadPruneFailedError", { count: Schema.Int }) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+
+  override get message() {
+    return `Failed to delete ${this.count} thread ${this.count === 1 ? "family" : "families"}.`;
+  }
+}
 
 export const threadPruneCommand = Command.make("prune", {
   ...projectLocationFlags,
@@ -42,8 +51,11 @@ export const threadPruneCommand = Command.make("prune", {
             yield* Console.log(`Skipped (${reason}): ${count}`);
           }
         }
-        if (result.entries.some((entry) => entry.outcome === "failed")) {
-          return yield* new ThreadUsageError({ detail: "One or more thread deletions failed." });
+        const count = result.entries.filter((entry) => entry.outcome === "failed").length;
+        if (count > 0) {
+          const error = new ThreadPruneFailedError({ count });
+          yield* Console.error(error.message);
+          return yield* error;
         }
       }),
     ).pipe(reportThreadErrors),
