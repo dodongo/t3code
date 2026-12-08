@@ -51,6 +51,7 @@ import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
+import { antigravityProfileDefaultModel } from "../../fork/orchestration/AntigravityProfileDefault.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
@@ -1228,12 +1229,18 @@ export const AntigravityDriver: ProviderDriver<
 
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
-    const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
-      Effect.map(
-        ([snapshot, catalog]) =>
-          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
-            ?.slug ?? catalog?.defaultChatModel,
-      ),
+    const defaultModels = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
+      Effect.map(([snapshot, catalog]) => ({
+        picker: snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+          ?.slug,
+        manifest: catalog?.defaultChatModel,
+      })),
+    );
+    const defaultModel = defaultModels.pipe(
+      Effect.map(({ picker, manifest }) => picker ?? manifest),
+    );
+    const profileDefaultModel = defaultModels.pipe(
+      Effect.map(({ picker, manifest }) => antigravityProfileDefaultModel(picker, manifest)),
     );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
@@ -1241,6 +1248,7 @@ export const AntigravityDriver: ProviderDriver<
       makeRuntime,
       withProcess: authFlow.withProcess,
       defaultModel,
+      profileDefaultModel,
       supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
         Effect.map(
           (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,

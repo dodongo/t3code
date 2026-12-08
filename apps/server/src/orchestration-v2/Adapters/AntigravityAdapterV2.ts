@@ -108,6 +108,7 @@ export interface AntigravityAdapterV2Options {
   >;
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
+  readonly profileDefaultModel?: Effect.Effect<string | undefined>;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -329,16 +330,21 @@ export function makeAntigravityAcpAdapterFlavor(
       runtime,
       modelSelection,
     }) {
-      const defaultModel = yield* options.defaultModel;
+      const profileThinking = getModelSelectionStringOptionValue(
+        modelSelection,
+        ANTIGRAVITY_PROFILE_THINKING_OPTION,
+      );
+      const resolveDefaultModel =
+        profileThinking === undefined
+          ? options.defaultModel
+          : (options.profileDefaultModel ?? options.defaultModel);
+      const defaultModel = yield* resolveDefaultModel;
       return yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
-        profileThinking: getModelSelectionStringOptionValue(
-          modelSelection,
-          ANTIGRAVITY_PROFILE_THINKING_OPTION,
-        ),
+        profileThinking,
         mapError: (cause) => cause,
       });
     }),
