@@ -29,12 +29,8 @@ interface RecoveredMarkdown {
   readonly source: string;
 }
 
-<<<<<<< ours
-const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
-export const recoveredListItemBlocks = new WeakMap<object, ReadonlySet<object>>();
-=======
 export const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
->>>>>>> theirs
+export const recoveredListItemBlocks = new WeakMap<object, ReadonlySet<object>>();
 
 export function isSameLineOverIndentedCode(
   node: MarkdownAstNode,

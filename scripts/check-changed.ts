@@ -153,7 +153,6 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           outcome === "TIMEOUT"
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
-<<<<<<< ours
         if (!options.compact || outcome !== "pass") {
           yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
           const output = Option.getOrUndefined(result)?.output.trimEnd();
@@ -161,15 +160,9 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
             yield* Console.log(options.compact ? compactStepOutput(output) : output);
           }
         }
-        return { name: step.name, outcome, time };
-=======
-        yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
-        const output = Option.getOrUndefined(result)?.output.trimEnd();
-        if (output) yield* Console.log(output);
         const report = { name: step.name, outcome, time };
         if (outcome === "FAIL") return yield* Effect.fail(report);
         return report;
->>>>>>> theirs
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
       const limited = Effect.acquireUseRelease(
@@ -385,39 +378,32 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const lines = (...args: Array<string>) => gitLines(root, args);
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
-<<<<<<< ours
-  // --no-renames lists a rename as its old and new path, as CI does.
-  const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
-  const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
   const listChangedFiles = Effect.gen(function* () {
-    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+    const upstream = yield* comparisonBase(root, Option.some("upstream/main"));
+    const mobileSource = ["apps/mobile", ":!apps/mobile/src/i18n/translations"];
+    const mobileChanges = yield* lines(
+      "diff",
+      "--name-only",
+      "--no-renames",
+      upstream.base,
+      "--",
+      ...mobileSource,
+    );
+    const untrackedMobile = yield* lines(
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      "--",
+      ...mobileSource,
+    );
+    if (mobileChanges.length > 0 || untrackedMobile.length > 0) {
+      return yield* Effect.fail(
+        `check:changed: apps/mobile must match upstream:\n${[...mobileChanges, ...untrackedMobile].join("\n")}`,
+      );
+    }
+    return (yield* workingChanges(root, base)).files;
   });
   let files = yield* listChangedFiles;
-=======
-  const upstream = yield* comparisonBase(root, Option.some("upstream/main"));
-  const mobileSource = ["apps/mobile", ":!apps/mobile/src/i18n/translations"];
-  const mobileChanges = yield* lines(
-    "diff",
-    "--name-only",
-    "--no-renames",
-    upstream.base,
-    "--",
-    ...mobileSource,
-  );
-  const untrackedMobile = yield* lines(
-    "ls-files",
-    "--others",
-    "--exclude-standard",
-    "--",
-    ...mobileSource,
-  );
-  if (mobileChanges.length > 0 || untrackedMobile.length > 0) {
-    return yield* Effect.fail(
-      `check:changed: apps/mobile must match upstream:\n${[...mobileChanges, ...untrackedMobile].join("\n")}`,
-    );
-  }
-  const { changedFiles, untrackedFiles, files } = yield* workingChanges(root, base);
->>>>>>> theirs
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -426,47 +412,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
 
   // Ignored generated sources, declarations, env files, and install state affect check results.
-<<<<<<< ours
   // Hash each category separately so a post-run mismatch names which kind of input changed.
-=======
   // Include them in the key, but skip large ignored folders that no check reads.
   // Recompute after a passing run so edits made during it are never cached as passing.
   const started = yield* Clock.currentTimeMillis;
->>>>>>> theirs
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
   const hashFiles = Effect.fn("checkChanged.hashFiles")(function* (
     fileList: ReadonlyArray<string>,
     prefix?: Uint8Array,
   ) {
     const hash = NodeCrypto.createHash("sha256");
-<<<<<<< ours
     if (prefix) hash.update(prefix);
     for (const file of fileList) {
-=======
-    // CI changes test behavior (vite.config.ts rejects .only under CI).
-    hash.update(`${process.version}\0${base}\0${ci}\0`);
-    hash.update(
-      yield* git(root, [
-        "diff",
-        "--binary",
-        "--no-renames",
-        "--no-ext-diff",
-        "--no-textconv",
-        base,
-        "--",
-      ]),
-    );
-    const ignored = yield* ignoredCheckInputs(root);
-    for (const file of [
-      // Raw bytes of changed files too: .gitattributes normalizes line endings in
-      // the diff, but the formatter reads the file as it is on disk.
-      ...changedFiles,
-      ...untrackedFiles,
-      ...ignored,
-      "node_modules/.modules.yaml",
-      "node_modules/.pnpm/lock.yaml",
-    ]) {
->>>>>>> theirs
       hash.update(`\0${file}\0`);
       // Untracked nested repositories are listed as directories.
       const info = yield* Effect.option(fs.stat(inRoot(file)));
@@ -488,10 +445,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ]);
     // Raw bytes of changed files too: .gitattributes normalizes line endings in
     // the diff, but the formatter reads the file as it is on disk.
-    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
+    const { changedFiles, untrackedFiles } = yield* workingChanges(root, base);
+    const tracked = yield* hashFiles(changedFiles, diffBytes);
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
-      untracked: [...(yield* untrackedFiles)],
+      untracked: untrackedFiles,
       generated: [] as Array<string>,
       declarations: [] as Array<string>,
       env: [] as Array<string>,
@@ -529,7 +487,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
 
   // Output is piped, so keep the colors a terminal would get.
-  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+  const env = {
+    ...(process.stdout.isTTY ? { FORCE_COLOR: "1" } : {}),
+    CHECK_CHANGED_FORK_TEST_LIMIT_MS: "2000",
+  };
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -681,34 +642,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       path.basename(file) === "package.json",
   );
 
-<<<<<<< ours
-=======
-  // Output is piped, so keep the colors a terminal would get.
-  const env = {
-    ...(process.stdout.isTTY ? { FORCE_COLOR: "1" } : {}),
-    CHECK_CHANGED_FORK_TEST_LIMIT_MS: "2000",
-  };
-  const vp = (args: ReadonlyArray<string>, cwd = root) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const [command, commandArgs] = vitePlusCommand(args, platform);
-        const handle = yield* spawner.spawn(
-          ChildProcess.make(command, commandArgs, {
-            cwd,
-            env,
-            extendEnv: true,
-            forceKillAfter: "5 seconds",
-          }),
-        );
-        const [output, exitCode] = yield* Effect.all(
-          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
-          { concurrency: 2 },
-        );
-        return { ok: exitCode === 0, output };
-      }),
-    ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
-
->>>>>>> theirs
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
   // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
@@ -756,11 +689,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     affected.includes(app),
   );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
-<<<<<<< ours
-  const typecheckWorkers = Math.min(concurrency, affected.length);
-=======
   const typecheckWorkers = Math.min(affected.length, Math.max(1, concurrency - 3));
-  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
   const vitestGroups =
     knownFailures.length === 0
       ? [{ files: [...vitestTests, ...forkSuite].sort(), filter: [] }]
@@ -784,7 +713,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ],
   );
->>>>>>> theirs
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -845,17 +773,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
   ];
 
-<<<<<<< ours
+  for (const { files } of vitestGroups) {
+    if (files.length > 0) yield* Console.log(`Vitest files:\n  ${files.join("\n  ")}`);
+  }
   const results = [
     ...preResults,
     ...(yield* runSteps(steps, { concurrency, timeoutSeconds, compact: input.compact })),
   ];
-=======
-  for (const { files } of vitestGroups) {
-    if (files.length > 0) yield* Console.log(`Vitest files:\n  ${files.join("\n  ")}`);
-  }
-  const results = yield* runSteps(steps, { concurrency, timeoutSeconds });
->>>>>>> theirs
 
   const totalSeconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
   const summary = [`check:changed summary (${totalSeconds.toFixed(1)}s total)`];

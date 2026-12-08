@@ -7475,11 +7475,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const patch = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.patch",
         cwd,
-<<<<<<< ours
-        [...diffArgs, ...patchArgs, stat.ref, "--", ...pathArgs],
-=======
-        [...diffArgs, "--patch", stat.ref, "--", ...outerPathArgs],
->>>>>>> theirs
+        [...diffArgs, ...patchArgs, stat.ref, "--", ...outerPathArgs],
         { maxOutputBytes: patchLimit, appendTruncationMarker: true, env },
       );
       if (input.file === undefined) return { ...patch, files: stat.files };
@@ -7505,18 +7501,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = untracked !== null && !untracked.omitted;
       // With no untracked files to add, the tracked read already is the complete diff.
-<<<<<<< ours
-      if (tracked !== undefined && complete && untracked.env === undefined) {
-        return [tracked.dirty, tracked.base, true] as const;
-=======
       if (
         tracked !== undefined &&
         complete &&
         untracked.env === undefined &&
         nestedRepos.length === 0
       ) {
-        return [tracked.dirty, tracked.base] as const;
->>>>>>> theirs
+        return [tracked.dirty, tracked.base, true] as const;
       }
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
       const [dirty, base] =
@@ -7531,12 +7522,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
-<<<<<<< ours
-      if (complete) return [dirty, base, false] as const;
-      const incomplete = (ref: string | null, result: typeof dirty) =>
-        ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
-      return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base), false] as const;
-=======
       const merged = nestedReview
         ? yield* nestedReview.mergePreview(
             cwd,
@@ -7550,11 +7535,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             patchLimit,
           )
         : ([dirty, base] as const);
-      if (complete) return merged;
+      if (complete) return [...merged, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
-      return [incomplete(dirtyRef, merged[0]), incomplete(review.mergeBase, merged[1])] as const;
->>>>>>> theirs
+      return [
+        incomplete(dirtyRef, merged[0]),
+        incomplete(review.mergeBase, merged[1]),
+        false,
+      ] as const;
     }).pipe(Effect.scoped);
     if (completionUnchanged && input.completionDelta === true) {
       return {
