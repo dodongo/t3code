@@ -134,26 +134,7 @@ it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   expect([...SpeechService.decodeSpeechPcm(pool.subarray(20, 24))]).toEqual([0.25]);
 });
 
-<<<<<<< HEAD
 it.effect.each(["CPU"])(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it("rejects empty, misaligned, non-finite, and oversized PCM as invalid audio", () => {
-  for (const input of [
-    new Uint8Array(),
-    new Uint8Array(3),
-    new Uint8Array(new Float32Array([Number.NaN]).buffer),
-    new Uint8Array(SpeechService.MAX_SPEECH_BYTES + 4),
-  ]) {
-    expect(() => SpeechService.decodeSpeechPcm(input)).toThrow(
-      expect.objectContaining({ _tag: "SpeechInvalidAudioError" }),
-    );
-  }
-});
-
-it.effect.each(["CPU", "Vulkan0"])(
-=======
-it.effect.each(["CPU", "Vulkan0"])(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   "prepares a batch model on %s before audio arrives and reuses it for transcription",
   (backend) =>
     Effect.gen(function* () {
@@ -344,7 +325,6 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
   }).pipe(Effect.provide(layer)),
 );
 
-<<<<<<< HEAD
 it.effect("transcribes with an installed model while another model downloads", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
@@ -414,82 +394,6 @@ it.effect("transcribes with an installed model while another model downloads", (
   }).pipe(Effect.provide(layer)),
 );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-it.effect("reports cancellation even after the speech weights are installed", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    readyModels.delete("fallback-model");
-    const weightsInstalled = yield* Deferred.make<void>();
-    const helperStarted = yield* Deferred.make<void>();
-    download
-      .mockImplementationOnce(() =>
-        Effect.sync(() => {
-          readyModels.add("fallback-model");
-        }).pipe(
-          Effect.andThen(Deferred.succeed(weightsInstalled, undefined)),
-          Effect.as("test.gguf"),
-        ),
-      )
-      .mockImplementationOnce(() =>
-        Deferred.succeed(helperStarted, undefined).pipe(Effect.andThen(Effect.never)),
-      );
-
-    const request = yield* speech.downloadModel("fallback-model").pipe(Effect.forkChild);
-    yield* Deferred.await(weightsInstalled);
-    yield* Deferred.await(helperStarted);
-    yield* speech.cancelDownload("fallback-model");
-
-    expect(yield* Fiber.join(request)).toMatchObject({
-      cancelled: true,
-      models: expect.arrayContaining([
-        expect.objectContaining({ id: "fallback-model", state: "installed", active: false }),
-        expect.objectContaining({ id: "test-model", active: true }),
-      ]),
-    });
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("preserves the current model when another client removes a selection candidate", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    yield* speech.removeModel("fallback-model");
-    const selection = yield* Effect.result(speech.selectModel("fallback-model"));
-    expect(Result.isFailure(selection) && selection.failure).toMatchObject({
-      _tag: "SpeechModelNotFoundError",
-      modelId: "fallback-model",
-    });
-    expect(yield* speech.status).toMatchObject({ supported: true, modelId: "test-model" });
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("bounds missing Silero recovery during recording and continues with raw audio", () =>
-  Effect.gen(function* () {
-    const helperStarted = yield* Deferred.make<void>();
-    const helperInterrupted = yield* Deferred.make<void>();
-    download.mockImplementationOnce(() =>
-      Deferred.succeed(helperStarted, undefined).pipe(
-        Effect.andThen(Effect.never),
-        Effect.onInterrupt(() => Deferred.succeed(helperInterrupted, undefined)),
-      ),
-    );
-    const speech = yield* SpeechService.SpeechService;
-    const recording = yield* speech
-      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(helperStarted);
-    yield* TestClock.adjust("14999 millis");
-    expect(native.begin).not.toHaveBeenCalled();
-    yield* TestClock.adjust("1 millis");
-    yield* Deferred.await(helperInterrupted);
-    const stream = yield* Fiber.join(recording);
-    expect(native.begin).toHaveBeenLastCalledWith(expect.anything(), true, undefined);
-    yield* stream.feed(pcm());
-    expect(yield* stream.finish).toBe("hello");
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 it.effect("keeps the installed speech model usable when optional Silero acquisition fails", () =>
   Effect.gen(function* () {
     download

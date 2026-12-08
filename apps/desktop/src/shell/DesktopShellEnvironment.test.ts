@@ -2,6 +2,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
@@ -64,7 +65,6 @@ function makeProcess(output: string, exitCode = 0): ChildProcessSpawner.ChildPro
   });
 }
 
-<<<<<<< HEAD
 function makeSlowProcess(
   output: string,
   delay: Duration.Input,
@@ -89,61 +89,6 @@ function makeSlowProcess(
   });
 }
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-function makeSlowProcess(
-  output: string,
-  delay: Duration.Input,
-): ChildProcessSpawner.ChildProcessHandle {
-  const stdout = Stream.fromEffect(Effect.as(Effect.sleep(delay), textEncoder.encode(output)));
-  return ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(125),
-    stdout,
-    stderr: Stream.empty,
-    all: stdout,
-    exitCode: Effect.as(Effect.sleep(delay), ChildProcessSpawner.ExitCode(0)),
-    isRunning: Effect.succeed(true),
-    kill: () => Effect.void,
-    stdin: Sink.drain,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-    unref: Effect.succeed(Effect.void),
-  });
-}
-
-function makeHungProcess(): ChildProcessSpawner.ChildProcessHandle {
-  return ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(124),
-    stdout: Stream.never,
-    stderr: Stream.never,
-    all: Stream.never,
-    exitCode: Effect.never,
-    isRunning: Effect.succeed(true),
-    kill: () => Effect.never,
-    stdin: Sink.drain,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-    unref: Effect.succeed(Effect.void),
-  });
-}
-
-=======
-function makeHungProcess(): ChildProcessSpawner.ChildProcessHandle {
-  return ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(124),
-    stdout: Stream.never,
-    stderr: Stream.never,
-    all: Stream.never,
-    exitCode: Effect.never,
-    isRunning: Effect.succeed(true),
-    kill: () => Effect.never,
-    stdin: Sink.drain,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-    unref: Effect.succeed(Effect.void),
-  });
-}
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 function withProcessEnv<A, E, R>(
   env: NodeJS.ProcessEnv,
   effect: Effect.Effect<A, E, R>,

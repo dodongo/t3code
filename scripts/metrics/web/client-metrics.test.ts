@@ -1,48 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-<<<<<<< HEAD
 import { ClientMetrics, compareClientMetrics, soakLeaks, type Switch } from "./report.ts";
 import { analyzeTrace, END_LABEL, MARK_PREFIX, type TraceEvent } from "./trace.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-import { slope } from "../core/report.ts";
-import { rendersOf } from "./probes.ts";
-import {
-  CASES,
-  ClientMetrics,
-  compareClientMetrics,
-  flatten,
-  INTERACTION_CASES,
-  noiseReport,
-  parseCases,
-  PROBE_KEYS,
-  soakLeaks,
-  soakSlopes,
-  summaryTable,
-  workloadDifferences,
-  type Step,
-  type Switch,
-} from "./report.ts";
-import {
-  analyzeTrace,
-  END_LABEL,
-  MARK_PREFIX,
-  normalizeSource,
-  packageOf,
-  type TraceEvent,
-} from "./trace.ts";
-=======
-
-import {
-  ClientMetrics,
-  compareClientMetrics,
-  soakLeaks,
-  summaryTable,
-  type Step,
-  type Switch,
-} from "./report.ts";
-import { analyzeTrace, END_LABEL, MARK_PREFIX, type TraceEvent } from "./trace.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
 const decode = Schema.decodeSync(ClientMetrics);
 
@@ -76,57 +35,6 @@ const file = (commit: string, paints: ReadonlyArray<ReadonlyArray<number>>) =>
     })),
   });
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-const withRenders = (commit: string, counts: ReadonlyArray<ReadonlyArray<number>>) =>
-  decode({
-    meta: { commit, platform: "linux-x64" },
-    runs: counts.map((run) => ({
-      switches: [],
-      steps: run.map((count) => step({ renders: renders(count) })),
-      memory: [],
-      idle: [],
-    })),
-  });
-
-describe("parseCases", () => {
-  it("defaults to every case and keeps benchmark order", () => {
-    expect(parseCases("")).toEqual({ cases: CASES });
-    expect(parseCases("settings, device, short")).toEqual({
-      cases: ["short", "device", "settings"],
-    });
-  });
-
-  it("expands the groups", () => {
-    expect(parseCases("interactions")).toEqual({ cases: INTERACTION_CASES });
-    expect(parseCases("switches,palette")).toEqual({
-      cases: CASES.filter(
-        (name) => !INTERACTION_CASES.includes(name as never) || name === "palette",
-      ),
-    });
-  });
-
-  it("names unknown cases", () => {
-    const parsed = parseCases("short,diffs");
-    expect("error" in parsed && parsed.error).toMatch(/^unknown cases: diffs; choose from/);
-    const inherited = parseCases("short,toString");
-    expect("error" in inherited && inherited.error).toMatch(/^unknown cases: toString;/);
-  });
-});
-
-=======
-const withRenders = (commit: string, counts: ReadonlyArray<ReadonlyArray<number>>) =>
-  decode({
-    meta: { commit, platform: "linux-x64" },
-    runs: counts.map((run) => ({
-      switches: [],
-      steps: run.map((count) => step({ renders: renders(count) })),
-      memory: [],
-      idle: [],
-    })),
-  });
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 describe("report math", () => {
   it("calls a change worse only past the threshold and the floor", () => {
     const before = file("a", [
@@ -165,96 +73,6 @@ describe("report math", () => {
     expect(result.noisy).toContain("switch.diff.revisit.paintMs");
     expect(result.table).toContain("one run, not gated");
   });
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it("names probe settings A/A pairs disagree on", () => {
-    const withMeta = (renders: boolean) => decode({ meta: { commit: "a", renders }, runs: [] });
-    expect(workloadDifferences(withMeta(true), withMeta(false), PROBE_KEYS).differ).toEqual([
-      "renders true vs false",
-    ]);
-  });
-
-  it("names workload settings two files disagree on", () => {
-    const withMeta = (meta: Record<string, string | number>) =>
-      decode({ meta: { commit: "a", ...meta }, runs: [] });
-    const full = { cases: "long", switchRounds: 4, longTurns: 12 };
-    expect(workloadDifferences(withMeta(full), withMeta(full))).toEqual({
-      differ: [],
-      unrecorded: [],
-    });
-    expect(workloadDifferences(withMeta(full), withMeta({ ...full, longTurns: 1 }))).toEqual({
-      differ: ["longTurns 12 vs 1"],
-      unrecorded: [],
-    });
-    expect(workloadDifferences(withMeta({}), withMeta(full))).toEqual({
-      differ: [],
-      unrecorded: ["cases", "switchRounds", "longTurns"],
-    });
-  });
-
-  it("gates on render counts, which barely move between runs", () => {
-    const before = withRenders("a", [
-      [40, 40, 41],
-      [40, 40, 40],
-    ]);
-    const result = compareClientMetrics(
-      before,
-      withRenders("b", [
-        [52, 52, 52],
-        [52, 53, 52],
-      ]),
-    );
-    expect(result.regressed).toEqual(["step.type-long.key.renders"]);
-  });
-
-  it("uses calibrated floors, and never counts a metric too noisy to gate on", () => {
-    const before = file("a", [
-      [100, 102, 98],
-      [101, 99, 100],
-    ]);
-    const after = file("b", [
-      [150, 152, 149],
-      [151, 148, 150],
-    ]);
-    const result = compareClientMetrics(before, after, 10, {
-      platform: "linux-x64",
-      floors: {
-        "switch.diff.revisit.paintMs": { floor: 80, gate: true },
-        "switch.diff.revisit.loafMs": { floor: 1, gate: false },
-      },
-    });
-    expect(result.regressed).toEqual(["switch.diff.revisit.contentMs"]);
-    expect(result.noisy).toEqual(["switch.diff.revisit.loafMs"]);
-  });
-
-  it("summarizes every case, renders, memory and idle CPU", () => {
-    const table = summaryTable(file("abc", [[100, 200]]));
-    expect(table).toContain("| diff | revisit | 2 | 150 | 200 |");
-    expect(table).toContain("| loaded | 60 | 2000 | 1000 |");
-    expect(table).toContain("| on the working thread | 10 | 5 | 1 | 0 |");
-    const rendered = summaryTable({
-      ...withRenders("abc", [[10, 30]]),
-      meta: { commit: "abc", minified: true },
-    });
-    expect(rendered).toContain("| type-long: key | 2 | 3 | 20 | 30 | TimelineRow 20 |");
-    expect(rendered).toContain("Component names are minified");
-  });
-=======
-
-  it("summarizes every case, renders, memory and idle CPU", () => {
-    const table = summaryTable(file("abc", [[100, 200]]));
-    expect(table).toContain("| diff | revisit | 2 | 150 | 200 |");
-    expect(table).toContain("| loaded | 60 | 2000 | 1000 |");
-    expect(table).toContain("| on the working thread | 10 | 5 | 1 | 0 |");
-    const rendered = summaryTable({
-      ...withRenders("abc", [[10, 30]]),
-      meta: { commit: "abc", minified: true },
-    });
-    expect(rendered).toContain("| type-long: key | 2 | 3 | 20 | 30 | TimelineRow 20 |");
-    expect(rendered).toContain("Component names are minified");
-  });
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 describe("soak", () => {

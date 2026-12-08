@@ -332,7 +332,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
 
         const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
 
-<<<<<<< HEAD
         assert.deepEqual(
           found.map((folder) => folder.path),
           [path.join(workspaceRoot, "api")],
@@ -340,60 +339,6 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }),
   );
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      assert.deepEqual(found, []);
-      assert.deepEqual(
-        probed.filter((target) => target !== workspaceRoot),
-        [],
-      );
-    }),
-  );
-
-  it.effect("keeps the folders someone added when a project holds more than fit", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tmp = yield* makeTempDir;
-      const workspaceRoot = path.join(tmp, "wrapper");
-      const outside = path.join(tmp, "outside");
-      const longName = "r".repeat(200);
-      yield* Effect.forEach(
-        [longName, ...Array.from({ length: 130 }, (_, index) => `s${index}`)],
-        (name) =>
-          fileSystem.makeDirectory(path.join(workspaceRoot, "src", name, ".git"), {
-            recursive: true,
-          }),
-        { discard: true },
-      );
-      yield* fileSystem.makeDirectory(outside, { recursive: true });
-
-      yield* Effect.gen(function* () {
-        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
-        const { folders } = yield* workspaceFolders.list({ projectId });
-        assert.equal(folders.length, 128);
-        assert.deepEqual(
-          [folders[0]!.name, folders[0]!.path],
-          ["r".repeat(128), path.join(workspaceRoot, "src", longName)],
-        );
-        assert.deepEqual([folders.at(-1)!.name, folders.at(-1)!.path], ["Outside", outside]);
-      }).pipe(
-        Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [{ path: outside, name: "Outside" }] }),
-        ),
-      );
-    }),
-  );
-
-=======
-      assert.deepEqual(found, []);
-      assert.deepEqual(
-        probed.filter((target) => target !== workspaceRoot),
-        [],
-      );
-    }),
-  );
-
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

@@ -584,7 +584,6 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-<<<<<<< HEAD
   it.effect("prepares the replacement for a release that did not apply before restart", () => {
     let published = "1.2.4";
     const harness = makeHarness({
@@ -628,64 +627,6 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("retains an install failure after cancellation loses the commit claim", () => {
-    const installStarted = Deferred.makeUnsafe<void>();
-    const releaseInstall = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({
-      quitAndInstall: Deferred.succeed(installStarted, undefined).pipe(
-        Effect.andThen(Deferred.await(releaseInstall)),
-        Effect.andThen(
-          Effect.fail(
-            new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
-              channel: "latest",
-              isSilent: true,
-              isForceRunAfter: true,
-              cause: new Error("installer refused"),
-            }),
-          ),
-        ),
-      ),
-    });
-
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits, cancellations }) =>
-      Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-cancel-after-commit"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
-        const commit = {
-          version: 1,
-          type: "commitDesktopUpdate",
-          requestId: "req-cancel-after-commit",
-        } as const;
-        yield* Queue.offer(commits, commit);
-        yield* Deferred.await(installStarted);
-        yield* Queue.offer(cancellations, {
-          version: 1,
-          type: "cancelDesktopUpdate",
-          requestId: "req-cancel-after-commit",
-        });
-        yield* settle;
-        yield* Deferred.succeed(releaseInstall, undefined);
-        yield* settle;
-        yield* Queue.offer(commits, commit);
-        yield* settle;
-
-        assert.deepEqual(
-          terminalReports(reports)
-            .filter((report) => report.requestId === "req-cancel-after-commit")
-            .map((report) => report.outcome),
-          ["ready-to-install", "failed", "failed"],
-        );
-      }),
-    );
-  });
-
-=======
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("reports up-to-date without installing when there is no update", () => {
     const harness = makeHarness();
 

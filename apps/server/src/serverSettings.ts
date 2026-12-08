@@ -985,13 +985,27 @@ export const materializeStoredSecrets = Effect.fn("serverSettings.materializeSto
         Option.isSome(value) ? textDecoder.decode(value.value) : "",
       );
     }
-    return mapSettingsSecrets(settings, (secret) => ({
-      value:
-        secret.sensitive && secret.redacted
-          ? (storedSecrets.get(secret.secretName) ?? "")
-          : secret.value,
-      redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
-    }));
+    const mcpSecrets = new Map<string, string>();
+    for (const secretName of mcpServerSecretNames(settings)) {
+      const value = yield* secretStore
+        .get(secretName)
+        .pipe(
+          Effect.mapError(
+            (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
+          ),
+        );
+      if (Option.isSome(value)) mcpSecrets.set(secretName, textDecoder.decode(value.value));
+    }
+    return materializeMcpServerSecrets(
+      mapSettingsSecrets(settings, (secret) => ({
+        value:
+          secret.sensitive && secret.redacted
+            ? (storedSecrets.get(secret.secretName) ?? "")
+            : secret.value,
+        redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
+      })),
+      mcpSecrets,
+    );
   },
 );
 
@@ -1393,98 +1407,10 @@ const make = Effect.gen(function* () {
     return loaded;
   });
 
-<<<<<<< HEAD
-  const materializeSettingsSecrets = Effect.fn("serverSettings.materializeSettingsSecrets")(
-    function* (settings: ServerSettings): Effect.fn.Return<ServerSettings, ServerSettingsError> {
-      const storedSecrets = new Map<string, string>();
-      const pending = new Map<string, SettingsSecret>();
-      mapSettingsSecrets(settings, (secret) => {
-        if (secret.sensitive && secret.redacted) pending.set(secret.secretName, secret);
-        return secret;
-      });
-      for (const secret of pending.values()) {
-        const value = yield* secretStore.get(secret.secretName).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ServerSettingsError({
-                settingsPath,
-                operation: "read-secret",
-                providerInstanceId: secret.providerInstanceId,
-                environmentVariable: secret.environmentVariable,
-                cause,
-              }),
-          ),
-        );
-        storedSecrets.set(
-          secret.secretName,
-          Option.isSome(value) ? textDecoder.decode(value.value) : "",
-        );
-      }
-      const mcpSecrets = new Map<string, string>();
-      for (const secretName of mcpServerSecretNames(settings)) {
-        const value = yield* secretStore
-          .get(secretName)
-          .pipe(
-            Effect.mapError(
-              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
-            ),
-          );
-        if (Option.isSome(value)) mcpSecrets.set(secretName, textDecoder.decode(value.value));
-      }
-      return materializeMcpServerSecrets(
-        mapSettingsSecrets(settings, (secret) => ({
-          value:
-            secret.sensitive && secret.redacted
-              ? (storedSecrets.get(secret.secretName) ?? "")
-              : secret.value,
-          redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
-        })),
-        mcpSecrets,
-      );
-    },
-  );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const materializeSettingsSecrets = Effect.fn("serverSettings.materializeSettingsSecrets")(
-    function* (settings: ServerSettings): Effect.fn.Return<ServerSettings, ServerSettingsError> {
-      const storedSecrets = new Map<string, string>();
-      const pending = new Map<string, SettingsSecret>();
-      mapSettingsSecrets(settings, (secret) => {
-        if (secret.sensitive && secret.redacted) pending.set(secret.secretName, secret);
-        return secret;
-      });
-      for (const secret of pending.values()) {
-        const value = yield* secretStore.get(secret.secretName).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ServerSettingsError({
-                settingsPath,
-                operation: "read-secret",
-                providerInstanceId: secret.providerInstanceId,
-                environmentVariable: secret.environmentVariable,
-                cause,
-              }),
-          ),
-        );
-        storedSecrets.set(
-          secret.secretName,
-          Option.isSome(value) ? textDecoder.decode(value.value) : "",
-        );
-      }
-      return mapSettingsSecrets(settings, (secret) => ({
-        value:
-          secret.sensitive && secret.redacted
-            ? (storedSecrets.get(secret.secretName) ?? "")
-            : secret.value,
-        redacted: secret.sensitive && secret.kind === "environment" && secret.redacted,
-      }));
-    },
-  );
-=======
   const materializeSettingsSecrets = (settings: ServerSettings) =>
     materializeStoredSecrets(settingsPath, settings).pipe(
       Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
     );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
   // Background sweeps read settings every few seconds; reading secret files each time is wasted.
   // Every secret write rewrites the settings file, so a new cached object implies fresh secrets.
@@ -1496,7 +1422,6 @@ const make = Effect.gen(function* () {
   const bumpSecretWriteGeneration = Effect.sync(() => {
     secretWriteGeneration++;
   });
-<<<<<<< HEAD
   const getMaterializedSettings: Effect.Effect<ServerSettings, ServerSettingsError> =
     Effect.suspend(() => {
       const generation = secretWriteGeneration;
@@ -1517,70 +1442,6 @@ const make = Effect.gen(function* () {
         }),
       );
     });
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const getMaterializedSettings = getSettingsFromCache.pipe(
-    Effect.flatMap((source) => {
-      if (materialized?.source === source) return Effect.succeed(materialized.value);
-      const generation = secretWriteGeneration;
-      return materializeSettingsSecrets(source).pipe(
-        Effect.map(toEffective),
-        Effect.tap((value) =>
-          Effect.sync(() => {
-            if (generation === secretWriteGeneration) materialized = { source, value };
-          }),
-        ),
-      );
-    }),
-  );
-
-  const materializeChanges = (changes: Stream.Stream<ServerSettings>) =>
-    changes.pipe(
-      Stream.mapEffect((settings) =>
-        materializeSettingsSecrets(settings).pipe(
-          Effect.catch((error: ServerSettingsError) =>
-            Effect.logWarning("failed to materialize settings secrets", {
-              operation: error.operation,
-              providerInstanceId: error.providerInstanceId,
-              environmentVariable: error.environmentVariable,
-              cause: error.cause,
-            }).pipe(Effect.as(settings)),
-          ),
-        ),
-      ),
-      Stream.map(toEffective),
-    );
-=======
-  const materializeSettings = (source: ServerSettings) => {
-    if (materialized?.source === source) return Effect.succeed(materialized.value);
-    const generation = secretWriteGeneration;
-    return materializeSettingsSecrets(source).pipe(
-      Effect.map(toEffective),
-      Effect.tap((value) =>
-        Effect.sync(() => {
-          if (generation === secretWriteGeneration) materialized = { source, value };
-        }),
-      ),
-    );
-  };
-  const getMaterializedSettings = getSettingsFromCache.pipe(Effect.flatMap(materializeSettings));
-
-  const materializeChanges = (changes: Stream.Stream<ServerSettings>) =>
-    changes.pipe(
-      Stream.mapEffect((settings) =>
-        materializeSettingsSecrets(settings).pipe(
-          Effect.catch((error: ServerSettingsError) =>
-            Effect.logWarning("failed to materialize settings secrets", {
-              operation: error.operation,
-              providerInstanceId: error.providerInstanceId,
-              environmentVariable: error.environmentVariable,
-              cause: error.cause,
-            }).pipe(Effect.as(settings)),
-          ),
-        ),
-      ),
-      Stream.map(toEffective),
-    );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 
   type SecretChange = {
     readonly secretName: string;
@@ -1879,8 +1740,7 @@ const make = Effect.gen(function* () {
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
-<<<<<<< HEAD
-      const { settings } = yield* reloadSettings;
+      const { settings, parseFailure } = yield* reloadSettings;
       const value = yield* getMaterializedSettings.pipe(
         Effect.catch((error) =>
           Effect.logWarning("failed to materialize settings secrets", {
@@ -1891,21 +1751,14 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as(toEffective(settings))),
         ),
       );
-      yield* emitChange(value);
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-      const { settings } = yield* reloadSettings;
-      yield* emitChange(settings);
-=======
-      const { settings, parseFailure } = yield* reloadSettings;
       const last = yield* Ref.get(published);
       if (
         Option.isNone(parseFailure) ||
         (parseFailure.value.runningOn === "defaults" &&
-          (Option.isNone(last) || !Equal.equals(last.value, settings)))
+          (Option.isNone(last) || !Equal.equals(last.value, value)))
       ) {
-        yield* emitChange(settings);
+        yield* emitChange(value);
       }
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     }),
   );
 
@@ -1947,14 +1800,22 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* startWatcher;
         const previous = yield* Cache.getOption(settingsCache, cacheKey);
-        yield* Cache.invalidate(settingsCache, cacheKey);
-        yield* invalidateMaterialized;
-        const loaded = yield* loadSettingsFromDisk();
-        yield* Cache.set(settingsCache, cacheKey, loaded);
+        const loaded = yield* reloadSettings;
+        const value = yield* getMaterializedSettings.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("failed to materialize settings secrets", {
+              operation: error.operation,
+              providerInstanceId: error.providerInstanceId,
+              environmentVariable: error.environmentVariable,
+              cause: error.cause,
+            }).pipe(Effect.as(toEffective(loaded.settings))),
+          ),
+        );
         if (Option.isSome(previous) && !Equal.equals(previous.value.settings, loaded.settings)) {
-          yield* emitChange(loaded.settings);
+          yield* emitChange(value);
+        } else {
+          yield* Ref.set(published, Option.some(value));
         }
-        yield* Ref.set(published, Option.some(loaded.settings));
       }),
     );
 
@@ -1972,17 +1833,19 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    getSettingsSnapshot: Cache.get(settingsCache, cacheKey).pipe(
-      Effect.flatMap(({ settings: source, parseFailure }) =>
-        materializeSettings(source).pipe(
-          Effect.map((settings) => ({
-            settings,
-            problem: Option.map(parseFailure, ({ path, issues, runningOn }) => ({
-              path,
-              issues,
-              runningOn,
+    getSettingsSnapshot: writeSemaphore.withPermits(1)(
+      Cache.get(settingsCache, cacheKey).pipe(
+        Effect.flatMap(({ parseFailure }) =>
+          getMaterializedSettings.pipe(
+            Effect.map((settings) => ({
+              settings,
+              problem: Option.map(parseFailure, ({ path, issues, runningOn }) => ({
+                path,
+                issues,
+                runningOn,
+              })),
             })),
-          })),
+          ),
         ),
       ),
     ),

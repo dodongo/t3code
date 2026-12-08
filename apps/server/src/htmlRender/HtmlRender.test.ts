@@ -1,22 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
-<<<<<<< HEAD
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-import { assert, describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-=======
-import { assert, describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  type EnvironmentTheme as EnvironmentThemeContract,
   ProviderInstanceId,
   ThreadId,
+  type EnvironmentTheme as EnvironmentThemeContract,
 } from "@t3tools/contracts";
 import { OCEAN_THEME } from "@t3tools/shared/themePalettes";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -547,7 +539,6 @@ describe("HtmlRender", () => {
       expect(datagrams).toEqual([]);
     }),
   );
-
   it.effect(
     "auto-sizes publish height when height is omitted and records omitted height for recovery",
     () =>
@@ -556,7 +547,7 @@ describe("HtmlRender", () => {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const threadId = ThreadId.make("thread-auto-height");
         const page = { html: "<p>Auto</p>", title: "Auto" };
-        const published = yield* htmlRender.publish({ ...page, threadId });
+        const published = yield* htmlRender.publish({ ...page, threadId, localImages: false });
         expect(published.height).toBe(480);
         expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(published);
       }).pipe(Effect.provide(layerTest)),
@@ -617,7 +608,11 @@ fs.createReadStream(null, { fd: 3 }).on("end", () => process.exit(0)).on("data",
             ) =>
               Effect.gen(function* () {
                 const htmlRender = yield* HtmlRender.HtmlRender;
-                const preview = yield* htmlRender.preview({ html: "<p>Theme</p>", appearance });
+                const preview = yield* htmlRender.preview({
+                  html: "<p>Theme</p>",
+                  appearance,
+                  localImages: false,
+                });
                 const captured = JSON.parse(yield* fileSystem.readFileString(capturedLog)) as {
                   url: string;
                   media?: { features?: ReadonlyArray<{ name: string; value: string }> };

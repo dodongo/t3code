@@ -24,12 +24,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-<<<<<<< HEAD
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
 import { workflowWorkspace } from "../fork/agentWorktrees/workflowWorkspace.ts";
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";

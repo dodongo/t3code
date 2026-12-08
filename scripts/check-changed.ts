@@ -384,32 +384,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-<<<<<<< HEAD
-  const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
-    const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
-      }
-    }
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
-    const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
-    }
-=======
   const { forkOnly, runForkTests, runMobileCompat, seamTests } = selectForkTests(files);
   const tests = new Set(yield* selectAdjacentTests(root, forkOnly ? [] : code, isPrePushTest));
   for (const test of seamTests.filter(isPrePushTest)) tests.add(test);
   if (runMobileCompat) {
     tests.add("apps/server/src/orchestration-v2/WireProjection.test.ts");
     tests.add("apps/server/src/peer/PeerThreadRelay.test.ts");
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   }
 
   for (const test of docReaderTests(files)) tests.add(test);
@@ -561,28 +541,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
 
   // CI's Lint job checks that generated GraphQL operations match their sources.
-<<<<<<< HEAD
-  const graphql = [
-    "apps/server",
-    "packages/issue-tracker-linear",
-    "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+  const graphql = ["packages/issue-tracker-linear", "packages/source-control-github"].filter(
+    (dir) => files.some((file) => file.startsWith(`${dir}/`)),
+  );
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
   const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
     affected.includes(app),
   );
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  const graphql = [
-    "apps/server",
-    "packages/issue-tracker-linear",
-    "packages/source-control-github",
-  ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
-=======
-  const graphql = ["packages/issue-tracker-linear", "packages/source-control-github"].filter(
-    (dir) => files.some((file) => file.startsWith(`${dir}/`)),
-  );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(affected.length, Math.max(1, concurrency - 3));
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
@@ -623,12 +589,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-<<<<<<< HEAD
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-=======
     ...vitestSteps,
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     ...(affected.length > 0
       ? [
           {

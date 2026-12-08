@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
@@ -19,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -36,6 +38,8 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
@@ -589,35 +593,7 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-<<<<<<< HEAD
   it.effect.each(["completed"] as const)(
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect("republishes unchanged state with fresh credentials after relinking", () =>
-    Effect.gen(function* () {
-      const { relay, secrets, publications } = yield* makeTestRelay();
-      yield* relay.publishThread(THREAD_ID);
-      yield* secrets.set(
-        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-        new TextEncoder().encode("credential-2"),
-      );
-      yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 2);
-      assert.equal(publications[0]?.authorization, "Bearer credential-1");
-      assert.equal(publications[1]?.authorization, "Bearer credential-2");
-      yield* secrets.set(
-        RELAY_URL_SECRET,
-        new TextEncoder().encode("https://new-relay.example.test"),
-      );
-      yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 3);
-      assert.isTrue(publications[2]?.url.startsWith("https://new-relay.example.test/") ?? false);
-    }),
-  );
-
-  it.effect.each(["completed", "failed"] as const)(
-=======
-  it.effect.each(["completed", "failed"] as const)(
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
     "publishes a tombstone when a %s thread is settled through a domain event",
     (status) =>
       Effect.gen(function* () {
@@ -690,40 +666,6 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-  it.effect(
-    "clears a completion that landed while snoozed, even when processed after the wake",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
-        const { relay, currentShell, publications } = yield* makeTestRelay();
-        const snooze = {
-          snoozedAt: DateTime.makeUnsafe(NOW),
-          snoozedUntil: DateTime.makeUnsafe("2026-09-04T13:00:00.000Z"),
-        };
-        yield* Ref.set(currentShell, shell(snooze));
-        yield* relay.publishThread(THREAD_ID);
-        yield* TestClock.adjust("2 hours");
-        yield* Ref.set(
-          currentShell,
-          shell({
-            ...snooze,
-            status: "completed",
-            latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:30:00.000Z"),
-          }),
-        );
-        yield* relay.publishThread(THREAD_ID);
-        yield* TestClock.adjust("5 seconds");
-        yield* relay.drain;
-        assert.deepEqual(
-          publications.map((publication) => publication.state?.phase ?? null),
-          ["running", null],
-        );
-      }),
-  );
-
-=======
   it.effect("gives a coalesced continuation its own completion window", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
@@ -756,7 +698,6 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
   it.effect("still publishes a completion when the thread settles during the hold", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
@@ -819,234 +760,6 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state ?? null, null);
     }),
   );
-<<<<<<< HEAD
-||||||| parent of 2a003dffab (Fork diff v0.1.13..dg/custom)
-
-  it.effect("delivers a completion once the network returns after the retry budget runs out", () =>
-    Effect.gen(function* () {
-      let networkUp = true;
-      const delivered: Array<string | null> = [];
-      const { relay, currentShell, publications } = yield* makeTestRelay({
-        respond: (attempt) => {
-          if (!networkUp) throw new TypeError("fetch failed: getaddrinfo EAI_AGAIN");
-          delivered.push(publications[attempt - 1]?.state?.phase ?? null);
-          return Response.json({ ok: true, deliveries: [] });
-        },
-      });
-      yield* relay.publishThread(THREAD_ID);
-      networkUp = false;
-      yield* Ref.set(currentShell, shell({ status: "completed" }));
-      yield* relay.publishThread(THREAD_ID);
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      for (const delay of [
-        "1 second",
-        "2 seconds",
-        "4 seconds",
-        "8 seconds",
-        "16 seconds",
-      ] as const) {
-        yield* TestClock.adjust(delay);
-        yield* relay.drain;
-      }
-      assert.equal(publications.length, 7);
-      assert.deepEqual(delivered, ["running"]);
-
-      networkUp = true;
-      yield* TestClock.adjust("10 minutes");
-      yield* relay.drain;
-      assert.deepEqual(delivered, ["running", "completed"]);
-    }),
-  );
-
-  it.effect("keeps settled live work until its awaited monitor finishes", () =>
-    Effect.gen(function* () {
-      const { relay, currentShell, publications } = yield* makeTestRelay();
-      yield* relay.publishThread(THREAD_ID);
-      const held = shell({
-        status: "completed",
-        settledOverride: "settled",
-        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
-      });
-      yield* Ref.set(currentShell, held);
-      yield* relay.publishThread(THREAD_ID);
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-      assert.equal(publications[0]?.state?.phase, "running");
-
-      yield* Ref.set(currentShell, { ...held, pendingBackgroundTasks: [] });
-      yield* relay.publishThread(THREAD_ID);
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.length, 2);
-      assert.equal(publications[1]?.state, null);
-    }),
-  );
-  it.effect("publishes a held completion when its background item ends, not on tool output", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      const pulls = yield* Queue.unbounded<void>();
-      const { relay, shellReads, publications } = yield* makeTestRelay({
-        readShell: (threadId) => store.getThreadShell(threadId).pipe(Effect.orDie),
-        domainEvents: Stream.fromEffectRepeat(
-          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
-        ),
-      });
-      yield* relay.start();
-      yield* Queue.take(pulls);
-      const deliver = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
-        yield* store.apply(event);
-        yield* Queue.offer(events, event);
-        yield* Queue.take(pulls);
-        yield* relay.drain;
-      });
-
-      const now = yield* DateTime.now;
-      const runId = RunId.make("run:held-item");
-      const run = {
-        id: runId,
-        threadId: THREAD_ID,
-        ordinal: 1,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
-        providerThreadId: null,
-        userMessageId: MessageId.make("message:held-item"),
-        rootNodeId: null,
-        activeAttemptId: null,
-        status: "running" as const,
-        requestedAt: now,
-        startedAt: now,
-        completedAt: null,
-        checkpointId: null,
-        contextHandoffId: null,
-      };
-      const item = (
-        id: string,
-        fields: Pick<OrchestrationV2TurnItem, "status"> &
-          (
-            | { readonly type: "dynamic_tool"; readonly toolName: string; readonly input: unknown }
-            | {
-                readonly type: "assistant_message";
-                readonly messageId: MessageId;
-                readonly text: string;
-                readonly streaming: boolean;
-              }
-          ),
-      ): OrchestrationV2TurnItem => ({
-        id: TurnItemId.make(id),
-        threadId: THREAD_ID,
-        runId,
-        nodeId: NodeId.make("node:held-item"),
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 1,
-        title: null,
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        ...fields,
-      });
-      const itemEvent = (id: string, payload: OrchestrationV2TurnItem) =>
-        ({
-          id: EventId.make(id),
-          type: "turn-item.updated",
-          threadId: THREAD_ID,
-          runId,
-          occurredAt: now,
-          payload,
-        }) satisfies OrchestrationV2DomainEvent;
-      const background = { type: "dynamic_tool" as const, toolName: "watch", input: {} };
-
-      yield* deliver({
-        id: EventId.make("event:held-item:thread"),
-        type: "thread.created",
-        threadId: THREAD_ID,
-        occurredAt: now,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: THREAD_ID,
-          projectId: PROJECT_ID,
-          title: "Thread",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: { rootThreadId: THREAD_ID, parentThreadId: null, relationshipToParent: null },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-      });
-      yield* deliver({
-        id: EventId.make("event:held-item:run"),
-        type: "run.created",
-        threadId: THREAD_ID,
-        runId,
-        occurredAt: now,
-        payload: run,
-      });
-      yield* deliver(
-        itemEvent("event:held-item:tool", item("item:tool", { ...background, status: "running" })),
-      );
-      yield* deliver({
-        id: EventId.make("event:held-item:run-completed"),
-        type: "run.updated",
-        threadId: THREAD_ID,
-        runId,
-        occurredAt: now,
-        payload: { ...run, status: "completed", completedAt: now },
-      });
-      assert.deepEqual(
-        publications.map((publication) => publication.state?.phase),
-        ["running"],
-      );
-
-      const readsBeforeOutput = shellReads.length;
-      yield* deliver(
-        itemEvent(
-          "event:held-item:reply",
-          item("item:reply", {
-            type: "assistant_message",
-            messageId: MessageId.make("message:held-item:reply"),
-            text: "Still watching",
-            streaming: true,
-            status: "running",
-          }),
-        ),
-      );
-      yield* deliver(
-        itemEvent("event:held-item:tick", item("item:tool", { ...background, status: "running" })),
-      );
-      assert.equal(shellReads.length, readsBeforeOutput);
-
-      yield* deliver(
-        itemEvent("event:held-item:end", item("item:tool", { ...background, status: "completed" })),
-      );
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.deepEqual(
-        publications.map((publication) => publication.state?.phase),
-        ["running", "completed"],
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
-    ),
-  );
-=======
   it.effect("publishes a held completion when its background item ends, not on tool output", () =>
     Effect.gen(function* () {
       const { deliver, now, publications, relay, run, shellReads } = yield* makeProjectedRelay(
@@ -1251,7 +964,6 @@ describe("AgentAwarenessRelay", () => {
       Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     ),
   );
->>>>>>> 2a003dffab (Fork diff v0.1.13..dg/custom)
 });
 
 it.effect("catches up after startup without polling after success", () =>
