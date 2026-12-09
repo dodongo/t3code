@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { makeAgentWorkspace } from "../../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
 import { makeProfileCooldownHooks } from "../../fork/profileCooldown/hooks.ts";
-import { ForkReadModel } from "../../fork/ReadModel.ts";
+import { ForkReadModel, type ProfileRunOutcome } from "../../fork/ReadModel.ts";
 import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -1126,45 +1126,72 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     }),
   );
 
-  it.effect("delegateTask: a profile in cooldown starts no child until the cooldown ends", () =>
-    Effect.gen(function* () {
-      const cooldown = yield* makeProfileCooldownHooks.pipe(
-        Effect.provideService(
-          ForkReadModel,
-          mockReadModel({
-            runs: [],
-            profileOutcomes: [
-              {
-                status: "failed",
-                completedAt: DateTime.makeUnsafe(yield* Clock.currentTimeMillis),
-                failure: {
-                  class: "provider_error",
-                  message: "Internal error encountered.",
-                  code: null,
-                  retryable: true,
-                },
+  it.effect(
+    "delegateTask: a profile in cooldown starts no child, including one a child inherits",
+    () =>
+      Effect.gen(function* () {
+        const outcomes = yield* Ref.make<ReadonlyArray<ProfileRunOutcome>>([]);
+        const fail = Effect.gen(function* () {
+          yield* Ref.set(outcomes, [
+            {
+              status: "failed",
+              completedAt: DateTime.makeUnsafe(yield* Clock.currentTimeMillis),
+              failure: {
+                class: "provider_error",
+                message: "Internal error encountered.",
+                code: null,
+                retryable: true,
               },
-            ],
+            },
+          ]);
+        });
+        const cooldown = yield* makeProfileCooldownHooks.pipe(
+          Effect.provideService(ForkReadModel, {
+            ...mockReadModel({ runs: [] }),
+            recentProfileOutcomes: () => Ref.get(outcomes),
           }),
-        ),
-      );
-      const { scope, service, orchestration } = yield* delegationFixture.pipe(
-        Effect.provideService(ForkHooks, {
-          agentWorkspace: ForkHooks.keepAgentWorktree,
-          beforeAgentRun: cooldown.beforeAgentRun,
-          beforeQueuedDelivery: () => Effect.void,
-          runtimeInstructions: () => Effect.undefined,
-        }),
-      );
-      const request = { task: "Review", userWords: delegationUserWords, profile: "shared" };
-      const refused = yield* service.delegateTask(scope, request).pipe(Effect.flip);
-      assert.match(refused.message, /^PROFILE UNAVAILABLE: shared's last run failed/);
-      const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
-      assert.deepEqual(parent.subagents, []);
-      yield* TestClock.adjust("1 minute");
-      const started = yield* service.delegateTask(scope, request);
-      assert.notEqual(started.childThreadId, null);
-    }),
+        );
+        const { scope, service, orchestration, worker } = yield* delegationFixture.pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+            beforeAgentRun: cooldown.beforeAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+        const request = { task: "Review", userWords: delegationUserWords };
+        yield* fail;
+        const refused = yield* service
+          .delegateTask(scope, { ...request, profile: "shared" })
+          .pipe(Effect.flip);
+        assert.match(refused.message, /^PROFILE UNAVAILABLE: shared's last run failed/);
+        const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
+        assert.deepEqual(parent.subagents, []);
+        yield* TestClock.adjust("1 minute");
+        const started = yield* service.delegateTask(scope, { ...request, profile: "shared" });
+        if (started.childThreadId === null) return yield* Effect.die("Expected a child thread.");
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(started.childThreadId);
+        const providerThread = child.providerThreads.find(
+          (thread) => thread.providerInstanceId === child.thread.modelSelection.instanceId,
+        );
+        const providerSessionId = providerThread?.providerSessionId;
+        if (providerSessionId == null) return yield* Effect.die("Expected a provider session.");
+        const childScope = {
+          ...scope,
+          requestNamespace: `provider-session:${started.childThreadId}`,
+          thread: {
+            threadId: started.childThreadId,
+            providerInstanceId: child.thread.modelSelection.instanceId,
+            providerSessionId,
+          },
+        };
+        yield* fail;
+        const inherited = yield* service.delegateTask(childScope, request).pipe(Effect.flip);
+        assert.match(inherited.message, /^PROFILE UNAVAILABLE: shared's last run failed/);
+        const after = yield* orchestration.getThreadProjection(started.childThreadId);
+        assert.deepEqual(after.subagents, []);
+      }),
   );
 
   it.effect("delegateTask: keeps one nonarchived persistent child per parent and profile", () =>
