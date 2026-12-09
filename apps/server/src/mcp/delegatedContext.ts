@@ -65,7 +65,7 @@ export function buildDelegatedFirstMessage(input: {
   const { task, summary, newestFirst, userWords, timeLimitNotice } = input;
   const quotes = `User's words:\n${userWords.map((quote) => `> ${quote.replace(/\r\n?|\n/g, "\n> ")}`).join("\n\n")}\n\n`;
   const notice = timeLimitNotice === undefined ? "" : `\n\n${timeLimitNotice}`;
-  const taskSection = `Task:\n${task}`;
+  const taskSection = task.startsWith("# Task:") ? task : `Task:\n${task}`;
   const withoutContext = quotes + taskSection + notice;
   const fits = (text: string) =>
     expandAssistantCitationsForProvider(text).length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS;

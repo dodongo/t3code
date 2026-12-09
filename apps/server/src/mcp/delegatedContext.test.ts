@@ -151,6 +151,17 @@ describe(buildDelegatedFirstMessage, () => {
     ).toBe(`${quotes}Task:\nAct`);
   });
 
+  it("keeps a task that starts with its own # Task: heading as the only task label", () => {
+    expect(
+      buildDelegatedFirstMessage({
+        ...base,
+        task: "# Task: Act\n\nDetails",
+        summary: null,
+        newestFirst: [],
+      }),
+    ).toBe(`${quotes}# Task: Act\n\nDetails`);
+  });
+
   it("places the summary and chronological messages before the actionable task", () => {
     const prompt = buildDelegatedFirstMessage({
       ...base,
