@@ -43,6 +43,10 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import {
+  VERTEX_ERROR,
+  VERTEX_ERROR_MESSAGE,
+} from "../provider/acp/AntigravityTurnOutcome.test-support.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -3708,9 +3712,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 
-  it.effect("settles a child whose provider failure holds its queued wakes", () =>
+  it.effect("delivers an upstream provider failure without counting it as a review round", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const reviews = yield* ForkReadModel;
       const eventSink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:failed-hold-parent");
@@ -3763,6 +3768,27 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         commandId: CommandId.make("command:failed-hold-child:failed"),
         events: [
           {
+            id: EventId.make("event:failed-hold-child:assistant-warning"),
+            type: "message.updated",
+            threadId: child.childThreadId,
+            runId: activeRun.runId,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make("message:failed-hold-child:assistant-warning"),
+              threadId: child.childThreadId,
+              runId: activeRun.runId,
+              nodeId: null,
+              role: "assistant",
+              text: `⚠ ${VERTEX_ERROR}`,
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "server",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
             id: EventId.make("event:failed-hold-child:error"),
             type: "turn-item.updated",
             threadId: child.childThreadId,
@@ -3787,9 +3813,9 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
               updatedAt: now,
               failure: {
                 class: "provider_error",
-                message: "Provider failed.",
-                code: "provider_failed",
-                retryable: null,
+                message: VERTEX_ERROR_MESSAGE,
+                code: "500 Internal Server Error",
+                retryable: true,
               },
             },
           },
@@ -3813,7 +3839,35 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         );
       assert.isTrue(settled._tag === "Some");
       const recovered = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(recovered.subagents.find((row) => row.id === child.taskId)?.status, "failed");
+      const task = recovered.subagents.find((row) => row.id === child.taskId);
+      assert.equal(task?.status, "failed");
+      assert.equal(task?.result, VERTEX_ERROR_MESSAGE);
+      const delivery = recovered.runs.find((run) => run.id === runId)?.delegatedCompletion
+        ?.delivery;
+      assert(delivery !== null && delivery !== undefined);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:failed-hold-child:delivery"),
+        threadId,
+        messageId: delivery.messageId,
+        text: "Delegated task finished.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: runId,
+          generation: delivery.generation,
+          taskIds: [child.taskId],
+        },
+      });
+      const delivered = yield* orchestrator.getThreadProjection(threadId);
+      const wakeText = delivered.messages.find(
+        (message) => message.id === delivery.messageId,
+      )?.text;
+      assert.include(wakeText, "[failed]");
+      assert.include(wakeText, VERTEX_ERROR_MESSAGE);
+      assert.deepEqual(yield* reviews.completedReviewRuns(child.childThreadId, 1), []);
       const childProjection = yield* orchestrator.getThreadProjection(child.childThreadId);
       assert.deepEqual(
         childProjection.runs.map((run) => [run.status, run.queueHeld ?? false]),

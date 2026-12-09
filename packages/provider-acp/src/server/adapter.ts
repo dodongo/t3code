@@ -454,7 +454,7 @@ interface AcpPromptOutcomeFailure {
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly assistantText?: string | undefined },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 export interface AcpAdapterV2Flavor {
@@ -2140,7 +2140,7 @@ interface ActiveAcpTurn {
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
-  inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
+  promptOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
@@ -7451,9 +7451,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (work.stopReason === "cancelled" && pendingStopCloseTurn === context) {
             context.interrupted = true;
           }
+          const stopReason = work.stopReason ?? "end_turn";
+          const outcome =
+            context.promptOutcomeCheck === undefined ||
+            context.interrupted ||
+            stopReason === "error" ||
+            stopReason === "cancelled"
+              ? undefined
+              : yield* context.promptOutcomeCheck(
+                  { stopReason },
+                  {
+                    assistantText: lastAssistantReply(context)?.text,
+                  },
+                );
+          const hiddenFailure = outcome === "completed" ? undefined : outcome;
+          if (hiddenFailure !== undefined) yield* requireRuntimeRestart;
           const failure = context.interrupted
             ? undefined
-            : stopReasonFailure(work.stopReason, work.error);
+            : (hiddenFailure?.failure ?? stopReasonFailure(work.stopReason, work.error));
           if (failure !== undefined) yield* terminalizeOpenForegroundTools(context, "failed");
           yield* finalizeTurn(
             context,
@@ -7463,6 +7478,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ? "cancelled"
                 : "completed",
             failure,
+            hiddenFailure === undefined
+              ? undefined
+              : { threadDisposition: hiddenFailure.threadDisposition },
           );
         });
 
@@ -10871,7 +10889,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* cancelPendingRuntimeRequests();
               yield* terminalizeOpenForegroundTools(context, "failed");
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
-              const checkPromptOutcome = context.inactivityOutcomeCheck;
+              const checkPromptOutcome = context.promptOutcomeCheck;
               const recorded =
                 checkPromptOutcome === undefined
                   ? undefined
@@ -11284,7 +11302,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-                      : yield* settle.checkPromptOutcome(result);
+                      : yield* settle.checkPromptOutcome(result, {
+                          assistantText: lastAssistantReply(context)?.text,
+                        });
                   const hiddenFailure = outcome === "completed" ? undefined : outcome;
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
@@ -11702,7 +11722,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               nativePromptId: undefined,
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
-              inactivityOutcomeCheck: undefined,
+              promptOutcomeCheck: undefined,
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
@@ -11877,6 +11897,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ? undefined
                 : yield* flavor.watchPromptOutcome(requestedSessionId);
             context.turnOutcomeCheck = checkPromptOutcome;
+            context.promptOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
               dispatched: context.promptDispatched,
@@ -11884,7 +11905,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
             context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
-              context.inactivityOutcomeCheck = checkPromptOutcome;
               context.inactivityWatchdog = yield* watchPromptInactivity(
                 context,
                 promptGeneration,
@@ -12044,6 +12064,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ];
                   // The steer prompt carries the turn on, also past a prompt that already settled.
                   context.turnOutcomeCheck ??= checkPromptOutcome;
+                  context.promptOutcomeCheck = checkPromptOutcome;
                   const released = context.foregroundIdle;
                   context.foregroundIdle = yield* Deferred.make<void>();
                   const wasPromptSettled = context.promptSettled;
@@ -12082,7 +12103,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.promptDispatched = yield* Deferred.make<void, never>();
                   }
                   if (promptInactivityTimeoutMillis !== undefined) {
-                    context.inactivityOutcomeCheck = checkPromptOutcome;
                     const watchdog = context.inactivityWatchdog;
                     // Replacing an unsettled prompt does not record provider progress.
                     if (watchdog === undefined || previousPromptSettled) {

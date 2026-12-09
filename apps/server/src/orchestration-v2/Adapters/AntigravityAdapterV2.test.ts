@@ -25,10 +25,11 @@ import {
   sentMessageFromToolItem,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -50,6 +51,11 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
+import {
+  VERTEX_ERROR,
+  VERTEX_ERROR_MESSAGE,
+  VERTEX_ERROR_STEP,
+} from "../../provider/acp/AntigravityTurnOutcome.test-support.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1796,6 +1802,12 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly followAgentWorkState?: boolean;
+    readonly onInitialPrompt?: (
+      send: (
+        update: EffectAcpSchema.SessionUpdate,
+      ) => Effect.Effect<void, EffectAcpErrors.AcpError>,
+    ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly runtimeMode?: "full-access" | "approval-required";
@@ -1916,6 +1928,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                 yield* Deferred.await(releaseSteer);
                 return { stopReason: "end_turn" as const };
               }
+              if (options?.onInitialPrompt !== undefined)
+                return yield* options.onInitialPrompt(send);
               if (options?.initialToolCalls !== undefined) {
                 for (const toolUpdate of options.initialToolCalls) {
                   yield* send(toolUpdate);
@@ -1970,6 +1984,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           instanceId,
           flavor: {
             ...baseFlavor,
+            ...(options?.followAgentWorkState === true ? { followAgentWorkState: true } : {}),
             ...(options?.hasPendingReply === undefined
               ? {}
               : { hasPendingReply: () => options.hasPendingReply!() }),
@@ -2144,6 +2159,125 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         ) ?? Effect.die("the adapter must watch its runtime"),
     ),
   };
+});
+
+describe("AntigravityAdapterV2 native turn outcomes", () => {
+  it.effect.each([
+    "reply",
+    "idle reply",
+    "late error",
+    "idle error",
+    "steered error",
+    "steered idle error",
+  ] as const)("settles end_turn using the current turn's native steps (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const clock = yield* Clock.Clock;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const database = yield* Effect.acquireRelease(
+        Effect.sync(
+          () => new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db")),
+        ),
+        (database) => Effect.sync(() => database.close()),
+      );
+      database.exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB);
+        INSERT INTO steps VALUES (1, 17, 3, NULL);`);
+      const append = (type: number, payload: Uint8Array | null) =>
+        database
+          .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, 3, ?)")
+          .run(type, payload);
+      const followsWorkState = scenario.includes("idle");
+      const isSteered = scenario.startsWith("steered");
+      const hasError = scenario.endsWith("error");
+      let warningSent = false;
+      let errorWritten = false;
+      const reply = (
+        send: Effect.Success<ReturnType<typeof openSessionWithRunningCommand>>["send"],
+      ) =>
+        Effect.gen(function* () {
+          if (followsWorkState) {
+            yield* send({
+              sessionUpdate: "user_message_chunk",
+              content: { type: "text", text: "Review" },
+            });
+          }
+          const text = hasError ? `⚠ ${VERTEX_ERROR}` : "Review complete.";
+          yield* send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+          if (scenario === "late error" || scenario === "idle error") {
+            append(132, null);
+            warningSent = true;
+          } else if (hasError) {
+            append(17, VERTEX_ERROR_STEP);
+          } else {
+            append(15, Buffer.from(text));
+          }
+          if (followsWorkState) {
+            yield* send({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" });
+          }
+          return { stopReason: "end_turn" } as const;
+        });
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        isSteered ? { agentVersion: "1.5.27", holdsFirstPrompt: true } : undefined,
+        {
+          profileDirectory,
+          ...(isSteered
+            ? { onSteerPrompt: ({ send }) => reply(send) }
+            : { onInitialPrompt: reply }),
+          followAgentWorkState: followsWorkState,
+        },
+      );
+      yield* opened.startTurn(1, false).pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          sleep: (delay) => {
+            if (!warningSent || errorWritten || Duration.toMillis(delay) !== 25)
+              return clock.sleep(delay);
+            return Effect.sync(() => {
+              append(17, VERTEX_ERROR_STEP);
+              errorWritten = true;
+            });
+          },
+        }),
+      );
+      if (isSteered) {
+        const started = yield* opened.until((event) => event.type === "provider_turn.updated");
+        const turn = started.at(-1);
+        assert(turn?.type === "provider_turn.updated");
+        yield* opened.session.steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: turn.providerTurn.id,
+          message: {
+            messageId: MessageId.make("message-antigravity-error-steer"),
+            text: "Review a different file",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+      }
+      const terminal = (yield* opened.throughTerminal).at(-1);
+      assert(terminal?.type === "turn.terminal");
+      if (!hasError) {
+        assert.equal(terminal.status, "completed");
+        assert.isNull(terminal.failure);
+      } else {
+        assert.equal(terminal.status, "failed");
+        assert.deepInclude(terminal.failure, {
+          class: "provider_error",
+          code: "500 Internal Server Error",
+          message: VERTEX_ERROR_MESSAGE,
+          retryable: true,
+        });
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {

@@ -2,12 +2,18 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
+import {
+  VERTEX_ERROR,
+  VERTEX_ERROR_MESSAGE,
+  VERTEX_ERROR_STEP,
+} from "./AntigravityTurnOutcome.test-support.ts";
 import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
@@ -126,6 +132,52 @@ const failureOf = <A>(outcome: A | "completed") =>
   outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
 
 describe("watchAntigravityPromptOutcome", () => {
+  it.effect("waits for the native error step when end_turn arrives before the write", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const clock = yield* Clock.Clock;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const sessionId = "session-late-error";
+      const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+      try {
+        database.exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB);
+          INSERT INTO steps VALUES (1, 15, 3, NULL);`);
+        const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        database.exec("INSERT INTO steps VALUES (30, 132, 3, NULL)");
+        const options = { retired: false, assistantText: `⚠ ${VERTEX_ERROR}` };
+        const outcome = yield* check({ stopReason: "end_turn" }, options).pipe(
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: () =>
+              Effect.sync(() => {
+                database.prepare("INSERT INTO steps VALUES (31, 17, 3, ?)").run(VERTEX_ERROR_STEP);
+              }),
+          }),
+        );
+        assert.deepInclude(failureOf(outcome)?.failure, {
+          class: "provider_error",
+          code: "500 Internal Server Error",
+          message: VERTEX_ERROR_MESSAGE,
+          retryable: true,
+        });
+        const next = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        database
+          .prepare("INSERT INTO steps VALUES (32, 15, 3, ?)")
+          .run(Buffer.from(options.assistantText));
+        assert.isUndefined(
+          yield* next({ stopReason: "end_turn" }, options).pipe(
+            Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }),
+          ),
+        );
+      } finally {
+        database.close();
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails only turns whose own steps end in an upstream error", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

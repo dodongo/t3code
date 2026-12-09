@@ -77,6 +77,8 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
   h: 3_600_000,
 };
 const NATIVE_SESSION_ID = /^[\w-]+$/;
+const EXECUTOR_ERROR_NOTICE = /^[ \t]*⚠\uFE0F? agent executor error:/m;
+const ERROR_STEP_RECHECK_DELAYS = [25, 75, 150, 250] as const;
 
 interface LastStep {
   readonly type: number;
@@ -292,7 +294,7 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly assistantText?: string | undefined },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
@@ -306,10 +308,9 @@ interface PromptBaseline {
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 
 /**
- * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
- * session log ends that turn with an error step, so the check reads only steps the
- * current prompt added, read-only, from this session's own unlinked database. Without
- * that evidence a typed `refusal` still fails the turn.
+ * Antigravity can send an API error as text with `end_turn` before the native write.
+ * That warning only allows a bounded recheck. A failure still needs the current
+ * prompt's error step in its own session log, or a typed `refusal`.
  */
 export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
   profileDirectory: string,
@@ -369,27 +370,39 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: { readonly retired?: boolean; readonly assistantText?: string | undefined },
   ) {
-    // The same file as before the prompt, or one this prompt created, still unlinked.
-    const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
-      catch: sessionLogError,
-    }).pipe(Effect.orElseSucceed(() => undefined));
-    const sameFile =
-      after !== undefined &&
-      (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const step = sameFile
-      ? yield* readSteps(after.path, lastStepAfter(startIndex, turnStartIndex)).pipe(
-          Effect.tapError(() =>
-            Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : undefined;
-    // A retired prompt's check runs long after the error, so a relative delay has no anchor.
+    const readLastStep = Effect.gen(function* () {
+      const after = yield* Effect.tryPromise({
+        try: () => antigravityManagedPath(before.root, segments, "file"),
+        catch: sessionLogError,
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      const sameFile =
+        after !== undefined &&
+        (before.identity === undefined ||
+          (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
+      if (!sameFile) return undefined;
+      return yield* readSteps(after.path, lastStepAfter(startIndex, turnStartIndex)).pipe(
+        Effect.tapError(() =>
+          Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+    });
     const retired = options?.retired === true;
+    let step = yield* readLastStep;
+    if (
+      !retired &&
+      result.stopReason === "end_turn" &&
+      EXECUTOR_ERROR_NOTICE.test(options?.assistantText ?? "")
+    ) {
+      for (const delay of ERROR_STEP_RECHECK_DELAYS) {
+        if (step?.type === ERROR_STEP_TYPE) break;
+        yield* Effect.sleep(delay);
+        step = yield* readLastStep;
+      }
+    }
+    // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     // The reply finished but session/prompt never answered.
