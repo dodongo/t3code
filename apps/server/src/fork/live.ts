@@ -31,8 +31,7 @@ export const layerWithReadModel = Layer.effect(
       agentWorkspace: makeAgentWorkspace(getSettings),
       beforeAgentRun: (input) =>
         cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),
-      beforeQueuedDelivery: (input) =>
-        review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),
+      beforeQueuedDelivery,
       profileUnavailable: cooldown.profileUnavailable,
       runtimeInstructions: makeRuntimeInstructions(getSettings),
     } satisfies ForkHooks["Service"];
