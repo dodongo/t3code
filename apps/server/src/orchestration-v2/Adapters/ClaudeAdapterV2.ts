@@ -12753,13 +12753,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return;
             }
             const budget = pdfBudgets.get(context.nativeThreadId);
+            const removedEverything =
+              message.compact_metadata.preserved_segment === undefined &&
+              message.compact_metadata.preserved_messages === undefined;
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
               // preserved segment. Retain it conservatively on partial compacts.
-              if (
-                message.compact_metadata.preserved_segment === undefined &&
-                message.compact_metadata.preserved_messages === undefined
-              ) {
+              if (removedEverything) {
                 const compacted = budget.compacting ?? { ...budget.committed };
                 budget.committed.pages -= compacted.pages;
                 budget.committed.bytes -= compacted.bytes;
@@ -12803,6 +12803,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 .pipe(Effect.filterOrFail(isClaudePromptUuid), Effect.orDie);
               context.steerUuids.add(uuid);
               context.pendingSteers.set(uuid, steer);
+              // The compaction refunded this steer's files; the replay sends them again.
+              if (removedEverything) {
+                const { pdfReservation } = steer;
+                pdfReservation.budget.committed.pages += pdfReservation.pages;
+                pdfReservation.budget.committed.bytes += pdfReservation.bytes;
+                yield* persistAttachmentBudget(context.nativeThreadId);
+              }
               yield* steer.liveQuery.query.offer({ ...steer.message, uuid }, () => {});
             }
             return;

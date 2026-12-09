@@ -5530,6 +5530,113 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("charges a re-offered steer's PDF pages again after a full compaction", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const attemptId = RunAttemptId.make("review-pdf-replay");
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId,
+        text: "Run the build.",
+        attachments: [],
+      });
+      const pdf = Buffer.from(
+        `%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 60 >> endobj\n${Array.from({ length: 60 }, (_, i) => `${i + 3} 0 obj << /Type /Page /Parent 2 0 R >> endobj`).join("\n")}\n%%EOF`,
+      );
+      const document = ChatFileAttachment.make({
+        type: "file",
+        id: ChatAttachmentId.make("review-document"),
+        name: "review.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: pdf.length,
+      });
+      yield* fileSystem.writeFile(
+        path.join(harness.attachmentsDir, attachmentRelativePath(document)!),
+        pdf,
+      );
+      yield* harness.runtime.startTurn(input);
+      const steer = (id: string) =>
+        harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(id),
+            text: "Read this PDF.",
+            attachments: [document],
+          },
+        });
+      const started = (index: number, uuid: string) =>
+        harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(index),
+            state: "started",
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      const documents = (index: number) => {
+        const content = harness.offeredMessages[index]!.message.content;
+        return typeof content === "string"
+          ? 0
+          : content.filter((block) => block.type === "document").length;
+      };
+      yield* steer("review-first-pdf");
+      assert.equal(documents(1), 1);
+      yield* started(1, "00000000-0000-4000-8000-000000009001");
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "status",
+          status: "compacting",
+          uuid: "00000000-0000-4000-8000-000000009002",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+          uuid: "00000000-0000-4000-8000-000000009003",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      assert.equal(documents(2), 1);
+      yield* started(2, "00000000-0000-4000-8000-000000009004");
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000009005",
+          text: "Read the first PDF.",
+        }),
+      );
+      yield* steer("review-second-pdf");
+      assert.equal(documents(3), 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
