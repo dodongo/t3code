@@ -5788,6 +5788,8 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
 
 interface ClaudePendingSteer {
   readonly messageId: MessageId;
+  // A steer is offered again at most once, so a steer that itself fills the context cannot loop.
+  readonly replayed: boolean;
   readonly message: SDKUserMessage;
   readonly text: string;
   readonly liveQuery: ClaudeLiveQueryContext;
@@ -10743,7 +10745,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const steer = context.pendingSteers.get(uuid);
             if (steer === undefined) continue;
             context.pendingSteers.delete(uuid);
-            context.unansweredSteers.set(uuid, steer);
+            if (message.type !== "result" && !steer.replayed)
+              context.unansweredSteers.set(uuid, steer);
             // Claude now answers this steer, and that answer's result ends the turn.
             absorbHeldResult(context);
             // A result echo arrives after the reply, too late to use as its start position.
@@ -10822,6 +10825,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // so the orchestrator sends it as the next turn.
           const droppedSteers = [...input.context.pendingSteers];
           input.context.pendingSteers.clear();
+          input.context.unansweredSteers.clear();
           const currentQuery = yield* Ref.get(queryContext);
           for (const [, { messageId, liveQuery }] of droppedSteers) {
             if (input.status !== "interrupted" && liveQuery !== currentQuery) continue;
@@ -12613,6 +12617,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (message.parent_tool_use_id === null) {
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
               if (message.message.model && message.message.model !== "<synthetic>") {
+                context.unansweredSteers.clear();
                 context.rootModels.add(message.message.model);
                 context.executedModel = resolveClaudeReportedModelSlug(
                   modelCatalog,
@@ -12801,16 +12806,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const uuid = yield* random
                 .uuidV4()
                 .pipe(Effect.filterOrFail(isClaudePromptUuid), Effect.orDie);
+              // A full compaction refunded this steer's files; the replay charges them again, and
+              // refunds only that charge if Claude drops it.
+              const pdfReservation = {
+                ...steer.pdfReservation,
+                pages: removedEverything ? steer.pdfReservation.pages : 0,
+                bytes: removedEverything ? steer.pdfReservation.bytes : 0,
+                delivered: true,
+                refunded: false,
+              };
+              pdfReservation.budget.committed.pages += pdfReservation.pages;
+              pdfReservation.budget.committed.bytes += pdfReservation.bytes;
+              yield* persistAttachmentBudget(context.nativeThreadId);
               context.steerUuids.add(uuid);
-              context.pendingSteers.set(uuid, steer);
-              // The compaction refunded this steer's files; the replay sends them again.
-              if (removedEverything) {
-                const { pdfReservation } = steer;
-                pdfReservation.budget.committed.pages += pdfReservation.pages;
-                pdfReservation.budget.committed.bytes += pdfReservation.bytes;
-                yield* persistAttachmentBudget(context.nativeThreadId);
-              }
-              yield* steer.liveQuery.query.offer({ ...steer.message, uuid }, () => {});
+              context.pendingSteers.set(uuid, { ...steer, replayed: true, pdfReservation });
+              yield* steer.liveQuery.query
+                .offer({ ...steer.message, uuid }, () => {})
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.gen(function* () {
+                      context.pendingSteers.delete(uuid);
+                      pdfReservation.refund();
+                      yield* persistAttachmentBudget(context.nativeThreadId);
+                      yield* Effect.logWarning("orchestration-v2.claude-steer-replay-failed", {
+                        cause,
+                      });
+                    }),
+                  ),
+                );
             }
             return;
           }
@@ -13925,13 +13948,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             liveQuery?.query === input.query
           ) {
             yield* markSteersAccepted(context, message);
-          }
-          if (
-            context !== null &&
-            message.type === "assistant" &&
-            parentToolUseIdFromSdkMessage(message) === null
-          ) {
-            context.unansweredSteers.clear();
           }
           if (
             context?.promptUuid === null &&
@@ -16198,6 +16214,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             currentTurn.steerUuids.add(steerUuid);
             currentTurn.pendingSteers.set(steerUuid, {
               messageId,
+              replayed: false,
               message: userMessage,
               text: turnInput.message.text,
               liveQuery: existing,

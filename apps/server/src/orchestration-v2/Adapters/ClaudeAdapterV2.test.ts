@@ -5490,6 +5490,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
         yield* steer("message-steer-compacted");
         yield* started(1, "00000000-0000-4000-8000-000000002401");
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({
+            uuid: "00000000-0000-4000-8000-000000002409",
+            text: "API Error: overloaded.",
+            model: "<synthetic>",
+          }),
+        );
         yield* compacted("00000000-0000-4000-8000-000000002402");
         assert.equal(harness.offeredMessages.length, 3);
         assert.deepEqual(
@@ -5499,6 +5506,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.notEqual(harness.promptUuid(2), harness.promptUuid(1));
 
         yield* started(2, "00000000-0000-4000-8000-000000002403");
+        yield* compacted("00000000-0000-4000-8000-000000002410");
+        assert.equal(harness.offeredMessages.length, 3);
         yield* harness.offerAndWait(
           makeAssistantTextFrame({
             uuid: "00000000-0000-4000-8000-000000002404",
