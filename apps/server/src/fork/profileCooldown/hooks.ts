@@ -1,7 +1,6 @@
 import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderFailureClass,
-  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,17 +30,25 @@ const CHECKED_KINDS: ReadonlySet<string> = new Set([
  */
 export const makeProfileCooldownHooks = Effect.gen(function* () {
   const store = yield* ForkReadModel;
-  const unavailable = Effect.fn("ProfileCooldown.unavailable")(function* (
-    profile: string,
-    providerInstanceId: ProviderInstanceId,
-  ) {
+  const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = Effect.fn(
+    "ProfileCooldown.profileUnavailable",
+  )(function* ({ profile, providerInstanceId }) {
     const now = yield* DateTime.now;
-    const outcomes = yield* store.recentProfileOutcomes({
-      profile,
-      providerInstanceId,
-      limit: OUTCOMES_READ,
-      activeSince: DateTime.subtract(now, { milliseconds: COOLDOWN_MAX_MS }),
-    });
+    const outcomes = yield* store
+      .recentProfileOutcomes({
+        profile,
+        providerInstanceId,
+        limit: OUTCOMES_READ,
+        activeSince: DateTime.subtract(now, { milliseconds: COOLDOWN_MAX_MS }),
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new ForkRefusal({
+              message: `Unable to check the profile's recent runs: ${error.message}`,
+            }),
+        ),
+      );
     let failures = 0;
     let checking = false;
     let latest:
@@ -72,18 +79,6 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
     }
     return checking ? `${failed} A newer run is checking whether it works again.` : undefined;
   });
-  const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = ({
-    profile,
-    providerInstanceId,
-  }) =>
-    unavailable(profile, providerInstanceId).pipe(
-      Effect.mapError(
-        (error) =>
-          new ForkRefusal({
-            message: `Unable to check the profile's recent runs: ${error.message}`,
-          }),
-      ),
-    );
   return {
     profileUnavailable,
     beforeAgentRun: Effect.fn("ProfileCooldown.beforeAgentRun")(function* ({
