@@ -462,7 +462,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           },
         });
         const disabledReviewer = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
-        assert.equal(disabledReviewer.code, "invalid_request");
+        assert.equal(disabledReviewer.code, "provider_unavailable");
         assert.include(disabledReviewer.message, "pi-reviewer is disabled for this project");
         const disabled = yield* start({}).pipe(Effect.flip);
         assert.equal(disabled.code, "provider_unavailable");
@@ -492,10 +492,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.equal(missing.code, "provider_unavailable");
         assert.include(missing.message, "missing-pi is not registered");
 
-        for (const [providerInstanceId, expectedMessage] of [
-          [missingPi, "missing-pi is not registered"],
-          [piDisabled, "pi-disabled is disabled"],
-          [claude, "requires pi"],
+        for (const [providerInstanceId, expectedCode, expectedMessage] of [
+          [missingPi, "provider_unavailable", "missing-pi is not registered"],
+          [piDisabled, "provider_unavailable", "pi-disabled is disabled"],
+          [claude, "invalid_request", "requires pi"],
         ] as const) {
           yield* settings.updateSettings({
             delegation: {
@@ -507,7 +507,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             },
           });
           const invalidReviewer = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
-          assert.equal(invalidReviewer.code, "invalid_request");
+          assert.equal(invalidReviewer.code, expectedCode);
           assert.include(invalidReviewer.message, expectedMessage);
           const unavailable = yield* service.capabilities(caller, { profile: "reviewer" });
           assert.deepEqual(unavailable.profiles?.[0], {
