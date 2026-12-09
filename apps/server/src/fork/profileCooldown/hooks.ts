@@ -21,7 +21,7 @@ const isCooldownRefusal = Schema.is(ForkRefusal);
  * start: the provider's usage reset, or a backoff that doubles with each failure in a row.
  * A completed run ends the streak, so the first run after the cooldown confirms the profile works.
  */
-export function profileCooldown(outcomes: ReadonlyArray<ProfileRunOutcome>) {
+function profileCooldown(outcomes: ReadonlyArray<ProfileRunOutcome>) {
   let failures = 0;
   let latest: (ProfileRunOutcome & { readonly failure: { readonly message: string } }) | undefined;
   for (const outcome of outcomes) {

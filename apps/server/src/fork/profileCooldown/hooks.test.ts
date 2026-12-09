@@ -38,7 +38,7 @@ const completed = (minutes: number): ProfileRunOutcome => ({
 function refusal(
   outcomes: ReadonlyArray<ProfileRunOutcome>,
   minutes: number,
-  input: { readonly profile?: string; readonly parentThreadId?: ThreadId | null } = {},
+  input: { readonly profile?: string | undefined; readonly parentThreadId?: ThreadId | null } = {},
 ) {
   const layer = Layer.mergeAll(
     Layer.succeed(ForkReadModel, mockReadModel({ runs: [], profileOutcomes: outcomes })),
@@ -52,7 +52,9 @@ function refusal(
         kind: "delegateReplace",
         targetThreadId: ThreadId.make("child-thread"),
         parentThreadId: input.parentThreadId === undefined ? parent : input.parentThreadId,
-        profile: "profile" in input ? input.profile : "reviewer-neon",
+        ...("profile" in input && input.profile === undefined
+          ? {}
+          : { profile: input.profile ?? "reviewer-neon" }),
       }),
     );
     return Result.isFailure(result) ? result.failure.message : undefined;
