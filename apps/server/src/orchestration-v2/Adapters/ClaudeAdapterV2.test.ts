@@ -5488,20 +5488,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               session_id: WAKE_NATIVE_SESSION,
             }),
           );
-        const offeredTexts = () =>
-          harness.offeredMessages.map((message) =>
-            typeof message.message.content === "string"
-              ? message.message.content
-              : message.message.content
-                  .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                  .join(""),
-          );
-
         yield* steer("message-steer-compacted");
         yield* started(1, "00000000-0000-4000-8000-000000002401");
         yield* compacted("00000000-0000-4000-8000-000000002402");
         assert.equal(harness.offeredMessages.length, 3);
-        assert.include(offeredTexts()[2], "Steer message-steer-compacted");
+        assert.deepEqual(
+          harness.offeredMessages[2]?.message.content,
+          harness.offeredMessages[1]?.message.content,
+        );
         assert.notEqual(harness.promptUuid(2), harness.promptUuid(1));
 
         yield* started(2, "00000000-0000-4000-8000-000000002403");
