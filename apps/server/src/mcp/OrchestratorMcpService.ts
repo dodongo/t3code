@@ -2954,31 +2954,42 @@ const make = Effect.gen(function* () {
       }
       const providers = yield* loadProviders;
       const cwd = requestedCwd ?? (yield* parentWorkspaceCwd(parent));
-      const { modelSelection, runtimeMode } = yield* profiled === undefined
-        ? Effect.gen(function* () {
-            const target = yield* resolveTargetRechecking({
-              parent,
-              target: input.target,
-              providers,
-              cwd,
-            });
-            const runtimeMode = yield* resolveRuntimeMode(
-              parent.thread.runtimeMode,
-              input.runtimeMode,
-              target,
-            );
-            return { modelSelection: target.modelSelection, runtimeMode };
-          })
-        : profiles.resolveTarget({
-            profile: profiled.profile,
-            modelOverride: input.target?.model,
-            providers,
-            settings,
-            projectId: parent.thread.projectId,
-            cwd,
-            parentRuntimeMode: parent.thread.runtimeMode,
-            requestedRuntimeMode: input.runtimeMode,
-          });
+      const resolveFor = Effect.fn("OrchestratorMcpService.resolveChildTarget")(function* (
+        target: OrchestratorMcpTarget | undefined,
+      ) {
+        const resolved = yield* resolveTargetRechecking({ parent, target, providers, cwd });
+        const runtimeMode = yield* resolveRuntimeMode(
+          parent.thread.runtimeMode,
+          input.runtimeMode,
+          resolved,
+        );
+        return { modelSelection: resolved.modelSelection, runtimeMode };
+      });
+      const mainDefault = settings.defaultModelSelection;
+      const { modelSelection, runtimeMode, fallbackNotice } = yield* profiles.withProfileFallback({
+        profileName: profileName ?? callerProfileName,
+        own:
+          profiled === undefined
+            ? resolveFor(input.target)
+            : profiles.resolveTarget({
+                profile: profiled.profile,
+                modelOverride: input.target?.model,
+                providers,
+                settings,
+                projectId: parent.thread.projectId,
+                cwd,
+                parentRuntimeMode: parent.thread.runtimeMode,
+                requestedRuntimeMode: input.runtimeMode,
+              }),
+        fallback:
+          mainDefault == null
+            ? failure("provider_unavailable", "Settings name no main default model.")
+            : resolveFor({
+                providerInstanceId: mainDefault.instanceId,
+                model: mainDefault.model,
+                options: mainDefault.options ?? [],
+              }),
+      });
       const interactionMode = parent.thread.interactionMode;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
@@ -3051,7 +3062,7 @@ const make = Effect.gen(function* () {
       }
       const existingWorkspace = yield* delegationWorkspace.readCheckout(requestedCwd);
       const delegatedFirstMessage = yield* buildFirstMessage;
-      return yield* profiles.dispatchDelegation({
+      const response = yield* profiles.dispatchDelegation({
         scope,
         input,
         key,
@@ -3079,6 +3090,13 @@ const make = Effect.gen(function* () {
           ...(existingWorkspace === undefined ? {} : { existingWorkspace }),
         },
       });
+      return fallbackNotice === undefined
+        ? response
+        : {
+            ...response,
+            notice:
+              response.notice == null ? fallbackNotice : `${fallbackNotice} ${response.notice}`,
+          };
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");

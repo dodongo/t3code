@@ -1,5 +1,6 @@
 import type {
   MessageId,
+  ProviderInstanceId,
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
   ScheduledTaskId,
@@ -31,14 +32,12 @@ interface ForkHooksShape {
   readonly beforeAgentRun: (input: {
     readonly kind:
       | "send"
-      | "delegateNew"
       | "delegateReuse"
       | "delegateReplace"
       | "attachmentSend"
       | "queuePromote"
       | "scheduledRunNow";
-    /** Null when the run starts a delegated thread that does not exist yet. */
-    readonly targetThreadId: ThreadId | null;
+    readonly targetThreadId: ThreadId;
     readonly parentThreadId: ThreadId | null;
     readonly profile?: string;
   }) => Effect.Effect<void, ForkRefusal>;
@@ -51,6 +50,11 @@ interface ForkHooksShape {
     readonly handoffContinuation?: true;
     readonly serverFollowUp?: true;
   }) => Effect.Effect<void, ForkRefusal>;
+  /** Why a profile should not start a run on this provider instance now, or undefined when it may. */
+  readonly profileUnavailable?: (input: {
+    readonly profile: string;
+    readonly providerInstanceId: ProviderInstanceId;
+  }) => Effect.Effect<string | undefined, ForkRefusal>;
   readonly runtimeInstructions: (input: {
     readonly threadId: ThreadId;
     readonly delegationProfile?: string;

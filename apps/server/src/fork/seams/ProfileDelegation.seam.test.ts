@@ -1,9 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { makeAgentWorkspace } from "../../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
-import { makeProfileCooldownHooks } from "../../fork/profileCooldown/hooks.ts";
-import { ForkReadModel, type ProfileRunOutcome } from "../../fork/ReadModel.ts";
-import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -21,7 +18,6 @@ import {
   type OrchestrationV2ServerCommand,
   type ServerProvider,
 } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -36,7 +32,6 @@ import * as References from "effect/References";
 import * as Result from "effect/Result";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
-import { TestClock } from "effect/testing";
 
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
@@ -1082,11 +1077,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: (input) =>
             Ref.update(checked, (prior) => [...prior, input]).pipe(
-              Effect.andThen(
-                input.kind === "delegateNew"
-                  ? Effect.void
-                  : Effect.fail(new ForkRefusal({ message })),
-              ),
+              Effect.andThen(Effect.fail(new ForkRefusal({ message }))),
             ),
           beforeQueuedDelivery: () => Effect.void,
           runtimeInstructions: () => Effect.undefined,
@@ -1114,83 +1105,121 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         yield* check(service.sendToThread(scope, send));
       }
       assert.equal((yield* service.delegateTask(scope, request)).taskId, original.taskId);
-      assert.deepEqual(yield* Ref.get(checked), [
-        { kind: "delegateNew", targetThreadId: null, parentThreadId, profile: "advisor" },
-        ...(["delegateReuse", "send", "delegateReuse", "send"] as const).map((kind) => ({
+      assert.deepEqual(
+        yield* Ref.get(checked),
+        (["delegateReuse", "send", "delegateReuse", "send"] as const).map((kind) => ({
           kind,
           targetThreadId,
           parentThreadId,
           profile: "advisor",
         })),
-      ]);
+      );
     }),
   );
 
   it.effect(
-    "delegateTask: a profile in cooldown starts no child, including one a child inherits",
+    "delegateTask: an unavailable profile falls back to the main default model, including one a child inherits",
     () =>
       Effect.gen(function* () {
-        const outcomes = yield* Ref.make<ReadonlyArray<ProfileRunOutcome>>([]);
-        const fail = Effect.gen(function* () {
-          yield* Ref.set(outcomes, [
-            {
-              status: "failed",
-              completedAt: DateTime.makeUnsafe(yield* Clock.currentTimeMillis),
-              failure: {
-                class: "provider_error",
-                message: "Internal error encountered.",
-                code: null,
-                retryable: true,
-              },
-            },
-          ]);
+        const reason = yield* Ref.make<string | undefined>(undefined);
+        const asked = yield* Ref.make<ReadonlyArray<string>>([]);
+        const { scope, service, orchestration, worker, serverSettings, otherPi } =
+          yield* delegationFixture.pipe(
+            Effect.provideService(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery: () => Effect.void,
+              profileUnavailable: ({ profile, providerInstanceId }) =>
+                Ref.update(asked, (prior) => [...prior, `${profile}@${providerInstanceId}`]).pipe(
+                  Effect.andThen(Ref.get(reason)),
+                ),
+              runtimeInstructions: () => Effect.undefined,
+            }),
+          );
+        const request = { task: "Review", userWords: delegationUserWords, profile: "shared" };
+        const model = (childThreadId: ThreadId | null) =>
+          childThreadId === null
+            ? Effect.die("Expected a child thread.")
+            : orchestration
+                .getThreadProjection(childThreadId)
+                .pipe(Effect.map(({ thread }) => thread.modelSelection));
+
+        const noDefault = yield* Effect.flip(
+          Ref.set(reason, "Neon is down.").pipe(
+            Effect.andThen(service.delegateTask(scope, request)),
+          ),
+        );
+        assert.equal(
+          noDefault.message,
+          "Profile shared is unavailable (Neon is down.), and its fallback to the main default model failed: Settings name no main default model.",
+        );
+
+        yield* serverSettings.updateSettings({
+          defaultModelSelection: {
+            instanceId: otherPi,
+            model: "gpt-6-astra",
+            options: [{ id: "thinking", value: "xhigh" }],
+          },
         });
-        const cooldown = yield* makeProfileCooldownHooks.pipe(
-          Effect.provideService(ForkReadModel, {
-            ...mockReadModel({ runs: [] }),
-            recentProfileOutcomes: () => Ref.get(outcomes),
-          }),
+        const fellBack = yield* service.delegateTask(scope, request);
+        assert.equal(
+          fellBack.notice,
+          `PROFILE FALLBACK: shared is unavailable, so this child runs on the main default model gpt-6-astra (${otherPi}). Neon is down. Report shared as unavailable.`,
         );
-        const { scope, service, orchestration, worker } = yield* delegationFixture.pipe(
-          Effect.provideService(ForkHooks, {
-            agentWorkspace: ForkHooks.keepAgentWorktree,
-            beforeAgentRun: cooldown.beforeAgentRun,
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-          }),
-        );
-        const request = { task: "Review", userWords: delegationUserWords };
-        yield* fail;
-        const refused = yield* service
-          .delegateTask(scope, { ...request, profile: "shared" })
-          .pipe(Effect.flip);
-        assert.match(refused.message, /^PROFILE UNAVAILABLE: shared's last run failed/);
-        const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
-        assert.deepEqual(parent.subagents, []);
-        yield* TestClock.adjust("1 minute");
-        const started = yield* service.delegateTask(scope, { ...request, profile: "shared" });
-        if (started.childThreadId === null) return yield* Effect.die("Expected a child thread.");
+        assert.deepEqual(yield* model(fellBack.childThreadId), {
+          instanceId: otherPi,
+          model: "gpt-6-astra",
+          options: [{ id: "thinking", value: "xhigh" }],
+        });
+        const fallbackChild = yield* orchestration.getThreadProjection(fellBack.childThreadId!);
+        assert.equal(fallbackChild.thread.delegationProfile, "shared");
+
+        yield* Ref.set(reason, undefined);
+        const own = yield* service.delegateTask(scope, request);
+        assert.isUndefined(own.notice);
+        assert.equal((yield* model(own.childThreadId)).instanceId, "pi");
+        assert.deepEqual(yield* Ref.get(asked), ["shared@pi", "shared@pi", "shared@pi"]);
+
         yield* worker.drain();
-        const child = yield* orchestration.getThreadProjection(started.childThreadId);
-        const providerThread = child.providerThreads.find(
+        const child = yield* orchestration.getThreadProjection(own.childThreadId!);
+        const providerSessionId = child.providerThreads.find(
           (thread) => thread.providerInstanceId === child.thread.modelSelection.instanceId,
-        );
-        const providerSessionId = providerThread?.providerSessionId;
+        )?.providerSessionId;
         if (providerSessionId == null) return yield* Effect.die("Expected a provider session.");
         const childScope = {
           ...scope,
-          requestNamespace: `provider-session:${started.childThreadId}`,
+          requestNamespace: `provider-session:${own.childThreadId}`,
           thread: {
-            threadId: started.childThreadId,
+            threadId: own.childThreadId!,
             providerInstanceId: child.thread.modelSelection.instanceId,
             providerSessionId,
           },
         };
-        yield* fail;
-        const inherited = yield* service.delegateTask(childScope, request).pipe(Effect.flip);
-        assert.match(inherited.message, /^PROFILE UNAVAILABLE: shared's last run failed/);
-        const after = yield* orchestration.getThreadProjection(started.childThreadId);
-        assert.deepEqual(after.subagents, []);
+        yield* Ref.set(reason, "Neon is down.");
+        const nested = yield* service.delegateTask(childScope, {
+          task: "Nested",
+          userWords: delegationUserWords,
+        });
+        assert.match(nested.notice ?? "", /^PROFILE FALLBACK: shared is unavailable/);
+        assert.equal((yield* model(nested.childThreadId)).instanceId, otherPi);
+
+        const { delegation } = yield* serverSettings.getSettings;
+        yield* serverSettings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              shared: { ...delegation.profiles.shared!, model: "anthropic:claude-test" },
+            },
+          },
+        });
+        yield* Ref.set(reason, undefined);
+        const unmapped = yield* service.delegateTask(scope, request);
+        assert.equal(
+          unmapped.notice,
+          `PROFILE FALLBACK: shared is unavailable, so this child runs on the main default model gpt-6-astra (${otherPi}). No provider instance is mapped for anthropic. Report shared as unavailable.`,
+        );
+        assert.equal((yield* model(unmapped.childThreadId)).instanceId, otherPi);
       }),
   );
 
@@ -1662,7 +1691,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       yield* Ref.set(denyHook, true);
       const denied = yield* service.delegateTask(scope, request).pipe(Effect.flip);
       assert.equal(denied.code, "runtime_mode_escalation_denied");
-      assert.equal(yield* Ref.get(checks), 2);
+      assert.equal(yield* Ref.get(checks), 1);
       assert.notInclude(denied.message, "t3_thread_send");
       const after = yield* orchestration.getThreadProjection(childThreadId);
       assert.deepEqual(after.thread, before.thread);

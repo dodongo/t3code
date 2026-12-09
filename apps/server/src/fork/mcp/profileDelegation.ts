@@ -23,6 +23,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
@@ -56,6 +57,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
+import { ForkHooks } from "../ForkHooks.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
 
 const encodeThreadSendInput = Schema.encodeEffect(
@@ -157,6 +159,10 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const { getProviders: loadProviders } = yield* ProviderRegistry.ProviderRegistry;
   const forkHooks = yield* agentRunHooks;
+  const profileUnavailable = Option.flatMapNullishOr(
+    yield* Effect.serviceOption(ForkHooks),
+    (hooks) => hooks.profileUnavailable,
+  );
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
   const settingsSnapshot = serverSettings.getSettingsSnapshot;
   const describeSettingsFileProblem = (
@@ -700,6 +706,55 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     return { check, dispatchGuarded };
   };
 
+  /**
+   * Resolves a profiled child's own model, or the main default model when no provider can run the
+   * profile's model or the profile is cooling down after provider failures on its instance.
+   */
+  const withProfileFallback = Effect.fnUntraced(function* <
+    A extends { readonly modelSelection: ModelSelection },
+  >(input: {
+    readonly profileName: string | undefined;
+    readonly own: Effect.Effect<A, OrchestratorMcpFailure>;
+    readonly fallback: Effect.Effect<A, OrchestratorMcpFailure>;
+  }) {
+    const { profileName } = input;
+    if (profileName === undefined || Option.isNone(profileUnavailable)) {
+      return { ...(yield* input.own), fallbackNotice: undefined };
+    }
+    const own = yield* Effect.result(input.own);
+    if (
+      Result.isFailure(own) &&
+      own.failure.code !== "provider_unavailable" &&
+      own.failure.code !== "model_unavailable"
+    ) {
+      return yield* own.failure;
+    }
+    const reason = Result.isFailure(own)
+      ? own.failure.message
+      : yield* profileUnavailable
+          .value({
+            profile: profileName,
+            providerInstanceId: own.success.modelSelection.instanceId,
+          })
+          .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+    if (Result.isSuccess(own) && reason === undefined) {
+      return { ...own.success, fallbackNotice: undefined };
+    }
+    const fallback = yield* input.fallback.pipe(
+      Effect.mapError((error) =>
+        failure(
+          error.code,
+          `Profile ${profileName} is unavailable (${reason}), and its fallback to the main default model failed: ${error.message}`,
+        ),
+      ),
+    );
+    const { instanceId, model } = fallback.modelSelection;
+    return {
+      ...fallback,
+      fallbackNotice: `PROFILE FALLBACK: ${profileName} is unavailable, so this child runs on the main default model ${model} (${instanceId}). ${reason} Report ${profileName} as unavailable.`,
+    };
+  });
+
   const profileDriftNotice = Effect.fnUntraced(
     function* (delegationProfile: string | null | undefined, modelSelection: ModelSelection) {
       if (delegationProfile == null) return undefined;
@@ -896,24 +951,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   }) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const profile = Option.isNone(forkHooks)
-          ? undefined
-          : (command.delegationProfile ??
-            (yield* restore(loadThread(scope.thread.threadId))).thread.delegationProfile);
-        if (profile !== undefined) {
-          yield* restore(
-            beforeAgentRun(
-              forkHooks,
-              {
-                kind: "delegateNew",
-                targetThreadId: null,
-                parentThreadId: scope.thread.threadId,
-                profile,
-              },
-              threadManagement.hasReceipt(command.commandId),
-            ),
-          );
-        }
         const dispatch = threadManagement
           .dispatch(
             {
@@ -943,6 +980,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     );
 
   return {
+    withProfileFallback,
     dispatchDelegation,
     prepareThreadSend,
     finishThreadSend,

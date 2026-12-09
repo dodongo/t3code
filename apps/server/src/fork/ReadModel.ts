@@ -1,4 +1,9 @@
-import { OrchestrationV2ProviderFailure, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2ProviderFailure,
+  type ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -11,10 +16,10 @@ import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
-/** How a delegated run on a profile ended, newest first, with the provider failure a failed run recorded. */
+/** A delegated run on a profile: when it ended, or started for an active run, and a failed run's provider failure. */
 export interface ProfileRunOutcome {
-  readonly status: "completed" | "failed";
-  readonly completedAt: DateTime.Utc;
+  readonly status: "completed" | "failed" | "active";
+  readonly at: DateTime.Utc;
   readonly failure: OrchestrationV2ProviderFailure | undefined;
 }
 
@@ -30,6 +35,7 @@ export class ForkReadModel extends Context.Service<
         readonly profile: string | undefined;
         readonly parentThreadId: ThreadId | null;
         readonly isDelegatedChild: boolean;
+        readonly providerInstanceId: ProviderInstanceId;
       },
       Error
     >;
@@ -55,10 +61,13 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       runs: ReadonlyArray<RunId>,
     ) => Effect.Effect<ReadonlyArray<string>, Error>;
-    readonly recentProfileOutcomes: (
-      profile: string,
-      limit: number,
-    ) => Effect.Effect<ReadonlyArray<ProfileRunOutcome>, Error>;
+    /** Newest first: ended runs, and active runs that started at or after `activeSince`. */
+    readonly recentProfileOutcomes: (input: {
+      readonly profile: string;
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly limit: number;
+      readonly activeSince: DateTime.Utc;
+    }) => Effect.Effect<ReadonlyArray<ProfileRunOutcome>, Error>;
   }
 >()("t3/fork/ReadModel/ForkReadModel") {
   static readonly layer = Layer.effect(
@@ -73,6 +82,7 @@ export class ForkReadModel extends Context.Service<
             profile: thread.delegationProfile,
             parentThreadId: thread.lineage.parentThreadId,
             isDelegatedChild: thread.lineage.relationshipToParent === "subagent",
+            providerInstanceId: thread.modelSelection.instanceId,
           };
         }),
         latestParentThreadSendAt: Effect.fn("ForkReadModel.latestParentThreadSendAt")(
@@ -166,40 +176,56 @@ export class ForkReadModel extends Context.Service<
                 ).text;
           });
         }),
-        recentProfileOutcomes: Effect.fn("ForkReadModel.recentProfileOutcomes")(
-          function* (profile, limit) {
-            const rows = yield* sql<{
-              readonly status: "completed" | "failed";
-              readonly completedAt: string;
-              readonly error: string | null;
-            }>`
-            SELECT r.status AS status, r.completed_at AS completedAt,
-              CASE WHEN r.status = 'failed' THEN (
+        recentProfileOutcomes: Effect.fn("ForkReadModel.recentProfileOutcomes")(function* ({
+          profile,
+          providerInstanceId,
+          limit,
+          activeSince,
+        }) {
+          const rows = yield* sql<{
+            readonly status: "completed" | "failed" | "active";
+            readonly at: string;
+            readonly error: string | null;
+          }>`
+            WITH recent AS MATERIALIZED (
+              SELECT r.run_id AS runId,
+                CASE WHEN r.status IN ('completed', 'failed') THEN r.status ELSE 'active' END AS status,
+                COALESCE(r.completed_at, r.requested_at) AS at
+              FROM orchestration_v2_projection_threads t
+              CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                ON r.thread_id = t.thread_id
+              WHERE t.deleted_at IS NULL
+                AND json_valid(t.payload_json)
+                AND json_extract(t.payload_json, '$.delegationProfile') = ${profile}
+                AND r.provider = ${providerInstanceId}
+                AND (
+                  (r.status IN ('completed', 'failed') AND r.completed_at IS NOT NULL)
+                  OR (
+                    r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+                    AND r.requested_at >= ${DateTime.formatIso(activeSince)}
+                  )
+                )
+              ORDER BY at DESC LIMIT ${limit}
+            )
+            SELECT status, at,
+              CASE WHEN status = 'failed' THEN (
                 SELECT i.payload_json
                 FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
-                WHERE i.run_id = r.run_id AND i.type = 'error'
+                WHERE i.run_id = recent.runId AND i.type = 'error'
                 ORDER BY i.ordinal DESC LIMIT 1
               ) END AS error
-            FROM orchestration_v2_projection_threads t
-            CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-              ON r.thread_id = t.thread_id AND r.status IN ('completed', 'failed')
-            WHERE t.deleted_at IS NULL
-              AND json_extract(t.payload_json, '$.delegationProfile') = ${profile}
-              AND r.completed_at IS NOT NULL
-            ORDER BY r.completed_at DESC LIMIT ${limit}
+            FROM recent
+            ORDER BY at DESC
           `.pipe(readOnly);
-            return rows.map(({ status, completedAt, error }) => ({
-              status,
-              completedAt: DateTime.makeUnsafe(completedAt),
-              failure:
-                error === null
-                  ? undefined
-                  : Option.getOrUndefined(
-                      Option.map(decodeErrorItem(error), (item) => item.failure),
-                    ),
-            }));
-          },
-        ),
+          return rows.map(({ status, at, error }) => ({
+            status,
+            at: DateTime.makeUnsafe(at),
+            failure:
+              error === null
+                ? undefined
+                : Option.getOrUndefined(Option.map(decodeErrorItem(error), (item) => item.failure)),
+          }));
+        }),
       } satisfies ForkReadModel["Service"];
     }),
   ).pipe(Layer.provide(ProjectionStore.layer));

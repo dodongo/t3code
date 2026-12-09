@@ -15,11 +15,11 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const store = yield* ForkReadModel;
   const check = Effect.fn("ReviewLoop.check")(function* (
-    threadId: ThreadId | null,
+    threadId: ThreadId,
     profile: string | undefined,
     parentThreadId: ThreadId | null,
   ) {
-    if (threadId === null || profile === undefined || parentThreadId === null) return;
+    if (profile === undefined || parentThreadId === null) return;
     const { delegation } = yield* settings.getSettings;
     const limits = delegation.profiles[profile]?.reviewLoop;
     if (limits === undefined) return;

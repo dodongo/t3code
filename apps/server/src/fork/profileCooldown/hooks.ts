@@ -1,10 +1,10 @@
 import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderFailureClass,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
@@ -17,49 +17,95 @@ const PROVIDER_FAILURES: ReadonlySet<OrchestrationV2ProviderFailureClass> = new 
   "transport_error",
   "permission_error",
 ]);
-const isCooldownRefusal = Schema.is(ForkRefusal);
+const CHECKED_KINDS: ReadonlySet<string> = new Set([
+  "send",
+  "attachmentSend",
+  "queuePromote",
+  "scheduledRunNow",
+]);
 
+/**
+ * A profile whose newest runs on a provider instance failed with provider errors waits one
+ * minute, doubled per failure in a row up to 30, or until a usage limit resets. After that one
+ * run checks the instance: other runs wait while it is active, and its completion ends the streak.
+ */
 export const makeProfileCooldownHooks = Effect.gen(function* () {
   const store = yield* ForkReadModel;
-  const check = Effect.fn("ProfileCooldown.check")(function* (
-    profile: string | undefined,
-    parentThreadId: unknown,
+  const unavailable = Effect.fn("ProfileCooldown.unavailable")(function* (
+    profile: string,
+    providerInstanceId: ProviderInstanceId,
   ) {
-    if (profile === undefined || parentThreadId === null) return;
+    const now = yield* DateTime.now;
+    const outcomes = yield* store.recentProfileOutcomes({
+      profile,
+      providerInstanceId,
+      limit: OUTCOMES_READ,
+      activeSince: DateTime.subtract(now, { milliseconds: COOLDOWN_MAX_MS }),
+    });
     let failures = 0;
+    let checking = false;
     let latest:
-      | { readonly completedAt: DateTime.Utc; readonly failure: OrchestrationV2ProviderFailure }
+      | { readonly at: DateTime.Utc; readonly failure: OrchestrationV2ProviderFailure }
       | undefined;
-    for (const outcome of yield* store.recentProfileOutcomes(profile, OUTCOMES_READ)) {
+    for (const outcome of outcomes) {
       if (outcome.status === "completed") break;
+      if (outcome.status === "active") {
+        checking ||= latest === undefined;
+        continue;
+      }
       if (outcome.failure === undefined || !PROVIDER_FAILURES.has(outcome.failure.class)) continue;
       failures += 1;
-      latest ??= { completedAt: outcome.completedAt, failure: outcome.failure };
+      latest ??= { at: outcome.at, failure: outcome.failure };
     }
-    if (latest === undefined) return;
+    if (latest === undefined) return undefined;
     const { resetAt } = latest.failure;
     const until =
       latest.failure.class === "usage_limit" && typeof resetAt === "string"
         ? DateTime.makeUnsafe(resetAt)
-        : DateTime.add(latest.completedAt, {
+        : DateTime.add(latest.at, {
             milliseconds: Math.min(COOLDOWN_BASE_MS * 2 ** (failures - 1), COOLDOWN_MAX_MS),
           });
-    if (!DateTime.isLessThan(yield* DateTime.now, until)) return;
     const runs = failures === 1 ? "run" : `${failures} runs`;
-    return yield* new ForkRefusal({
-      message: `PROFILE UNAVAILABLE: ${profile}'s last ${runs} failed with provider errors, the newest at ${DateTime.formatIso(latest.completedAt)}: ${latest.failure.message} T3 lets its next run start at ${DateTime.formatIso(until)}. Continue without this profile and report it as unavailable.`,
-    });
+    const failed = `Its last ${runs} on ${providerInstanceId} failed with provider errors, the newest at ${DateTime.formatIso(latest.at)}: ${latest.failure.message}`;
+    if (DateTime.isLessThan(now, until)) {
+      return `${failed} It can try again at ${DateTime.formatIso(until)}.`;
+    }
+    return checking ? `${failed} A newer run is checking whether it works again.` : undefined;
   });
-  return {
-    beforeAgentRun: ({ profile, parentThreadId }) =>
-      check(profile, parentThreadId).pipe(
-        Effect.mapError((error) =>
-          isCooldownRefusal(error)
-            ? error
-            : new ForkRefusal({
-                message: `Unable to check the profile's recent runs: ${error.message}`,
-              }),
-        ),
+  const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = ({
+    profile,
+    providerInstanceId,
+  }) =>
+    unavailable(profile, providerInstanceId).pipe(
+      Effect.mapError(
+        (error) =>
+          new ForkRefusal({
+            message: `Unable to check the profile's recent runs: ${error.message}`,
+          }),
       ),
-  } satisfies Pick<ForkHooks["Service"], "beforeAgentRun">;
+    );
+  return {
+    profileUnavailable,
+    beforeAgentRun: Effect.fn("ProfileCooldown.beforeAgentRun")(function* ({
+      kind,
+      targetThreadId,
+      profile,
+      parentThreadId,
+    }) {
+      if (profile === undefined || parentThreadId === null || !CHECKED_KINDS.has(kind)) return;
+      const { providerInstanceId } = yield* store
+        .thread(targetThreadId)
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new ForkRefusal({ message: `Unable to read the target thread: ${error.message}` }),
+          ),
+        );
+      const reason = yield* profileUnavailable({ profile, providerInstanceId });
+      if (reason === undefined) return;
+      return yield* new ForkRefusal({
+        message: `PROFILE UNAVAILABLE: ${profile} cannot take this message on its own model. ${reason} Start a new delegate_task for this work instead, which T3 runs on the main model.`,
+      });
+    }),
+  } satisfies Pick<ForkHooks["Service"], "beforeAgentRun" | "profileUnavailable">;
 });
