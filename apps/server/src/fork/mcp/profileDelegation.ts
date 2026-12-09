@@ -807,16 +807,13 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       profile === undefined || (yield* hasReceipt ?? Effect.succeed(false))
         ? undefined
         : (yield* readDelegationSettings).settings.delegation;
-    yield* beforeAgentRun(
-      forkHooks,
-      {
-        kind: "send",
-        targetThreadId: input.threadId,
-        parentThreadId: target.thread.lineage.parentThreadId,
-        ...(profile === undefined ? {} : { profile }),
-      },
-      hasReceipt,
-    );
+    const run = {
+      targetThreadId: input.threadId,
+      parentThreadId: target.thread.lineage.parentThreadId,
+      ...(profile === undefined ? {} : { profile }),
+    };
+    yield* beforeAgentRun(forkHooks, { kind: "send", ...run }, hasReceipt);
+    const notices: Array<string> = [];
     if (
       delegation !== undefined &&
       profile !== undefined &&
@@ -824,10 +821,17 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       target.thread.lineage.parentThreadId === senderThreadId
     ) {
       const minutes = delegation.profiles[profile]?.timeLimitMinutes;
-      if (minutes !== undefined)
-        return `${timeLimitNotice(minutes, delegation)}\n\n${input.message}`;
+      if (minutes !== undefined) notices.push(timeLimitNotice(minutes, delegation));
     }
-    return input.message;
+    if (delegation !== undefined && Option.isSome(forkHooks)) {
+      const notice = yield* (forkHooks.value.threadSendNotice?.(run) ?? Effect.undefined).pipe(
+        Effect.mapError(
+          ({ message }) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
+        ),
+      );
+      if (notice !== undefined) notices.push(notice);
+    }
+    return [...notices, input.message].join("\n\n");
   });
 
   const finishDelegation = ({

@@ -1071,6 +1071,45 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       }),
   );
 
+  it.effect("puts the fork's send notice above a t3_thread_send message", () =>
+    Effect.gen(function* () {
+      const notices = yield* Ref.make<Array<unknown>>([]);
+      const notice = "T3 Code: your review rounds on this change are over.";
+      const { scope, service, orchestration } = yield* delegationFixture.pipe(
+        Effect.provideService(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
+          beforeAgentRun: () => Effect.void,
+          threadSendNotice: (input) =>
+            Ref.update(notices, (prior) => [...prior, input]).pipe(Effect.as(notice)),
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      );
+      const { childThreadId } = yield* service.delegateTask(scope, {
+        task: "Review this change",
+        userWords: delegationUserWords,
+        profile: "advisor",
+      });
+      if (childThreadId === null) return yield* Effect.die("Expected a child.");
+      const sent = yield* service.sendToThread(scope, {
+        threadId: childThreadId,
+        message: "Why is ARCH-1 a blocker?",
+      });
+      const { messages } = yield* orchestration.getThreadProjection(childThreadId);
+      assert.equal(
+        messages.find(({ id }) => id === sent.messageId)?.text,
+        `${notice}\n\nWhy is ARCH-1 a blocker?`,
+      );
+      assert.deepEqual(yield* Ref.get(notices), [
+        {
+          targetThreadId: childThreadId,
+          parentThreadId: scope.thread.threadId,
+          profile: "advisor",
+        },
+      ]);
+    }),
+  );
+
   it.effect("fork guards reject persistent reuse and sends before committing", () =>
     Effect.gen(function* () {
       const checked = yield* Ref.make<Array<Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]>>(

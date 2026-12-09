@@ -31,6 +31,7 @@ export const layerWithReadModel = Layer.effect(
       agentWorkspace: makeAgentWorkspace(getSettings),
       beforeAgentRun: (input) =>
         cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),
+      threadSendNotice: review.threadSendNotice,
       beforeQueuedDelivery,
       profileUnavailable: cooldown.profileUnavailable,
       runtimeInstructions: makeRuntimeInstructions(getSettings),

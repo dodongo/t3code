@@ -11,14 +11,13 @@ import { layerWithReadModel } from "../live.ts";
 
 const reviewer = ThreadId.make("reviewer-thread");
 const parent = ThreadId.make("parent-thread");
-const changes = "VERDICT: CHANGES\nSCORE: 3/5";
 const questionsNote = "You can still ask this reviewer questions with t3_thread_send.";
 
 type RunKind = Parameters<ForkHooks["Service"]["beforeAgentRun"]>[0]["kind"];
 
 function run(options: {
   readonly texts: ReadonlyArray<string>;
-  readonly kind?: RunKind;
+  readonly kind?: RunKind | "notice";
   readonly queuedFromMcp?: true;
   readonly maxRounds?: number;
   readonly liveReviewLoop?: { readonly approveScore: number; readonly stopInstruction: string };
@@ -39,23 +38,26 @@ function run(options: {
   );
   return Effect.gen(function* () {
     const hooks = yield* ForkHooks;
-    const check = Effect.result(
-      options.queuedFromMcp
-        ? hooks.beforeQueuedDelivery({
+    const target = { targetThreadId: reviewer, parentThreadId: parent, profile: profileName };
+    const kind = options.kind ?? "delegateReuse";
+    const check = options.queuedFromMcp
+      ? Effect.result(
+          hooks.beforeQueuedDelivery({
             messageId: MessageId.make("reviewer-message"),
             threadId: reviewer,
             reason: "declinedSteer",
             creationSource: "mcp",
-          })
-        : hooks.beforeAgentRun({
-            kind: options.kind ?? "delegateReuse",
-            targetThreadId: reviewer,
-            parentThreadId: parent,
-            profile: profileName,
           }),
-    );
+        ).pipe(Effect.map((result) => (Result.isFailure(result) ? result.failure.message : "")))
+      : kind === "notice"
+        ? (hooks.threadSendNotice?.(target) ?? Effect.undefined).pipe(
+            Effect.map((notice) => notice ?? ""),
+          )
+        : Effect.result(hooks.beforeAgentRun({ kind, ...target })).pipe(
+            Effect.map((result) => (Result.isFailure(result) ? result.failure.message : "")),
+          );
     if (options.liveReviewLoop !== undefined) {
-      expect(Result.isSuccess(yield* check)).toBe(true);
+      expect(yield* check).toBe("");
       const settings = yield* ServerSettingsService;
       const { delegation } = yield* settings.getSettings;
       yield* settings.updateSettings({
@@ -68,8 +70,8 @@ function run(options: {
         },
       });
     }
-    const result = yield* check;
-    return Result.isFailure(result) ? result.failure.message : undefined;
+    const message = yield* check;
+    return message === "" ? undefined : message;
   }).pipe(Effect.provide(layerWithReadModel.pipe(Layer.provideMerge(layer))));
 }
 
@@ -77,7 +79,7 @@ describe("makeReviewLoopHooks", () => {
   it.effect("uses the updated approval threshold and stop instruction on the next decision", () =>
     Effect.gen(function* () {
       const message = yield* run({
-        texts: [changes, "VERDICT: APPROVE\nSCORE: 4/5"],
+        texts: ["older", "VERDICT: APPROVE\nSCORE: 4/5"],
         liveReviewLoop: { approveScore: 5, stopInstruction: "Try a smaller change." },
       });
       expect(message).toBe(
@@ -86,42 +88,53 @@ describe("makeReviewLoopHooks", () => {
     }),
   );
 
-  it.effect("refuses a new review task once the rounds are used and points to questions", () =>
-    Effect.gen(function* () {
-      for (const kind of ["delegateReuse", "delegateReplace"] as const)
-        expect(yield* run({ texts: [changes, changes], kind })).toBe(
-          `REVIEW STOP: 2 rounds without approval. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the change toward a simpler, more robust approach, reimplement it, and review it with new reviewers. ${questionsNote}`,
-        );
+  it.effect.each([
+    "delegateReuse",
+    "delegateReplace",
+    "attachmentSend",
+    "queuePromote",
+    "scheduledRunNow",
+  ] as const)(
+    "refuses a %s on a reviewer whose rounds are used and points to questions",
+    Effect.fnUntraced(function* (kind) {
+      expect(yield* run({ texts: ["first", "second"], kind })).toBe(
+        `REVIEW STOP: 2 rounds without approval. This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the change toward a simpler, more robust approach, reimplement it, and review it with new reviewers. ${questionsNote}`,
+      );
     }),
   );
 
-  it.effect.each(["send", "attachmentSend", "queuePromote", "scheduledRunNow"] as const)(
-    "lets a %s reach a reviewer whose rounds are used",
-    Effect.fnUntraced(function* (kind) {
-      expect(yield* run({ texts: [changes, changes], kind })).toBeUndefined();
-    }),
+  it.effect(
+    "lets a send through and gives it a questions-only notice once the rounds are used",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* run({ texts: ["first", "second"], kind: "send" })).toBeUndefined();
+        expect(yield* run({ texts: ["first", "second"], kind: "notice" })).toBe(
+          "T3 Code: your review rounds on this change are over (2 rounds without approval). Answer this message from what you already read. Do not review again, and do not start your reply with the VERDICT, SCORE, and HEAD lines.",
+        );
+        expect(yield* run({ texts: ["first"], kind: "notice" })).toBeUndefined();
+        expect(
+          yield* run({ texts: ["first", "second"], kind: "notice", profile: "worker" }),
+        ).toBeUndefined();
+      }),
   );
 
   it.effect("leaves a queued MCP send to the queue ban", () =>
     Effect.gen(function* () {
-      expect(yield* run({ texts: [changes, changes], queuedFromMcp: true })).toMatch(
+      expect(yield* run({ texts: ["first", "second"], queuedFromMcp: true })).toMatch(
         /^MCP sends cannot queue/,
       );
     }),
   );
 
-  it.effect("does not count an answer without a verdict header as a round", () =>
+  it.effect("counts replies without a verdict or score as rounds", () =>
     Effect.gen(function* () {
-      expect(yield* run({ texts: [changes, "answer", "answer"] })).toBeUndefined();
-      expect(yield* run({ texts: [changes, "answer", changes] })).toContain(
-        "2 rounds without approval",
-      );
-      const quotedOnly = "Quoted review:\nVERDICT: CHANGES\nSCORE: 2/5";
-      expect(yield* run({ texts: [changes, quotedOnly, "SCORE: 2/5"] })).toBeUndefined();
+      expect(yield* run({ texts: ["first"] })).toBeUndefined();
+      expect(yield* run({ texts: ["first", "second"] })).toContain("2 rounds without approval");
+      expect(yield* run({ texts: ["first", "second", "parked steer"] })).toMatch(/^REVIEW STOP/);
     }),
   );
 
-  it.effect("counts scores below the low score and treats other scores as no verdict", () =>
+  it.effect("counts scores below the low score and treats other scores as unscored", () =>
     Effect.gen(function* () {
       expect(yield* run({ texts: ["VERDICT: CHANGES\nSCORE: 2/5"], maxRounds: 3 })).toContain(
         "1 score below 3/5",
@@ -135,7 +148,9 @@ describe("makeReviewLoopHooks", () => {
 
   it.effect("applies no limit to a profile without a review loop", () =>
     Effect.gen(function* () {
-      expect(yield* run({ texts: [changes, changes, changes], profile: "worker" })).toBeUndefined();
+      expect(
+        yield* run({ texts: ["first", "second", "third"], profile: "worker" }),
+      ).toBeUndefined();
     }),
   );
 
@@ -145,7 +160,7 @@ describe("makeReviewLoopHooks", () => {
       expect(
         yield* run({ texts: [`VERDICT: CHANGES\nSCORE: 2/5${quote}`], maxRounds: 3 }),
       ).toContain("1 score below 3/5");
-      expect(yield* run({ texts: [changes, `VERDICT: APPROVE\nSCORE: 3/5${quote}`] })).toContain(
+      expect(yield* run({ texts: ["earlier", `VERDICT: APPROVE\nSCORE: 3/5${quote}`] })).toContain(
         "2 rounds without approval",
       );
     }),
@@ -157,10 +172,10 @@ describe("makeReviewLoopHooks", () => {
     { verdict: "APPROVE", score: 3, stopped: true },
     { verdict: "CHANGES", score: 4, stopped: true },
   ] as const)(
-    "uses a verdict $verdict with score $score as a reset only when approved at 4 or above",
+    "uses a final reply with verdict $verdict and score $score as a reset only when approved at 4 or above",
     Effect.fnUntraced(function* ({ verdict, score, stopped }) {
       const message = yield* run({
-        texts: [changes, `VERDICT: ${verdict}\nSCORE: ${score}/5`, changes],
+        texts: ["older", `VERDICT: ${verdict}\nSCORE: ${score}/5`, "newer"],
       });
       if (stopped) expect(message ?? "").toMatch(/^REVIEW STOP/);
       else expect(message).toBeUndefined();

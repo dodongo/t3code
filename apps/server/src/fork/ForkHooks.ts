@@ -41,6 +41,12 @@ interface ForkHooksShape {
     readonly parentThreadId: ThreadId | null;
     readonly profile?: string;
   }) => Effect.Effect<void, ForkRefusal>;
+  /** A notice to put above a t3_thread_send message to an agent thread, or undefined for none. */
+  readonly threadSendNotice?: (input: {
+    readonly targetThreadId: ThreadId;
+    readonly parentThreadId: ThreadId | null;
+    readonly profile?: string;
+  }) => Effect.Effect<string | undefined, ForkRefusal>;
   readonly beforeQueuedDelivery: (input: {
     readonly messageId: MessageId;
     readonly creationSource: OrchestrationV2CreationSource;
