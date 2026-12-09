@@ -91,9 +91,50 @@ const excludesTestServices = (chain: CalleeChain) =>
     }),
   );
 
+const isTestClockWithLive = (node: unknown) => {
+  const expression = unwrapExpression(node);
+  if (Option.isNone(expression) || expression.value.type !== "MemberExpression") return false;
+  const property = getPropertyName(expression.value.property);
+  return (
+    isIdentifier(unwrapExpression(expression.value.object), "TestClock") &&
+    Option.isSome(property) &&
+    property.value === "withLive"
+  );
+};
+
+// `TestClock.withLive(effect)`, or `TestClock.withLive` later in the same pipe.
+const runsOnLiveClock = (node: ESTree.Node): boolean => {
+  let child: ESTree.Node = node;
+  let current = node.parent;
+  while (current) {
+    if (current.type === "CallExpression") {
+      const index = current.arguments.findIndex((argument) => argument === child);
+      if (index >= 0) {
+        if (isTestClockWithLive(current.callee)) return true;
+        if (
+          isPipeCall(current.callee) &&
+          current.arguments.slice(index + 1).some(isTestClockWithLive)
+        )
+          return true;
+      }
+    }
+    child = current;
+    current = current.parent;
+  }
+  return false;
+};
+
+const isPipeCall = (callee: unknown) => {
+  const expression = unwrapExpression(callee);
+  if (Option.isNone(expression)) return false;
+  if (expression.value.type === "Identifier") return expression.value.name === "pipe";
+  if (expression.value.type !== "MemberExpression") return false;
+  const property = getPropertyName(expression.value.property);
+  return Option.isSome(property) && property.value === "pipe";
+};
+
 // The clock a call runs on: the nearest enclosing test call decides, and an enclosing
-// `TestClock.withLive` or `it.layer(_, { excludeTestServices: true })` block runs `it.effect`
-// on the real clock.
+// `it.layer(_, { excludeTestServices: true })` block strips the TestClock from `it.effect`.
 const enclosingTester = (node: ESTree.Node): Option.Option<Tester> => {
   let child: ESTree.Node = node;
   let current = node.parent;
@@ -103,10 +144,6 @@ const enclosingTester = (node: ESTree.Node): Option.Option<Tester> => {
       current.type === "CallExpression" &&
       current.arguments.some((argument) => argument === child)
     ) {
-      const name = memberCallName(current.callee);
-      if (Option.isSome(name) && name.value[0] === "TestClock" && name.value[1] === "withLive") {
-        return Option.some("live");
-      }
       const chain = calleeChain(current.callee);
       if (Option.isSome(chain)) {
         if (Option.isNone(tester)) {
@@ -254,7 +291,7 @@ export default defineRule({
         }
         if (object === "Effect" && EFFECT_TIMEOUTS.has(property)) {
           const tester = enclosingTester(node);
-          if (Option.isSome(tester) && tester.value === "effect") {
+          if (Option.isSome(tester) && tester.value === "effect" && !runsOnLiveClock(node)) {
             untilDrivenReports.push({ node: node.callee, message: UNDRIVEN_TIMEOUT_MESSAGE });
           }
           return;

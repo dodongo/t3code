@@ -28,9 +28,20 @@ describe("t3code/no-real-time-wait-in-tests", () => {
       );
 
       it.live("spawns a fixture", () => Effect.void.pipe(Effect.timeout("5 seconds")));
-      it.effect("awaits a fixture on the live clock", () =>
-        TestClock.withLive(Effect.void.pipe(Effect.timeout("5 seconds"))),
-      );
+    `,
+  );
+
+  rule.valid(
+    "allows it.effect timeouts that run on the live clock",
+    `
+      import { it } from "@effect/vitest";
+      import { pipe } from "effect/Function";
+      import * as Effect from "effect/Effect";
+      import * as TestClock from "effect/testing/TestClock";
+
+      it.effect("wraps", () => TestClock.withLive(Effect.void.pipe(Effect.timeout("5 seconds"))));
+      it.effect("pipes", () => Effect.void.pipe(Effect.timeout("5 seconds"), TestClock.withLive));
+      it.effect("pipes a value", () => pipe(Effect.void, Effect.timeout("5 seconds"), TestClock.withLive));
     `,
   );
 
@@ -128,12 +139,16 @@ describe("t3code/no-real-time-wait-in-tests", () => {
     `
       import { it } from "@effect/vitest";
       import * as Effect from "effect/Effect";
+      import * as TestClock from "effect/testing/TestClock";
 
       it.effect("hangs", () => Effect.never.pipe(Effect.timeout("5 seconds")));
       it.effect("hangs too", () => Effect.timeoutOption(Effect.never, "5 seconds"));
+      it.effect("goes live too late", () =>
+        Effect.never.pipe(TestClock.withLive, Effect.timeout("5 seconds")),
+      );
     `,
     (output) => {
-      assert.equal(output.match(new RegExp(UNDRIVEN_TIMEOUT, "g"))?.length, 2);
+      assert.equal(output.match(new RegExp(UNDRIVEN_TIMEOUT, "g"))?.length, 3);
     },
   );
 
