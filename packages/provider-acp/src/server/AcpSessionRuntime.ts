@@ -1275,10 +1275,12 @@ interface AcpActivePrompt {
   readonly completed: Deferred.Deferred<void>;
   /** Settles once the prompt is queued to the agent, or its call has ended without that. */
   readonly queued: Deferred.Deferred<void>;
+  /** Cancels the turn before the runtime stops its agent, once however many paths stop it. */
+  readonly cancelBeforeStop: Effect.Effect<void>;
 }
 
 // A fiber stopped before its call began never settles queued, so its end counts too.
-const awaitPromptQueued = (prompt: AcpActivePrompt) =>
+const awaitPromptQueued = (prompt: Pick<AcpActivePrompt, "fiber" | "queued">) =>
   Effect.raceFirst(Deferred.await(prompt.queued), Fiber.await(prompt.fiber).pipe(Effect.asVoid));
 
 export const make = Effect.fn("AcpSessionRuntime.make")(function* (
@@ -1317,6 +1319,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     Option.none(),
   );
   const stoppingRef = yield* Ref.make(false);
+  const closingRef = yield* Ref.make(false);
   const terminationRecorded = yield* Deferred.make<void>();
   const stderrFailure = yield* Deferred.make<never, EffectAcpErrors.AcpError>();
   const stderrTailRef = yield* Ref.make("");
@@ -1906,18 +1909,27 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   // An agent stopped mid-turn can resume that turn itself on its next start, without the session
   // setup a client passes on resume, so a closing runtime cancels the turn before its process stops.
   const promptScope = yield* Scope.fork(runtimeScope);
-  const cancelActivePrompt = Effect.gen(function* () {
-    const activePrompt = yield* Ref.get(activePromptRef);
-    const startState = yield* Ref.get(startStateRef);
-    if (Option.isNone(activePrompt) || startState._tag !== "Started") return;
-    yield* awaitPromptQueued(activePrompt.value);
-    yield* acp.agent.cancel({
-      sessionId: startState.result.sessionId,
-      ...(options.cancelMeta === undefined ? {} : { _meta: options.cancelMeta }),
-    });
-    yield* Fiber.await(activePrompt.value.fiber);
-  }).pipe(Effect.timeoutOption(closeCancelTimeout), Effect.ignore);
-  yield* Scope.addFinalizer(runtimeScope, cancelActivePrompt);
+  const cancelBeforeStop = Effect.fn("AcpSessionRuntime.cancelBeforeStop")(
+    function* (sessionId: string, prompt: Pick<AcpActivePrompt, "fiber" | "queued">) {
+      yield* awaitPromptQueued(prompt);
+      yield* acp.agent.cancel({
+        sessionId,
+        ...(options.cancelMeta === undefined ? {} : { _meta: options.cancelMeta }),
+      });
+      if (options.cancelBehavior === "wait-for-prompt") yield* Fiber.await(prompt.fiber);
+    },
+    Effect.timeoutOption(closeCancelTimeout),
+    (effect) => Effect.ignore(effect),
+  );
+  yield* Scope.addFinalizer(
+    runtimeScope,
+    Ref.set(closingRef, true).pipe(
+      Effect.andThen(Ref.get(activePromptRef)),
+      Effect.flatMap(
+        Option.match({ onNone: () => Effect.void, onSome: (prompt) => prompt.cancelBeforeStop }),
+      ),
+    ),
+  );
   const initializeClientCapabilities = {
     fs: {
       readTextFile: false,
@@ -2915,6 +2927,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             promptDispatchSemaphore.withPermit(
               Effect.gen(function* () {
                 const started = yield* getStartedState;
+                if (yield* Ref.get(closingRef)) {
+                  return yield* new EffectAcpErrors.AcpTransportError({
+                    detail: "The ACP session runtime is closed.",
+                    cause: undefined,
+                  });
+                }
                 yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
                 yield* Ref.set(assistantUpdatesOpenRef, true);
                 const requestPayload = {
@@ -2933,7 +2951,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                       Effect.ensuring(Deferred.succeed(queued, undefined)),
                     ),
                 ).pipe(Effect.forkIn(promptScope));
-                const active = { fiber, completed, queued } satisfies AcpActivePrompt;
+                const active = {
+                  fiber,
+                  completed,
+                  queued,
+                  cancelBeforeStop: yield* Effect.cached(
+                    cancelBeforeStop(started.sessionId, { fiber, queued }),
+                  ),
+                } satisfies AcpActivePrompt;
                 yield* Ref.set(activePromptRef, Option.some(active));
                 if (promptOptions?.dispatched) {
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);
@@ -2969,7 +2994,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   Exit.isFailure(result) &&
                   Cause.hasInterrupts(result.cause)
                 ) {
-                  yield* cancelActivePrompt;
+                  yield* activePrompt.cancelBeforeStop;
                   yield* retireRuntime(
                     new EffectAcpErrors.AcpTransportError({
                       method: "session/prompt",

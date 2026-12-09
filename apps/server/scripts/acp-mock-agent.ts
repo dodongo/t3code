@@ -483,6 +483,7 @@ function modelState(): AcpCompat.SessionModelState {
 const program = Effect.gen(function* () {
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
+  const promptCancels = new Map<string, Deferred.Deferred<void>>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const delayedLoadReplied = yield* Deferred.make<void>();
   const publishAntigravityCommands = (targetSessionId: string) =>
@@ -911,6 +912,8 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       const cancelledSessionId = String(sessionId ?? "mock-session-1");
       cancelledSessions.add(cancelledSessionId);
+      const promptCancelled = promptCancels.get(cancelledSessionId);
+      if (promptCancelled !== undefined) yield* Deferred.succeed(promptCancelled, undefined);
       if (completeFirstPromptOnCancel) {
         yield* Deferred.succeed(nativeCancelRequested, undefined);
         yield* agent.client.sessionUpdate({
@@ -934,6 +937,11 @@ const program = Effect.gen(function* () {
         });
       }
       beginAcpMockPrompt(cancelledSessions, requestedSessionId);
+      const promptCancelled = yield* Deferred.make<void>();
+      promptCancels.set(requestedSessionId, promptCancelled);
+      const endOnCancel = Deferred.await(promptCancelled).pipe(
+        Effect.andThen(finishPrompt(requestedSessionId, "cancelled")),
+      );
       promptCount += 1;
       if (idleError !== undefined && promptCount === 1) {
         const toolCallId = "tool-call-idle-error-1";
@@ -1575,7 +1583,7 @@ const program = Effect.gen(function* () {
             rawInput: { command: "git status" },
           },
         });
-        if (!failPrompt && promptCount !== failPromptOrdinal) return yield* Effect.never;
+        if (!failPrompt && promptCount !== failPromptOrdinal) return yield* endOnCancel;
       }
 
       if (editUpdatesThenRequest !== undefined) {
@@ -1617,7 +1625,7 @@ const program = Effect.gen(function* () {
       }
 
       if (hangPromptForever || (emitEmptySuccessfulBashThenHang && promptCount === 2)) {
-        return yield* Effect.never;
+        return yield* endOnCancel;
       }
 
       if (emitEmptySuccessfulBash || (emitEmptySuccessfulBashThenHang && promptCount === 1)) {

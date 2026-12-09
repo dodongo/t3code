@@ -291,6 +291,10 @@ describe("AcpSessionRuntime", () => {
         .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
         .pipe(Effect.forkChild);
       yield* Deferred.await(dispatched);
+      const queuedPrompt = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "second" }] })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.yieldNow;
       const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
       expect(
         yield* Effect.raceFirst(
@@ -298,9 +302,48 @@ describe("AcpSessionRuntime", () => {
           Fiber.await(closing).pipe(Effect.as("agent stopped first")),
         ),
       ).toBe("cancel reached the agent");
-      yield* runtime.request("_test/finish-cancel", {});
+      yield* runtime.request("_test/finish-cancel", {}).pipe(Effect.exit);
       yield* Fiber.join(closing);
       expect(yield* Fiber.join(prompt)).toMatchObject({ stopReason: "cancelled" });
+      expect(yield* Fiber.join(queuedPrompt)).toMatchObject({
+        detail: "The ACP session runtime is closed.",
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("stops the agent of a closing runtime once its turn outlasts the cancel limit", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Deferred.make<void>();
+      const cancelReceived = yield* Deferred.make<void>();
+      const scope = yield* Scope.make();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+        },
+        cancelBehavior: "wait-for-prompt",
+      }).pipe(Scope.provide(scope));
+      yield* runtime.getEvents().pipe(
+        Stream.runForEach((event) =>
+          event._tag === "ThoughtDelta" && event.text === "native-cancel-received"
+            ? Deferred.succeed(cancelReceived, undefined)
+            : event._tag === "EventStreamBarrier"
+              ? Deferred.succeed(event.acknowledge, undefined)
+              : Effect.void,
+        ),
+        Effect.forkChild,
+      );
+      yield* runtime.start();
+      const prompt = yield* runtime
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(dispatched);
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* Deferred.await(cancelReceived);
+      yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(closing);
+      expect(Exit.isFailure(yield* Fiber.await(prompt))).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
