@@ -485,7 +485,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     readonly fallback: Effect.Effect<A, OrchestratorMcpFailure>;
   }) {
     const { profileName } = input;
-    if (profileName === undefined || Option.isNone(profileUnavailable)) {
+    if (profileName === undefined) {
       return { ...(yield* input.own), fallbackNotice: undefined };
     }
     const own = yield* Effect.result(input.own);
@@ -498,19 +498,21 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     }
     const reason = Result.isFailure(own)
       ? own.failure.message
-      : yield* profileUnavailable
-          .value({
-            profile: profileName,
-            providerInstanceId: own.success.modelSelection.instanceId,
-          })
-          .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+      : Option.isNone(profileUnavailable)
+        ? undefined
+        : yield* profileUnavailable
+            .value({
+              profile: profileName,
+              providerInstanceId: own.success.modelSelection.instanceId,
+            })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
     if (Result.isSuccess(own) && reason === undefined) {
       return { ...own.success, fallbackNotice: undefined };
     }
     const fallback = yield* input.fallback.pipe(
       Effect.mapError((error) =>
         failure(
-          error.code,
+          Result.isFailure(own) ? own.failure.code : error.code,
           `Profile ${profileName} is unavailable (${reason}), and its fallback to the main default model failed: ${error.message}`,
         ),
       ),

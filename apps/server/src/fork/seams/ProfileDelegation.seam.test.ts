@@ -468,7 +468,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.equal(disabled.code, "provider_unavailable");
         assert.include(disabled.message, "disabled for this project");
         const disabledProfile = yield* service.capabilities(caller, { profile: "worker" });
-        assert.deepEqual(disabledProfile.profiles?.[0]?.constraints, [disabled.message]);
+        assert.deepEqual(disabledProfile.profiles?.[0]?.constraints, [
+          "Provider instance pi-bedrock is disabled for this project.",
+        ]);
+        assert.include(disabled.message, "fallback to the main default model failed");
 
         yield* settings.updateSettings({
           delegation: { ...delegation, providerByVendor: { openai: claude } },
@@ -510,7 +513,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           assert.equal(invalidReviewer.code, expectedCode);
           assert.include(invalidReviewer.message, expectedMessage);
           const unavailable = yield* service.capabilities(caller, { profile: "reviewer" });
-          assert.deepEqual(unavailable.profiles?.[0], {
+          const { constraints, ...listed } = unavailable.profiles![0]!;
+          assert.deepEqual(listed, {
             name: "reviewer",
             model: "openai:review-model",
             providerInstanceId,
@@ -518,8 +522,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             checkout: "shared",
             deniedSkillCount: 0,
             canRunChildTask: false,
-            constraints: [invalidReviewer.message],
           });
+          assert.lengthOf(constraints, 1);
+          assert.include(invalidReviewer.message, constraints.join(""));
         }
         assert.lengthOf(dispatched, 13);
       }).pipe(Effect.provide(serviceLayer));
@@ -1293,6 +1298,39 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const own = yield* service.delegateTask(scope, request).pipe(Effect.flip);
         assert.match(own.message, /^Profile advisor already has a child thread\./);
         assert.equal(yield* instance, ownInstance);
+      }),
+  );
+
+  it.effect(
+    "delegateTask: falls back from a provider that cannot run a profile without a cooldown hook",
+    () =>
+      Effect.gen(function* () {
+        const { scope, service, serverSettings, otherPi } = yield* delegationFixture.pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+        const { delegation } = yield* serverSettings.getSettings;
+        yield* serverSettings.updateSettings({
+          defaultModelSelection: { instanceId: otherPi, model: "gpt-6-astra" },
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              shared: { ...delegation.profiles.shared!, model: "anthropic:claude-test" },
+            },
+          },
+        });
+        const child = yield* service.delegateTask(scope, {
+          task: "Review",
+          userWords: delegationUserWords,
+          profile: "shared",
+        });
+        assert.equal(child.providerInstanceId, otherPi);
+        assert.match(child.notice ?? "", /^PROFILE FALLBACK: shared is unavailable/);
       }),
   );
 

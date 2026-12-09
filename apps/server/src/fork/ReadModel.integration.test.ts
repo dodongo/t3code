@@ -36,13 +36,17 @@ it.effect(
         provider = "antigravity",
       ) => sql`
         INSERT INTO orchestration_v2_projection_runs
-          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
-        VALUES (${id}, ${threadId}, ${ordinal}, ${provider}, ${status}, ${requestedAt}, ${completedAt}, '{}')`;
+          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json, provider_instance_id)
+        VALUES (${id}, ${threadId}, ${ordinal}, 'legacy', ${status}, ${requestedAt}, ${completedAt}, '{}', ${provider})`;
       const minute = (value: number) => `2026-01-01T00:${String(value).padStart(2, "0")}:00.000Z`;
       yield* run("a-1", "neon-a", 1, "completed", minute(0), minute(1));
       yield* run("a-2", "neon-a", 2, "failed", minute(2), minute(4));
       yield* run("a-3", "neon-a", 3, "running", minute(8), null);
       yield* run("a-4", "neon-a", 4, "queued", minute(1), null);
+      yield* run("a-5", "neon-a", 5, "running", minute(9), null, "claudeAgent");
+      for (const index of [6, 7, 8, 9, 10, 11]) {
+        yield* run(`a-${index}`, "neon-a", index, "queued", minute(5), null);
+      }
       yield* run("b-1", "neon-b", 1, "failed", minute(2), minute(3));
       yield* run("b-2", "neon-b", 2, "cancelled", minute(3), minute(5));
       yield* run("b-3", "neon-b", 3, "completed", minute(6), minute(7), "claudeAgent");
@@ -76,19 +80,16 @@ it.effect(
           limit,
           activeSince: DateTime.makeUnsafe(minute(2)),
         });
+      const { ended, latestActiveAt } = yield* read(3);
       expect(
-        (yield* read(5)).map(({ status, at, failure }) => [
-          status,
-          DateTime.formatIso(at),
-          failure?.message,
-        ]),
+        ended.map(({ status, at, failure }) => [status, DateTime.formatIso(at), failure?.message]),
       ).toEqual([
-        ["active", minute(8), undefined],
         ["failed", minute(4), "Internal error encountered."],
         ["failed", minute(3), undefined],
         ["completed", minute(1), undefined],
       ]);
-      expect(yield* read(1)).toHaveLength(1);
+      expect(latestActiveAt && DateTime.formatIso(latestActiveAt)).toBe(minute(8));
+      expect((yield* read(1)).ended).toHaveLength(1);
     }).pipe(
       Effect.provide(
         ForkReadModel.layer.pipe(

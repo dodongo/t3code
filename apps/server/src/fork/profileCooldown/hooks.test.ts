@@ -34,17 +34,12 @@ const completed = (minutes: number): ProfileRunOutcome => ({
   at: at(minutes),
   failure: undefined,
 });
-const active = (minutes: number): ProfileRunOutcome => ({
-  status: "active",
-  at: at(minutes),
-  failure: undefined,
-});
-
 /** Runs the live fork hooks at `minutes` after the start against outcomes listed newest first. */
 function withHooks<A, E>(
   outcomes: ReadonlyArray<ProfileRunOutcome>,
   minutes: number,
   use: (hooks: ForkHooks["Service"]) => Effect.Effect<A, E>,
+  activeAt?: number,
 ) {
   const layer = Layer.mergeAll(
     Layer.succeed(
@@ -52,6 +47,7 @@ function withHooks<A, E>(
       mockReadModel({
         runs: [],
         profileOutcomes: outcomes,
+        ...(activeAt === undefined ? {} : { latestActiveAt: at(activeAt) }),
         thread: { profile: "reviewer-neon", parentThreadId: parent, providerInstanceId: instance },
       }),
     ),
@@ -63,9 +59,13 @@ function withHooks<A, E>(
   }).pipe(Effect.provide(layerWithReadModel.pipe(Layer.provideMerge(layer))));
 }
 
-const reason = (outcomes: ReadonlyArray<ProfileRunOutcome>, minutes: number) =>
-  withHooks(outcomes, minutes, (hooks) =>
-    hooks.profileUnavailable!({ profile: "reviewer-neon", providerInstanceId: instance }),
+const reason = (outcomes: ReadonlyArray<ProfileRunOutcome>, minutes: number, activeAt?: number) =>
+  withHooks(
+    outcomes,
+    minutes,
+    (hooks) =>
+      hooks.profileUnavailable!({ profile: "reviewer-neon", providerInstanceId: instance }),
+    activeAt,
   );
 
 describe("makeProfileCooldownHooks", () => {
@@ -75,11 +75,11 @@ describe("makeProfileCooldownHooks", () => {
         "Its last run on antigravity failed with provider errors, the newest at 2026-12-09T00:00:00.000Z: Internal error encountered. It can try again at 2026-12-09T00:01:00.000Z.",
       );
       expect(yield* reason([failed(0)], 1)).toBeUndefined();
-      expect(yield* reason([active(1), failed(0)], 2)).toContain(
+      expect(yield* reason([failed(0)], 2, 1)).toContain(
         "A newer run is checking whether it works again.",
       );
-      expect(yield* reason([completed(2), active(1), failed(0)], 3)).toBeUndefined();
-      expect(yield* reason([failed(0), active(-1)], 2)).toBeUndefined();
+      expect(yield* reason([completed(2), failed(0)], 3, 1)).toBeUndefined();
+      expect(yield* reason([failed(0)], 2, -1)).toBeUndefined();
     }),
   );
 

@@ -34,7 +34,7 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
     "ProfileCooldown.profileUnavailable",
   )(function* ({ profile, providerInstanceId }) {
     const now = yield* DateTime.now;
-    const outcomes = yield* store
+    const { ended, latestActiveAt } = yield* store
       .recentProfileOutcomes({
         profile,
         providerInstanceId,
@@ -50,16 +50,11 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
         ),
       );
     let failures = 0;
-    let checking = false;
     let latest:
       | { readonly at: DateTime.Utc; readonly failure: OrchestrationV2ProviderFailure }
       | undefined;
-    for (const outcome of outcomes) {
+    for (const outcome of ended) {
       if (outcome.status === "completed") break;
-      if (outcome.status === "active") {
-        checking ||= latest === undefined;
-        continue;
-      }
       if (outcome.failure === undefined || !PROVIDER_FAILURES.has(outcome.failure.class)) continue;
       failures += 1;
       latest ??= { at: outcome.at, failure: outcome.failure };
@@ -77,7 +72,9 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
     if (DateTime.isLessThan(now, until)) {
       return `${failed} It can try again at ${DateTime.formatIso(until)}.`;
     }
-    return checking ? `${failed} A newer run is checking whether it works again.` : undefined;
+    return latestActiveAt !== undefined && DateTime.isGreaterThan(latestActiveAt, latest.at)
+      ? `${failed} A newer run is checking whether it works again.`
+      : undefined;
   });
   return {
     profileUnavailable,
