@@ -896,6 +896,20 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   }) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        if (command.delegationProfile !== undefined) {
+          yield* restore(
+            beforeAgentRun(
+              forkHooks,
+              {
+                kind: "delegateNew",
+                targetThreadId: null,
+                parentThreadId: scope.thread.threadId,
+                profile: command.delegationProfile,
+              },
+              threadManagement.hasReceipt(command.commandId),
+            ),
+          );
+        }
         const dispatch = threadManagement
           .dispatch(
             {

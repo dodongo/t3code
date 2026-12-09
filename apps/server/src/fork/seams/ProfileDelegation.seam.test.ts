@@ -1,6 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { makeAgentWorkspace } from "../../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
+import { makeProfileCooldownHooks } from "../../fork/profileCooldown/hooks.ts";
+import { ForkReadModel } from "../../fork/ReadModel.ts";
+import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -18,6 +21,7 @@ import {
   type OrchestrationV2ServerCommand,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,6 +36,7 @@ import * as References from "effect/References";
 import * as Result from "effect/Result";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
+import { TestClock } from "effect/testing";
 
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
@@ -1077,7 +1082,11 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: (input) =>
             Ref.update(checked, (prior) => [...prior, input]).pipe(
-              Effect.andThen(Effect.fail(new ForkRefusal({ message }))),
+              Effect.andThen(
+                input.kind === "delegateNew"
+                  ? Effect.void
+                  : Effect.fail(new ForkRefusal({ message })),
+              ),
             ),
           beforeQueuedDelivery: () => Effect.void,
           runtimeInstructions: () => Effect.undefined,
@@ -1105,15 +1114,56 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         yield* check(service.sendToThread(scope, send));
       }
       assert.equal((yield* service.delegateTask(scope, request)).taskId, original.taskId);
-      assert.deepEqual(
-        yield* Ref.get(checked),
-        (["delegateReuse", "send", "delegateReuse", "send"] as const).map((kind) => ({
+      assert.deepEqual(yield* Ref.get(checked), [
+        { kind: "delegateNew", targetThreadId: null, parentThreadId, profile: "advisor" },
+        ...(["delegateReuse", "send", "delegateReuse", "send"] as const).map((kind) => ({
           kind,
           targetThreadId,
           parentThreadId,
           profile: "advisor",
         })),
+      ]);
+    }),
+  );
+
+  it.effect("delegateTask: a profile in cooldown starts no child until the cooldown ends", () =>
+    Effect.gen(function* () {
+      const cooldown = yield* makeProfileCooldownHooks.pipe(
+        Effect.provideService(
+          ForkReadModel,
+          mockReadModel({
+            runs: [],
+            profileOutcomes: [
+              {
+                status: "failed",
+                completedAt: DateTime.makeUnsafe(yield* Clock.currentTimeMillis),
+                failure: {
+                  class: "provider_error",
+                  message: "Internal error encountered.",
+                  code: null,
+                  retryable: true,
+                },
+              },
+            ],
+          }),
+        ),
       );
+      const { scope, service, orchestration } = yield* delegationFixture.pipe(
+        Effect.provideService(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
+          beforeAgentRun: cooldown.beforeAgentRun,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      );
+      const request = { task: "Review", userWords: delegationUserWords, profile: "shared" };
+      const refused = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+      assert.match(refused.message, /^PROFILE UNAVAILABLE: shared's last run failed/);
+      const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
+      assert.deepEqual(parent.subagents, []);
+      yield* TestClock.adjust("1 minute");
+      const started = yield* service.delegateTask(scope, request);
+      assert.notEqual(started.childThreadId, null);
     }),
   );
 
@@ -1585,7 +1635,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       yield* Ref.set(denyHook, true);
       const denied = yield* service.delegateTask(scope, request).pipe(Effect.flip);
       assert.equal(denied.code, "runtime_mode_escalation_denied");
-      assert.equal(yield* Ref.get(checks), 1);
+      assert.equal(yield* Ref.get(checks), 2);
       assert.notInclude(denied.message, "t3_thread_send");
       const after = yield* orchestration.getThreadProjection(childThreadId);
       assert.deepEqual(after.thread, before.thread);

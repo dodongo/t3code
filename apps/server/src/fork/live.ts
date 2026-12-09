@@ -9,6 +9,7 @@ import { ForkReadModel } from "./ReadModel.ts";
 import { makeAgentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
+import { makeProfileCooldownHooks } from "./profileCooldown/hooks.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
@@ -18,6 +19,7 @@ export const layerWithReadModel = Layer.effect(
   ForkHooks,
   Effect.gen(function* () {
     const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
+    const cooldown = yield* makeProfileCooldownHooks;
     const { getSettings } = yield* ServerSettingsService;
     return {
       startReactors: (engine, projections) =>
@@ -27,7 +29,8 @@ export const layerWithReadModel = Layer.effect(
           ),
         ),
       agentWorkspace: makeAgentWorkspace(getSettings),
-      beforeAgentRun: review.beforeAgentRun,
+      beforeAgentRun: (input) =>
+        cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),
       beforeQueuedDelivery: (input) =>
         review.beforeQueuedDelivery(input).pipe(Effect.andThen(beforeQueuedDelivery(input))),
       runtimeInstructions: makeRuntimeInstructions(getSettings),

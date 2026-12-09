@@ -31,12 +31,14 @@ interface ForkHooksShape {
   readonly beforeAgentRun: (input: {
     readonly kind:
       | "send"
+      | "delegateNew"
       | "delegateReuse"
       | "delegateReplace"
       | "attachmentSend"
       | "queuePromote"
       | "scheduledRunNow";
-    readonly targetThreadId: ThreadId;
+    /** Null when the run starts a delegated thread that does not exist yet. */
+    readonly targetThreadId: ThreadId | null;
     readonly parentThreadId: ThreadId | null;
     readonly profile?: string;
   }) => Effect.Effect<void, ForkRefusal>;

@@ -1,9 +1,10 @@
 import * as Effect from "effect/Effect";
 import type { RunId } from "@t3tools/contracts";
-import type { ForkReadModel } from "../ReadModel.ts";
+import type { ForkReadModel, ProfileRunOutcome } from "../ReadModel.ts";
 
 export function mockReadModel(input: {
   readonly runs: ReadonlyArray<{ readonly id: RunId; readonly text: string }>;
+  readonly profileOutcomes?: ReadonlyArray<ProfileRunOutcome>;
   readonly thread?: {
     readonly profile: string;
     readonly parentThreadId: Parameters<ForkReadModel["Service"]["thread"]>[0];
@@ -28,5 +29,7 @@ export function mockReadModel(input: {
     completedChildReviewRuns: () => Effect.succeed([]),
     finalReplies: (_, ids) =>
       Effect.succeed(ids.map((id) => input.runs.find((run) => run.id === id)?.text ?? "")),
+    recentProfileOutcomes: (_, limit) =>
+      Effect.succeed((input.profileOutcomes ?? []).slice(0, limit)),
   };
 }

@@ -1,13 +1,26 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { OrchestrationV2ProviderFailure, RunId, ThreadId } from "@t3tools/contracts";
 import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+
+/** How a delegated run on a profile ended, newest first, with the provider failure a failed run recorded. */
+export interface ProfileRunOutcome {
+  readonly status: "completed" | "failed";
+  readonly completedAt: DateTime.Utc;
+  readonly failure: OrchestrationV2ProviderFailure | undefined;
+}
+
+const decodeErrorItem = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ failure: OrchestrationV2ProviderFailure })),
+);
 
 export class ForkReadModel extends Context.Service<
   ForkReadModel,
@@ -42,6 +55,10 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       runs: ReadonlyArray<RunId>,
     ) => Effect.Effect<ReadonlyArray<string>, Error>;
+    readonly recentProfileOutcomes: (
+      profile: string,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<ProfileRunOutcome>, Error>;
   }
 >()("t3/fork/ReadModel/ForkReadModel") {
   static readonly layer = Layer.effect(
@@ -149,6 +166,40 @@ export class ForkReadModel extends Context.Service<
                 ).text;
           });
         }),
+        recentProfileOutcomes: Effect.fn("ForkReadModel.recentProfileOutcomes")(
+          function* (profile, limit) {
+            const rows = yield* sql<{
+              readonly status: "completed" | "failed";
+              readonly completedAt: string;
+              readonly error: string | null;
+            }>`
+            SELECT r.status AS status, r.completed_at AS completedAt,
+              CASE WHEN r.status = 'failed' THEN (
+                SELECT i.payload_json
+                FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                WHERE i.run_id = r.run_id AND i.type = 'error'
+                ORDER BY i.ordinal DESC LIMIT 1
+              ) END AS error
+            FROM orchestration_v2_projection_threads t
+            CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+              ON r.thread_id = t.thread_id AND r.status IN ('completed', 'failed')
+            WHERE t.deleted_at IS NULL
+              AND json_extract(t.payload_json, '$.delegationProfile') = ${profile}
+              AND r.completed_at IS NOT NULL
+            ORDER BY r.completed_at DESC LIMIT ${limit}
+          `.pipe(readOnly);
+            return rows.map(({ status, completedAt, error }) => ({
+              status,
+              completedAt: DateTime.makeUnsafe(completedAt),
+              failure:
+                error === null
+                  ? undefined
+                  : Option.getOrUndefined(
+                      Option.map(decodeErrorItem(error), (item) => item.failure),
+                    ),
+            }));
+          },
+        ),
       } satisfies ForkReadModel["Service"];
     }),
   ).pipe(Layer.provide(ProjectionStore.layer));

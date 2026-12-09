@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -8,6 +9,80 @@ import { TestClock } from "effect/testing";
 import * as Maintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ForkReadModel } from "./ReadModel.ts";
+
+it.effect(
+  "ForkReadModel: reads a profile's newest delegated run outcomes with each failed run's last provider failure",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ForkReadModel;
+      const sql = yield* SqlClient;
+      const thread = (id: string, profile: string | null, deletedAt: string | null = null) => sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at, payload_json)
+        VALUES (${id}, 'project', 'title', 'pi', 'full-access', 'default', '2026-01-01', '2026-01-01', ${deletedAt},
+          ${JSON.stringify(profile === null ? {} : { delegationProfile: profile })})`;
+      yield* thread("neon-a", "reviewer-neon");
+      yield* thread("neon-b", "reviewer-neon");
+      yield* thread("neon-deleted", "reviewer-neon", "2026-01-02");
+      yield* thread("worker", "worker");
+      yield* thread("plain", null);
+      const run = (
+        id: string,
+        threadId: string,
+        ordinal: number,
+        status: string,
+        at: string | null,
+      ) => sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES (${id}, ${threadId}, ${ordinal}, 'pi', ${status}, '2026-01-01', ${at}, '{}')`;
+      yield* run("a-1", "neon-a", 1, "completed", "2026-01-01T00:01:00.000Z");
+      yield* run("a-2", "neon-a", 2, "failed", "2026-01-01T00:04:00.000Z");
+      yield* run("a-3", "neon-a", 3, "running", null);
+      yield* run("b-1", "neon-b", 1, "failed", "2026-01-01T00:03:00.000Z");
+      yield* run("b-2", "neon-b", 2, "cancelled", "2026-01-01T00:05:00.000Z");
+      yield* run("deleted-1", "neon-deleted", 1, "failed", "2026-01-01T00:06:00.000Z");
+      yield* run("worker-1", "worker", 1, "failed", "2026-01-01T00:07:00.000Z");
+      const item = (
+        id: string,
+        runId: string,
+        ordinal: number,
+        type: string,
+        payload: object,
+      ) => sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${id}, 'neon-a', ${runId}, ${ordinal}, ${type}, 'completed', '2026-01-01', ${JSON.stringify(payload)})`;
+      const failure = (message: string) => ({
+        failure: { class: "provider_error", message, code: null, retryable: true },
+      });
+      yield* item("a-2-old", "a-2", 1, "error", failure("Retried error."));
+      yield* item("a-2-new", "a-2", 2, "error", failure("Internal error encountered."));
+      yield* item("a-2-text", "a-2", 3, "assistant_message", { text: "partial" });
+      yield* item("a-1-retried", "a-1", 1, "error", failure("Recovered error."));
+
+      const outcomes = yield* store.recentProfileOutcomes("reviewer-neon", 5);
+      expect(
+        outcomes.map(({ status, completedAt, failure }) => [
+          status,
+          DateTime.formatIso(completedAt),
+          failure?.message,
+        ]),
+      ).toEqual([
+        ["failed", "2026-01-01T00:04:00.000Z", "Internal error encountered."],
+        ["failed", "2026-01-01T00:03:00.000Z", undefined],
+        ["completed", "2026-01-01T00:01:00.000Z", undefined],
+      ]);
+      expect(yield* store.recentProfileOutcomes("reviewer-neon", 1)).toHaveLength(1);
+    }).pipe(
+      Effect.provide(
+        ForkReadModel.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provideMerge(layerMemory),
+        ),
+      ),
+    ),
+);
 
 it.effect(
   "ForkReadModel: returns the thread's newest completed runs in creation order after production pruning",
