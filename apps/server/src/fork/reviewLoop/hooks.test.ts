@@ -111,7 +111,11 @@ describe("makeReviewLoopHooks", () => {
         expect(yield* run({ texts: ["first", "second"], kind: "notice" })).toBe(
           "T3 Code: your review rounds on this change are over (2 rounds without approval). Answer this message from what you already read. Do not review again, and do not start your reply with the VERDICT, SCORE, and HEAD lines.",
         );
+        expect(yield* run({ texts: ["VERDICT: APPROVE\nSCORE: 4/5"], kind: "notice" })).toBe(
+          "T3 Code: you already approved this change. Answer this message from what you already read. Do not review again, and do not start your reply with the VERDICT, SCORE, and HEAD lines.",
+        );
         expect(yield* run({ texts: ["first"], kind: "notice" })).toBeUndefined();
+        expect(yield* run({ texts: [], kind: "notice" })).toBeUndefined();
         expect(
           yield* run({ texts: ["first", "second"], kind: "notice", profile: "worker" }),
         ).toBeUndefined();

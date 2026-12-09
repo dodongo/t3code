@@ -813,8 +813,17 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       ...(profile === undefined ? {} : { profile }),
     };
     yield* beforeAgentRun(forkHooks, { kind: "send", ...run }, hasReceipt);
+    const sendNotice =
+      delegation !== undefined && Option.isSome(forkHooks)
+        ? yield* (forkHooks.value.threadSendNotice?.(run) ?? Effect.undefined).pipe(
+            Effect.mapError(
+              ({ message }) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
+            ),
+          )
+        : undefined;
     const notices: Array<string> = [];
     if (
+      sendNotice === undefined &&
       delegation !== undefined &&
       profile !== undefined &&
       target.thread.lineage.relationshipToParent === "subagent" &&
@@ -823,14 +832,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       const minutes = delegation.profiles[profile]?.timeLimitMinutes;
       if (minutes !== undefined) notices.push(timeLimitNotice(minutes, delegation));
     }
-    if (delegation !== undefined && Option.isSome(forkHooks)) {
-      const notice = yield* (forkHooks.value.threadSendNotice?.(run) ?? Effect.undefined).pipe(
-        Effect.mapError(
-          ({ message }) => new OrchestratorMcpFailure({ code: "invalid_request", message }),
-        ),
-      );
-      if (notice !== undefined) notices.push(notice);
-    }
+    if (sendNotice !== undefined) notices.push(sendNotice);
     return [...notices, input.message].join("\n\n");
   });
 

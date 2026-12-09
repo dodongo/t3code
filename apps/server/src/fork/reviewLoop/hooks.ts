@@ -14,24 +14,28 @@ const questionsNote = "You can still ask this reviewer questions with t3_thread_
 export const makeReviewLoopHooks = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const store = yield* ForkReadModel;
-  const stopReason = Effect.fn("ReviewLoop.stopReason")(
+  const reviewState = Effect.fn("ReviewLoop.reviewState")(
     function* (threadId: ThreadId, profile: string | undefined, parentThreadId: ThreadId | null) {
       if (profile === undefined || parentThreadId === null) return;
       const { delegation } = yield* settings.getSettings;
       const limits = delegation.profiles[profile]?.reviewLoop;
       if (limits === undefined) return;
       const approveScore = limits.approveScore ?? DEFAULT_REVIEW_APPROVE_SCORE;
-      const completed = yield* store.completedReviewRuns(threadId, limits.maxRounds);
-      if (completed.length < Math.min(limits.maxRounds, limits.maxLowScores)) return;
+      const completed = yield* store.completedReviewRuns(threadId, Math.max(1, limits.maxRounds));
+      if (completed.length === 0) return;
       const replies = yield* store.finalReplies(threadId, completed);
       const scores = [];
-      for (const text of replies) {
+      let latestApproved = false;
+      for (const [index, text] of replies.entries()) {
         const header =
           /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+([1-5])\/5[ \t]*(?:\r?\n|$)/.exec(
             text,
           );
         const score = header === null ? null : Number(header[2]);
-        if (header?.[1] === "APPROVE" && score !== null && score >= approveScore) break;
+        if (header?.[1] === "APPROVE" && score !== null && score >= approveScore) {
+          if (index === 0) latestApproved = true;
+          break;
+        }
         scores.push(score);
       }
       const lowScores = scores.filter((score) => score !== null && score < limits.lowScore).length;
@@ -41,9 +45,13 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
           : lowScores >= limits.maxLowScores
             ? `${lowScores} ${lowScores === 1 ? "score" : "scores"} below ${limits.lowScore}/5`
             : undefined;
-      return reason === undefined
-        ? undefined
-        : { reason, stopInstruction: limits.stopInstruction ?? defaultStopInstruction };
+      return {
+        latestApproved,
+        stop:
+          reason === undefined
+            ? undefined
+            : { reason, stopInstruction: limits.stopInstruction ?? defaultStopInstruction },
+      };
     },
     Effect.mapError(
       (error) => new ForkRefusal({ message: `Unable to check the review loop: ${error.message}` }),
@@ -57,18 +65,20 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
       parentThreadId,
     }) {
       if (kind === "send") return;
-      const stop = yield* stopReason(targetThreadId, profile, parentThreadId);
+      const stop = (yield* reviewState(targetThreadId, profile, parentThreadId))?.stop;
       if (stop === undefined) return;
       return yield* new ForkRefusal({
         message: `REVIEW STOP: ${stop.reason}. ${stop.stopInstruction} ${questionsNote}`,
       });
     }),
     threadSendNotice: ({ targetThreadId, profile, parentThreadId }) =>
-      stopReason(targetThreadId, profile, parentThreadId).pipe(
-        Effect.map((stop) =>
-          stop === undefined
-            ? undefined
-            : `T3 Code: your review rounds on this change are over (${stop.reason}). Answer this message from what you already read. Do not review again, and do not start your reply with the VERDICT, SCORE, and HEAD lines.`,
+      reviewState(targetThreadId, profile, parentThreadId).pipe(
+        Effect.map((state) =>
+          state?.stop !== undefined
+            ? `T3 Code: your review rounds on this change are over (${state.stop.reason}). Answer this message from what you already read. Do not review again, and do not start your reply with the VERDICT, SCORE, and HEAD lines.`
+            : state?.latestApproved
+              ? "T3 Code: you already approved this change. Answer this message from what you already read. Do not review again, and do not start your reply with the VERDICT, SCORE, and HEAD lines."
+              : undefined,
         ),
       ),
   } satisfies Pick<ForkHooks["Service"], "beforeAgentRun" | "threadSendNotice">;
