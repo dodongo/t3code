@@ -1,11 +1,14 @@
 import * as PlatformError from "effect/PlatformError";
 import * as AcpError from "./errors.ts";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -760,6 +763,25 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         yield* transport.notify("session/cancel", { sessionId: "session-1" }).pipe(Effect.flip),
         error,
       );
+    }),
+  );
+
+  it.effect("interrupts a pending request when its connection closes before the reply", () =>
+    Effect.gen(function* () {
+      const { stdio, output } = yield* makeInMemoryStdio();
+      const connection = yield* Scope.make();
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        serverRequestMethods: new Set(),
+      }).pipe(Scope.provide(connection));
+      const pending = yield* transport
+        .request("x/test", { hello: "world" })
+        .pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Scope.close(connection, Exit.void);
+
+      const exit = yield* Fiber.await(pending);
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
     }),
   );
 

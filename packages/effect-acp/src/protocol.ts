@@ -519,6 +519,17 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       ),
     );
 
+  // RpcClient interrupts its own pending requests when the connection closes, so these match it.
+  yield* Effect.addFinalizer(() =>
+    Ref.getAndSet(extPending, new Map()).pipe(
+      Effect.flatMap((pending) =>
+        Effect.forEach([...pending.values()], ({ deferred }) => Deferred.interrupt(deferred), {
+          discard: true,
+        }),
+      ),
+    ),
+  );
+
   // Offer first so an ended queue rejects the notification without evicting the
   // backlog readers are still draining. Offer and eviction share one sync block,
   // so readers never see more than the limits allow.
