@@ -1,7 +1,6 @@
 import {
   CommandId,
   type DelegationSettings,
-  type MessageId,
   type NodeId,
   type RunId,
   type ThreadId,
@@ -19,11 +18,6 @@ import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
 import { getActiveTaskTime } from "./delegatedTaskTime.ts";
-
-const messagePrefix = "message:delegated-task-time-limit:";
-
-export const isTimeLimitMessage = (messageId: MessageId): boolean =>
-  messageId.startsWith(messagePrefix);
 
 export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettings): string => {
   if (timeLimit?.firstMessageText !== undefined) {

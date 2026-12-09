@@ -56,7 +56,6 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { beforeQueuedDelivery } from "../fork/queueBan/queueBan.ts";
 import { ForkHooks, ForkRefusal } from "../fork/ForkHooks.ts";
-import { isTimeLimitMessage } from "../fork/DelegatedTaskTimeLimitReactor.ts";
 
 const queueRefusal = "The fork refused queue delivery.";
 
@@ -3695,8 +3694,6 @@ it.effect.each(
       [false, "during delivery", false],
       [false, "during delivery", true],
       [false, "before dispatch"],
-      ["time limit", "before dispatch"],
-      ["time limit", "during delivery"],
       [true, "after delivery"],
       [true, "without native steering"],
       [true, "with interrupting native steering"],
@@ -3706,20 +3703,13 @@ it.effect.each(
     ] as const
   ).map(([kind, timing, refuse = false]) => ({
     refuse,
-    timeLimit: kind === "time limit",
     mailbox: kind === true,
     question: kind === "question",
     timing,
     label:
-      kind === "time limit"
-        ? "delegated task time limit"
-        : kind === "question"
-          ? "delegated task question"
-          : kind
-            ? "mailbox notification"
-            : "steering",
+      kind === "question" ? "delegated task question" : kind ? "mailbox notification" : "steering",
   })),
-)("$label completion wins $timing ($refuse)", ({ mailbox, question, timing, refuse, timeLimit }) =>
+)("$label completion wins $timing ($refuse)", ({ mailbox, question, timing, refuse }) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(`steering-completion-${timing.replaceAll(" ", "-")}`);
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -3728,30 +3718,19 @@ it.effect.each(
     const rejectSteer = yield* Deferred.make<void>();
     let steerCalls = 0;
     const fallbackInputs: Array<Parameters<ForkHooks["Service"]["beforeQueuedDelivery"]>[0]> = [];
-    const hooks = timeLimit
+    const hooks = refuse
       ? Layer.succeed(ForkHooks, {
           agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: ForkHooks.allowAgentRun,
-          steerOnly: isTimeLimitMessage,
           runtimeInstructions: () => Effect.undefined,
-          beforeQueuedDelivery: () =>
-            Effect.die("Steer-only refusal must not consult the queue hook"),
+          beforeQueuedDelivery: (input) =>
+            Effect.suspend(() => {
+              if (input.reason !== "declinedSteer") return Effect.void;
+              fallbackInputs.push(input);
+              return Effect.fail(new ForkRefusal({ message: "Completion-race fallback refused" }));
+            }),
         })
-      : refuse
-        ? Layer.succeed(ForkHooks, {
-            agentWorkspace: ForkHooks.keepAgentWorktree,
-            beforeAgentRun: ForkHooks.allowAgentRun,
-            runtimeInstructions: () => Effect.undefined,
-            beforeQueuedDelivery: (input) =>
-              Effect.suspend(() => {
-                if (input.reason !== "declinedSteer") return Effect.void;
-                fallbackInputs.push(input);
-                return Effect.fail(
-                  new ForkRefusal({ message: "Completion-race fallback refused" }),
-                );
-              }),
-          })
-        : ForkHooks.noop;
+      : ForkHooks.noop;
 
     const capabilities = {
       ...CodexProviderCapabilitiesV2,
@@ -3891,9 +3870,7 @@ it.effect.each(
       yield* worker.drain();
       yield* Fiber.join(running);
       const first = started[0]!;
-      const messageId = MessageId.make(
-        timeLimit ? "message:delegated-task-time-limit:task:100" : "message:steering",
-      );
+      const messageId = MessageId.make("message:steering");
       const taskId = NodeId.make("task:mailbox");
       if (mailbox) {
         const sink = yield* EventSink.EventSinkV2;
@@ -3985,8 +3962,8 @@ it.effect.each(
           mailbox || question
             ? { type: "queue_after_active" }
             : { type: "steer_active", targetRunId: first.runId },
-        createdBy: mailbox || question || timeLimit ? "agent" : "user",
-        creationSource: mailbox || question || timeLimit ? "server" : "web",
+        createdBy: mailbox || question ? "agent" : "user",
+        creationSource: mailbox || question ? "server" : "web",
         ...(question
           ? {
               notification: {
@@ -4061,37 +4038,6 @@ it.effect.each(
       if (delivery !== null) {
         yield* Deferred.succeed(rejectSteer, undefined);
         yield* Fiber.join(delivery);
-      }
-      if (timeLimit) {
-        if (timing === "before dispatch") {
-          const error = yield* dispatchSteer.pipe(Effect.flip);
-          assert.propertyVal(error, "retryableRefusal", "This message requires an active turn.");
-        }
-        yield* worker.drain();
-        yield* orchestrator.resumeQueuedRuns;
-        yield* worker.drain();
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(started, 1);
-        assert.isFalse(after.runs.some((run) => run.userMessageId === messageId));
-        if (timing === "during delivery") {
-          assert.equal(steerCalls, 1);
-          assert.equal(
-            after.turnItems.find(
-              (item) => item.type === "user_message" && item.messageId === messageId,
-            )?.status,
-            "cancelled",
-          );
-          const outbox = yield* EffectOutbox.EffectOutboxV2;
-          const effects = yield* outbox.listByCommandId(CommandId.make("steer"));
-          assert.equal(
-            effects.find((effect) => effect.request.type === "provider-turn.steer")?.status,
-            "succeeded",
-          );
-        } else {
-          assert.equal(steerCalls, 0);
-          assert.isFalse(after.messages.some((message) => message.id === messageId));
-        }
-        return;
       }
       if (refuse) {
         const after = yield* orchestrator.getThreadProjection(threadId);

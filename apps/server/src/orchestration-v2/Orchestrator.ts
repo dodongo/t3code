@@ -8559,11 +8559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
-    const steerOnly = Option.getOrUndefined(forkHooks)?.steerOnly?.(command.messageId) === true;
-    if (
-      dispatchMode.type === "steer_active" ||
-      (!steerOnly && dispatchMode.type === "restart_active")
-    ) {
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
         command,
@@ -8641,26 +8637,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
-    if (Option.isSome(forkHooks) && (steerOnly || shouldQueue)) {
+    if (Option.isSome(forkHooks) && shouldQueue) {
       const isSteerFallback =
         command.steerFollowUpOfRunId !== undefined || (yield* SteerQueueFallback);
-      const decision = steerOnly
-        ? Result.fail({ message: "This message requires an active turn." })
-        : yield* forkHooks.value
-            .beforeQueuedDelivery({
-              messageId: command.messageId,
-              creationSource: command.creationSource,
-              threadId: command.threadId,
-              reason: isSteerFallback ? "declinedSteer" : "dispatch",
-              ...(command.scheduledTaskId === undefined
-                ? {}
-                : { scheduledTaskId: command.scheduledTaskId }),
-              ...(handoffContinuation === undefined ? {} : { handoffContinuation }),
-              ...(command.notification === undefined && command.delegatedCompletion === undefined
-                ? {}
-                : { serverFollowUp: true }),
-            })
-            .pipe(Effect.result);
+      const decision = yield* forkHooks.value
+        .beforeQueuedDelivery({
+          messageId: command.messageId,
+          creationSource: command.creationSource,
+          threadId: command.threadId,
+          reason: isSteerFallback ? "declinedSteer" : "dispatch",
+          ...(command.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: command.scheduledTaskId }),
+          ...(handoffContinuation === undefined ? {} : { handoffContinuation }),
+          ...(command.notification === undefined && command.delegatedCompletion === undefined
+            ? {}
+            : { serverFollowUp: true }),
+        })
+        .pipe(Effect.result);
       if (Result.isFailure(decision)) {
         const original = isSteerFallback
           ? projection.messages.find(({ id }) => id === command.messageId)

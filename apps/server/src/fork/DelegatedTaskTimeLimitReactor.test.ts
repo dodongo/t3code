@@ -366,7 +366,7 @@ it.effect.each([
     for (const command of attempts) {
       assert.deepEqual(command, {
         type: "run.interrupt",
-        commandId: CommandId.make("server:delegated-task-time-limit:task:100:child-run"),
+        commandId: CommandId.make(`server:delegated-task-time-limit:${taskId}:100:child-run`),
         threadId: childId,
         runId: run.id,
         reason: "time limit",
@@ -387,7 +387,7 @@ it.effect.each([
       const second = attempts[1];
       assert.equal(second?.type, "run.interrupt");
       if (second?.type === "run.interrupt") {
-        assert.equal(second.commandId, "server:delegated-task-time-limit:task:100:second-run");
+        assert.equal(second.commandId, `server:delegated-task-time-limit:${taskId}:100:second-run`);
         assert.equal(second.runId, secondRun.id);
       }
     }

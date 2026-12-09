@@ -40,7 +40,6 @@ interface ForkHooksShape {
     readonly parentThreadId: ThreadId | null;
     readonly profile?: string;
   }) => Effect.Effect<void, ForkRefusal>;
-  readonly steerOnly?: (messageId: MessageId) => boolean;
   readonly beforeQueuedDelivery: (input: {
     readonly messageId: MessageId;
     readonly creationSource: OrchestrationV2CreationSource;

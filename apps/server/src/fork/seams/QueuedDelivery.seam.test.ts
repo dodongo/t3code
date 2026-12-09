@@ -61,7 +61,6 @@ import { RuntimeRequestServiceV2 } from "../../orchestration-v2/RuntimeRequestSe
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ThreadTitleRegenerationService } from "../../orchestration-v2/ThreadTitleRegenerationService.ts";
-import { isTimeLimitMessage } from "../DelegatedTaskTimeLimitReactor.ts";
 import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
 import { undeliveredSteerEvents } from "../undeliveredSteer.ts";
 
@@ -243,50 +242,6 @@ const source: OrchestrationV2Run = {
   checkpointId: null,
   contextHandoffId: null,
 };
-it.effect(
-  "OrchestratorV2.dispatch: a deadline reminder cannot queue after its provider turn ends",
-  () => {
-    const hooks = Layer.succeed(ForkHooks, {
-      agentWorkspace: ForkHooks.keepAgentWorktree,
-      beforeAgentRun: ForkHooks.allowAgentRun,
-      runtimeInstructions: () => Effect.undefined,
-      steerOnly: isTimeLimitMessage,
-      beforeQueuedDelivery: () => Effect.void,
-    });
-    return Effect.gen(function* () {
-      const engine = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const { threadId } = source;
-      yield* createThread(engine, threadId);
-      yield* projections.apply({
-        type: "run.created",
-        id: EventId.make("time-limit:running-without-turn"),
-        threadId,
-        occurredAt: now,
-        payload: source,
-      });
-      const messageId = MessageId.make("message:delegated-task-time-limit:task:75");
-      const refusal = yield* engine
-        .dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("time-limit:warning"),
-          messageId,
-          threadId,
-          text: "Wrap up.",
-          attachments: [],
-          dispatchMode: { type: "steer_active", targetRunId: source.id },
-          createdBy: "agent",
-          creationSource: "server",
-        })
-        .pipe(Effect.flip);
-      assert.propertyVal(refusal, "retryableRefusal", "This message requires an active turn.");
-      const after = yield* engine.getThreadProjection(threadId);
-      assert.isFalse(after.runs.some((run) => run.userMessageId === messageId));
-      assert.isFalse(after.messages.some((message) => message.id === messageId));
-    }).pipe(Effect.provide(orchestratorLayer(hooks)));
-  },
-);
-
 const message: OrchestrationV2ConversationMessage = {
   id: MessageId.make("message:steer"),
   threadId: source.threadId,
