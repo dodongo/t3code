@@ -8,6 +8,7 @@ const TEST_CLOCK_DRIVERS = new Set(["adjust", "setTime"]);
 const TIMER_PROMISES_MODULES = new Set(["node:timers/promises", "timers/promises"]);
 const TIMER_FUNCTIONS = new Set(["setTimeout", "setInterval", "setImmediate"]);
 const SCHEDULE_WAITS = new Set(["spaced", "fixed", "exponential"]);
+const EFFECT_TIMEOUTS = new Set(["timeout", "timeoutOption", "timeoutFail", "timeoutOrElse"]);
 const TESTER_ROOTS = new Set(["it", "test"]);
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
 
@@ -15,6 +16,8 @@ const REAL_CLOCK_MESSAGE =
   "Real-clock wait in a test. Await the `Deferred`/`Queue`/event that marks the milestone, or run under `it.effect` and `TestClock.adjust`. `it.live` is for subprocess/network fixtures, not for sleeping.";
 const UNDRIVEN_TEST_CLOCK_MESSAGE =
   "Sleeps on the TestClock never fire without `TestClock.adjust`; this test can only time out.";
+const UNDRIVEN_TIMEOUT_MESSAGE =
+  "A timeout on the TestClock never fires without `TestClock.adjust`, so a missed milestone hangs the test. Race the milestone against the outcome that would miss it.";
 const MIXED_CLOCK_MESSAGE =
   "`setTimeout` is wall-clock while `Effect.sleep` here is TestClock; they never meet.";
 
@@ -89,7 +92,8 @@ const excludesTestServices = (chain: CalleeChain) =>
   );
 
 // The clock a call runs on: the nearest enclosing test call decides, and an enclosing
-// `it.layer(_, { excludeTestServices: true })` block strips the TestClock from `it.effect`.
+// `TestClock.withLive` or `it.layer(_, { excludeTestServices: true })` block runs `it.effect`
+// on the real clock.
 const enclosingTester = (node: ESTree.Node): Option.Option<Tester> => {
   let child: ESTree.Node = node;
   let current = node.parent;
@@ -99,6 +103,10 @@ const enclosingTester = (node: ESTree.Node): Option.Option<Tester> => {
       current.type === "CallExpression" &&
       current.arguments.some((argument) => argument === child)
     ) {
+      const name = memberCallName(current.callee);
+      if (Option.isSome(name) && name.value[0] === "TestClock" && name.value[1] === "withLive") {
+        return Option.some("live");
+      }
       const chain = calleeChain(current.callee);
       if (Option.isSome(chain)) {
         if (Option.isNone(tester)) {
@@ -242,6 +250,13 @@ export default defineRule({
         const [object, property] = name.value;
         if (object === "TestClock" && TEST_CLOCK_DRIVERS.has(property)) {
           drivesTestClock = true;
+          return;
+        }
+        if (object === "Effect" && EFFECT_TIMEOUTS.has(property)) {
+          const tester = enclosingTester(node);
+          if (Option.isSome(tester) && tester.value === "effect") {
+            untilDrivenReports.push({ node: node.callee, message: UNDRIVEN_TIMEOUT_MESSAGE });
+          }
           return;
         }
         const isSleep = object === "Effect" && property === "sleep";

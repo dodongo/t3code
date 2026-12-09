@@ -9,6 +9,7 @@ const rule = createOxlintRuleHarness("t3code/no-real-time-wait-in-tests", {
 const REAL_CLOCK = /Real-clock wait in a test/;
 const UNDRIVEN = /never fire without `TestClock.adjust`/;
 const MIXED = /they never meet/;
+const UNDRIVEN_TIMEOUT = /A timeout on the TestClock never fires/;
 
 describe("t3code/no-real-time-wait-in-tests", () => {
   rule.valid(
@@ -27,6 +28,9 @@ describe("t3code/no-real-time-wait-in-tests", () => {
       );
 
       it.live("spawns a fixture", () => Effect.void.pipe(Effect.timeout("5 seconds")));
+      it.effect("awaits a fixture on the live clock", () =>
+        TestClock.withLive(Effect.void.pipe(Effect.timeout("5 seconds"))),
+      );
     `,
   );
 
@@ -116,6 +120,20 @@ describe("t3code/no-real-time-wait-in-tests", () => {
     `,
     (output) => {
       assert.match(output, UNDRIVEN);
+    },
+  );
+
+  rule.invalid(
+    "reports it.effect timeouts in files that never adjust the TestClock",
+    `
+      import { it } from "@effect/vitest";
+      import * as Effect from "effect/Effect";
+
+      it.effect("hangs", () => Effect.never.pipe(Effect.timeout("5 seconds")));
+      it.effect("hangs too", () => Effect.timeoutOption(Effect.never, "5 seconds"));
+    `,
+    (output) => {
+      assert.equal(output.match(new RegExp(UNDRIVEN_TIMEOUT, "g"))?.length, 2);
     },
   );
 

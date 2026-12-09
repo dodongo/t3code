@@ -10,7 +10,6 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1035,10 +1034,10 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       });
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const scope = yield* Scope.make();
-      const acp = yield* AcpClient.make(stdio).pipe(
-        Effect.provideService(Scope.Scope, scope),
-        Effect.provide(Logger.layer([logger])),
-      );
+      const terminated = yield* Deferred.make<AcpError.AcpError>();
+      const acp = yield* AcpClient.make(stdio, {
+        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
+      }).pipe(Effect.provideService(Scope.Scope, scope), Effect.provide(Logger.layer([logger])));
       const bug = () => Effect.die(new Error("handler bug"));
       yield* acp.handleRequestPermission(bug);
       yield* acp.handleExtRequest("x/dies", Schema.Unknown, bug);
@@ -1055,7 +1054,10 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         Effect.flatMap(line, (bytes) => Queue.offer(input, bytes));
       const decodeDie = Schema.decodeEffect(Schema.fromJsonString(DieResponse));
       const next = <A>(queue: Queue.Dequeue<A>) =>
-        TestClock.withLive(Queue.take(queue).pipe(Effect.timeout("2 seconds")));
+        Effect.raceFirst(
+          Queue.take(queue),
+          Deferred.await(terminated).pipe(Effect.flatMap((error) => Effect.die(error))),
+        );
 
       yield* send(
         encodeJsonl(PermissionRequest, {

@@ -10,7 +10,6 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import { it, assert, expect } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -194,7 +193,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const { stdio, input } = yield* makeInMemoryStdio();
       const events: Array<AcpProtocol.AcpProtocolLogEvent> = [];
       const warnings: Array<unknown> = [];
-      let terminated = false;
+      let termination: AcpError.AcpError | undefined;
       let transformCalls = 0;
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
@@ -208,9 +207,9 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           transformCalls += 1;
           return notification;
         },
-        onTermination: () =>
+        onTermination: (error) =>
           Effect.sync(() => {
-            terminated = true;
+            termination = error;
           }),
       }).pipe(
         Effect.provide(
@@ -222,12 +221,6 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           ]),
         ),
       );
-      const received = yield* Deferred.make<AcpProtocol.AcpIncomingNotification>();
-      yield* transport.incoming.pipe(
-        Stream.runForEach((notification) => Deferred.succeed(received, notification)),
-        Effect.forkScoped,
-      );
-
       const send = (params: unknown) =>
         Queue.offer(
           input,
@@ -246,15 +239,22 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         update: { sessionUpdate: "usage_update", used: 10, size: 100 },
       });
 
-      const notification = yield* TestClock.withLive(
-        Deferred.await(received).pipe(Effect.timeout("2 seconds")),
+      yield* Queue.end(input);
+
+      const notifications = yield* Stream.runCollect(transport.incoming);
+      assert.deepEqual(
+        notifications.map((notification) => [notification._tag, notification.params]),
+        [
+          [
+            "SessionUpdate",
+            {
+              sessionId: "session-1",
+              update: { sessionUpdate: "usage_update", used: 10, size: 100 },
+            },
+          ],
+        ],
       );
-      assert.equal(notification._tag, "SessionUpdate");
-      assert.deepEqual(notification.params, {
-        sessionId: "session-1",
-        update: { sessionUpdate: "usage_update", used: 10, size: 100 },
-      });
-      assert.isFalse(terminated);
+      assert.instanceOf(termination, AcpError.AcpInputStreamEndedError);
       assert.equal(transformCalls, 1);
 
       const decodeFailed = events.find(({ stage }) => stage === "decode_failed");
@@ -302,9 +302,9 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         ),
       );
 
-      const error = yield* TestClock.withLive(
-        Deferred.await(termination).pipe(Effect.timeout("2 seconds")),
-      );
+      yield* Queue.end(input);
+
+      const error = yield* Deferred.await(termination);
       assert.instanceOf(error, AcpError.AcpTransportError);
       assert.equal((error as AcpError.AcpTransportError).operation, "read-input-stream");
     }),
