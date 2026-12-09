@@ -2937,6 +2937,16 @@ const make = Effect.gen(function* () {
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
       }
+      const mainDefault = settings.defaultModelSelection;
+      const mainTarget =
+        mainDefault == null
+          ? undefined
+          : {
+              providerInstanceId: mainDefault.instanceId,
+              model: mainDefault.model,
+              options: mainDefault.options ?? [],
+            };
+      const noMainDefault = failure("provider_unavailable", "Settings name no main default model.");
       const persistent = profiles.persistentReuse({
         input,
         scope,
@@ -2946,6 +2956,14 @@ const make = Effect.gen(function* () {
         settings,
         replay,
         parentRun,
+        mainDefault: (cwd) =>
+          mainTarget === undefined
+            ? noMainDefault
+            : loadProviders.pipe(
+                Effect.flatMap((providers) =>
+                  resolveTargetRechecking({ parent, target: mainTarget, providers, cwd }),
+                ),
+              ),
       });
       if (persistent !== undefined) {
         const receipt = yield* persistent.check(false);
@@ -2965,7 +2983,6 @@ const make = Effect.gen(function* () {
         );
         return { modelSelection: resolved.modelSelection, runtimeMode };
       });
-      const mainDefault = settings.defaultModelSelection;
       const { modelSelection, runtimeMode, fallbackNotice } = yield* profiles.withProfileFallback({
         profileName: profileName ?? callerProfileName,
         own:
@@ -2981,14 +2998,7 @@ const make = Effect.gen(function* () {
                 parentRuntimeMode: parent.thread.runtimeMode,
                 requestedRuntimeMode: input.runtimeMode,
               }),
-        fallback:
-          mainDefault == null
-            ? failure("provider_unavailable", "Settings name no main default model.")
-            : resolveFor({
-                providerInstanceId: mainDefault.instanceId,
-                model: mainDefault.model,
-                options: mainDefault.options ?? [],
-              }),
+        fallback: mainTarget === undefined ? noMainDefault : resolveFor(mainTarget),
       });
       const interactionMode = parent.thread.interactionMode;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;

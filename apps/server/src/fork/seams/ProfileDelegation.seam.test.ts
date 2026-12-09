@@ -1223,6 +1223,79 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       }),
   );
 
+  it.effect(
+    "delegateTask: moves the persistent child of an unavailable profile to the main default model",
+    () =>
+      Effect.gen(function* () {
+        const reason = yield* Ref.make<string | undefined>(undefined);
+        const { orchestration, service, scope, sink, serverSettings, otherPi } =
+          yield* delegationFixture.pipe(
+            Effect.provideService(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery: () => Effect.void,
+              profileUnavailable: () => Ref.get(reason),
+              runtimeInstructions: () => Effect.undefined,
+            }),
+          );
+        yield* serverSettings.updateSettings({
+          defaultModelSelection: { instanceId: otherPi, model: "gpt-6-astra" },
+        });
+        const request = { task: "Review", userWords: delegationUserWords, profile: "advisor" };
+        const { taskId, childThreadId, childRunId } = yield* service.delegateTask(scope, request);
+        if (childThreadId === null) return yield* Effect.die("No persistent child was created.");
+        const parentThreadId = scope.thread.threadId;
+        const parent = yield* orchestration.getThreadProjection(parentThreadId);
+        const child = yield* orchestration.getThreadProjection(childThreadId);
+        const ownInstance = child.thread.modelSelection.instanceId;
+        assert.notEqual(ownInstance, otherPi);
+        const run = child.runs.find(({ id }) => id === childRunId)!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("fallback-persistent-child-completed"),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+            {
+              id: EventId.make("fallback-persistent-task-completed"),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: {
+                ...parent.subagents[0]!,
+                status: "completed",
+                result: "Reviewed.",
+                completedAt: now,
+              },
+            },
+          ],
+        });
+        const instance = Effect.map(
+          orchestration.getThreadProjection(childThreadId),
+          ({ thread }) => thread.modelSelection.instanceId,
+        );
+
+        yield* Ref.set(reason, "Neon is down.");
+        const fellBack = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+        assert.match(
+          fellBack.message,
+          /^PROFILE FALLBACK: advisor is unavailable, so this child runs on the main default model gpt-6-astra \(pi_other\)\. Neon is down\. Report advisor as unavailable\. Profile advisor already has a child thread\. Reuse it with t3_thread_send/,
+        );
+        assert.equal(yield* instance, otherPi);
+
+        yield* Ref.set(reason, undefined);
+        const own = yield* service.delegateTask(scope, request).pipe(Effect.flip);
+        assert.match(own.message, /^Profile advisor already has a child thread\./);
+        assert.equal(yield* instance, ownInstance);
+      }),
+  );
+
   it.effect("delegateTask: keeps one nonarchived persistent child per parent and profile", () =>
     Effect.gen(function* () {
       const { orchestration, service, scope, sink, startParent } = yield* delegationFixture;

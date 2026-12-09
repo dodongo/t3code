@@ -473,6 +473,55 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     return { modelSelection: target.modelSelection, runtimeMode };
   });
 
+  /**
+   * Resolves a profiled child's own model, or the main default model when no provider can run the
+   * profile's model or the profile is cooling down after provider failures on its instance.
+   */
+  const withProfileFallback = Effect.fnUntraced(function* <
+    A extends { readonly modelSelection: ModelSelection },
+  >(input: {
+    readonly profileName: string | undefined;
+    readonly own: Effect.Effect<A, OrchestratorMcpFailure>;
+    readonly fallback: Effect.Effect<A, OrchestratorMcpFailure>;
+  }) {
+    const { profileName } = input;
+    if (profileName === undefined || Option.isNone(profileUnavailable)) {
+      return { ...(yield* input.own), fallbackNotice: undefined };
+    }
+    const own = yield* Effect.result(input.own);
+    if (
+      Result.isFailure(own) &&
+      own.failure.code !== "provider_unavailable" &&
+      own.failure.code !== "model_unavailable"
+    ) {
+      return yield* own.failure;
+    }
+    const reason = Result.isFailure(own)
+      ? own.failure.message
+      : yield* profileUnavailable
+          .value({
+            profile: profileName,
+            providerInstanceId: own.success.modelSelection.instanceId,
+          })
+          .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+    if (Result.isSuccess(own) && reason === undefined) {
+      return { ...own.success, fallbackNotice: undefined };
+    }
+    const fallback = yield* input.fallback.pipe(
+      Effect.mapError((error) =>
+        failure(
+          error.code,
+          `Profile ${profileName} is unavailable (${reason}), and its fallback to the main default model failed: ${error.message}`,
+        ),
+      ),
+    );
+    const { instanceId, model } = fallback.modelSelection;
+    return {
+      ...fallback,
+      fallbackNotice: `PROFILE FALLBACK: ${profileName} is unavailable, so this child runs on the main default model ${model} (${instanceId}). ${reason} Report ${profileName} as unavailable.`,
+    };
+  });
+
   const persistentReuse = (context: {
     readonly input: OrchestratorMcpDelegateTaskInput;
     readonly scope: McpThreadInvocationScope;
@@ -485,6 +534,10 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       OrchestratorMcpFailure
     >;
     readonly parentRun: OrchestrationV2Run;
+    /** Resolves the main default model for a child working in `cwd`. */
+    readonly mainDefault: (
+      cwd: string | undefined,
+    ) => Effect.Effect<{ readonly modelSelection: ModelSelection }, OrchestratorMcpFailure>;
   }) => {
     const {
       input,
@@ -495,6 +548,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       settings,
       replay,
       parentRun,
+      mainDefault,
     } = context;
     if (childProfileName === undefined || childProfile?.persistent !== true) return undefined;
     const authorizePersistentChild = Effect.fn("OrchestratorMcpService.authorizePersistentChild")(
@@ -549,18 +603,25 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
               "The persistent delegation profile changed. Retry with the current profile.",
             );
           }
-          const { modelSelection: selection } = yield* resolveProfile({
-            route: yield* resolveDelegationRoute(
-              latest.delegation.providerByVendor,
-              profile.model,
-              profile.providerInstanceId,
-            ),
-            profile,
-            providers: yield* loadProviders,
-            adapters: yield* loadOrchestrationCapableInstanceIds(),
-            settings: latest,
-            projectId: thread.projectId,
-            refresh: { cwd: yield* parentWorkspaceCwd({ thread }) },
+          const cwd = yield* parentWorkspaceCwd({ thread });
+          const { modelSelection: selection, fallbackNotice } = yield* withProfileFallback({
+            profileName: childProfileName,
+            own: Effect.gen(function* () {
+              return yield* resolveProfile({
+                route: yield* resolveDelegationRoute(
+                  latest.delegation.providerByVendor,
+                  profile.model,
+                  profile.providerInstanceId,
+                ),
+                profile,
+                providers: yield* loadProviders,
+                adapters: yield* loadOrchestrationCapableInstanceIds(),
+                settings: latest,
+                projectId: thread.projectId,
+                refresh: { cwd },
+              });
+            }),
+            fallback: mainDefault(cwd),
           });
           const outcome = yield* threadManagement
             .refreshPersistentChildSelection({
@@ -663,7 +724,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           }).pipe(Effect.orDie);
           return yield* failure(
             "invalid_request",
-            `Profile ${childProfileName} already has a child thread. Reuse it with t3_thread_send(${followUp}).`,
+            `${fallbackNotice === undefined ? "" : `${fallbackNotice} `}Profile ${childProfileName} already has a child thread. Reuse it with t3_thread_send(${followUp}).`,
           );
         });
         const receipt = yield* locked
@@ -700,55 +761,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       );
     return { check, dispatchGuarded };
   };
-
-  /**
-   * Resolves a profiled child's own model, or the main default model when no provider can run the
-   * profile's model or the profile is cooling down after provider failures on its instance.
-   */
-  const withProfileFallback = Effect.fnUntraced(function* <
-    A extends { readonly modelSelection: ModelSelection },
-  >(input: {
-    readonly profileName: string | undefined;
-    readonly own: Effect.Effect<A, OrchestratorMcpFailure>;
-    readonly fallback: Effect.Effect<A, OrchestratorMcpFailure>;
-  }) {
-    const { profileName } = input;
-    if (profileName === undefined || Option.isNone(profileUnavailable)) {
-      return { ...(yield* input.own), fallbackNotice: undefined };
-    }
-    const own = yield* Effect.result(input.own);
-    if (
-      Result.isFailure(own) &&
-      own.failure.code !== "provider_unavailable" &&
-      own.failure.code !== "model_unavailable"
-    ) {
-      return yield* own.failure;
-    }
-    const reason = Result.isFailure(own)
-      ? own.failure.message
-      : yield* profileUnavailable
-          .value({
-            profile: profileName,
-            providerInstanceId: own.success.modelSelection.instanceId,
-          })
-          .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
-    if (Result.isSuccess(own) && reason === undefined) {
-      return { ...own.success, fallbackNotice: undefined };
-    }
-    const fallback = yield* input.fallback.pipe(
-      Effect.mapError((error) =>
-        failure(
-          error.code,
-          `Profile ${profileName} is unavailable (${reason}), and its fallback to the main default model failed: ${error.message}`,
-        ),
-      ),
-    );
-    const { instanceId, model } = fallback.modelSelection;
-    return {
-      ...fallback,
-      fallbackNotice: `PROFILE FALLBACK: ${profileName} is unavailable, so this child runs on the main default model ${model} (${instanceId}). ${reason} Report ${profileName} as unavailable.`,
-    };
-  });
 
   const profileDriftNotice = Effect.fnUntraced(
     function* (delegationProfile: string | null | undefined, modelSelection: ModelSelection) {
