@@ -20115,7 +20115,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("publishes a backgrounded MCP call as detached work, not a subagent", () =>
+  it.effect("holds a backgrounded MCP call as background work, not a subagent", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
       const taskId = "k2bw174rj";
@@ -20123,7 +20123,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const expected = {
         taskId,
         kind: "background_task",
-        detached: true,
         description: "exec/codemode",
         nativeItemId: toolUseId,
       } satisfies OrchestrationV2PendingBackgroundTask;
