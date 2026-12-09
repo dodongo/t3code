@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
@@ -262,9 +263,11 @@ describe("AcpSessionRuntime", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("retires a native runtime when its prompt caller is interrupted", () =>
+  it.effect("cancels the turn of a closing runtime before its agent stops", () =>
     Effect.gen(function* () {
       const dispatched = yield* Deferred.make<void>();
+      const cancelReceived = yield* Deferred.make<void>();
+      const scope = yield* Scope.make();
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -272,34 +275,93 @@ describe("AcpSessionRuntime", () => {
           env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
         },
         cancelBehavior: "wait-for-prompt",
-      });
+      }).pipe(Scope.provide(scope));
+      yield* runtime.getEvents().pipe(
+        Stream.runForEach((event) =>
+          event._tag === "ThoughtDelta" && event.text === "native-cancel-received"
+            ? Deferred.succeed(cancelReceived, undefined)
+            : event._tag === "EventStreamBarrier"
+              ? Deferred.succeed(event.acknowledge, undefined)
+              : Effect.void,
+        ),
+        Effect.forkChild,
+      );
       yield* runtime.start();
       const prompt = yield* runtime
-        .prompt(
-          {
-            prompt: [{ type: "text", text: "first" }],
-          },
-          { dispatched },
-        )
+        .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
         .pipe(Effect.forkChild);
       yield* Deferred.await(dispatched);
-      yield* Fiber.interrupt(prompt);
-      const events = yield* runtime.getEvents().pipe(
-        Stream.filter((event) => event._tag === "ConnectionTerminated"),
-        Stream.take(1),
-        Stream.runCollect,
-      );
-      expect(events[0]).toMatchObject({
-        error: { _tag: "AcpTransportError", method: "session/prompt" },
-      });
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
       expect(
-        yield* runtime
-          .prompt({
-            prompt: [{ type: "text", text: "must not run" }],
-          })
-          .pipe(Effect.flip),
-      ).toBe(events[0]?.error);
+        yield* Effect.raceFirst(
+          Deferred.await(cancelReceived).pipe(Effect.as("cancel reached the agent")),
+          Fiber.await(closing).pipe(Effect.as("agent stopped first")),
+        ),
+      ).toBe("cancel reached the agent");
+      yield* runtime.request("_test/finish-cancel", {});
+      yield* Fiber.join(closing);
+      expect(yield* Fiber.join(prompt)).toMatchObject({ stopReason: "cancelled" });
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "cancels the turn, then retires a native runtime, when its prompt caller is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const dispatched = yield* Deferred.make<void>();
+        const cancelReceived = yield* Deferred.make<void>();
+        const runtime = yield* AcpSessionRuntime.make({
+          ...mockRuntimeOptions,
+          spawn: {
+            ...mockRuntimeOptions.spawn,
+            env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
+          },
+          cancelBehavior: "wait-for-prompt",
+        });
+        const terminated = yield* runtime.getEvents().pipe(
+          Stream.tap((event) =>
+            event._tag === "ThoughtDelta" && event.text === "native-cancel-received"
+              ? Deferred.succeed(cancelReceived, undefined)
+              : event._tag === "EventStreamBarrier"
+                ? Deferred.succeed(event.acknowledge, undefined)
+                : Effect.void,
+          ),
+          Stream.filter((event) => event._tag === "ConnectionTerminated"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* runtime.start();
+        const prompt = yield* runtime
+          .prompt(
+            {
+              prompt: [{ type: "text", text: "first" }],
+            },
+            { dispatched },
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(dispatched);
+        const interrupting = yield* Fiber.interrupt(prompt).pipe(Effect.forkChild);
+        expect(
+          yield* Effect.raceFirst(
+            Deferred.await(cancelReceived).pipe(Effect.as("cancel reached the agent")),
+            Fiber.await(terminated).pipe(Effect.as("agent stopped first")),
+          ),
+        ).toBe("cancel reached the agent");
+        yield* runtime.request("_test/finish-cancel", {});
+        yield* Fiber.join(interrupting);
+        const events = yield* Fiber.join(terminated);
+        expect(events[0]).toMatchObject({
+          error: { _tag: "AcpTransportError", method: "session/prompt" },
+        });
+        expect(
+          yield* runtime
+            .prompt({
+              prompt: [{ type: "text", text: "must not run" }],
+            })
+            .pipe(Effect.flip),
+        ).toBe(events[0]?.error);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("fails a pending request when the stderr handler rejects the runtime", () =>

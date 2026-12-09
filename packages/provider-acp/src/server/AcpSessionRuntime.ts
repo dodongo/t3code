@@ -90,6 +90,8 @@ const defaultSessionLoadTimeout = Duration.seconds(90);
 const startupRequestTimeout = Duration.seconds(90);
 const defaultSessionLoadReplayIdleGap = Duration.seconds(2);
 const defaultCancelTimeout = Duration.seconds(15);
+// Under the desktop's 5 s stop grace, so a turn ends before its agent is signalled.
+const closeCancelTimeout = Duration.seconds(3);
 const maxStartupMetadataUpdates = 32;
 // Antigravity can emit an accepted 16 KiB Google authorization URL on stderr.
 const maxStderrChunkLength = 32_768;
@@ -1901,6 +1903,21 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     runtimeScope,
     Ref.set(stoppingRef, true).pipe(Effect.andThen(Deferred.succeed(runtimeClosed, undefined))),
   );
+  // An agent stopped mid-turn can resume that turn itself on its next start, without the session
+  // setup a client passes on resume, so a closing runtime cancels the turn before its process stops.
+  const promptScope = yield* Scope.fork(runtimeScope);
+  const cancelActivePrompt = Effect.gen(function* () {
+    const activePrompt = yield* Ref.get(activePromptRef);
+    const startState = yield* Ref.get(startStateRef);
+    if (Option.isNone(activePrompt) || startState._tag !== "Started") return;
+    yield* awaitPromptQueued(activePrompt.value);
+    yield* acp.agent.cancel({
+      sessionId: startState.result.sessionId,
+      ...(options.cancelMeta === undefined ? {} : { _meta: options.cancelMeta }),
+    });
+    yield* Fiber.await(activePrompt.value.fiber);
+  }).pipe(Effect.timeoutOption(closeCancelTimeout), Effect.ignore);
+  yield* Scope.addFinalizer(runtimeScope, cancelActivePrompt);
   const initializeClientCapabilities = {
     fs: {
       readTextFile: false,
@@ -2915,7 +2932,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                       Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
                       Effect.ensuring(Deferred.succeed(queued, undefined)),
                     ),
-                ).pipe(Effect.forkIn(runtimeScope));
+                ).pipe(Effect.forkIn(promptScope));
                 const active = { fiber, completed, queued } satisfies AcpActivePrompt;
                 yield* Ref.set(activePromptRef, Option.some(active));
                 if (promptOptions?.dispatched) {
@@ -2952,6 +2969,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   Exit.isFailure(result) &&
                   Cause.hasInterrupts(result.cause)
                 ) {
+                  yield* cancelActivePrompt;
                   yield* retireRuntime(
                     new EffectAcpErrors.AcpTransportError({
                       method: "session/prompt",
