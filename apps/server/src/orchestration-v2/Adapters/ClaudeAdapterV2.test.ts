@@ -5435,6 +5435,107 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   // regression: #23948 Claude holds a steer behind a running foreground tool
   // call and goes silent, so each steer stays pending until Claude starts it.
+  it.effect(
+    "offers a started steer again when a compaction lands before Claude replies to it",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const attemptId = RunAttemptId.make("attempt-steer-compacted");
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId,
+          text: "Run the slow build.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        const steer = (id: string) =>
+          harness.runtime.steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              nativeTurnId: `turn:${attemptId}`,
+            }),
+            message: {
+              createdBy: "agent",
+              creationSource: "server",
+              messageId: MessageId.make(id),
+              text: `Steer ${id}`,
+              attachments: [],
+            },
+          });
+        const started = (index: number, uuid: string) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "command_lifecycle",
+              command_uuid: harness.promptUuid(index),
+              state: "started",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        const compacted = (uuid: string) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "compact_boundary",
+              compact_metadata: { trigger: "auto", pre_tokens: 1_075, post_tokens: 400 },
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        const offeredTexts = () =>
+          harness.offeredMessages.map((message) =>
+            typeof message.message.content === "string"
+              ? message.message.content
+              : message.message.content
+                  .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                  .join(""),
+          );
+
+        yield* steer("message-steer-compacted");
+        yield* started(1, "00000000-0000-4000-8000-000000002401");
+        yield* compacted("00000000-0000-4000-8000-000000002402");
+        assert.equal(harness.offeredMessages.length, 3);
+        assert.include(offeredTexts()[2], "Steer message-steer-compacted");
+        assert.notEqual(harness.promptUuid(2), harness.promptUuid(1));
+
+        yield* started(2, "00000000-0000-4000-8000-000000002403");
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({
+            uuid: "00000000-0000-4000-8000-000000002404",
+            text: "Read the steer.",
+          }),
+        );
+        yield* compacted("00000000-0000-4000-8000-000000002405");
+
+        yield* steer("message-steer-answered");
+        yield* started(3, "00000000-0000-4000-8000-000000002406");
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({
+            uuid: "00000000-0000-4000-8000-000000002407",
+            text: "Read the second steer.",
+          }),
+        );
+        yield* compacted("00000000-0000-4000-8000-000000002408");
+        assert.equal(harness.offeredMessages.length, 4);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;

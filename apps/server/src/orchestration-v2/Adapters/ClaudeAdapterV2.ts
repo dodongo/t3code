@@ -5786,6 +5786,16 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
 
+interface ClaudePendingSteer {
+  readonly messageId: MessageId;
+  readonly message: SDKUserMessage;
+  readonly text: string;
+  readonly liveQuery: ClaudeLiveQueryContext;
+  readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
+  readonly appContextOffered: ReadonlyMap<string, string> | undefined;
+  readonly appContextBefore: ReadonlyMap<string, string> | undefined;
+}
+
 interface ActiveClaudeTurnContext {
   retryBudgetFailure?: OrchestrationV2ProviderFailure;
   // Set when the prompt starts or a request goes out; cleared by the turn's next frame.
@@ -5897,17 +5907,10 @@ interface ActiveClaudeTurnContext {
   // Steers Claude has not started or echoed yet, by prompt uuid. Claude holds
   // a steer behind a running foreground tool call without saying so, and Stop
   // drops it unread.
-  readonly pendingSteers: Map<
-    string,
-    {
-      readonly messageId: MessageId;
-      readonly text: string;
-      readonly liveQuery: ClaudeLiveQueryContext;
-      readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
-      readonly appContextOffered: ReadonlyMap<string, string> | undefined;
-      readonly appContextBefore: ReadonlyMap<string, string> | undefined;
-    }
-  >;
+  readonly pendingSteers: Map<string, ClaudePendingSteer>;
+  // Steers Claude started since its last root reply, by prompt uuid. A compaction before that
+  // reply can keep them out of both the summary and the kept messages, so they are offered again.
+  readonly unansweredSteers: Map<string, ClaudePendingSteer>;
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
@@ -10740,6 +10743,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const steer = context.pendingSteers.get(uuid);
             if (steer === undefined) continue;
             context.pendingSteers.delete(uuid);
+            context.unansweredSteers.set(uuid, steer);
             // Claude now answers this steer, and that answer's result ends the turn.
             absorbHeldResult(context);
             // A result echo arrives after the reply, too late to use as its start position.
@@ -12789,6 +12793,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               },
             });
             context.compaction = null;
+            const unanswered = [...context.unansweredSteers.values()];
+            context.unansweredSteers.clear();
+            const currentQuery = yield* Ref.get(queryContext);
+            for (const steer of unanswered) {
+              if (context.steersClosed || steer.liveQuery !== currentQuery) continue;
+              const uuid = yield* random
+                .uuidV4()
+                .pipe(Effect.filterOrFail(isClaudePromptUuid), Effect.orDie);
+              context.steerUuids.add(uuid);
+              context.pendingSteers.set(uuid, steer);
+              yield* steer.liveQuery.query.offer({ ...steer.message, uuid }, () => {});
+            }
             return;
           }
 
@@ -13902,6 +13918,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             liveQuery?.query === input.query
           ) {
             yield* markSteersAccepted(context, message);
+          }
+          if (
+            context !== null &&
+            message.type === "assistant" &&
+            parentToolUseIdFromSdkMessage(message) === null
+          ) {
+            context.unansweredSteers.clear();
           }
           if (
             context?.promptUuid === null &&
@@ -15551,6 +15574,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               gatedFramesBeforeEcho: 0,
               heldRootFrames: [],
               pendingSteers: new Map(),
+              unansweredSteers: new Map(),
               steerUuids: new Set(),
               heldResult: undefined,
               executedModel: undefined,
@@ -16167,6 +16191,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             currentTurn.steerUuids.add(steerUuid);
             currentTurn.pendingSteers.set(steerUuid, {
               messageId,
+              message: userMessage,
               text: turnInput.message.text,
               liveQuery: existing,
               pdfReservation,
