@@ -125,6 +125,7 @@ interface ThreadLifecycleInput {
   /** Also true while the server prepares, starts, or queues a run this client did not send. */
   readonly runIsLive: boolean;
   readonly pendingBackgroundTasks: Parameters<typeof backgroundWorkNowItem>[0]["tasks"];
+  readonly visibleBackgroundTasks: Parameters<typeof backgroundWorkNowItem>[0]["tasks"];
   readonly turnItems: Parameters<typeof backgroundWorkNowItem>[0]["turnItems"];
   readonly activePendingApproval: PendingThreadRequests["activePendingApproval"];
   readonly activePendingUserInput: PendingThreadRequests["activePendingUserInput"];
@@ -179,6 +180,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     isWorking,
     runIsLive,
     pendingBackgroundTasks,
+    visibleBackgroundTasks,
     turnItems,
     activePendingApproval,
     activePendingUserInput,
@@ -646,7 +648,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         {
           environmentId,
           threadId: activeThread.id,
-          tasks: activeBackgroundTasks,
+          tasks: visibleBackgroundTasks,
           turnItems,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,

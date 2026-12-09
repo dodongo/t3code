@@ -15,7 +15,10 @@ import {
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  appendPendingBackgroundTurnItemTasks,
+  derivePendingBackgroundWork,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
@@ -1685,9 +1688,9 @@ export function deriveThreadPendingBackgroundTasks(
 ) {
   // The shell tracks work outside the history window but suppresses the roster during a live run.
   if (shell !== null && shell.runtime?.activeRunId == null && shell.runtime?.status !== "queued") {
-    return shell.pendingBackgroundTasks;
+    return { pending: shell.pendingBackgroundTasks, visible: shell.pendingBackgroundTasks };
   }
-  if (projection === null) return [];
+  if (projection === null) return { pending: [], visible: [] };
   const sessionError =
     projection.providerSessions.findLast(
       (session) => session.providerInstanceId === projection.thread.providerInstanceId,
@@ -1696,14 +1699,16 @@ export function deriveThreadPendingBackgroundTasks(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
   const foregroundTaskIds = new Set<string>();
+  const liveDelegates: Array<ThreadStructure["turnItems"][number]> = [];
   for (const item of projection.turnItems) {
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
+    if (item.type === "subagent" && item.origin === "app_owned") liveDelegates.push(item);
   }
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
-  return derivePendingBackgroundWork({
+  const pending = derivePendingBackgroundWork({
     latestRun,
     providerThreads: projection.providerThreads.map((thread) => ({
       ...thread,
@@ -1719,6 +1724,13 @@ export function deriveThreadPendingBackgroundTasks(
     runs: projection.runs,
     pullRequests: projection.thread.pullRequests,
   });
+  return {
+    pending,
+    visible: appendPendingBackgroundTurnItemTasks(pending, {
+      turnItems: liveDelegates,
+      runs: projection.runs,
+    }),
+  };
 }
 
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */

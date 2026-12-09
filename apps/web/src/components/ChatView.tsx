@@ -1761,10 +1761,8 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection?.providerTurns ?? [],
     activeProviderThread,
   );
-  const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
-    serverProjection,
-    serverThreadShell,
-  );
+  const { pending: pendingBackgroundTasks, visible: visibleBackgroundTasks } =
+    deriveThreadPendingBackgroundTasks(serverProjection, serverThreadShell);
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -2803,6 +2801,7 @@ export default function ChatView(props: ChatViewProps) {
     // A waiting run is checkpoint drain; Stop there reaches its background work.
     runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
     pendingBackgroundTasks,
+    visibleBackgroundTasks,
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     activePendingApproval,
     activePendingUserInput,

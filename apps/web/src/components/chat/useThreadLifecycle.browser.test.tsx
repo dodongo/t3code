@@ -1,7 +1,11 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type OrchestrationV2PendingBackgroundTask,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -99,16 +103,60 @@ it.each([
   );
 });
 
+it("opens a live delegated child without enabling background Stop", async () => {
+  setup();
+  state.switchRef = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  const parent = threadInput("parent", "main");
+  const childThreadId = ThreadId.make("child");
+  const liveBackgroundTasks = [
+    { taskId: "delegate", kind: "subagent", description: "Review", childThreadId, detached: true },
+  ] as const;
+  const routeRef = { current: parent.routeThreadKey };
+  const harness = (live: boolean) => (
+    <RestoreBranchHarness
+      thread={parent}
+      currentRouteThreadKeyRef={routeRef}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      {...(live ? { liveBackgroundTasks } : {})}
+    />
+  );
+  await using screen = await render(harness(true), { router: "/environment:test/parent" });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect.element(stop).toBeDisabled();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Background work" });
+  await expect.element(dialog.getByRole("heading", { name: "Codemode" })).toBeVisible();
+  await expect.element(dialog.getByRole("heading", { name: "Review" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Open subagent" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(
+      `/${encodeURIComponent(environmentId)}/child`,
+    ),
+  );
+  expect(state.switchRef).not.toHaveBeenCalled();
+  await screen.rerender(harness(false));
+  await expect.element(stop).toBeEnabled();
+  await stop.click();
+  expect(state.switchRef).toHaveBeenCalledWith(
+    expect.objectContaining({ input: { threadId: parent.activeThreadId } }),
+  );
+});
+
 function RestoreBranchHarness(props: {
   readonly thread: ThreadInput;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
   readonly shell?: EnvironmentThreadShell;
+  readonly liveBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
   readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
+  const pendingBackgroundTasks = [
+    { taskId: "background-command", kind: "command", description: "Codemode" },
+  ] as const;
   const lifecycle = useThreadLifecycle({
     ...props.thread,
     environmentId,
@@ -123,8 +171,9 @@ function RestoreBranchHarness(props: {
     serverConfig: props.shell ? ({} as never) : null,
     runtimeMode: "full-access" as never,
     isWorking: false,
-    runIsLive: false,
-    pendingBackgroundTasks: [{ taskId: "background-command", kind: "command" }] as never,
+    runIsLive: props.liveBackgroundTasks !== undefined,
+    pendingBackgroundTasks,
+    visibleBackgroundTasks: [...pendingBackgroundTasks, ...(props.liveBackgroundTasks ?? [])],
     turnItems: [],
     activePendingApproval: null as never,
     activePendingUserInput: null as never,

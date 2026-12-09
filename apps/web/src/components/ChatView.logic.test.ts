@@ -901,11 +901,57 @@ describe("deriveThreadPendingBackgroundTasks", () => {
 
     expect(
       deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks, runtime: null }),
-    ).toEqual(pendingBackgroundTasks);
+    ).toEqual({ pending: pendingBackgroundTasks, visible: pendingBackgroundTasks });
     expect(
       deriveThreadPendingBackgroundTasks(detail, { pendingBackgroundTasks: [], runtime: null }),
-    ).toEqual([]);
+    ).toEqual({ pending: [], visible: [] });
   });
+
+  it.each([
+    { origin: "app_owned", hasEarlierRun: true },
+    { origin: "provider_native", hasEarlierRun: true },
+    { origin: "app_owned", hasEarlierRun: false },
+  ] as const)(
+    "lists live $origin subagents with earlier run: $hasEarlierRun",
+    ({ origin, hasEarlierRun }) => {
+      const childThreadId = ThreadId.make("child-thread");
+      const codemode = { taskId: "codemode", kind: "background_task", description: "Codemode" };
+      const detail = projection({
+        runs: [...(hasEarlierRun ? [run(1, "completed")] : []), run(2, "running")],
+        providerThreads: hasEarlierRun
+          ? [{ id: ProviderThreadId.make("provider"), pendingBackgroundTasks: [codemode] }]
+          : [],
+        turnItems: [
+          { ...item(2, "subagent", "delegate", ""), origin, childThreadId },
+          { ...item(2, "subagent", "follow-up", ""), origin, childThreadId },
+          {
+            ...item(2, "subagent", "finished", ""),
+            origin,
+            status: "completed",
+            childThreadId: ThreadId.make("finished-thread"),
+          },
+        ],
+      });
+      const tasks = deriveThreadPendingBackgroundTasks(detail, {
+        pendingBackgroundTasks: [],
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run-2"),
+          providerInstanceId: base.thread.providerInstanceId,
+          providerName: null,
+          lastError: null,
+          updatedAt: now,
+        },
+      });
+      const roster = hasEarlierRun ? [codemode] : [];
+      expect(tasks.pending).toEqual(roster);
+      expect(tasks.visible).toEqual(
+        origin === "app_owned"
+          ? [...roster, { taskId: "delegate", kind: "subagent", childThreadId, detached: true }]
+          : roster,
+      );
+    },
+  );
 
   it.each(["queued", "preparing", "running"] as const)(
     "keeps an earlier run's background shell while a %s follow-up run has a foreground command",
@@ -931,7 +977,10 @@ describe("deriveThreadPendingBackgroundTasks", () => {
             },
           },
         ),
-      ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
+      ).toEqual({
+        pending: [{ taskId: "shell-1", description: "sleep 600", kind: "command" }],
+        visible: [{ taskId: "shell-1", description: "sleep 600", kind: "command" }],
+      });
     },
   );
 });

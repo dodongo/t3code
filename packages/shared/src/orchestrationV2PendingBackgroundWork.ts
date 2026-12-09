@@ -360,20 +360,35 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
+  addPendingTurnItemTasks(byTaskId, input);
+  for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
+  return uniqueBackgroundTaskChildren(byTaskId.values());
+}
+
+export function appendPendingBackgroundTurnItemTasks(
+  tasks: ReadonlyArray<PendingBackgroundWorkTask>,
+  input: Parameters<typeof pendingBackgroundTurnItems>[0],
+): ReadonlyArray<PendingBackgroundWorkTask> {
+  if (input.turnItems.length === 0) return tasks;
+  const byTaskId = new Map(tasks.map((task) => [task.taskId, task]));
+  addPendingTurnItemTasks(byTaskId, input);
+  return uniqueBackgroundTaskChildren(byTaskId.values());
+}
+
+function addPendingTurnItemTasks(
+  byTaskId: Map<string, PendingBackgroundWorkTask>,
+  input: Parameters<typeof pendingBackgroundTurnItems>[0],
+): void {
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
-    if (byTaskId.has(taskId)) {
-      continue;
-    }
-
-    byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
+    if (!byTaskId.has(taskId)) byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
   }
+}
 
-  for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
-
+function uniqueBackgroundTaskChildren(tasks: Iterable<PendingBackgroundWorkTask>) {
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childThreadIds = new Set<ThreadId>();
-  return Array.from(byTaskId.values()).filter((task) => {
+  return Array.from(tasks).filter((task) => {
     if (task.kind !== "subagent" || task.childThreadId == null) return true;
     if (childThreadIds.has(task.childThreadId)) return false;
     childThreadIds.add(task.childThreadId);
