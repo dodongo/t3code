@@ -97,25 +97,25 @@ describe("getDesktopUpdateIdleTooltip", () => {
     ...baseState,
     enabled: false,
     status: "disabled",
-    availableVersion: "1.1.0",
+    availableVersion: "1.1.0-nightly.20261211.6001",
     message:
-      "T3 Code 1.1.0 is out. This build does not update itself: rebase it onto v1.1.0 and rebuild.",
+      "T3 Code v1.1.0-nightly.20261211.6001 is out. This build does not update itself: merge v1.1.0-nightly.20261211.6001 into dg/custom and rebuild.",
   };
 
-  it("names the stable release a build without updates should rebuild from", () => {
+  it("names the nightly a build without updates should rebuild from", () => {
     expect(resolveDesktopUpdateButtonAction(selfUpdateOff)).toBe("none");
     expect(getDesktopUpdateIdleTooltip(selfUpdateOff)).toEqual({
-      title: "T3 Code 1.1.0 available",
+      title: "T3 Code 1.1.0-nightly.20261211.6001 available",
       detail: selfUpdateOff.message,
     });
   });
 
-  it("says a build without updates is on the latest stable release", () => {
+  it("says a build without updates is on the latest nightly", () => {
     const current: DesktopUpdateState = {
       ...selfUpdateOff,
       status: "up-to-date",
       availableVersion: null,
-      message: "This build is on T3 Code 1.0.0, the latest stable release.",
+      message: "This build is on T3 Code v1.1.0-nightly.20261210.5992, the latest nightly.",
     };
     expect(getDesktopUpdateIdleTooltip(current)).toEqual({
       title: "No updates available",
