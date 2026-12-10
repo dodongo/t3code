@@ -8,7 +8,7 @@
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@dotfiles/device": "github:dodongo/dotfiles#ca2d068a3b2f5c69db822955cdf175e0ecdcf280&path:/capabilities/mcp-servers/device",
+    "@dotfiles/device": "github:dodongo/dotfiles#b7cae6da8e824633f69a74bc4f4eed29ade45032&path:/capabilities/mcp-servers/device",
     "@e2e-dev/mobile": "0.12.6",
     "@e2e-dev/web": "0.15.5",
     "@effect/platform-node": "catalog:",

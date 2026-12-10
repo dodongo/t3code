@@ -44,10 +44,12 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { useThreadLifecycle } from "./useThreadLifecycle";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 
 const environmentId = EnvironmentId.make("environment:test");
 
 function setup() {
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
   state.childThreadInputs = [];
   state.switchRef = async () => undefined;
   state.threadActions = {};
@@ -130,10 +132,14 @@ it("opens a live delegated child without enabling background Stop", async () => 
   await expect.element(dialog.getByRole("heading", { name: "Review" })).toBeVisible();
   await dialog.getByRole("button", { name: "Open subagent" }).click();
   await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe(
-      `/${encodeURIComponent(environmentId)}/child`,
-    ),
+    expect(
+      selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        scopeThreadRef(environmentId, parent.activeThreadId),
+      ),
+    ).toMatchObject({ isOpen: true, surfaces: [{ kind: "thread", threadId: childThreadId }] }),
   );
+  expect(screen.router?.state.location.pathname).toBe("/environment:test/parent");
   expect(state.switchRef).not.toHaveBeenCalled();
   await screen.rerender(harness(false));
   await expect.element(stop).toBeEnabled();
