@@ -2563,6 +2563,81 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each(["card at reply start", "card then 10 s gap"] as const)(
+    "holds the turn for a proxy card that outlives the prompt (%s)",
+    (order) =>
+      Effect.gen(function* () {
+        const cardDone = {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "dotfiles-background:codemode-7-1",
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "Found 42 rows." } }],
+        } as const;
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_codemode",
+              kind: "other",
+              title: "Run mcp_codemode_codemode",
+              status: "in_progress",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "dotfiles-background:codemode-7-1",
+              kind: "other",
+              title: "Background codemode task codemode-7-1",
+              status: "in_progress",
+              _meta: { "t3code/outlivesPrompt": true },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "call_codemode",
+              status: "completed",
+              content: [
+                {
+                  type: "content",
+                  content: { type: "text", text: "Moved to the background as task codemode-7-1." },
+                },
+              ],
+            },
+          ],
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughPromptSettled;
+        yield* TestClock.adjust("60 seconds");
+        const pending = yield* Queue.clear(run.events);
+        assert.isFalse(pending.some((event) => event.type === "turn.terminal"));
+        const thought = {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Reading the result." },
+        } as const;
+        const message = {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The query returned 42 rows." },
+        } as const;
+        if (order === "card at reply start") {
+          yield* run.send(thought);
+          yield* run.send(cardDone);
+          yield* TestClock.adjust("10 seconds");
+          yield* run.send(message);
+          yield* run.send(run.usage);
+        } else {
+          yield* run.send(cardDone);
+          yield* TestClock.adjust("10 seconds");
+          yield* run.send(message);
+          yield* run.send(run.usage);
+        }
+        yield* TestClock.adjust("3 seconds");
+        const events = [...pending, ...(yield* run.throughTerminal)];
+        assert.deepInclude(events.at(-1), { type: "turn.terminal", status: "completed" });
+        const terminal = events.findIndex((event) => event.type === "turn.terminal");
+        assert.include(JSON.stringify(events.slice(0, terminal)), "The query returned 42 rows.");
+        assert.lengthOf(run.prompts, 1);
+        assert.lengthOf(run.offers, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>
