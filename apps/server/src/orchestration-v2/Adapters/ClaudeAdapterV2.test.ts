@@ -334,11 +334,11 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["add-dir"]);
     assert.include(
       (options.systemPrompt as { readonly append?: string }).append,
-      "<workspace_folders>\nThis project spans several folders.",
+      "<workspace_folders>\nMulti-folder workspace",
     );
     assert.include(
       (options.systemPrompt as { readonly append?: string }).append,
-      "- api (Git repository): /repos/api\n</workspace_folders>",
+      "- api [git]: /repos/api\n</workspace_folders>",
     );
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },

@@ -69,18 +69,66 @@ export function buildWorkspaceInstructions(
 ): string {
   const workspace = runtimePolicy.workspace;
   if (workspace === undefined || workspace.folders.length === 0) return "";
+  const sanitizedPaths = workspace.folders.map((folder) => folderPath(folder.path));
+  const sep: "/" | "\\" | undefined =
+    sanitizedPaths.length < 2
+      ? undefined
+      : sanitizedPaths.every((p) => p.includes("/") && !p.includes("\\"))
+        ? "/"
+        : sanitizedPaths.every((p) => p.includes("\\") && !p.includes("/"))
+          ? "\\"
+          : undefined;
+  let root: string | undefined;
+  if (sep !== undefined) {
+    const parents = sanitizedPaths.map((p) =>
+      (p.length > 1 && p.endsWith(sep) ? p.slice(0, -1) : p).split(sep).slice(0, -1),
+    );
+    let common = parents[0] ?? [];
+    for (const parts of parents.slice(1)) {
+      let i = 0;
+      while (i < common.length && i < parts.length && common[i] === parts[i]) i++;
+      common = common.slice(0, i);
+    }
+    const hasPrefix =
+      common.length >= 2 &&
+      common[1] !== "" &&
+      (sep === "/" ? common[0] === "" : /^[A-Za-z]:$/.test(common[0] ?? ""));
+    const candidate = hasPrefix ? common.join(sep) : undefined;
+    const prefix = candidate === undefined ? undefined : candidate + sep;
+    if (
+      prefix !== undefined &&
+      sanitizedPaths.every((p) => p.startsWith(prefix) && p.length > prefix.length)
+    ) {
+      root = candidate;
+    }
+  }
+  const cwd = runtimePolicy.cwd === null ? undefined : folderPath(runtimePolicy.cwd);
+  const sameRoot =
+    cwd !== undefined &&
+    root !== undefined &&
+    sep !== undefined &&
+    (cwd === root || (cwd.endsWith(sep) && cwd.slice(0, -1) === root));
   const head = [
     "<workspace_folders>",
-    "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately.",
-    ...(runtimePolicy.cwd === null
-      ? []
-      : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
+    "Multi-folder workspace (run Git commands inside the repo you change; commit each separately).",
+    ...(sameRoot
+      ? [`- cwd / root: ${root}`]
+      : [
+          ...(cwd === undefined ? [] : [`- cwd: ${cwd}`]),
+          ...(root === undefined ? [] : [`- root: ${root}`]),
+        ]),
   ];
   const tail = ["</workspace_folders>"];
-  const entries = workspace.folders.map(
-    (folder) =>
-      `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
-  );
+  const prefixLen = root === undefined ? 0 : root.length + 1;
+  const entries = workspace.folders.map((folder, index) => {
+    const label = folderLabel(folder.name);
+    const kind = folder.isGitRepository ? "[git]" : "[folder]";
+    const path = sanitizedPaths[index]!;
+    const rel = root === undefined ? path : path.slice(prefixLen);
+    return root !== undefined && rel === label
+      ? `- ${label} ${kind}`
+      : `- ${label} ${kind}: ${rel}`;
+  });
   // Reserve room for the line that counts folders left out.
   let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
   const shown: Array<string> = [];
