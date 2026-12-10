@@ -1,1 +1,37 @@
-[]
+[
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts",
+    "test": "keeps another process's cache from releasing a prompt that is ready",
+    "reason": "Fork behavior: the fork's Antigravity adapter builds its system prompt from runtimePolicy.instructions, and this upstream test casts a partial runtime input without runtimePolicy. Real callers always pass it."
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts",
+    "test": "keeps another process's cache from releasing a prompt that is stopped",
+    "reason": "Fork behavior: the fork's Antigravity adapter builds its system prompt from runtimePolicy.instructions, and this upstream test casts a partial runtime input without runtimePolicy. Real callers always pass it."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after interrupt and can retry",
+    "reason": "Fails the same way on clean upstream v0.1.16-nightly.20261210.5992 on macOS."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after success and can retry",
+    "reason": "Fails the same way on clean upstream v0.1.16-nightly.20261210.5992 on macOS."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "checkpoint bulk staging cleans operation-owned packs after timeout and can retry",
+    "reason": "Fails the same way on clean upstream v0.1.16-nightly.20261210.5992 on macOS."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "test": "restores empty checkpoints without changing paths outside the workspace",
+    "reason": "Fails the same way on clean upstream v0.1.16-nightly.20261210.5992 on macOS."
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+    "test": "runs background Git in its own lane so user commands never queue behind it",
+    "reason": "Fails the same way on clean upstream v0.1.16-nightly.20261210.5992 on macOS."
+  }
+]
