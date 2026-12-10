@@ -81,6 +81,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import { Usage as AcpUsageSchema } from "effect-acp/schema";
 
 import {
   formatReadToolLabel,
@@ -384,14 +385,13 @@ const refusedWithSessionIntact = (cause: unknown) =>
 
 const T3CODE_PROMPT_USAGE_META_KEY = "t3code/promptUsage";
 
-const NonNegativeIntSchema = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const AcpPromptUsageMetaSchema = Schema.Struct({
-  totalTokens: Schema.optional(NonNegativeIntSchema),
-  inputTokens: NonNegativeIntSchema,
-  outputTokens: NonNegativeIntSchema,
-  thoughtTokens: Schema.optional(Schema.NullOr(NonNegativeIntSchema)),
-  cachedReadTokens: Schema.optional(Schema.NullOr(NonNegativeIntSchema)),
-  cachedWriteTokens: Schema.optional(Schema.NullOr(NonNegativeIntSchema)),
+  totalTokens: Schema.optionalKey(AcpUsageSchema.fields.totalTokens),
+  inputTokens: AcpUsageSchema.fields.inputTokens,
+  outputTokens: AcpUsageSchema.fields.outputTokens,
+  thoughtTokens: AcpUsageSchema.fields.thoughtTokens,
+  cachedReadTokens: AcpUsageSchema.fields.cachedReadTokens,
+  cachedWriteTokens: AcpUsageSchema.fields.cachedWriteTokens,
 });
 const decodeAcpPromptUsageMeta = Schema.decodeUnknownOption(AcpPromptUsageMetaSchema);
 
@@ -7762,13 +7762,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             return;
           }
+          const promptUsage =
+            update.sessionUpdate === "session_info_update" &&
+            flavor.reportsPerTurnPromptUsage === true
+              ? extractPromptUsageMeta(update)
+              : undefined;
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
               if (
-                (update.sessionUpdate === "usage_update" ||
-                  (update.sessionUpdate === "session_info_update" &&
-                    extractPromptUsageMeta(update) !== undefined)) &&
+                (update.sessionUpdate === "usage_update" || promptUsage !== undefined) &&
                 (yield* Ref.get(wakeBuffer)).length > 0
               ) {
                 yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
@@ -7788,10 +7791,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             update.sessionUpdate === "session_info_update"
           ) {
             if (update.sessionUpdate === "session_info_update") {
-              const promptUsage = extractPromptUsageMeta(update);
               if (
                 promptUsage !== undefined &&
-                flavor.reportsPerTurnPromptUsage === true &&
                 context !== null &&
                 !context.finalized &&
                 context.nativeThreadId === notification.sessionId
@@ -10552,22 +10553,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context: ActiveAcpTurn,
           status: OrchestrationV2ProviderTurn["status"],
           completedAt: DateTime.Utc | null,
-        ): OrchestrationV2ProviderTurn => ({
-          id: context.providerTurnId,
-          providerThreadId: context.input.providerThread.id,
-          nodeId: context.input.rootNodeId,
-          runAttemptId: context.input.attemptId,
-          nativeTurnRef:
-            context.nativePromptId === undefined
-              ? { driver, nativeId: context.nativeTurnId, strength: "weak" }
-              : { driver, nativeId: context.nativePromptId, strength: "strong" },
-          ordinal: context.input.providerTurnOrdinal,
-          status,
-          startedAt: context.startedAt,
-          completedAt,
-          ...(status === "running" || status === "pending"
-            ? flavor.reportsPerTurnPromptUsage === true && context.promptUsage !== undefined
+        ): OrchestrationV2ProviderTurn => {
+          const includeTurnTokenUsage =
+            (status !== "running" && status !== "pending") ||
+            (flavor.reportsPerTurnPromptUsage === true && context.promptUsage !== undefined);
+          return {
+            id: context.providerTurnId,
+            providerThreadId: context.input.providerThread.id,
+            nodeId: context.input.rootNodeId,
+            runAttemptId: context.input.attemptId,
+            nativeTurnRef:
+              context.nativePromptId === undefined
+                ? { driver, nativeId: context.nativeTurnId, strength: "weak" }
+                : { driver, nativeId: context.nativePromptId, strength: "strong" },
+            ordinal: context.input.providerTurnOrdinal,
+            status,
+            startedAt: context.startedAt,
+            completedAt,
+            ...(includeTurnTokenUsage
               ? {
+                  // The prompt tap only captures usage for flavors that declared
+                  // per-turn counters, so undeclared agents stay unavailable here.
                   turnTokenUsage: acpPerTurnPromptUsage(
                     context.promptUsage,
                     context.subagents.size > 0,
@@ -10575,18 +10581,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     flavor.geminiPromptUsage,
                   ),
                 }
-              : {}
-            : {
-                // The prompt tap only captures usage for flavors that declared
-                // per-turn counters, so undeclared agents stay unavailable here.
-                turnTokenUsage: acpPerTurnPromptUsage(
-                  context.promptUsage,
-                  context.subagents.size > 0,
-                  status,
-                  flavor.geminiPromptUsage,
-                ),
-              }),
-        });
+              : {}),
+          };
+        };
 
         const emitRunningTurnUsage = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           if (
