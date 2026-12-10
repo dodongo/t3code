@@ -70,14 +70,12 @@ const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
-<<<<<<< HEAD
-const LATEST_STABLE_RELEASE_URL = "https://api.github.com/repos/pingdotgg/t3code/releases/latest";
-const LatestStableRelease = Schema.Struct({ tag_name: Schema.String });
-=======
+const UPSTREAM_RELEASES_URL = "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=20";
+const UpstreamReleases = Schema.Array(Schema.Struct({ tag_name: Schema.String }));
+const UPSTREAM_NIGHTLY_TAG = /^v(\d+\.\d+\.\d+)-nightly\.(\d{8}\.\d+)$/;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
->>>>>>> v0.1.16-nightly.20261210.5992
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -1212,8 +1210,8 @@ export const make = Effect.gen(function* () {
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
-  const reportNewerStableRelease = httpClient
-    .get(LATEST_STABLE_RELEASE_URL, {
+  const reportNewerNightlyRelease = httpClient
+    .get(UPSTREAM_RELEASES_URL, {
       headers: {
         accept: "application/vnd.github+json",
         "user-agent": `T3-Code/${environment.appVersion}`,
@@ -1221,14 +1219,20 @@ export const make = Effect.gen(function* () {
     })
     .pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(LatestStableRelease)),
-      Effect.flatMap(({ tag_name }) => {
-        const version = tag_name.replace(/^v/, "");
-        return compareSemverVersions(version, environment.appVersion) > 0
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(UpstreamReleases)),
+      Effect.flatMap((releases) => {
+        const nightly = releases
+          .map(({ tag_name }) => UPSTREAM_NIGHTLY_TAG.exec(tag_name))
+          .find((match) => match !== null);
+        if (nightly === undefined) {
+          return logUpdaterWarning("no upstream nightly release among the latest releases");
+        }
+        const [tag, base, build] = nightly;
+        return compareSemverVersions(`${base}-dg.${build}`, environment.appVersion) > 0
           ? updateState((state) => ({
               ...state,
-              availableVersion: version,
-              message: `T3 Code ${version} is out. This build does not update itself: rebase it onto v${version} and rebuild.`,
+              availableVersion: tag.replace(/^v/, ""),
+              message: `T3 Code ${tag} is out. This build does not update itself: merge ${tag} into dg/custom and rebuild.`,
             }))
           : Effect.flatMap(currentIsoTimestamp, (checkedAt) =>
               updateState((state) => ({
@@ -1236,16 +1240,16 @@ export const make = Effect.gen(function* () {
                 status: "up-to-date",
                 availableVersion: null,
                 checkedAt,
-                message: `This build is on T3 Code ${version}, the latest stable release.`,
+                message: `This build is on T3 Code ${tag}, the latest nightly.`,
               })),
             );
       }),
       Effect.catch((error) =>
-        logUpdaterWarning(`could not look up the latest stable release: ${error.message}`, {
+        logUpdaterWarning(`could not look up the latest nightly release: ${error.message}`, {
           errorTag: errorTag(error),
         }),
       ),
-      Effect.withSpan("desktop.updates.reportNewerStableRelease"),
+      Effect.withSpan("desktop.updates.reportNewerNightlyRelease"),
     );
 
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
@@ -1505,7 +1509,7 @@ export const make = Effect.gen(function* () {
         if (policy.mode !== "off" && environment.isPackaged && !(yield* hasUpdateFeedConfig)) {
           yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
             Effect.andThen(
-              reportNewerStableRelease.pipe(
+              reportNewerNightlyRelease.pipe(
                 Effect.repeat(Schedule.spaced(AUTO_UPDATE_POLL_INTERVAL)),
               ),
             ),

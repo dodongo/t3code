@@ -61,14 +61,15 @@ describe("DesktopUpdates", () => {
   );
 
   it.effect.each([
-    { tag: "v1.3.0", availableVersion: "1.3.0" },
-    { tag: "v1.2.3", availableVersion: null },
+    { tag: "v1.2.3-nightly.20261211.6001", availableVersion: "1.2.3-nightly.20261211.6001" },
+    { tag: "v1.2.3-nightly.20261210.5992", availableVersion: null },
   ])(
-    "a build without a feed reports a newer stable release or that it is up to date: $tag",
+    "a build without a feed reports a newer upstream nightly or that it is up to date: $tag",
     ({ tag, availableVersion }) => {
       const harness = makeHarness({
         env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
-        latestStableTag: tag,
+        appVersion: "1.2.3-dg.20261210.5992",
+        releaseTags: ["v1.3.0", "mobile-ios-build/3.0.0", tag, "v1.2.3-nightly.20261209.5980"],
       });
 
       return Effect.scoped(
@@ -80,7 +81,7 @@ describe("DesktopUpdates", () => {
           yield* TestClock.adjust("15 seconds");
           const state = yield* updates.getState;
           assert.deepEqual(harness.releaseLookups, [
-            "https://api.github.com/repos/pingdotgg/t3code/releases/latest",
+            "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=20",
           ]);
           assert.equal(state.enabled, false);
           assert.equal(state.status, availableVersion === null ? "up-to-date" : "disabled");
@@ -89,8 +90,8 @@ describe("DesktopUpdates", () => {
           assert.equal(
             state.message,
             availableVersion === null
-              ? "This build is on T3 Code 1.2.3, the latest stable release."
-              : "T3 Code 1.3.0 is out. This build does not update itself: rebase it onto v1.3.0 and rebuild.",
+              ? `This build is on T3 Code ${tag}, the latest nightly.`
+              : `T3 Code ${tag} is out. This build does not update itself: merge ${tag} into dg/custom and rebuild.`,
           );
           assert.equal(harness.checkCount(), 0);
 

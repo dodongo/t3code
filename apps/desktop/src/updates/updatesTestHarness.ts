@@ -47,8 +47,8 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
-  /** The tag GitHub reports as pingdotgg/t3code's latest stable release. */
-  readonly latestStableTag?: string;
+  /** The release tags GitHub lists for pingdotgg/t3code, newest first. */
+  readonly releaseTags?: readonly string[];
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -72,9 +72,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           request,
           request.headers["user-agent"] === undefined
             ? new Response(null, { status: 403 })
-            : options.latestStableTag === undefined
+            : options.releaseTags === undefined
               ? new Response(null, { status: 404 })
-              : Response.json({ tag_name: options.latestStableTag }),
+              : Response.json(options.releaseTags.map((tag_name) => ({ tag_name }))),
         );
       }),
     ),
