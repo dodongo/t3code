@@ -822,7 +822,7 @@ describe("Antigravity tool results", () => {
       },
     });
     expect(antigravityToolOutlivesPrompt(toolCall)).toBe(outlives);
-    expect(antigravityCommandOutlivesPrompt(toolCall)).toBe(false);
+    expect(antigravityCommandOutlivesPrompt(toolCall)).toBe(outlives);
   });
 
   it.each([
