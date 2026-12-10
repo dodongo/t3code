@@ -960,6 +960,54 @@ describe("deriveThreadPendingBackgroundTasks", () => {
     },
   );
 
+  it("lists live background dynamic tools in visible background work", () => {
+    const detail = projection({
+      runs: [run(2, "running")],
+      turnItems: [
+        {
+          ...item(2, "dynamic_tool", "dotfiles-background:codemode-1", ""),
+          title: "Run test suite",
+          background: true,
+          input: {
+            code: "return await tools.bash({ command: 'ts-test' });",
+            toolSummary: "Run test suite",
+          },
+        },
+        {
+          ...item(2, "dynamic_tool", "dotfiles-background:codemode-2", ""),
+          title: "Done task",
+          background: true,
+          status: "completed",
+          input: { code: "return 1;", toolSummary: "Done task" },
+        },
+        {
+          ...item(2, "dynamic_tool", "foreground-tool", ""),
+          title: "Foreground tool",
+          input: { code: "return 2;" },
+        },
+      ],
+    });
+    const tasks = deriveThreadPendingBackgroundTasks(detail, {
+      pendingBackgroundTasks: [],
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-2"),
+        providerInstanceId: base.thread.providerInstanceId,
+        providerName: null,
+        lastError: null,
+        updatedAt: now,
+      },
+    });
+    expect(tasks.pending).toEqual([]);
+    expect(tasks.visible).toEqual([
+      {
+        taskId: "dotfiles-background:codemode-1",
+        description: "Run test suite",
+        kind: "background_task",
+      },
+    ]);
+  });
+
   it.each(["queued", "preparing", "running"] as const)(
     "keeps an earlier run's background shell while a %s follow-up run has a foreground command",
     (followUpStatus) => {

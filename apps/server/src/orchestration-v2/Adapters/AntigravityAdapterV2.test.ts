@@ -2604,10 +2604,30 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ],
         });
         yield* run.startTurn(1, false);
-        yield* run.throughPromptSettled;
+        const settled = yield* run.throughPromptSettled;
         yield* TestClock.adjust("60 seconds");
         const pending = yield* Queue.clear(run.events);
         assert.isFalse(pending.some((event) => event.type === "turn.terminal"));
+        const backgroundCard = settled.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "dotfiles-background:codemode-7-1",
+        );
+        assert.deepInclude(
+          backgroundCard?.type === "turn_item.updated" ? backgroundCard.turnItem : undefined,
+          { type: "dynamic_tool", background: true },
+        );
+        const foregroundCard = settled.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_codemode",
+        );
+        assert.isUndefined(
+          foregroundCard?.type === "turn_item.updated" &&
+            foregroundCard.turnItem.type === "dynamic_tool"
+            ? foregroundCard.turnItem.background
+            : undefined,
+        );
         const thought = {
           sessionUpdate: "agent_thought_chunk",
           content: { type: "text", text: "Reading the result." },

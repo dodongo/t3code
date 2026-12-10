@@ -350,6 +350,17 @@ describe("derivePendingBackgroundWork kinds", () => {
           nativeItemRef: { nativeId: "call_2" },
           input: { code: `return "${"x".repeat(200)}";` },
         },
+        {
+          id: "item-agy" as never,
+          type: "dynamic_tool",
+          status: "running",
+          title: "Run test suite",
+          nativeItemRef: { nativeId: "dotfiles-background:codemode-1" },
+          input: {
+            code: "return await tools.bash({ command: 'ts-test' });",
+            toolSummary: "Run test suite",
+          },
+        },
       ],
     });
     expect(tasks).toEqual([
@@ -362,6 +373,11 @@ describe("derivePendingBackgroundWork kinds", () => {
       {
         taskId: "call_2",
         description: `return "${"x".repeat(91)}…`,
+        kind: "background_task",
+      },
+      {
+        taskId: "dotfiles-background:codemode-1",
+        description: "Run test suite",
         kind: "background_task",
       },
     ]);

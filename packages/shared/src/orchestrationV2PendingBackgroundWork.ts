@@ -228,6 +228,10 @@ function codePreview(item: PendingBackgroundWorkTurnItem): string | undefined {
 }
 
 function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
+  if (item.type === "dynamic_tool" && item.input !== null && typeof item.input === "object") {
+    const summary = Reflect.get(item.input, "toolSummary");
+    if (typeof summary === "string" && summary.trim().length > 0) return summary.trim();
+  }
   const preview = codePreview(item);
   if (preview !== undefined) return preview;
   if (typeof item.title === "string" && item.title.trim().length > 0) {

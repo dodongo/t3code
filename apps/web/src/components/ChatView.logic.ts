@@ -1732,11 +1732,16 @@ export function deriveThreadPendingBackgroundTasks(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
   const foregroundTaskIds = new Set<string>();
-  const liveDelegates: Array<ThreadStructure["turnItems"][number]> = [];
+  const liveBackgroundItems: Array<ThreadStructure["turnItems"][number]> = [];
   for (const item of projection.turnItems) {
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
-    if (item.type === "subagent" && item.origin === "app_owned") liveDelegates.push(item);
+    if (
+      (item.type === "subagent" && item.origin === "app_owned") ||
+      (item.type === "dynamic_tool" && item.background === true)
+    ) {
+      liveBackgroundItems.push(item);
+    }
   }
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
@@ -1760,7 +1765,7 @@ export function deriveThreadPendingBackgroundTasks(
   return {
     pending,
     visible: appendPendingBackgroundTurnItemTasks(pending, {
-      turnItems: liveDelegates,
+      turnItems: liveBackgroundItems,
       runs: projection.runs,
     }),
   };

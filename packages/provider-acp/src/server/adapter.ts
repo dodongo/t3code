@@ -69,6 +69,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -2435,6 +2436,12 @@ const ACP_SUBAGENT_TRAILING_DRAIN_POLL_MS = [
   500, 1_000, 1_500, 2_000, 2_000, 3_000, 4_000, 5_000, 5_000, 6_000,
 ] as const;
 
+function acpToolCallIsBackground(toolCall: AcpToolCallState): boolean {
+  return (
+    Predicate.isObject(toolCall.data.meta) && toolCall.data.meta["t3code/outlivesPrompt"] === true
+  );
+}
+
 function buildAcpStandardToolTurnItem(input: {
   readonly base: {
     readonly id: OrchestrationV2TurnItem["id"];
@@ -2618,6 +2625,7 @@ function buildAcpStandardToolTurnItem(input: {
         ...base,
         type: "dynamic_tool",
         toolName: toolCall.title ?? toolCall.kind ?? null,
+        ...(acpToolCallIsBackground(toolCall) ? { background: true } : {}),
         input: rawInput ?? {},
         ...(rawOutput === undefined ? {} : { output: rawOutput }),
       };
@@ -5025,6 +5033,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }),
                       type: "dynamic_tool",
                       toolName: `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                      ...(acpToolCallIsBackground(toolCall) ? { background: true } : {}),
                       input:
                         mcpIdentity.input ??
                         unknownRecord(rawInputRecord?.arguments) ??
@@ -6803,6 +6812,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }),
               type: "dynamic_tool",
               toolName,
+              ...(acpToolCallIsBackground(toolCall) ? { background: true } : {}),
               input,
               ...(output === undefined ? {} : { output }),
             };
