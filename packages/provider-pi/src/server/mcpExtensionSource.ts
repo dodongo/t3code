@@ -1,15 +1,7 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-<<<<<<< HEAD
-=======
-import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
->>>>>>> v0.1.16-nightly.20261210.5992
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
 export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
@@ -39,15 +31,8 @@ const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
-<<<<<<< HEAD
 const SKILL_POLICY_ENV = ${JSON.stringify(T3_PI_SKILL_POLICY_ENV)};
 const RUNTIME_INSTRUCTIONS_ENV = ${JSON.stringify(T3_PI_RUNTIME_INSTRUCTIONS_ENV)};
-=======
-const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
-const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
-const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
-const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
->>>>>>> v0.1.16-nightly.20261210.5992
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PI_SKILL_MENTION_PATTERN = /(^|\\s)\\$([^\\s]+)/gu;
 const PI_SKILL_SCRIPT_PUNCTUATION = new RegExp(${JSON.stringify(SCRIPT_PUNCTUATION.source)}, "u");
@@ -377,20 +362,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-<<<<<<< HEAD
-    for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
-      const name = match[2];
-      if (name === undefined || seen.has(name) || deniedSkillNames.has(name)) continue;
-=======
     for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
-      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[2] ?? "";
       const scriptEnd = token.search(PI_SKILL_SCRIPT_PUNCTUATION);
       let end = scriptEnd < 0 ? token.length : scriptEnd;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
->>>>>>> v0.1.16-nightly.20261210.5992
+      if (name === "" || seen.has(name) || deniedSkillNames.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -739,21 +717,5 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       ctx.ui.notify(\`t3-code MCP unavailable: \${message}\`, "warning");
     }
   });
-<<<<<<< HEAD
-=======
-
-  // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
-    reconcileDiscovery(ctx);
-    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
-    const sections = event.systemPromptOptions?.sections;
-    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
-      // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_orchestration = instructions;
-      return undefined;
-    }
-    return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };
-  });
->>>>>>> v0.1.16-nightly.20261210.5992
 }
 `;
