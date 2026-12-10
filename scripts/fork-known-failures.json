@@ -53,5 +53,10 @@
     "file": "apps/desktop/src/preview/LoopbackTunnel.test.ts",
     "test": "forwards a port over the tunnel on the same local port until stopped",
     "reason": "flaky upstream: it expects the tunnel to reuse the remote port number locally, and under load another process takes that port first (got local 60939 for remote 60936). The fork leaves this test and LoopbackTunnel.ts identical to v0.1.14."
+  },
+  {
+    "file": "apps/web/src/components/files/AttachmentFilePreview.browser.test.tsx",
+    "test": "toggles a Mermaid attachment between diagram and source through the lazy preview",
+    "reason": "Upstream test: the lazy Mermaid chunk renders after vi.waitFor's 1 s default while the full fork suite loads the machine. Passes alone (28/28 twice on the v0.1.16-nightly.20261210.5992 sync)."
   }
 ]
