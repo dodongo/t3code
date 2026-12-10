@@ -175,18 +175,14 @@ import {
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
-<<<<<<< HEAD
-import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
-import { useTwoWayVoice } from "../../speech/useTwoWayVoice";
-import { changeVoiceMode, threadVoiceMode, voiceThreadAtom } from "../../speech/voiceReplies";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useAtomValue } from "@effect/atom-react";
-=======
 import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
->>>>>>> v0.1.16-nightly.20261210.5992
+import { useTwoWayVoice } from "../../speech/useTwoWayVoice";
+import { changeVoiceMode, threadVoiceMode, voiceThreadAtom } from "../../speech/voiceReplies";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useAtomValue } from "@effect/atom-react";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
 import { ComposerVoiceButton } from "./ComposerVoiceButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -2183,10 +2179,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-<<<<<<< HEAD
   const voiceMode = threadVoiceMode(useAtomValue(voiceThreadAtom), routeThreadRef);
   const twoWay = voiceMode === "twoWay";
-=======
   const openDraftRoute = () =>
     void (routeKind === "draft" && typeof composerDraftTarget === "string"
       ? navigate({
@@ -2217,7 +2211,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }),
         })
       : undefined;
->>>>>>> v0.1.16-nightly.20261210.5992
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: activeProjectId,
@@ -2265,11 +2258,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     },
   });
-<<<<<<< HEAD
   const voiceInputActive = speechInput.blocksSubmission && !twoWay;
   const { submitAfterDictation } = speechInput;
-=======
-  const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -2313,7 +2303,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? { draftKey: `${composerDraftTargetKey}\u0000answer`, draft: questionVoicePersistentDraft }
         : null;
   });
->>>>>>> v0.1.16-nightly.20261210.5992
   // A compact footer gives the dictation capsule the whole row beside the send button.
   const dictating = !twoWay && speechInput.state.phase !== "idle";
   const dictationTakesFooter = isComposerFooterCompact && dictating;

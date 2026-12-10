@@ -96,7 +96,7 @@ type HoldPress = {
   modifiers: string[];
   startedAt: number;
   mode: "auto" | "hold" | "toggle";
-  starting: Promise<void>;
+  starting: ReturnType<SpeechActions["start"]>;
   recording: ReturnType<SpeechActions["bindRecording"]>;
 };
 
@@ -150,18 +150,6 @@ export function useDictationShortcut(input: ShortcutInput) {
   useEffect(() => {
     current.current = input;
   });
-<<<<<<< HEAD
-  const generation = useRef(0);
-  const pressed = useRef<{
-    generation: number;
-    code: string;
-    modifiers: string[];
-    startedAt: number;
-    mode: typeof mode;
-    starting: Promise<unknown>;
-  } | null>(null);
-=======
->>>>>>> v0.1.16-nightly.20261210.5992
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the window keyboard listeners and dictation target registry entry
   useEffect(() => {
