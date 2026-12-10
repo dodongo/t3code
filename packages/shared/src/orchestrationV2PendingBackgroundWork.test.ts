@@ -330,6 +330,12 @@ describe("derivePendingBackgroundWork kinds", () => {
               description: "codemode/codemode",
               kind: "background_task",
             },
+            {
+              taskId: "roster-summary",
+              nativeItemId: "toolu_summary",
+              description: "codemode/codemode",
+              kind: "background_task",
+            },
           ],
         },
       ],
@@ -341,6 +347,14 @@ describe("derivePendingBackgroundWork kinds", () => {
           title: "Codemode",
           nativeItemRef: { nativeId: "toolu_1" },
           input: { code: script },
+        },
+        {
+          id: "item-roster-summary" as never,
+          type: "dynamic_tool",
+          status: "completed",
+          title: "Codemode",
+          nativeItemRef: { nativeId: "toolu_summary" },
+          input: { code: script, toolSummary: "Check git status" },
         },
         {
           id: "item-pi" as never,
@@ -368,6 +382,12 @@ describe("derivePendingBackgroundWork kinds", () => {
         taskId: "k9pai4iac",
         nativeItemId: "toolu_1",
         description: 'const r = await tools.bash({ command: "git status", }); return r.output;',
+        kind: "background_task",
+      },
+      {
+        taskId: "roster-summary",
+        nativeItemId: "toolu_summary",
+        description: "Check git status",
         kind: "background_task",
       },
       {

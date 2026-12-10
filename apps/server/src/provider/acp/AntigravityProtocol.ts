@@ -19,10 +19,11 @@ import {
   ACP_RAW_INPUT_PATH_KEYS,
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
-import type {
-  AcpAdapterV2Flavor,
-  AcpApprovalPresentation,
-  AcpPromptSteerBoundary,
+import {
+  acpToolCallIsBackground,
+  type AcpAdapterV2Flavor,
+  type AcpApprovalPresentation,
+  type AcpPromptSteerBoundary,
 } from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
@@ -84,8 +85,7 @@ export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boole
  */
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
-  const meta = toolCall.data.meta;
-  if (Predicate.isObject(meta) && meta["t3code/outlivesPrompt"] === true) return true;
+  if (acpToolCallIsBackground(toolCall)) return true;
   const input = toolCall.data.rawInput;
   return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
 }

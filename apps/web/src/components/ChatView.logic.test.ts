@@ -1006,6 +1006,33 @@ describe("deriveThreadPendingBackgroundTasks", () => {
         kind: "background_task",
       },
     ]);
+
+    const settledOnly = deriveThreadPendingBackgroundTasks(
+      projection({
+        runs: [run(2, "running")],
+        turnItems: [
+          {
+            ...item(2, "dynamic_tool", "dotfiles-background:codemode-2", ""),
+            title: "Done task",
+            background: true,
+            status: "completed",
+            input: { code: "return 1;", toolSummary: "Done task" },
+          },
+        ],
+      }),
+      {
+        pendingBackgroundTasks: [],
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run-2"),
+          providerInstanceId: base.thread.providerInstanceId,
+          providerName: null,
+          lastError: null,
+          updatedAt: now,
+        },
+      },
+    );
+    expect(settledOnly.visible).toBe(settledOnly.pending);
   });
 
   it.each(["queued", "preparing", "running"] as const)(

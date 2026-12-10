@@ -5,6 +5,7 @@ import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
+  isOrchestrationV2WorkActive,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
 } from "@t3tools/contracts";
@@ -1737,8 +1738,9 @@ export function deriveThreadPendingBackgroundTasks(
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
     if (
-      (item.type === "subagent" && item.origin === "app_owned") ||
-      (item.type === "dynamic_tool" && item.background === true)
+      isOrchestrationV2WorkActive(item.status) &&
+      ((item.type === "subagent" && item.origin === "app_owned") ||
+        (item.type === "dynamic_tool" && item.background === true))
     ) {
       liveBackgroundItems.push(item);
     }

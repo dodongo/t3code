@@ -385,6 +385,7 @@ const refusedWithSessionIntact = (cause: unknown) =>
   isAcpModelSelectionError(cause) || isProviderCompactionUnsupportedError(cause);
 
 const T3CODE_PROMPT_USAGE_META_KEY = "t3code/promptUsage";
+const T3CODE_OUTLIVES_PROMPT_META_KEY = "t3code/outlivesPrompt";
 
 const AcpPromptUsageMetaSchema = Schema.Struct({
   totalTokens: Schema.optionalKey(AcpUsageSchema.fields.totalTokens),
@@ -2436,9 +2437,10 @@ const ACP_SUBAGENT_TRAILING_DRAIN_POLL_MS = [
   500, 1_000, 1_500, 2_000, 2_000, 3_000, 4_000, 5_000, 5_000, 6_000,
 ] as const;
 
-function acpToolCallIsBackground(toolCall: AcpToolCallState): boolean {
+export function acpToolCallIsBackground(toolCall: AcpToolCallState): boolean {
   return (
-    Predicate.isObject(toolCall.data.meta) && toolCall.data.meta["t3code/outlivesPrompt"] === true
+    Predicate.isObject(toolCall.data.meta) &&
+    toolCall.data.meta[T3CODE_OUTLIVES_PROMPT_META_KEY] === true
   );
 }
 
@@ -4789,6 +4791,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               completedAt: completedAtForStatus(status, now),
               updatedAt: now,
               type: "dynamic_tool",
+              ...(acpToolCallIsBackground(merged) ? { background: true } : {}),
               ...(mcpIdentity === undefined
                 ? {}
                 : mcpToolPresentation({

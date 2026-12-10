@@ -227,12 +227,16 @@ function codePreview(item: PendingBackgroundWorkTurnItem): string | undefined {
     : preview;
 }
 
-function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
+function codemodeDescription(item: PendingBackgroundWorkTurnItem): string | undefined {
   if (item.type === "dynamic_tool" && item.input !== null && typeof item.input === "object") {
     const summary = Reflect.get(item.input, "toolSummary");
     if (typeof summary === "string" && summary.trim().length > 0) return summary.trim();
   }
-  const preview = codePreview(item);
+  return codePreview(item);
+}
+
+function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
+  const preview = codemodeDescription(item);
   if (preview !== undefined) return preview;
   if (typeof item.title === "string" && item.title.trim().length > 0) {
     return item.title.trim();
@@ -360,7 +364,7 @@ export function derivePendingBackgroundWork(input: {
       const item = input.turnItems.findLast(
         (candidate) => nativeTaskIdFromTurnItem(candidate) === nativeId,
       );
-      const description = (item && codePreview(item)) ?? rawDescription?.trim();
+      const description = (item && codemodeDescription(item)) ?? rawDescription?.trim();
       byTaskId.set(task.taskId, {
         ...named,
         ...(task.kind === "subagent"
