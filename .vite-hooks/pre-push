@@ -1,3 +1,3 @@
 # git-repo: speculative-pre-push
 pnpm install --frozen-lockfile --prefer-offline --reporter=silent
-node scripts/fork-tests.ts --gate
+node scripts/fork-tests.ts

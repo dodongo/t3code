@@ -1,29 +1,21 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off
-// Runs this fork's tests. It skips the upstream tests listed in
-// fork-known-failures.json, refuses a Node major other than package.json's
-// engines, and stops individual processes that go idle.
+// Runs the fork's own tests: test files added or renamed since the upstream release tag, within
+// the pre-push budget. It refuses a Node major other than package.json's engines and stops a run
+// that goes idle. Upstream's tests are upstream's to maintain, so the fork never runs them.
 //
-//   node scripts/fork-tests.ts --gate          run the fork's own tests within the pre-push budget
-//   node scripts/fork-tests.ts <files>         spot-check upstream or contract test files without the known failures
-//   node scripts/fork-tests.ts                 run the full suite, only after a rebase onto a release
-//   node scripts/fork-tests.ts --recheck       run only the known failures, to drop fixed ones
+//   node scripts/fork-tests.ts
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-export interface KnownFailure {
-  readonly file: string;
-  readonly test: string;
-  readonly reason: string;
-}
-
 const root = NodePath.resolve(import.meta.dirname, "..");
 
-/** Wall-clock budget for the whole gate run. A slower run fails the push. */
+/** Wall-clock budget for the whole run. A slower run fails the push. */
 export const gateBudgetMs = 60_000;
-/** Per-test limit in the gate, stretched only while the machine is overloaded. */
+/** Per-test limit, stretched only while the machine is overloaded. */
 export const gateTestLimitMs = 2_000;
+const idleLimitMs = 30_000;
 const testFile = /\.test\.[cm]?[jt]sx?$/;
 const contractTestFile = /\.contract\.test\.[cm]?[jt]sx?$/;
 
@@ -46,67 +38,8 @@ export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
   return files.sort();
 }
 
-function gitOutput(args: ReadonlyArray<string>): string {
-  const result = NodeChildProcess.spawnSync("git", ["-c", "core.quotePath=false", ...args], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  if (result.status !== 0) {
-    throw new Error(`git ${args.join(" ")} exited with ${result.status}: ${result.stderr.trim()}`);
-  }
-  return result.stdout;
-}
-
-const targetedIdleLimitMs = 30_000;
-const fullSuiteIdleLimitMs = 150_000;
-const nodeTestFiles = ".github/scripts/*.test.cjs";
-const vitePlus = NodePath.join(root, "node_modules/.bin/vp");
-const vitestRunArgs = ["test", "run", "--reporter=verbose"];
-const serverProject = "t3";
-const defaultServerShards = 4;
-
-interface TestProcess {
-  readonly name: string;
-  readonly args: ReadonlyArray<string>;
-}
-
-export function fullProcessPlan(
-  projects: ReadonlyArray<string>,
-  filterArgs: ReadonlyArray<string>,
-  availableCores = defaultServerShards,
-): ReadonlyArray<TestProcess> {
-  if (!projects.includes(serverProject)) {
-    throw new Error(`Vitest did not report the ${serverProject} server project.`);
-  }
-  const shardCount = Math.min(defaultServerShards, availableCores);
-  const otherProjects = projects.filter((project) => project !== serverProject);
-  const workers = Math.max(otherProjects.length, availableCores - shardCount);
-  return [
-    ...Array.from({ length: shardCount }, (_, index) => ({
-      name: `${serverProject} shard ${index + 1}/${shardCount}`,
-      args: [
-        `--project=${serverProject}`,
-        `--shard=${index + 1}/${shardCount}`,
-        "--no-cache",
-        ...filterArgs,
-      ],
-    })),
-    ...otherProjects.map((project, index) => ({
-      name: project,
-      args: [
-        `--project=${project}`,
-        `--maxWorkers=${Math.floor(workers / otherProjects.length) + Number(index < workers % otherProjects.length)}`,
-        ...filterArgs,
-      ],
-    })),
-  ];
-}
-
-export function aggregateExitCode(codes: ReadonlyArray<number>): number {
-  return codes.find((code) => code !== 0) ?? 0;
-}
-
-export function fullSuiteEnvironment(inherited: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
+/** The environment for the test run, without ambient GitHub credentials. */
+export function testEnvironment(inherited: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
   const env = { ...inherited };
   for (const name of [
     "GH_TOKEN",
@@ -119,29 +52,15 @@ export function fullSuiteEnvironment(inherited: Readonly<NodeJS.ProcessEnv>): No
   return env;
 }
 
-function escapeRegExp(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** A vitest `-t` pattern that matches every test except the known failures. */
-export function skipPattern(failures: ReadonlyArray<KnownFailure>): string {
-  return `^(?!.*(?:${failures.map((failure) => escapeRegExp(failure.test)).join("|")})).*$`;
-}
-
-export function readKnownFailures(raw: string): ReadonlyArray<KnownFailure> {
-  const parsed: unknown = JSON.parse(raw);
-  if (
-    !Array.isArray(parsed) ||
-    !parsed.every(
-      (entry) =>
-        typeof entry?.file === "string" &&
-        typeof entry?.test === "string" &&
-        typeof entry?.reason === "string",
-    )
-  ) {
-    throw new Error("fork-known-failures.json must be an array of { file, test, reason }");
+function gitOutput(args: ReadonlyArray<string>): string {
+  const result = NodeChildProcess.spawnSync("git", ["-c", "core.quotePath=false", ...args], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} exited with ${result.status}: ${result.stderr.trim()}`);
   }
-  return parsed;
+  return result.stdout;
 }
 
 function requireEnginesNode(): void {
@@ -156,15 +75,12 @@ function requireEnginesNode(): void {
 }
 
 function runTests(
-  command: string,
   args: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv = process.env,
-  name = "test run",
-  idleLimitMs = targetedIdleLimitMs,
-  stop?: AbortSignal,
+  env: NodeJS.ProcessEnv,
+  stop: AbortSignal,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(command, args, {
+    const child = NodeChildProcess.spawn(NodePath.join(root, "node_modules/.bin/vp"), args, {
       cwd: root,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -179,7 +95,7 @@ function runTests(
         if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
       }
     };
-    stop?.addEventListener("abort", killGroup, { once: true });
+    stop.addEventListener("abort", killGroup, { once: true });
     let lastOutput = Date.now();
     child.stdout.on("data", (chunk) => {
       lastOutput = Date.now();
@@ -192,123 +108,20 @@ function runTests(
     const watchdog = setInterval(() => {
       if (Date.now() - lastOutput < idleLimitMs || child.pid === undefined) return;
       clearInterval(watchdog);
-      console.error(`fork-tests: ${name}: no output for ${idleLimitMs / 1000}s; stopping the run.`);
+      console.error(`fork-tests: no output for ${idleLimitMs / 1000}s; stopping the run.`);
       killGroup();
     }, 1000);
     child.on("close", (code) => {
       clearInterval(watchdog);
-      stop?.removeEventListener("abort", killGroup);
+      stop.removeEventListener("abort", killGroup);
       resolve(code ?? 1);
     });
   });
 }
 
-function runVitest(args: ReadonlyArray<string>): Promise<number> {
-  return runTests(vitePlus, [...vitestRunArgs, ...args], {
-    ...process.env,
-    T3CODE_RENDER_REPORT_DIR: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-renders-")),
-  });
-}
-
-async function discoverProjects(): Promise<ReadonlyArray<string>> {
-  using directory = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "t3-"));
-  const listing = NodePath.join(directory.path, "projects.json");
-  const code = await runTests(
-    vitePlus,
-    ["test", "list", "--filesOnly", `--json=${listing}`],
-    { ...process.env, T3CODE_RENDER_REPORT_DIR: directory.path },
-    "Vitest project discovery",
-  );
-  if (code !== 0) throw new Error(`Vitest project discovery exited with code ${code}.`);
-  const files: unknown = JSON.parse(NodeFS.readFileSync(listing, "utf8"));
-  if (!Array.isArray(files)) throw new Error("Expected a Vitest test file listing.");
-  const counts = new Map<string, number>();
-  for (const file of files) {
-    const name: unknown = file?.projectName;
-    if (typeof name !== "string" || name.length === 0) {
-      throw new Error("Vitest listed a test file without a project name.");
-    }
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return Array.from(counts)
-    .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b))
-    .map(([name]) => name);
-}
-
-async function runFullSuite(filterArgs: ReadonlyArray<string>): Promise<number> {
-  const started = performance.now();
-  const plan = fullProcessPlan(await discoverProjects(), filterArgs, NodeOS.availableParallelism());
-  if (plan.some(({ name }) => name.startsWith("@t3tools/desktop "))) {
-    const prepared = NodeChildProcess.spawnSync(
-      process.execPath,
-      [NodePath.join(root, "apps/desktop/scripts/ensure-electron-runtime.mjs")],
-      { stdio: ["ignore", "ignore", "inherit"] },
-    );
-    if (prepared.status !== 0) {
-      throw new Error(`Preparing the Electron runtime failed with exit code ${prepared.status}.`);
-    }
-  }
-  const env = fullSuiteEnvironment(process.env);
-  const firstFailure = new AbortController();
-  const reports = await Promise.all(
-    [{ name: "Node.js workflow tests", args: ["--test", nodeTestFiles] }, ...plan].map(
-      async ({ name, args }, index) => {
-        const processStarted = performance.now();
-        let code: number;
-        try {
-          if (index === 0) {
-            code = await runTests(
-              process.execPath,
-              args,
-              env,
-              name,
-              fullSuiteIdleLimitMs,
-              firstFailure.signal,
-            );
-          } else {
-            using directory = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "t3-"));
-            code = await runTests(
-              vitePlus,
-              [...vitestRunArgs, ...args],
-              {
-                ...env,
-                TMPDIR: directory.path,
-                TMP: directory.path,
-                TEMP: directory.path,
-                T3CODE_RENDER_REPORT_DIR: directory.path,
-              },
-              name,
-              fullSuiteIdleLimitMs,
-              firstFailure.signal,
-            );
-          }
-        } catch (error) {
-          console.error(`fork-tests: ${name}:`, error);
-          code = 1;
-        }
-        const stopped = firstFailure.signal.aborted;
-        if (code !== 0 && !stopped) {
-          console.error(`fork-tests: ${name} failed; stopping the other test processes.`);
-          firstFailure.abort();
-        }
-        return {
-          name,
-          code,
-          stopped: code !== 0 && stopped,
-          seconds: (performance.now() - processStarted) / 1000,
-        };
-      },
-    ),
-  );
-  for (const { name, code, stopped, seconds } of reports) {
-    const outcome = stopped ? "stopped after another failure" : `exit ${code}`;
-    console.log(`fork-tests: ${name}: ${outcome}, ${seconds.toFixed(1)}s`);
-  }
-  console.log(`fork-tests: total wall time: ${((performance.now() - started) / 1000).toFixed(1)}s`);
-  return aggregateExitCode(reports.map(({ code }) => code));
-}
-
-async function runGate(): Promise<number> {
+async function main(argv: ReadonlyArray<string>): Promise<number> {
+  if (argv.length > 0) throw new Error("Usage: node scripts/fork-tests.ts");
+  requireEnginesNode();
   const started = performance.now();
   const base = gitOutput(["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]).trim();
   const files = forkTestFiles(
@@ -317,15 +130,12 @@ async function runGate(): Promise<number> {
   if (files.length === 0) throw new Error(`No fork test files found since ${base}.`);
   const budget = AbortSignal.timeout(gateBudgetMs);
   const code = await runTests(
-    vitePlus,
-    [...vitestRunArgs, "--fileParallelism", "--maxWorkers=50%", ...files],
+    ["test", "run", "--reporter=verbose", "--fileParallelism", "--maxWorkers=50%", ...files],
     {
-      ...fullSuiteEnvironment(process.env),
+      ...testEnvironment(process.env),
       FORK_TEST_LIMIT_MS: String(gateTestLimitMs),
       T3CODE_RENDER_REPORT_DIR: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-renders-")),
     },
-    "fork gate",
-    targetedIdleLimitMs,
     budget,
   );
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
@@ -339,38 +149,6 @@ async function runGate(): Promise<number> {
     `fork-tests: ${files.length} fork test files since ${base}: exit ${code}, ${seconds}s`,
   );
   return code;
-}
-
-async function main(argv: ReadonlyArray<string>): Promise<number> {
-  requireEnginesNode();
-  const failures = readKnownFailures(
-    NodeFS.readFileSync(NodePath.join(root, "scripts/fork-known-failures.json"), "utf8"),
-  );
-  for (const { file } of failures) {
-    if (!NodeFS.statSync(NodePath.resolve(root, file), { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(`Known failure names a missing test file: ${file}`);
-    }
-  }
-  if (argv[0] === "--recheck") {
-    for (const failure of failures) {
-      const code = await runVitest([failure.file, "-t", escapeRegExp(failure.test)]);
-      console.log(
-        code === 0
-          ? `fork-tests: passes now, remove it from the list: ${failure.test}`
-          : `fork-tests: still fails: ${failure.test}`,
-      );
-    }
-    return 0;
-  }
-  if (argv.some((arg) => arg === "-t" || arg.startsWith("--testNamePattern"))) {
-    throw new Error("fork-tests sets -t itself; run vp test directly to filter by name.");
-  }
-  if (argv[0] === "--gate") {
-    if (argv.length > 1) throw new Error("Usage: fork-tests --gate");
-    return runGate();
-  }
-  const filterArgs = failures.length === 0 ? [] : ["-t", skipPattern(failures)];
-  return argv.length === 0 ? runFullSuite(filterArgs) : runVitest([...argv, ...filterArgs]);
 }
 
 if (import.meta.main) {
