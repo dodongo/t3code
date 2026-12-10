@@ -10,6 +10,7 @@ import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
   antigravitySubagentOutput,
+  antigravityCommandOutlivesPrompt,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
@@ -805,6 +806,24 @@ describe("Antigravity tool results", () => {
       expect(JSON.stringify(event.rawPayload)).not.toContain("formatted_output");
     },
   );
+
+  it.each([
+    { marker: true, outlives: true },
+    { marker: false, outlives: false },
+    { marker: "true", outlives: false },
+  ])("only honors a boolean true outlivesPrompt marker ($marker)", ({ marker, outlives }) => {
+    const { toolCall } = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_codemode",
+        status: "in_progress",
+        _meta: { "t3code/outlivesPrompt": marker },
+      },
+    });
+    expect(antigravityToolOutlivesPrompt(toolCall)).toBe(outlives);
+    expect(antigravityCommandOutlivesPrompt(toolCall)).toBe(false);
+  });
 
   it.each([
     { name: "a command", update: commandStarted.update, outlives: true },

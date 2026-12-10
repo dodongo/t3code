@@ -2502,6 +2502,58 @@ describe("AntigravityAdapterV2 native turn outcomes", () => {
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {
+  it.effect.each([true, false])(
+    "finalizes the MCP tool turn at the right boundary (background: %s)",
+    (background) =>
+      Effect.gen(function* () {
+        const tool = {
+          toolCallId: "call_codemode",
+          kind: "other",
+          title: "Run mcp_codemode_codemode",
+        } as const;
+        const completed = {
+          sessionUpdate: "tool_call_update",
+          toolCallId: tool.toolCallId,
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "Found 42 rows." } }],
+        } as const;
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            { sessionUpdate: "tool_call", ...tool, status: "in_progress" },
+            background
+              ? {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: tool.toolCallId,
+                  status: "in_progress",
+                  _meta: { "t3code/outlivesPrompt": true },
+                }
+              : completed,
+          ],
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughPromptSettled;
+        if (background) {
+          yield* TestClock.adjust("10 seconds");
+          const pending = yield* Queue.clear(run.events);
+          assert.isFalse(pending.some((event) => event.type === "turn.terminal"));
+          yield* run.send(completed);
+          yield* run.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "The query returned 42 rows." },
+          });
+          yield* run.send(run.usage);
+          yield* TestClock.adjust("3 seconds");
+        }
+        const events = yield* run.throughTerminal;
+        assert.deepInclude(events.at(-1), { type: "turn.terminal", status: "completed" });
+        if (background) {
+          assert.include(JSON.stringify(events), "The query returned 42 rows.");
+        }
+        assert.lengthOf(run.prompts, 1);
+        assert.lengthOf(run.offers, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>
