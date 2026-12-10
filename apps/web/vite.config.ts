@@ -120,7 +120,7 @@ const browserTestProject = {
   optimizeDeps: {
     include: [
       "vite-plus/test/browser",
-      "@dotfiles/device/schemas",
+      "@t3tools/contracts > @dotfiles/device/schemas",
       "@base-ui/react/autocomplete",
       "@effect/vitest",
       "@pierre/diffs/ssr",
