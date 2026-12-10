@@ -2638,6 +2638,89 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each(["moved during the reply", "second card still running"] as const)(
+    "holds the turn while another proxy card runs (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const cardId = (task: number) => `dotfiles-background:codemode-7-${task}`;
+        const start = (task: number) =>
+          ({
+            sessionUpdate: "tool_call",
+            toolCallId: cardId(task),
+            kind: "other",
+            title: `Background codemode task codemode-7-${task}`,
+            status: "in_progress",
+            _meta: { "t3code/outlivesPrompt": true },
+          }) as const;
+        const end = (task: number) =>
+          ({
+            sessionUpdate: "tool_call_update",
+            toolCallId: cardId(task),
+            status: "completed",
+            content: [{ type: "content", content: { type: "text", text: `Result ${task}.` } }],
+          }) as const;
+        const moved = (call: string, task: number) =>
+          [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: call,
+              kind: "other",
+              title: "Run mcp_codemode_codemode",
+              status: "in_progress",
+            },
+            start(task),
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: call,
+              status: "completed",
+              content: [
+                {
+                  type: "content",
+                  content: {
+                    type: "text",
+                    text: `Moved to the background as task codemode-7-${task}.`,
+                  },
+                },
+              ],
+            },
+          ] as const;
+        const say = (text: string) =>
+          ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }) as const;
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls:
+            scenario === "moved during the reply"
+              ? moved("call_one", 1)
+              : [...moved("call_one", 1), ...moved("call_two", 2)],
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughPromptSettled;
+        yield* TestClock.adjust("60 seconds");
+        const seen = [...(yield* Queue.clear(run.events))];
+        assert.isFalse(seen.some((event) => event.type === "turn.terminal"));
+        yield* run.send(end(1));
+        if (scenario === "moved during the reply") {
+          for (const update of moved("call_two", 2)) yield* run.send(update);
+        }
+        yield* run.send(say("First reply."));
+        yield* run.send(run.usage);
+        yield* TestClock.adjust("60 seconds");
+        seen.push(...(yield* Queue.clear(run.events)));
+        assert.isFalse(seen.some((event) => event.type === "turn.terminal"));
+        yield* run.send(end(2));
+        yield* TestClock.adjust("5 seconds");
+        yield* run.send(say("Second reply."));
+        yield* run.send(run.usage);
+        yield* TestClock.adjust("3 seconds");
+        const events = [...seen, ...(yield* run.throughTerminal)];
+        assert.deepInclude(events.at(-1), { type: "turn.terminal", status: "completed" });
+        const shown = JSON.stringify(events);
+        assert.include(shown, "First reply.");
+        assert.include(shown, "Second reply.");
+        assert.lengthOf(run.prompts, 1);
+        assert.lengthOf(run.offers, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>
