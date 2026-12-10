@@ -2721,6 +2721,259 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "emits partial turn usage while steered prompts run and totals them on completion",
+    () =>
+      Effect.gen(function* () {
+        const releaseFirst = yield* Deferred.make<void>();
+        const releaseSecond = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const firstUsage = {
+          totalTokens: 5_200,
+          inputTokens: 1_000,
+          outputTokens: 200,
+          cachedReadTokens: 4_000,
+        } as const;
+        const secondUsage = {
+          totalTokens: 10_100,
+          inputTokens: 500,
+          outputTokens: 100,
+          cachedReadTokens: 9_500,
+        } as const;
+        const run = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.27", holdsFirstPrompt: true },
+          {
+            onInitialPrompt: () =>
+              Deferred.await(releaseFirst).pipe(
+                Effect.as({ stopReason: "end_turn", usage: firstUsage } as const),
+              ),
+            onSteerPrompt: () =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(releaseFirst, undefined);
+                yield* Deferred.succeed(secondStarted, undefined);
+                yield* Deferred.await(releaseSecond);
+                return { stopReason: "end_turn", usage: secondUsage } as const;
+              }),
+          },
+        );
+        yield* run.startTurn(1, false);
+        const started = yield* run.until((event) => event.type === "provider_turn.updated");
+        const initialTurn = started.at(-1);
+        assert(initialTurn?.type === "provider_turn.updated");
+        assert.isUndefined(initialTurn.providerTurn.turnTokenUsage);
+        yield* run.session.steerTurn({
+          threadId: run.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: run.providerThread,
+          providerTurnId: initialTurn.providerTurn.id,
+          message: {
+            messageId: MessageId.make("message-antigravity-steer-usage"),
+            text: "Follow up while running",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* Deferred.await(secondStarted);
+        const whileRunning = yield* run.until(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.status === "running" &&
+            event.providerTurn.turnTokenUsage !== undefined,
+        );
+        const runningUpdate = whileRunning.at(-1);
+        assert(runningUpdate?.type === "provider_turn.updated");
+        assert.deepInclude(runningUpdate.providerTurn.turnTokenUsage, {
+          usageStatus: "partial",
+          inputTokens: 5_000,
+          cachedInputTokens: 4_000,
+          outputTokens: 200,
+        });
+        yield* Deferred.succeed(releaseSecond, undefined);
+        const tail = yield* run.throughTerminal;
+        const completed = tail.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        assert(completed?.type === "provider_turn.updated");
+        assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+          usageStatus: "complete",
+          inputTokens: 15_000,
+          cachedInputTokens: 13_500,
+          outputTokens: 300,
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "folds proxy background prompt usage into running and final turn usage without clobbering contextUsage",
+    () =>
+      Effect.gen(function* () {
+        const initialUsage = {
+          totalTokens: 10_100,
+          inputTokens: 2_000,
+          outputTokens: 100,
+          cachedReadTokens: 8_000,
+        } as const;
+        const backgroundUsage = {
+          totalTokens: 20_150,
+          inputTokens: 1_000,
+          outputTokens: 150,
+          cachedReadTokens: 19_000,
+        } as const;
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          onInitialPrompt: (send) =>
+            Effect.gen(function* () {
+              yield* send({
+                sessionUpdate: "tool_call",
+                toolCallId: "dotfiles-background:codemode-7-1",
+                kind: "other",
+                title: "Background codemode task codemode-7-1",
+                status: "in_progress",
+                _meta: { "t3code/outlivesPrompt": true },
+              });
+              yield* send({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Started background work." },
+              });
+              yield* send({
+                sessionUpdate: "usage_update",
+                used: 12_000,
+                size: 272_000,
+              });
+              return { stopReason: "end_turn", usage: initialUsage } as const;
+            }),
+        });
+        yield* run.startTurn(1, false);
+        yield* Queue.take(run.promptSettledWithBackgroundWork);
+        const afterInitial = yield* run.throughPromptSettled;
+        const firstPartial = afterInitial.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.status === "running" &&
+            event.providerTurn.turnTokenUsage !== undefined,
+        );
+        assert(firstPartial?.type === "provider_turn.updated");
+        assert.deepInclude(firstPartial.providerTurn.turnTokenUsage, {
+          usageStatus: "partial",
+          inputTokens: 10_000,
+          cachedInputTokens: 8_000,
+          outputTokens: 100,
+        });
+        yield* run.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "dotfiles-background:codemode-7-1",
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "Done." } }],
+        });
+        yield* run.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Finished background work." },
+        });
+        yield* run.send({
+          sessionUpdate: "usage_update",
+          used: 45_000,
+          size: 272_000,
+        });
+        yield* run.send({
+          sessionUpdate: "session_info_update",
+          _meta: { "t3code/promptUsage": { bad: true } },
+        });
+        yield* run.send({
+          sessionUpdate: "session_info_update",
+          _meta: { "t3code/promptUsage": backgroundUsage },
+        });
+        const afterBackground = yield* run.until(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.status === "running" &&
+            event.providerTurn.turnTokenUsage?.inputTokens === 30_000,
+        );
+        const secondPartial = afterBackground.at(-1);
+        assert(secondPartial?.type === "provider_turn.updated");
+        assert.deepInclude(secondPartial.providerTurn.turnTokenUsage, {
+          usageStatus: "partial",
+          inputTokens: 30_000,
+          cachedInputTokens: 27_000,
+          outputTokens: 250,
+        });
+        yield* TestClock.adjust("3 seconds");
+        const tail = yield* run.throughTerminal;
+        const completed = tail.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        assert(completed?.type === "provider_turn.updated");
+        assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+          usageStatus: "complete",
+          inputTokens: 30_000,
+          cachedInputTokens: 27_000,
+          outputTokens: 250,
+        });
+        const latestThread = [...afterBackground, ...tail].findLast(
+          (event) => event.type === "provider_thread.updated",
+        );
+        assert(latestThread?.type === "provider_thread.updated");
+        assert.equal(latestThread.providerThread.contextUsage?.usedTokens, 45_000);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "replays buffered proxy background prompt usage into a post-settle continuation turn",
+    () =>
+      Effect.gen(function* () {
+        const backgroundUsage = {
+          totalTokens: 20_150,
+          inputTokens: 1_000,
+          outputTokens: 150,
+          cachedReadTokens: 19_000,
+        } as const;
+        const { command, usage, offers, send, startTurn, throughTerminal } =
+          yield* openSessionWithRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+        yield* startTurn(1, false);
+        const promptTerminal = (yield* throughTerminal).at(-1);
+        assert.equal(
+          promptTerminal?.type === "turn.terminal" && promptTerminal.status,
+          "completed",
+        );
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        assert.lengthOf(offers, 1);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Finished before continuation started." },
+        });
+        yield* send(usage);
+        yield* send({
+          sessionUpdate: "session_info_update",
+          _meta: { "t3code/promptUsage": backgroundUsage },
+        });
+
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        yield* TestClock.adjust("3 seconds");
+        const continued = yield* throughTerminal;
+        const completed = continued.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        assert(completed?.type === "provider_turn.updated");
+        assert.deepInclude(completed.providerTurn.turnTokenUsage, {
+          usageStatus: "complete",
+          inputTokens: 20_000,
+          cachedInputTokens: 19_000,
+          outputTokens: 150,
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>

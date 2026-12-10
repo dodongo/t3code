@@ -382,6 +382,49 @@ const isProviderCompactionUnsupportedError = Schema.is(
 const refusedWithSessionIntact = (cause: unknown) =>
   isAcpModelSelectionError(cause) || isProviderCompactionUnsupportedError(cause);
 
+const T3CODE_PROMPT_USAGE_META_KEY = "t3code/promptUsage";
+
+const NonNegativeIntSchema = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+const AcpPromptUsageMetaSchema = Schema.Struct({
+  totalTokens: Schema.optional(NonNegativeIntSchema),
+  inputTokens: NonNegativeIntSchema,
+  outputTokens: NonNegativeIntSchema,
+  thoughtTokens: Schema.optional(Schema.NullOr(NonNegativeIntSchema)),
+  cachedReadTokens: Schema.optional(Schema.NullOr(NonNegativeIntSchema)),
+  cachedWriteTokens: Schema.optional(Schema.NullOr(NonNegativeIntSchema)),
+});
+const decodeAcpPromptUsageMeta = Schema.decodeUnknownOption(AcpPromptUsageMetaSchema);
+
+function extractPromptUsageMeta(
+  update: Extract<
+    EffectAcpSchema.SessionNotification["update"],
+    { readonly sessionUpdate: "session_info_update" }
+  >,
+): EffectAcpSchema.Usage | undefined {
+  const raw = update._meta?.[T3CODE_PROMPT_USAGE_META_KEY];
+  if (raw === undefined) return undefined;
+  const decoded = Option.getOrUndefined(decodeAcpPromptUsageMeta(raw));
+  if (decoded === undefined) return undefined;
+  return {
+    totalTokens:
+      decoded.totalTokens ??
+      decoded.inputTokens +
+        decoded.outputTokens +
+        (decoded.thoughtTokens ?? 0) +
+        (decoded.cachedReadTokens ?? 0) +
+        (decoded.cachedWriteTokens ?? 0),
+    inputTokens: decoded.inputTokens,
+    outputTokens: decoded.outputTokens,
+    ...(decoded.thoughtTokens !== undefined ? { thoughtTokens: decoded.thoughtTokens } : {}),
+    ...(decoded.cachedReadTokens !== undefined
+      ? { cachedReadTokens: decoded.cachedReadTokens }
+      : {}),
+    ...(decoded.cachedWriteTokens !== undefined
+      ? { cachedWriteTokens: decoded.cachedWriteTokens }
+      : {}),
+  };
+}
+
 /** A prompt-steered turn spans several prompts, each reporting its own usage. */
 function addAcpUsage(
   total: EffectAcpSchema.Usage | undefined,
@@ -7723,7 +7766,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
               if (
-                update.sessionUpdate === "usage_update" &&
+                (update.sessionUpdate === "usage_update" ||
+                  (update.sessionUpdate === "session_info_update" &&
+                    extractPromptUsageMeta(update) !== undefined)) &&
                 (yield* Ref.get(wakeBuffer)).length > 0
               ) {
                 yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
@@ -7742,6 +7787,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             update.sessionUpdate === "usage_update" ||
             update.sessionUpdate === "session_info_update"
           ) {
+            if (update.sessionUpdate === "session_info_update") {
+              const promptUsage = extractPromptUsageMeta(update);
+              if (
+                promptUsage !== undefined &&
+                flavor.reportsPerTurnPromptUsage === true &&
+                context !== null &&
+                !context.finalized &&
+                context.nativeThreadId === notification.sessionId
+              ) {
+                context.promptUsage = addAcpUsage(context.promptUsage, promptUsage);
+                yield* emitRunningTurnUsage(context);
+              }
+              if (update.title === undefined && update.updatedAt === undefined) {
+                return;
+              }
+            }
             if (
               context !== null &&
               !context.finalized &&
@@ -10505,7 +10566,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           startedAt: context.startedAt,
           completedAt,
           ...(status === "running" || status === "pending"
-            ? {}
+            ? flavor.reportsPerTurnPromptUsage === true && context.promptUsage !== undefined
+              ? {
+                  turnTokenUsage: acpPerTurnPromptUsage(
+                    context.promptUsage,
+                    context.subagents.size > 0,
+                    status,
+                    flavor.geminiPromptUsage,
+                  ),
+                }
+              : {}
             : {
                 // The prompt tap only captures usage for flavors that declared
                 // per-turn counters, so undeclared agents stay unavailable here.
@@ -10516,6 +10586,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   flavor.geminiPromptUsage,
                 ),
               }),
+        });
+
+        const emitRunningTurnUsage = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (
+            context.finalized ||
+            flavor.reportsPerTurnPromptUsage !== true ||
+            context.promptUsage === undefined
+          ) {
+            return;
+          }
+          yield* emitProviderEvent({
+            type: "provider_turn.updated",
+            driver,
+            threadId: context.input.threadId,
+            providerTurn: providerTurnPayload(context, "running", null),
+          });
         });
 
         const terminalizeOpenSubagents = Effect.fnUntraced(function* (
@@ -11405,7 +11491,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   } else {
                     rollbackOfferedAppContext();
                   }
-                  if (context.finalized || followsAgentWorkState || superseded()) return;
+                  if (context.finalized || followsAgentWorkState || superseded()) {
+                    if (result.usage != null) {
+                      yield* emitRunningTurnUsage(context);
+                    }
+                    return;
+                  }
                   // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
                   const outcome =
                     settle.checkPromptOutcome === undefined ||
@@ -11425,6 +11516,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     !context.outcomeResumed
                   ) {
                     context.outcomeResumed = true;
+                    if (result.usage != null) {
+                      yield* emitRunningTurnUsage(context);
+                    }
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
@@ -11518,6 +11612,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
+                    if (result.usage != null) {
+                      yield* emitRunningTurnUsage(context);
+                    }
                     if (!pendingReply && !pendingSteerReply) {
                       yield* settlePendingPromptSteers(context, status);
                     }
