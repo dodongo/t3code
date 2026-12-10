@@ -80,20 +80,26 @@ export function buildWorkspaceInstructions(
           : undefined;
   let root: string | undefined;
   if (sep !== undefined) {
-    const parents = sanitizedPaths.map((p) =>
-      (p.length > 1 && p.endsWith(sep) ? p.slice(0, -1) : p).split(sep).slice(0, -1),
-    );
-    let common = parents[0] ?? [];
-    for (const parts of parents.slice(1)) {
+    const firstPath = sanitizedPaths[0]!;
+    const firstParts = (
+      firstPath.length > 1 && firstPath.endsWith(sep) ? firstPath.slice(0, -1) : firstPath
+    ).split(sep);
+    let commonLen = firstParts.length - 1;
+    for (let idx = 1; idx < sanitizedPaths.length && commonLen >= 2; idx++) {
+      const current = sanitizedPaths[idx]!;
+      const parts = (
+        current.length > 1 && current.endsWith(sep) ? current.slice(0, -1) : current
+      ).split(sep);
+      const limit = Math.min(commonLen, parts.length - 1);
       let i = 0;
-      while (i < common.length && i < parts.length && common[i] === parts[i]) i++;
-      common = common.slice(0, i);
+      while (i < limit && firstParts[i] === parts[i]) i++;
+      commonLen = i;
     }
     const hasPrefix =
-      common.length >= 2 &&
-      common[1] !== "" &&
-      (sep === "/" ? common[0] === "" : /^[A-Za-z]:$/.test(common[0] ?? ""));
-    if (hasPrefix) root = common.join(sep);
+      commonLen >= 2 &&
+      firstParts[1] !== "" &&
+      (sep === "/" ? firstParts[0] === "" : /^[A-Za-z]:$/.test(firstParts[0] ?? ""));
+    if (hasPrefix) root = firstParts.slice(0, commonLen).join(sep);
   }
   const cwd = runtimePolicy.cwd === null ? undefined : folderPath(runtimePolicy.cwd);
   const tail = ["</workspace_folders>"];
@@ -123,24 +129,22 @@ export function buildWorkspaceInstructions(
     head = buildHead(undefined);
   }
   const prefixLen = root === undefined ? 0 : root.length + 1;
-  const entries = workspace.folders.map((folder, index) => {
+  // Reserve room for the line that counts folders left out.
+  let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
+  const shown: Array<string> = [];
+  for (let index = 0; index < workspace.folders.length; index++) {
+    const folder = workspace.folders[index]!;
     const label = folderLabel(folder.name);
     const kind = folder.isGitRepository ? "[git]" : "[folder]";
     const path = sanitizedPaths[index]!;
     const rel = root === undefined ? path : path.slice(prefixLen);
-    return root !== undefined && rel === label
-      ? `- ${label} ${kind}`
-      : `- ${label} ${kind}: ${rel}`;
-  });
-  // Reserve room for the line that counts folders left out.
-  let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
-  const shown: Array<string> = [];
-  for (const entry of entries) {
+    const entry =
+      root !== undefined && rel === label ? `- ${label} ${kind}` : `- ${label} ${kind}: ${rel}`;
     budget -= byteLength(entry) + 1;
     if (budget < 0) break;
     shown.push(entry);
   }
-  const hidden = entries.length - shown.length;
+  const hidden = workspace.folders.length - shown.length;
   return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
     "\n",
   );

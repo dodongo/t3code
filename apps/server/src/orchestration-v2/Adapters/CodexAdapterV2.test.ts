@@ -261,7 +261,7 @@ describe("CodexAdapterV2 runtime policy", () => {
       assert.deepEqual(Object.keys(autoAcceptEdits.additionalContext ?? {}), ["t3_code_workspace"]);
       assert.include(
         autoAcceptEdits.additionalContext?.["t3_code_workspace"]?.value,
-        "- api (Git repository): /work/api",
+        "- api [git]: /work/api",
       );
     }),
   );
