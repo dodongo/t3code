@@ -30,6 +30,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -956,6 +957,7 @@ it.effect("a launch that fails because the project is gone records that reason",
 );
 
 it.effect.each([
+<<<<<<< HEAD
   { createdBy: "user", threadMode: "continue" },
   { createdBy: "agent", threadMode: "continue" },
   { createdBy: "user", threadMode: "new_thread" },
@@ -1001,6 +1003,42 @@ it.effect.each([
               sendToThread: ({ threadId, commandId }) =>
                 Ref.update(sends, (items) => [...items, { threadId, commandId }]).pipe(
                   Effect.as({} as never),
+=======
+  { state: "departed", retarget: false, enabled: false },
+  { state: "departing", retarget: false, enabled: true },
+  { state: "departed", retarget: true, enabled: true },
+] as const)(
+  "a run refused because its thread is $state (retargeted mid-run: $retarget) leaves the task enabled: $enabled",
+  (move) =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:test");
+      const sending = yield* Deferred.make<void>();
+      const retargeted = yield* Deferred.make<void>();
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              sendToThread: (input) =>
+                (move.retarget
+                  ? Deferred.succeed(sending, undefined).pipe(
+                      Effect.andThen(Deferred.await(retargeted)),
+                    )
+                  : Effect.void
+                ).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new Orchestrator.OrchestratorThreadMovedError({
+                        commandId: input.commandId,
+                        threadId: input.threadId,
+                        label: "Work laptop",
+                        state: move.state,
+                      }),
+                    ),
+                  ),
+>>>>>>> v0.1.16-nightly.20261210.5992
                 ),
             }),
             Layer.mock(SecretRequests.SecretRequests)({}),
@@ -1009,6 +1047,7 @@ it.effect.each([
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
+<<<<<<< HEAD
             Layer.mock(Scheduler.Scheduler)({
               register: (name, work) =>
                 name !== "scheduled-tasks"
@@ -1019,11 +1058,15 @@ it.effect.each([
                       ),
                     ),
             }),
+=======
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+>>>>>>> v0.1.16-nightly.20261210.5992
           ),
         ),
       );
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
+<<<<<<< HEAD
         const { task } = yield* service.upsert({
           title: "Triage",
           prompt: "Triage new issues",
@@ -1072,6 +1115,38 @@ it.effect.each([
         ),
       ),
     ),
+=======
+        const input = {
+          id: ScheduledTaskId.make("task:moved"),
+          title: "Claim credits",
+          prompt: "Claim the emailed credits",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId: ThreadId.make("thread:moved"),
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        } as const;
+        const { task } = yield* service.upsert(input);
+        const run = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+        if (move.retarget) {
+          yield* Deferred.await(sending);
+          yield* service.upsert({ ...input, threadId: ThreadId.make("thread:here") });
+          yield* Deferred.succeed(retargeted, undefined);
+        }
+        yield* Fiber.join(run);
+
+        const [stored] = (yield* service.list()).tasks;
+        assert.equal(stored?.lastRunStatus, "failed");
+        assert.match(stored?.lastRunError ?? "", /Work laptop/);
+        assert.equal(stored?.threadId, move.retarget ? "thread:here" : "thread:moved");
+        assert.equal(stored?.enabled, move.enabled);
+        assert.equal(stored?.nextRunAt === null, !move.enabled);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+>>>>>>> v0.1.16-nightly.20261210.5992
 );
 
 it.effect("refuses saving an enabled task above the policy ceiling", () =>

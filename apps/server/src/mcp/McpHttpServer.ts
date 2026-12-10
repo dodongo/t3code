@@ -347,13 +347,21 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+<<<<<<< HEAD
       agentWorktrees: settings.delegation.agentWorktrees !== false,
+=======
+      threadGroups: settings.threadGroupsEnabled,
+>>>>>>> v0.1.16-nightly.20261210.5992
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+<<<<<<< HEAD
       agentWorktrees: false,
+=======
+      threadGroups: false,
+>>>>>>> v0.1.16-nightly.20261210.5992
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -432,7 +440,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
+<<<<<<< HEAD
     const { linkedEnvironments, agentFeedback, workflows, agentWorktrees } = yield* settingsFlags;
+=======
+    const { linkedEnvironments, agentFeedback, workflows, threadGroups } = yield* settingsFlags;
+>>>>>>> v0.1.16-nightly.20261210.5992
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -452,7 +464,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
+<<<<<<< HEAD
       agentWorktrees,
+=======
+      threadGroups,
+>>>>>>> v0.1.16-nightly.20261210.5992
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),

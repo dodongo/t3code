@@ -238,6 +238,21 @@ const handler = Effect.fn("DeviceHubProxy.handler")(function* (devices: DeviceCl
       headers: { "cache-control": "no-store, no-transform" },
     });
   }
+<<<<<<< HEAD
+=======
+  // Hosts with several upstreams (one per cloud session) route and authenticate requests themselves.
+  const routed = ready.upstream ? yield* ready.upstream(hubPath, upstreamSearch) : undefined;
+  if (routed === null) {
+    // A host that ends devices itself (a Simlock lease at its maximum age) may still list a
+    // session on a device it no longer routes; refresh it so every client drops that session.
+    if (ready.devices.endsDevices) yield* devices.retryHost(ready.hostId).pipe(Effect.ignore);
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
+  const upstreamUrl = routed?.url ?? `${ready.hub.origin}${hubPath}${search}`;
+  const upstreamHeaders =
+    routed?.headers ??
+    (ready.hub.token === undefined ? undefined : { authorization: `Bearer ${ready.hub.token}` });
+>>>>>>> v0.1.16-nightly.20261210.5992
   if (upgrade) {
     return yield* Effect.raceFirst(
       proxyWebSocket(request, route.url.replace(/^http/, "ws"), route.protocols, route.headers),
