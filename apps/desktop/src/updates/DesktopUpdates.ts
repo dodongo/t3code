@@ -47,7 +47,11 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf, newestCliReleaseVersion } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseIndexPageUrl,
+  desktopUpdateChannelOf,
+  newestCliReleaseVersion,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -70,8 +74,10 @@ const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
-const UPSTREAM_RELEASES_URL = "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=20";
-const UpstreamReleases = Schema.Array(Schema.Struct({ tag_name: Schema.String }));
+const UpstreamReleases = Schema.Array(
+  Schema.Struct({ tag_name: Schema.String, draft: Schema.optional(Schema.Boolean) }),
+);
+const UPSTREAM_RELEASE_LOOKUP_TIMEOUT = Duration.seconds(30);
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -1210,7 +1216,7 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
   const reportNewerNightlyRelease = httpClient
-    .get(UPSTREAM_RELEASES_URL, {
+    .get(cliReleaseIndexPageUrl(1), {
       headers: {
         accept: "application/vnd.github+json",
         "user-agent": `T3-Code/${environment.appVersion}`,
@@ -1242,6 +1248,7 @@ export const make = Effect.gen(function* () {
               })),
             );
       }),
+      Effect.timeout(UPSTREAM_RELEASE_LOOKUP_TIMEOUT),
       Effect.catch((error) =>
         logUpdaterWarning(`could not look up the latest nightly release: ${error.message}`, {
           errorTag: errorTag(error),

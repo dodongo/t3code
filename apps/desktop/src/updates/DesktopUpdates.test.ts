@@ -81,7 +81,7 @@ describe("DesktopUpdates", () => {
           yield* TestClock.adjust("15 seconds");
           const state = yield* updates.getState;
           assert.deepEqual(harness.releaseLookups, [
-            "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=20",
+            "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1",
           ]);
           assert.equal(state.enabled, false);
           assert.equal(state.status, availableVersion === null ? "up-to-date" : "disabled");
