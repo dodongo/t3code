@@ -27,11 +27,14 @@ const forwardCompatibleKeybindingCommands = [
   "composer.sendAndNextThread",
 ];
 const elevenLabsOnly = ["elevenlabs"];
+const sessionKeyBindingErrors = ["session_key_required"];
 
 const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
   "index.CloudSpeechProvider": elevenLabsOnly,
   "index.CloudSpeechError.provider": elevenLabsOnly,
   "index.VoiceTranscriptionDestination[1].provider": elevenLabsOnly,
+  "index.EnvironmentHttpCommonError[0].reason": sessionKeyBindingErrors,
+  "index.EnvironmentRequestInvalidError.reason": sessionKeyBindingErrors,
   "index.OrchestrationV2DomainEvent[18].payload[21].delivery": ["browser"],
   "index.ServerConfig.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
   "index.OrchestrationV2ProjectedTurnItem.item[21].delivery": ["browser"],
@@ -82,12 +85,15 @@ const relayErrorsFromHostEnrollmentOrServerPublishing = [
   "RelayHostRequestRateLimitedError",
 ];
 const optInShellDeltaEvents = ["cursor", "thread.patched"];
+const commandsOlderClientsNeverSend = ["thread.group.set"];
 const knownAddedUnionTags: Readonly<Record<string, readonly string[]>> = {
   "index.ServerConfigStreamEvent": optInConfigEvents,
   "subscribeServerConfig stream item": optInConfigEvents,
   "relay.RelayProtectedError": relayErrorsFromHostEnrollmentOrServerPublishing,
   "index.OrchestrationV2ShellStreamItem": optInShellDeltaEvents,
   "orchestration.subscribeShell stream item": optInShellDeltaEvents,
+  "index.OrchestrationV2Command": commandsOlderClientsNeverSend,
+  "orchestration.dispatchCommand request": commandsOlderClientsNeverSend,
 };
 
 const responsesGatedByRequestFlags: Readonly<
