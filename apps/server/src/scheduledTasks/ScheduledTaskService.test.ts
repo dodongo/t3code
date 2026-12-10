@@ -957,7 +957,6 @@ it.effect("a launch that fails because the project is gone records that reason",
 );
 
 it.effect.each([
-<<<<<<< HEAD
   { createdBy: "user", threadMode: "continue" },
   { createdBy: "agent", threadMode: "continue" },
   { createdBy: "user", threadMode: "new_thread" },
@@ -1003,42 +1002,6 @@ it.effect.each([
               sendToThread: ({ threadId, commandId }) =>
                 Ref.update(sends, (items) => [...items, { threadId, commandId }]).pipe(
                   Effect.as({} as never),
-=======
-  { state: "departed", retarget: false, enabled: false },
-  { state: "departing", retarget: false, enabled: true },
-  { state: "departed", retarget: true, enabled: true },
-] as const)(
-  "a run refused because its thread is $state (retargeted mid-run: $retarget) leaves the task enabled: $enabled",
-  (move) =>
-    Effect.gen(function* () {
-      const projectId = ProjectId.make("project:test");
-      const sending = yield* Deferred.make<void>();
-      const retargeted = yield* Deferred.make<void>();
-      const layer = ScheduledTaskService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ManagedPolicy.layerTest(),
-            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadShell: () => Effect.succeed(threadShell(projectId)),
-              sendToThread: (input) =>
-                (move.retarget
-                  ? Deferred.succeed(sending, undefined).pipe(
-                      Effect.andThen(Deferred.await(retargeted)),
-                    )
-                  : Effect.void
-                ).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new Orchestrator.OrchestratorThreadMovedError({
-                        commandId: input.commandId,
-                        threadId: input.threadId,
-                        label: "Work laptop",
-                        state: move.state,
-                      }),
-                    ),
-                  ),
->>>>>>> v0.1.16-nightly.20261210.5992
                 ),
             }),
             Layer.mock(SecretRequests.SecretRequests)({}),
@@ -1047,7 +1010,6 @@ it.effect.each([
               isScratchProject: () => Effect.succeed(false),
             }),
             NodeCrypto.layer,
-<<<<<<< HEAD
             Layer.mock(Scheduler.Scheduler)({
               register: (name, work) =>
                 name !== "scheduled-tasks"
@@ -1058,15 +1020,11 @@ it.effect.each([
                       ),
                     ),
             }),
-=======
-            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
->>>>>>> v0.1.16-nightly.20261210.5992
           ),
         ),
       );
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
-<<<<<<< HEAD
         const { task } = yield* service.upsert({
           title: "Triage",
           prompt: "Triage new issues",
@@ -1115,7 +1073,57 @@ it.effect.each([
         ),
       ),
     ),
-=======
+);
+
+it.effect.each([
+  { state: "departed", retarget: false, enabled: false },
+  { state: "departing", retarget: false, enabled: true },
+  { state: "departed", retarget: true, enabled: true },
+] as const)(
+  "a run refused because its thread is $state (retargeted mid-run: $retarget) leaves the task enabled: $enabled",
+  (move) =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:test");
+      const sending = yield* Deferred.make<void>();
+      const retargeted = yield* Deferred.make<void>();
+      const layer = layerScheduledTaskWithNoopHooks.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(projectId)),
+              sendToThread: (input) =>
+                (move.retarget
+                  ? Deferred.succeed(sending, undefined).pipe(
+                      Effect.andThen(Deferred.await(retargeted)),
+                    )
+                  : Effect.void
+                ).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new Orchestrator.OrchestratorThreadMovedError({
+                        commandId: input.commandId,
+                        threadId: input.threadId,
+                        label: "Work laptop",
+                        state: move.state,
+                      }),
+                    ),
+                  ),
+                ),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
         const input = {
           id: ScheduledTaskId.make("task:moved"),
           title: "Claim credits",
@@ -1146,7 +1154,6 @@ it.effect.each([
         assert.equal(stored?.nextRunAt === null, !move.enabled);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
->>>>>>> v0.1.16-nightly.20261210.5992
 );
 
 it.effect("refuses saving an enabled task above the policy ceiling", () =>

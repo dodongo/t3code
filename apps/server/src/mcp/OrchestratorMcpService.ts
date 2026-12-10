@@ -15,11 +15,7 @@ import {
   type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-<<<<<<< HEAD
-=======
-  TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
->>>>>>> v0.1.16-nightly.20261210.5992
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -75,11 +71,7 @@ import {
   ThreadId,
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
-<<<<<<< HEAD
-=======
   liveQuestionRequestIds,
-  SECRET_REQUEST_UNSAVED_NOTE,
->>>>>>> v0.1.16-nightly.20261210.5992
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -147,11 +139,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
-<<<<<<< HEAD
-=======
 import * as SpawnGroup from "./spawnGroup.ts";
-import * as Metrics from "../observability/Metrics.ts";
->>>>>>> v0.1.16-nightly.20261210.5992
 import {
   interactionModeRank,
   refuseAgentModePick,
@@ -2784,24 +2772,7 @@ const make = Effect.gen(function* () {
       const { parent, limits } = yield* loadCaller(scope, []);
       const settings = yield* profiles.readCapabilitySettings(scope, input.profile);
       const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
-<<<<<<< HEAD
-      const providers = yield* listInWorkspace(cwd);
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
-      const profileCapabilities = yield* profiles.listProfileCapabilities({
-        scope,
-        settings,
-        profileName: input.profile,
-        callerProfileName: parent?.thread.delegationProfile,
-        providers,
-        orchestrationCapableInstanceIds,
-        projectId: parent?.thread.projectId,
-        runtimeMode: limits.runtimeMode,
-      });
-=======
-      const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
-      );
       const enabledForCaller = (provider: ServerProvider) =>
         parent === undefined ||
         resolveProjectProviderInstanceEnabled(
@@ -2810,7 +2781,6 @@ const make = Effect.gen(function* () {
           provider.instanceId,
         );
       const cachedProviders = yield* loadProviders;
-      // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
       const unhealthy = cachedProviders.filter(
         (provider) =>
           provider.enabled &&
@@ -2824,26 +2794,17 @@ const make = Effect.gen(function* () {
         (provider) => providerRegistry.refreshInstance(provider.instanceId),
         { concurrency: "unbounded", discard: true },
       );
-      const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
-      const unscanned =
-        cwd === undefined
-          ? []
-          : machineProviders.filter(
-              (provider) =>
-                provider.enabled &&
-                !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
-            );
-      if (cwd !== undefined && unscanned.length > 0) {
-        yield* Effect.forEach(unscanned, (provider) => scanWorkspace(provider.instanceId, cwd), {
-          concurrency: "unbounded",
-          discard: true,
-        });
-      }
-      const providers = withWorkspaceModels(
-        unscanned.length > 0 ? yield* loadProviders : machineProviders,
-        cwd,
-      );
->>>>>>> v0.1.16-nightly.20261210.5992
+      const providers = yield* listInWorkspace(cwd);
+      const profileCapabilities = yield* profiles.listProfileCapabilities({
+        scope,
+        settings,
+        profileName: input.profile,
+        callerProfileName: parent?.thread.delegationProfile,
+        providers,
+        orchestrationCapableInstanceIds,
+        projectId: parent?.thread.projectId,
+        runtimeMode: limits.runtimeMode,
+      });
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
@@ -3708,22 +3669,17 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError((error) =>
-<<<<<<< HEAD
             error._tag === "OrchestratorCommandRejectedError" &&
             error.retryableRefusal !== undefined
               ? failure("invalid_request", error.retryableRefusal)
               : isThreadManagementError(error)
                 ? threadManagementFailure(error)
-=======
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : error._tag === "OrchestratorSteerBlockedByQuestionError"
-                ? failure("thread_not_sendable", error.message)
->>>>>>> v0.1.16-nightly.20261210.5992
-                : failure(
-                    "orchestration_error",
-                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
+                : error._tag === "OrchestratorSteerBlockedByQuestionError"
+                  ? failure("thread_not_sendable", error.message)
+                  : failure(
+                      "orchestration_error",
+                      `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                    ),
           ),
         );
       const { title, profileNotice } = yield* profiles.finishThreadSend(
