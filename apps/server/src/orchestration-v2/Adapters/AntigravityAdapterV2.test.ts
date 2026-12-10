@@ -2540,8 +2540,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ],
         });
         yield* run.startTurn(1, false);
-        yield* run.throughPromptSettled;
+        const settled = yield* run.throughPromptSettled;
         if (background) {
+          const promoted = settled.findLast(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === tool.toolCallId,
+          );
+          assert.deepInclude(
+            promoted?.type === "turn_item.updated" ? promoted.turnItem : undefined,
+            { type: "dynamic_tool", background: true },
+          );
           yield* TestClock.adjust("10 seconds");
           const pending = yield* Queue.clear(run.events);
           assert.isFalse(pending.some((event) => event.type === "turn.terminal"));

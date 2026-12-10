@@ -2723,6 +2723,7 @@ function shouldPersistToolUpdate(
     previous === undefined ||
     previous.status !== next.status ||
     previous.title !== next.title ||
+    acpToolCallIsBackground(previous) !== acpToolCallIsBackground(next) ||
     toolCallVisibleOutputChanged(previous, next) ||
     skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
   context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);
