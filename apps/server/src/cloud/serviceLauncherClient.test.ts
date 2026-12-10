@@ -9,7 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { SERVICE_LOG_MAX_BYTES } from "../serviceLauncher.ts";
 import { BOOT_SERVICE_PLIST_FILE } from "./bootService.ts";
 import {

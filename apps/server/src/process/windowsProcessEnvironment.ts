@@ -2,7 +2,7 @@ import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-import type * as ProcessRunner from "../processRunner.ts";
+import type * as ProcessRunner from "@t3tools/shared/processRunner";
 
 const QUERY_TIMEOUT = Duration.seconds(10);
 const QUERY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
