@@ -12,12 +12,9 @@ import {
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
-<<<<<<< HEAD
 import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
 import { checkLaunchWorkspace } from "../../../fork/mcp/agentToolGuards.ts";
-=======
 import type { Tool } from "effect/ai";
->>>>>>> v0.1.16-nightly.20261210.5992
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -334,66 +331,7 @@ const launchesThread = McpToolAccess.startsThreads(
                         message: "The project was not found.",
                       }),
                     ),
-<<<<<<< HEAD
-                ),
-              );
-        }
-        const projectSettings =
-          replaying || project === undefined
-            ? undefined
-            : yield* ServerSettings.ServerSettingsService.pipe(
-                Effect.flatMap((settings) => settings.getSettings),
-                Effect.mapError(unavailable),
-                Effect.map(
-                  (settings) => resolveProjectSettings(settings, projectId, project).settings,
-                ),
-              );
-        // An outside caller that names no workspace follows the new-threads-in-a-worktree
-        // default, as the composer does.
-        yield* checkLaunchWorkspace({
-          workspaceStrategy,
-          replaying,
-          hasMessage: input.message !== undefined || attachments.length > 0,
-          messageId,
-          loadRuns: () =>
-            context.threads.getThreadRecords(threadId, ["runs"]).pipe(Effect.mapError(unavailable)),
-        });
-        const requestedStrategy =
-          workspaceStrategy === undefined &&
-          caller === undefined &&
-          project !== undefined &&
-          projectSettings !== undefined &&
-          (projectSettings.defaultThreadEnvMode ??
-            (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
-            ? (yield* checkAgentWorkspace({ request: "default" })) === "root"
-              ? { type: "root" as const }
-              : yield* defaultWorktreeStrategy(project.workspaceRoot)
-            : workspaceStrategy;
-        // An omitted startFromOrigin follows the new-worktree setting, as the composer and
-        // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
-        const strategy =
-          projectSettings !== undefined &&
-          requestedStrategy?.type === "worktree" &&
-          requestedStrategy.startFromOrigin === undefined
-            ? {
-                ...requestedStrategy,
-                startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
-              }
-            : requestedStrategy;
-        // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
-        if (!replaying && strategy?.type === "worktree")
-          yield* ThreadLaunch.ThreadLaunchService.pipe(
-            Effect.flatMap((launches) =>
-              launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
-            ),
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
-=======
                   onSome: Effect.succeed,
->>>>>>> v0.1.16-nightly.20261210.5992
                 }),
               ),
             );
@@ -407,6 +345,14 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             }
           : input.workspaceStrategy;
+      yield* checkLaunchWorkspace({
+        workspaceStrategy,
+        replaying,
+        hasMessage: input.message !== undefined || attachments.length > 0,
+        messageId,
+        loadRuns: () =>
+          context.threads.getThreadRecords(threadId, ["runs"]).pipe(Effect.mapError(unavailable)),
+      });
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
@@ -488,7 +434,9 @@ const launchesThread = McpToolAccess.startsThreads(
         projectSettings !== undefined &&
         (projectSettings.defaultThreadEnvMode ??
           (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
-          ? yield* defaultWorktreeStrategy(project.workspaceRoot)
+          ? (yield* checkAgentWorkspace({ request: "default" })) === "root"
+            ? { type: "root" as const }
+            : yield* defaultWorktreeStrategy(project.workspaceRoot)
           : workspaceStrategy;
       // An omitted startFromOrigin follows the new-worktree setting, as the composer and
       // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.

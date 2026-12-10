@@ -573,21 +573,18 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
-<<<<<<< HEAD
 export const OrchestrationV2DeniedSkills = Schema.Array(SkillName);
 
 const delegatedSkillPolicyFields = {
   deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
   delegationProfile: Schema.optional(DelegationProfileName),
 };
-=======
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
->>>>>>> v0.1.16-nightly.20261210.5992
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -1306,9 +1303,7 @@ const PendingBackgroundTaskFields = {
    * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
    */
   awaited: Schema.optional(Schema.Literal(true)),
-<<<<<<< HEAD
   detached: Schema.optional(Schema.Literal(true)),
-=======
   /**
    * Awaited work that ends only after a person acts outside the thread, such as opening a
    * sign-in link. The thread asks for input instead of showing Working; the wake stays automatic.
@@ -1316,7 +1311,6 @@ const PendingBackgroundTaskFields = {
   needsUserAction: Schema.optional(Schema.Literal(true)),
   /** When `needsUserAction` was last turned on, stamped by the projection. */
   needsUserActionAt: Schema.optional(IsoDateTime),
->>>>>>> v0.1.16-nightly.20261210.5992
 };
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(

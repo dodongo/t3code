@@ -169,13 +169,10 @@ export interface McpInvocationScope {
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
   readonly workflows?: boolean;
-<<<<<<< HEAD
   /** False while the fork's `delegation.agentWorktrees` is off; `/mcp` reads it per request. */
   readonly agentWorktrees?: boolean;
-=======
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
->>>>>>> v0.1.16-nightly.20261210.5992
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.

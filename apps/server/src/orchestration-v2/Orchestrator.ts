@@ -18322,14 +18322,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
-<<<<<<< HEAD
-          (command.type === "thread.delete" &&
-            (command.onlyIfUnused === true || command.onlyIfIdleBefore !== undefined)),
-=======
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
->>>>>>> v0.1.16-nightly.20261210.5992
+          (command.type === "thread.delete" &&
+            (command.onlyIfUnused === true || command.onlyIfIdleBefore !== undefined)),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,

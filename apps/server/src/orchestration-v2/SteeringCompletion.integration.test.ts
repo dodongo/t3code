@@ -22,11 +22,8 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
-<<<<<<< HEAD
   ScheduledTaskId,
-=======
   type OrchestrationV2Run,
->>>>>>> v0.1.16-nightly.20261210.5992
 } from "@t3tools/contracts";
 import {
   expandAssistantCitationsForProvider,
