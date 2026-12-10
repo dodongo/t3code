@@ -3880,6 +3880,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
+        let spawnedRuntimePolicy = input.runtimePolicy;
         yield* Effect.addFinalizer(() =>
           runtimeScope === undefined
             ? Effect.void
@@ -9710,6 +9711,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           runtimeScope = yield* Scope.make();
           runtimeThreadId = threadId;
+          spawnedRuntimePolicy = input.runtimePolicy;
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -9862,6 +9864,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtime = replacementExit.value.replacementRuntime;
                   runtimeScope = replacementScope;
                   runtimeThreadId = threadId;
+                  spawnedRuntimePolicy = runtimePolicy;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
@@ -9972,10 +9975,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
-        const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
-            return yield* startReplacementAcpRuntime(threadId, (candidate) =>
-              commitReplacementSession(threadId, candidate),
+        const startFreshSession = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          runtimePolicy = spawnedRuntimePolicy,
+        ) {
+          if (
+            threadId !== runtimeThreadId ||
+            !Equal.equals(runtimePolicy, spawnedRuntimePolicy) ||
+            (yield* Ref.get(runtimeRestartRequired))
+          ) {
+            return yield* startReplacementAcpRuntime(
+              threadId,
+              (candidate) => commitReplacementSession(threadId, candidate),
+              runtimePolicy,
             );
           }
           const started = yield* runtime.newSession(
@@ -11139,11 +11151,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             hasT3Mcp: mcpSession !== undefined,
-<<<<<<< HEAD
-=======
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
-            hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
->>>>>>> v0.1.16-nightly.20261210.5992
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
@@ -12548,15 +12555,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const previousItemIdentityVersion = itemIdentityVersion;
                     itemIdentityVersion = 2;
                     prepareTerminalEnvironment(yield* readMcpContext(threadInput.threadId));
-<<<<<<< HEAD
-                    yield* startReplacementAcpRuntime(
-                      threadInput.threadId,
-                      (candidate) => commitReplacementSession(threadInput.threadId, candidate),
-                      threadInput.runtimePolicy,
-                    ).pipe(
-=======
-                    yield* startFreshSession(threadInput.threadId).pipe(
->>>>>>> v0.1.16-nightly.20261210.5992
+                    yield* startFreshSession(threadInput.threadId, threadInput.runtimePolicy).pipe(
                       Effect.tapError(() =>
                         Effect.sync(() => {
                           itemIdentityVersion = previousItemIdentityVersion;

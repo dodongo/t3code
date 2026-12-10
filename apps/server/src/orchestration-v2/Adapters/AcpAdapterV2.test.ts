@@ -854,6 +854,7 @@ function assertReinjectedInstructions(
 ) {
   const text = blocks[0]?.text ?? "";
   assert.include(text, "ACP fallback:");
+  assert.notInclude(text, "## T3 Code browser");
   assert.include(text, `<user_request>\n${request}\n</user_request>`);
   assert.include(blocks[1]?.text ?? "", "<runtime_info>");
 }
@@ -2427,17 +2428,12 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(whitespaceCommand.prompt, "<t3_code_instructions>");
         const firstDefault = yield* runTurn(2, defaultPolicy, "First default request.");
         assert.equal(firstDefault.textBlockCount, 2);
-<<<<<<< HEAD
         assert.include(
           firstDefault.prompt,
           "<user_request>\nFirst default request.\n</user_request>",
         );
         assert.include(firstDefault.prompt, "ACP fallback:");
-=======
-        assert.include(firstDefault.prompt, "T3 Code interaction mode: Default");
         assert.notInclude(firstDefault.prompt, "## T3 Code browser");
-        assert.include(firstDefault.prompt, "T3 Code orchestration");
->>>>>>> v0.1.16-nightly.20261210.5992
         assert.include(firstDefault.prompt, "<runtime_info>");
         assert.notInclude(
           firstDefault.methods,
@@ -7306,13 +7302,21 @@ describe("AcpAdapterV2", () => {
       yield* runtime.ensureThread({
         threadId,
         modelSelection,
-        runtimePolicy,
+        runtimePolicy: { ...runtimePolicy },
         existingProviderThread: { ...rolledBack.providerThread, nativeThreadRef: null },
         forceNewNativeThread: true,
       });
 
       // Closing the agent's process closes the PTYs of the dev servers it started.
       assert.equal(closedRuntimes, 0);
+
+      yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy: { ...runtimePolicy, runtimeMode: "approval-required" },
+        forceNewNativeThread: true,
+      });
+      assert.equal(closedRuntimes, 1);
     }).pipe(Effect.provide(layerTest)),
   );
 

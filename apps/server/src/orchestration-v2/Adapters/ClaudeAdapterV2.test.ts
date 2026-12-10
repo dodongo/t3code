@@ -85,13 +85,6 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-<<<<<<< HEAD
-=======
-import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
->>>>>>> v0.1.16-nightly.20261210.5992
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
@@ -795,18 +788,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
 });
 
 describe("ClaudeAdapterV2 T3 tool instructions", () => {
-<<<<<<< HEAD
   const options = (mcp: boolean) =>
-=======
-  const NOT_INSTALLED_BROWSER_RULE =
-    "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.";
-  const options = (input: {
-    readonly mcp: boolean;
-    readonly deviceToolsAvailable: boolean;
-    readonly browserToolsAvailable?: boolean;
-    readonly agentFeedback?: "off" | "on-request" | "auto";
-  }) =>
->>>>>>> v0.1.16-nightly.20261210.5992
     ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-thread-claude-tools",
@@ -815,22 +797,15 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
       ...(mcp
         ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
         : {}),
-<<<<<<< HEAD
-=======
-      deviceToolsAvailable: input.deviceToolsAvailable,
-      browserToolsAvailable: input.browserToolsAvailable ?? false,
-      agentFeedback: input.agentFeedback ?? "off",
-      environment: {},
->>>>>>> v0.1.16-nightly.20261210.5992
     });
 
-<<<<<<< HEAD
   it("identifies T3's MCP server without adding tool-specific instructions", () => {
     const append = (mcp: boolean) =>
       (options(mcp).systemPrompt as { readonly append?: string }).append ?? "";
     const prompt = append(true);
     assert.equal(prompt, append(false));
     assert.include(prompt, "T3 Code's MCP server, t3-code");
+    assert.notInclude(prompt, "## T3 Code browser");
     for (const tool of ["delegate_task", "t3_background_wait", "send_to_user", "device_open"]) {
       assert.notInclude(prompt, tool);
     }
@@ -839,99 +814,6 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
   it("leaves tool guidance on demand for native subagents", () => {
     assert.isUndefined(options(true).hooks?.SubagentStart);
     assert.isUndefined(options(false).hooks?.SubagentStart);
-=======
-  it("gives a session with device or browser access that block, and the ToolSearch line for devices", () => {
-    const text = append({ mcp: true, deviceToolsAvailable: true });
-    assert.include(text, T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-    assert.include(text, "Use `delegate_task`");
-    assert.include(
-      append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true }),
-      `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
-    );
-  });
-
-  it("leaves the device and browser blocks out without that access or without T3 tools", () => {
-    const withoutAccess = append({ mcp: true, deviceToolsAvailable: false });
-    assert.notInclude(withoutAccess, "## T3 Code devices");
-    assert.notInclude(withoutAccess, "## T3 Code browser");
-    const withoutMcp = append({
-      mcp: false,
-      deviceToolsAvailable: true,
-      browserToolsAvailable: true,
-    });
-    assert.notInclude(withoutMcp, "## T3 Code devices");
-    assert.notInclude(withoutMcp, "## T3 Code browser");
-  });
-
-  it("gives native subagents browser and device blocks only with the corresponding access", async () => {
-    // Subagents start from their task prompt, not the parent's system prompt.
-    const subagentContext = (input: Parameters<typeof options>[0]) =>
-      Promise.all(
-        (options(input).hooks?.SubagentStart ?? []).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "SubagentStart",
-                agent_id: "agent-1",
-                agent_type: "general-purpose",
-                session_id: "native-thread-claude-devices",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          ),
-        ),
-      );
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), [
-      {
-        hookSpecificOutput: {
-          hookEventName: "SubagentStart",
-          additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        },
-      },
-    ]);
-    for (const deviceToolsAvailable of [false, true]) {
-      const result = await subagentContext({
-        mcp: true,
-        deviceToolsAvailable,
-        browserToolsAvailable: true,
-      });
-      assert.deepEqual(result, [
-        {
-          hookSpecificOutput: {
-            hookEventName: "SubagentStart",
-            additionalContext: [
-              `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
-              ...(deviceToolsAvailable ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
-            ].join("\n\n"),
-          },
-        },
-      ]);
-    }
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: false }), []);
-    assert.deepEqual(
-      await subagentContext({
-        mcp: false,
-        deviceToolsAvailable: true,
-        browserToolsAvailable: true,
-      }),
-      [],
-    );
-    assert.deepEqual(await subagentContext({ mcp: false, deviceToolsAvailable: true }), []);
-    // A custom subagent can lack T3 tools even when this session has them.
-    assert.notInclude(
-      JSON.stringify(
-        await subagentContext({
-          mcp: true,
-          deviceToolsAvailable: true,
-          agentFeedback: "auto",
-        }),
-      ),
-      "t3_feedback",
-    );
->>>>>>> v0.1.16-nightly.20261210.5992
   });
 });
 

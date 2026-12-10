@@ -106,14 +106,9 @@ export async function loadMcpBridge(
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: {
       env: {
-<<<<<<< HEAD
+        T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
         T3_MCP_URL: options.omitCredentials ? undefined : "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: options.omitCredentials ? undefined : "fixture-token",
-=======
-        T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
-        T3_MCP_URL: "http://fixture.invalid/mcp",
-        T3_MCP_BEARER_TOKEN: "fixture-token",
->>>>>>> v0.1.16-nightly.20261210.5992
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
         T3_PI_RUNTIME_INSTRUCTIONS: JSON.stringify(options.instructions),
