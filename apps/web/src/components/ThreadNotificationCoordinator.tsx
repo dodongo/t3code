@@ -172,7 +172,14 @@ export function startThreadNotifications(
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
     const watching = document.visibilityState === "visible" && document.hasFocus();
-    if (watching && active.environmentId === environmentId && active.threadId === thread.id) return;
+    const threadRef = { environmentId, threadId: thread.id };
+    if (
+      watching &&
+      active.environmentId === environmentId &&
+      active.threadId === thread.id &&
+      !isThreadPoppedOut(threadRef)
+    )
+      return;
     const title =
       kind === "completion"
         ? m(msg("Thread completed"))
@@ -190,22 +197,8 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
-<<<<<<< HEAD
-    if (inAppNotificationsEnabled && watching) {
-=======
-    const threadRef = { environmentId, threadId: thread.id };
-    // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
-    if (
-      inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      // The main window has only a placeholder for a popped-out thread.
-      (active.environmentId !== environmentId ||
-        active.threadId !== thread.id ||
-        isThreadPoppedOut(threadRef))
-    ) {
->>>>>>> v0.1.16-nightly.20261210.5992
+    if (inAppNotificationsEnabled && watching) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),

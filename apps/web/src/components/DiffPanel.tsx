@@ -486,10 +486,6 @@ export default function DiffPanel({
     );
   }, [storedDiffSelection, orderedTurnDiffSummaries, routeThreadRef]);
 
-<<<<<<< HEAD
-  const turnSelection = diffSelection.kind === "turn" ? diffSelection : null;
-  const followsLatestTurn = turnSelection?.turnId === null;
-=======
   // A side chat's or subagent's tool call lives on its own thread, whose runs the parent lacks.
   const toolCallThread = useQuietThreadProjection(
     toolCallSelection && routeThreadRef && toolCallSelection.threadId !== routeThreadRef.threadId
@@ -517,8 +513,8 @@ export default function DiffPanel({
     useDiffPanelStore.getState().selectGitScope(routeThreadRef, "branch");
   }, [toolCallRolledBack, routeThreadRef]);
 
-  const selectedRunId = diffSelection.kind === "turn" ? diffSelection.turnId : null;
->>>>>>> v0.1.16-nightly.20261210.5992
+  const turnSelection = diffSelection.kind === "turn" ? diffSelection : null;
+  const followsLatestTurn = turnSelection?.turnId === null;
   const selectedGitScope =
     diffSelection.kind === "unstaged" || diffSelection.kind === "commit"
       ? diffSelection.kind
