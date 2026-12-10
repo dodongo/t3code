@@ -592,7 +592,6 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
           cwd: profileDirectory,
         }),
         mcpServers: [],
-<<<<<<< HEAD
         clientCapabilities: {},
         clientInfo: { name: "test", version: "1.0.0" },
         protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
@@ -600,10 +599,6 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
       });
       const dispatched = yield* Deferred.make<void>();
       const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
-=======
-      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
-      const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }), {
->>>>>>> v0.1.16-nightly.20261210.5992
         startImmediately: true,
       });
 
@@ -613,7 +608,9 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
       );
       assert.deepEqual(calls, []);
       yield* runtime.cancel;
-      yield* Fiber.join(prompt);
+      assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
+      assert.isTrue(yield* Deferred.isDone(dispatched));
+      assert.deepEqual(calls, ["cancel"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

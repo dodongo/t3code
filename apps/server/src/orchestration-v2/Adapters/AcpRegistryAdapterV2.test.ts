@@ -1650,22 +1650,7 @@ describe("AcpRegistryAdapterV2", () => {
         const promptBlocks = (ordinal: number) => [
           {
             type: "text",
-<<<<<<< HEAD
             text: "test prompt",
-=======
-            text:
-              ordinal === 1
-                ? t3AcpPromptWithInstructions({
-                    prompt: "test prompt",
-                    state: {
-                      interactionMode: "default",
-                      hasT3Mcp: false,
-                      hasDeviceTools: false,
-                      hasBrowserTools: false,
-                    },
-                  })
-                : "test prompt",
->>>>>>> v0.1.16-nightly.20261210.5992
           },
           ...(ordinal === 1 ? [runtimeInstructions] : []),
         ];

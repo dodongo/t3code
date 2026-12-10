@@ -86,58 +86,21 @@ describe("Pi runtime instructions", () => {
     "appends delegation instructions with MCP credentials omitted: %s",
     async (omitCredentials) => {
       const instructions = "Follow delegation guidance.";
-      const bridge = await loadMcpBridge({ instructions, omitCredentials });
+      const bridge = await loadMcpBridge({
+        browserToolsAvailable: true,
+        instructions,
+        omitCredentials,
+      });
       const hook = bridge.handlers.get("before_agent_start")!;
       const sections: Record<string, string> = {};
       const ctx = { ui: { notify: assert.fail } };
       await hook({ systemPrompt: "base", systemPromptOptions: { sections } }, ctx);
       assert.equal(sections.t3_code_runtime, instructions);
-      assert.lengthOf(
-        (await hook({ systemPrompt: "base" }, ctx))!.systemPrompt.split(instructions),
-        2,
-      );
+      const result = await hook({ systemPrompt: "base" }, ctx);
+      assert.lengthOf(result!.systemPrompt.split(instructions), 2);
+      assert.notInclude(result!.systemPrompt, "## T3 Code browser");
     },
-<<<<<<< HEAD
   );
-=======
-  ])("appends guidance $name", async ({ events }) => {
-    const bridge = await loadMcpBridge({ browserToolsAvailable: true });
-    const hook = bridge.handlers.get("before_agent_start")!;
-    for (const event of events) {
-      const result = await hook(event, { ui: { notify: assert.fail } });
-      assert.isDefined(result);
-      assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
-      assert.include(result!.systemPrompt, "orchestrator_capabilities");
-      assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
-      assert.include(result!.systemPrompt, "## T3 Code browser");
-      const withoutBrowser = await loadMcpBridge();
-      assert.notInclude(
-        (await withoutBrowser.handlers.get("before_agent_start")!(event, {
-          ui: { notify: assert.fail },
-        }))!.systemPrompt,
-        "## T3 Code browser",
-      );
-      const sections = {};
-      await hook(
-        { systemPrompt: "base", systemPromptOptions: { sections } },
-        { ui: { notify: assert.fail } },
-      );
-      assert.include(JSON.stringify(sections), "## T3 Code browser");
-    }
-  });
-
-  it("sets the guidance section on Pi builds with prompt sections", async () => {
-    const bridge = await loadMcpBridge();
-    const sections: Record<string, string> = {};
-    const result = await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "base", systemPromptOptions: { sections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.isUndefined(result);
-    assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
-    assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
-  });
->>>>>>> v0.1.16-nightly.20261210.5992
 });
 
 describe("Pi image media types", () => {
@@ -795,7 +758,7 @@ describe("Pi skill references", () => {
         },
       );
       const result = await (handlers.get("input") as InputHook)(
-        { text: "Use $private:denied and $allowed" },
+        { text: "Use $private:denied, then $allowed." },
         { ui: { notify: assert.fail } },
       );
       assert.include(result?.text ?? "", "ALLOWED_MARKER");
