@@ -1,12 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off
 // Runs the fork's own tests: test files added or renamed since the upstream release tag, within
-// the pre-push budget. It refuses a Node major other than package.json's engines and stops a run
-// that goes idle. Upstream's tests are upstream's to maintain, so the fork never runs them.
+// the pre-push budget. After a sync, --sync also runs upstream's tests for the files the fork
+// changes, minus the ones in fork-sync-skips.json. It refuses a Node major other than
+// package.json's engines and stops a run that goes idle.
 //
-//   node scripts/fork-tests.ts
+//   node scripts/fork-tests.ts          the fork's own tests, as pre-push runs them
+//   node scripts/fork-tests.ts --sync   also upstream's tests for fork-changed files
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -15,9 +16,17 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 export const gateBudgetMs = 60_000;
 /** Per-test limit, stretched only while the machine is overloaded. */
 export const gateTestLimitMs = 2_000;
-const idleLimitMs = 30_000;
+const gateIdleLimitMs = 30_000;
+const syncIdleLimitMs = 150_000;
 const testFile = /\.test\.[cm]?[jt]sx?$/;
 const contractTestFile = /\.contract\.test\.[cm]?[jt]sx?$/;
+const sourceExtension = /\.[cm]?[jt]sx?$/;
+
+export interface SyncSkip {
+  readonly file: string;
+  readonly test: string;
+  readonly reason: string;
+}
 
 /**
  * The fork's own tests: test files added or renamed since the upstream release tag, except
@@ -38,6 +47,62 @@ export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
   return files.sort();
 }
 
+/**
+ * Upstream's tests for the files the fork changes: upstream test files the fork modified, and
+ * upstream test files beside a modified source file whose name starts with that file's stem,
+ * such as `Foo.test.ts` and `Foo.integration.test.ts` for `Foo.ts`. Contract tests stay out.
+ */
+export function upstreamTestFilesForChanges(
+  modified: ReadonlyArray<string>,
+  upstreamFiles: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const testsByDirectory = new Map<string, Array<string>>();
+  for (const file of upstreamFiles) {
+    if (!testFile.test(file) || contractTestFile.test(file)) continue;
+    const directory = NodePath.posix.dirname(file);
+    testsByDirectory.set(directory, [...(testsByDirectory.get(directory) ?? []), file]);
+  }
+  const selected = new Set<string>();
+  for (const file of modified) {
+    if (testFile.test(file)) {
+      if (!contractTestFile.test(file)) selected.add(file);
+      continue;
+    }
+    const name = NodePath.posix.basename(file);
+    if (!sourceExtension.test(name)) continue;
+    const prefix = `${name.replace(sourceExtension, "")}.`;
+    for (const test of testsByDirectory.get(NodePath.posix.dirname(file)) ?? []) {
+      if (NodePath.posix.basename(test).startsWith(prefix)) selected.add(test);
+    }
+  }
+  return [...selected].sort();
+}
+
+export function readSyncSkips(raw: string): ReadonlyArray<SyncSkip> {
+  const parsed: unknown = JSON.parse(raw);
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(
+      (entry) =>
+        typeof entry?.file === "string" &&
+        typeof entry?.test === "string" &&
+        typeof entry?.reason === "string",
+    )
+  ) {
+    throw new Error("fork-sync-skips.json must be an array of { file, test, reason }");
+  }
+  return parsed;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** A vitest `-t` pattern that matches every test except the skipped ones. */
+export function skipPattern(skips: ReadonlyArray<SyncSkip>): string {
+  return `^(?!.*(?:${skips.map((skip) => escapeRegExp(skip.test)).join("|")})).*$`;
+}
+
 /** The environment for the test run, without ambient GitHub credentials. */
 export function testEnvironment(inherited: Readonly<NodeJS.ProcessEnv>): NodeJS.ProcessEnv {
   const env = { ...inherited };
@@ -56,7 +121,9 @@ function gitOutput(args: ReadonlyArray<string>): string {
   const result = NodeChildProcess.spawnSync("git", ["-c", "core.quotePath=false", ...args], {
     cwd: root,
     encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
   });
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`git ${args.join(" ")} exited with ${result.status}: ${result.stderr.trim()}`);
   }
@@ -77,7 +144,8 @@ function requireEnginesNode(): void {
 function runTests(
   args: ReadonlyArray<string>,
   env: NodeJS.ProcessEnv,
-  stop: AbortSignal,
+  idleLimitMs: number,
+  stop?: AbortSignal,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(NodePath.join(root, "node_modules/.bin/vp"), args, {
@@ -95,7 +163,7 @@ function runTests(
         if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
       }
     };
-    stop.addEventListener("abort", killGroup, { once: true });
+    stop?.addEventListener("abort", killGroup, { once: true });
     let lastOutput = Date.now();
     child.stdout.on("data", (chunk) => {
       lastOutput = Date.now();
@@ -113,14 +181,56 @@ function runTests(
     }, 1000);
     child.on("close", (code) => {
       clearInterval(watchdog);
-      stop.removeEventListener("abort", killGroup);
+      stop?.removeEventListener("abort", killGroup);
       resolve(code ?? 1);
     });
   });
 }
 
+function nulSeparated(output: string): ReadonlyArray<string> {
+  return output.split("\0").filter(Boolean);
+}
+
+async function runSync(base: string, forkFiles: ReadonlyArray<string>): Promise<number> {
+  const skips = readSyncSkips(
+    NodeFS.readFileSync(NodePath.join(root, "scripts/fork-sync-skips.json"), "utf8"),
+  );
+  const upstreamFiles = nulSeparated(gitOutput(["ls-tree", "-r", "-z", "--name-only", base]));
+  for (const { file } of skips) {
+    if (!upstreamFiles.includes(file)) throw new Error(`Sync skip names no upstream test: ${file}`);
+  }
+  const upstream = upstreamTestFilesForChanges(
+    nulSeparated(
+      gitOutput(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=M", base, "HEAD"]),
+    ),
+    upstreamFiles,
+  );
+  const started = performance.now();
+  const code = await runTests(
+    [
+      "test",
+      "run",
+      "--reporter=verbose",
+      "--maxWorkers=50%",
+      ...(skips.length === 0 ? [] : ["-t", skipPattern(skips)]),
+      ...forkFiles,
+      ...upstream,
+    ],
+    {
+      ...testEnvironment(process.env),
+    },
+    syncIdleLimitMs,
+  );
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  console.log(
+    `fork-tests: ${forkFiles.length} fork and ${upstream.length} upstream test files since ${base}, ${skips.length} skipped tests: exit ${code}, ${seconds}s`,
+  );
+  return code;
+}
+
 async function main(argv: ReadonlyArray<string>): Promise<number> {
-  if (argv.length > 0) throw new Error("Usage: node scripts/fork-tests.ts");
+  const sync = argv.length === 1 && argv[0] === "--sync";
+  if (argv.length > 0 && !sync) throw new Error("Usage: node scripts/fork-tests.ts [--sync]");
   requireEnginesNode();
   const started = performance.now();
   const base = gitOutput(["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]).trim();
@@ -128,14 +238,15 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     gitOutput(["diff", "--name-status", "-z", "--find-renames", "--diff-filter=AR", base, "HEAD"]),
   );
   if (files.length === 0) throw new Error(`No fork test files found since ${base}.`);
+  if (sync) return runSync(base, files);
   const budget = AbortSignal.timeout(gateBudgetMs);
   const code = await runTests(
     ["test", "run", "--reporter=verbose", "--fileParallelism", "--maxWorkers=50%", ...files],
     {
       ...testEnvironment(process.env),
       FORK_TEST_LIMIT_MS: String(gateTestLimitMs),
-      T3CODE_RENDER_REPORT_DIR: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-renders-")),
     },
+    gateIdleLimitMs,
     budget,
   );
   const seconds = ((performance.now() - started) / 1000).toFixed(1);

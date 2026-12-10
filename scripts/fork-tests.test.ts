@@ -1,6 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { forkTestFiles, testEnvironment } from "./fork-tests.ts";
+import {
+  forkTestFiles,
+  readSyncSkips,
+  skipPattern,
+  testEnvironment,
+  upstreamTestFilesForChanges,
+} from "./fork-tests.ts";
 
 describe("testEnvironment", () => {
   it("removes ambient GitHub credentials without changing the parent environment", () => {
@@ -38,5 +44,55 @@ describe("forkTestFiles", () => {
 
   it("fails on a truncated rename entry", () => {
     assert.throws(() => forkTestFiles("R100\0apps/web/old.test.tsx\0"), "Truncated");
+  });
+});
+
+describe("upstreamTestFilesForChanges", () => {
+  const upstream = [
+    "apps/server/src/Foo.ts",
+    "apps/server/src/Foo.test.ts",
+    "apps/server/src/Foo.integration.test.ts",
+    "apps/server/src/FooBar.test.ts",
+    "apps/server/src/Foo.contract.test.ts",
+    "apps/server/src/nested/Foo.test.ts",
+    "apps/web/src/Bar.test.tsx",
+    "apps/web/src/Baz.browser.test.tsx",
+  ];
+
+  it("selects upstream tests beside each modified source and modified upstream tests", () => {
+    assert.deepEqual(
+      upstreamTestFilesForChanges(
+        ["apps/server/src/Foo.ts", "apps/web/src/Baz.browser.test.tsx", "README.md"],
+        upstream,
+      ),
+      [
+        "apps/server/src/Foo.integration.test.ts",
+        "apps/server/src/Foo.test.ts",
+        "apps/web/src/Baz.browser.test.tsx",
+      ],
+    );
+  });
+
+  it("leaves out contract tests even when the fork modified them", () => {
+    assert.deepEqual(
+      upstreamTestFilesForChanges(["apps/server/src/Foo.contract.test.ts"], upstream),
+      [],
+    );
+  });
+});
+
+describe("skipPattern", () => {
+  it("matches every test name except the skipped ones", () => {
+    const pattern = new RegExp(
+      skipPattern([{ file: "a.test.ts", test: "fails (on macOS)", reason: "upstream" }]),
+    );
+    assert.isFalse(pattern.test("suite fails (on macOS)"));
+    assert.isTrue(pattern.test("suite passes"));
+  });
+});
+
+describe("readSyncSkips", () => {
+  it("rejects an entry without a reason", () => {
+    assert.throws(() => readSyncSkips('[{"file":"a.test.ts","test":"x"}]'));
   });
 });
