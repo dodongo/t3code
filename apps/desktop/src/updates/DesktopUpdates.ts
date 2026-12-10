@@ -47,7 +47,7 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf, newestCliReleaseVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -72,7 +72,6 @@ const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 const UPSTREAM_RELEASES_URL = "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=20";
 const UpstreamReleases = Schema.Array(Schema.Struct({ tag_name: Schema.String }));
-const UPSTREAM_NIGHTLY_TAG = /^v(\d+\.\d+\.\d+)-nightly\.(\d{8}\.\d+)$/;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -1221,17 +1220,16 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(UpstreamReleases)),
       Effect.flatMap((releases) => {
-        const nightly = releases
-          .map(({ tag_name }) => UPSTREAM_NIGHTLY_TAG.exec(tag_name))
-          .find((match) => match !== null);
+        const nightly = newestCliReleaseVersion(releases, "nightly");
         if (nightly === undefined) {
           return logUpdaterWarning("no upstream nightly release among the latest releases");
         }
-        const [tag, base, build] = nightly;
-        return compareSemverVersions(`${base}-dg.${build}`, environment.appVersion) > 0
+        const tag = `v${nightly}`;
+        return compareSemverVersions(nightly.replace("-nightly.", "-dg."), environment.appVersion) >
+          0
           ? updateState((state) => ({
               ...state,
-              availableVersion: tag.replace(/^v/, ""),
+              availableVersion: nightly,
               message: `T3 Code ${tag} is out. This build does not update itself: merge ${tag} into dg/custom and rebuild.`,
             }))
           : Effect.flatMap(currentIsoTimestamp, (checkedAt) =>
