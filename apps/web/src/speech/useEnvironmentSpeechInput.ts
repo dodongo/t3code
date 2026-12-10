@@ -384,7 +384,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async (): Promise<boolean> => {
-    if (latestRef.current.input.disabled) return;
     if (latestRef.current.input.disabled) return false;
     if (setup.downloading) {
       setSetup((current) => ({ ...current, open: true }));
