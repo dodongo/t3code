@@ -426,17 +426,8 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         });
         const runtime = yield* flavor.makeRuntime({
           cwd: profileDirectory,
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: profileDirectory,
-          }),
           mcpServers: [],
-          clientCapabilities: {},
-          clientInfo: { name: "test", version: "1.0.0" },
-          protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
-          onTermination: () => Effect.void,
-        });
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
         const dispatched = yield* Deferred.make<void>();
         const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
           startImmediately: true,
