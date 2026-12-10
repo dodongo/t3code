@@ -93,32 +93,35 @@ export function buildWorkspaceInstructions(
       common.length >= 2 &&
       common[1] !== "" &&
       (sep === "/" ? common[0] === "" : /^[A-Za-z]:$/.test(common[0] ?? ""));
-    const candidate = hasPrefix ? common.join(sep) : undefined;
-    const prefix = candidate === undefined ? undefined : candidate + sep;
-    if (
-      prefix !== undefined &&
-      sanitizedPaths.every((p) => p.startsWith(prefix) && p.length > prefix.length)
-    ) {
-      root = candidate;
-    }
+    if (hasPrefix) root = common.join(sep);
   }
   const cwd = runtimePolicy.cwd === null ? undefined : folderPath(runtimePolicy.cwd);
-  const sameRoot =
-    cwd !== undefined &&
-    root !== undefined &&
-    sep !== undefined &&
-    (cwd === root || (cwd.endsWith(sep) && cwd.slice(0, -1) === root));
-  const head = [
-    "<workspace_folders>",
-    "Multi-folder workspace (run Git commands inside the repo you change; commit each separately).",
-    ...(sameRoot
-      ? [`- cwd / root: ${root}`]
-      : [
-          ...(cwd === undefined ? [] : [`- cwd: ${cwd}`]),
-          ...(root === undefined ? [] : [`- root: ${root}`]),
-        ]),
-  ];
   const tail = ["</workspace_folders>"];
+  const buildHead = (sharedRoot: string | undefined) => {
+    const sameRoot =
+      cwd !== undefined &&
+      sharedRoot !== undefined &&
+      sep !== undefined &&
+      (cwd === sharedRoot || (cwd.endsWith(sep) && cwd.slice(0, -1) === sharedRoot));
+    return [
+      "<workspace_folders>",
+      "Multi-folder workspace (run Git commands inside the repo you change; commit each separately).",
+      ...(sameRoot
+        ? [`- cwd / root: ${sharedRoot}`]
+        : [
+            ...(cwd === undefined ? [] : [`- cwd: ${cwd}`]),
+            ...(sharedRoot === undefined ? [] : [`- root: ${sharedRoot}`]),
+          ]),
+    ];
+  };
+  let head = buildHead(root);
+  if (
+    root !== undefined &&
+    byteLength([...head, ...tail].join("\n")) + 32 > WORKSPACE_INSTRUCTIONS_MAX_BYTES
+  ) {
+    root = undefined;
+    head = buildHead(undefined);
+  }
   const prefixLen = root === undefined ? 0 : root.length + 1;
   const entries = workspace.folders.map((folder, index) => {
     const label = folderLabel(folder.name);

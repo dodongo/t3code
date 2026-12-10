@@ -199,5 +199,24 @@ describe("buildRuntimeInstructions", () => {
     assert.isBelow(shown, 128);
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
+
+    const longRoot = `/${Array.from({ length: 32 }, (_, i) => `${i}-${"a".repeat(60)}`).join("/")}`;
+    const longShared = buildRuntimeInstructions({
+      harness: "Codex",
+      runtimePolicy: {
+        ...base,
+        cwd: `${longRoot}/app`,
+        workspace: {
+          folders: [
+            { name: "api", path: `${longRoot}/api`, isGitRepository: true },
+            { name: "docs", path: `${longRoot}/docs`, isGitRepository: false },
+          ],
+          extraRoots: [],
+        },
+      },
+    });
+    const longBlock = longShared.slice(longShared.indexOf("<workspace_folders>"));
+    assert.isAtMost(new TextEncoder().encode(longBlock).length, 3600);
+    assert.include(longBlock, "</workspace_folders>");
   });
 });
