@@ -10,7 +10,7 @@
       "packages/contracts/src/device.ts",
       "packages/contracts/src/orchestratorMcp.ts"
     ],
-    "reviewed": "4a68c84103da3859d8b363a009216590b1b795ed"
+    "reviewed": "689f274589629306791e7e99a11a215e321b32b4"
   },
   "prompts": {
     "paths": [
