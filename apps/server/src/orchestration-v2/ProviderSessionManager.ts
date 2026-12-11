@@ -3781,6 +3781,19 @@ export const layerWithOptions = (
                 instanceId: input.modelSelection.instanceId,
                 expectedDriver: input.expectedDriver,
               };
+              if (input.runtimePolicy.environment !== undefined) {
+                const adapter = yield* lookupAdapter(target);
+                if (adapter.supportsSessionEnvironment !== true) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause: new SessionEnvironmentUnsupportedError({
+                      driver: adapter.driver,
+                      delegationProfile: input.runtimePolicy.delegationProfile,
+                    }),
+                  });
+                }
+              }
               if (existing !== undefined) {
                 yield* checkDriver(target, existing.runtime.driver);
                 if (existing.deniedSkillsKey !== deniedSkillsKey) {
@@ -3810,15 +3823,7 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-              const refusal =
-                skillDenyListRefusal(adapter, input.runtimePolicy) ??
-                (input.runtimePolicy.environment !== undefined &&
-                adapter.supportsSessionEnvironment !== true
-                  ? new SessionEnvironmentUnsupportedError({
-                      driver: adapter.driver,
-                      delegationProfile: input.runtimePolicy.delegationProfile,
-                    })
-                  : undefined);
+              const refusal = skillDenyListRefusal(adapter, input.runtimePolicy);
               if (refusal !== undefined) {
                 return yield* new ProviderSessionOpenError({
                   instanceId: input.modelSelection.instanceId,

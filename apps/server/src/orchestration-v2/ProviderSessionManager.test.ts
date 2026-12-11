@@ -5885,7 +5885,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 refuses a profile environment on an adapter that cannot set it",
+  "ProviderSessionManagerV2 refuses a profile environment on an adapter that cannot set it, even in a live shared session",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -5894,12 +5894,22 @@ it.effect(
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const now = yield* DateTime.now;
+        const sharedThreadId = ThreadId.make("thread-session-shared");
         const threadId = ThreadId.make("thread-session-profile-environment");
         const providerSessionId = idAllocator.derive.providerSession({
           providerInstanceId: modelSelection.instanceId,
         });
         yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sharedThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          ],
+        });
+        yield* manager.open({
+          threadId: sharedThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
         });
         const refusal = yield* manager
           .open({
@@ -5917,7 +5927,7 @@ it.effect(
           String(refusal.cause),
           'Delegation profile "coworker" sets environment variables, which driver codex cannot pass to its sessions.',
         );
-        assert.equal((yield* Ref.get(state)).openCount, 0);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
     }),
 );
