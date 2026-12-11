@@ -115,7 +115,13 @@ const AgentConfigRevision = TrimmedNonEmptyString.check(Schema.isMaxLength(200))
     "Revision of the deployed agent setup. When it changes, each provider session reopens before its next turn.",
 });
 
+const McpAppAllowedServers = Schema.Array(TrimmedNonEmptyString).check(Schema.isUnique()).annotate({
+  description:
+    "MCP server names allowed to render apps in T3. Omit to allow all servers, or use an empty list to allow none.",
+});
+
 export const forkServerSettingsFields = {
+  mcpAppAllowedServers: Schema.optionalKey(McpAppAllowedServers),
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
   voice: VoiceState.pipe(Schema.withDecodingDefault(Effect.succeed(VOICE_OFF))),
   delegation: DelegationSettings.pipe(
@@ -125,6 +131,7 @@ export const forkServerSettingsFields = {
 };
 
 export const forkServerSettingsPatchFields = {
+  mcpAppAllowedServers: forkServerSettingsFields.mcpAppAllowedServers,
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
   voice: Schema.optionalKey(VoiceState),
   delegation: Schema.optionalKey(DelegationSettings),

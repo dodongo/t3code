@@ -848,7 +848,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
-  Layer.provideMerge(Fork.layer.pipe(Layer.provideMerge(layerServerSettings))),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
@@ -862,6 +861,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.provide(layerNativeTelemetry),
     ),
   ),
+  Layer.provideMerge(Fork.layer.pipe(Layer.provideMerge(layerServerSettings))),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
   // reference, so the runtime layer shares it.
   Layer.provideMerge(ProviderInstallationGate.layer),

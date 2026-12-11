@@ -68,7 +68,7 @@ import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdo
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
+import { mcpAppFromToolItem, mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
   ChatAttachment,
@@ -127,6 +127,7 @@ import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachme
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import { mcpAppServerPolicy } from "../../fork/mcp/mcpAppServerPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
@@ -2266,6 +2267,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ),
       );
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const mcpAppServerAllowed = yield* mcpAppServerPolicy;
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -4935,6 +4937,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const projection = yield* projectCodexDynamicToolItem(item).pipe(
               Effect.provideService(Digest.Digest, digest),
             );
+            const hideUnlistedAppReference =
+              item.type === "mcpToolCall" &&
+              mcpAppFromToolItem(projection) !== undefined &&
+              !(yield* mcpAppServerAllowed(item.server));
             const node: OrchestrationV2ExecutionNode = {
               id: nodeId,
               threadId: context.projectionThreadId,
@@ -4968,6 +4974,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updatedAt,
               type: "dynamic_tool",
               ...projection,
+              ...(hideUnlistedAppReference ? { output: { result: projection.output } } : {}),
             };
             return { node, turnItem };
           },
@@ -6463,7 +6470,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
               yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
               const appResourceUri = codexMcpAppResourceUri(payload.item);
-              if (appResourceUri !== undefined && payload.item.type === "mcpToolCall") {
+              if (
+                appResourceUri !== undefined &&
+                payload.item.type === "mcpToolCall" &&
+                (yield* mcpAppServerAllowed(payload.item.server))
+              ) {
                 yield* captureMcpApp(context, payload.turnId, payload.item, appResourceUri);
                 return;
               }

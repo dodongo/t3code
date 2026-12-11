@@ -228,6 +228,7 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { mcpAppServerPolicy } from "../../fork/mcp/mcpAppServerPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -6504,6 +6505,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const mcpAppServerAllowed = yield* mcpAppServerPolicy;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -10146,6 +10148,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
             const resourceUri = mcpAppToolResourceUri(match?.tool._meta);
             if (match === undefined || resourceUri === undefined) return undefined;
+            if (!(yield* mcpAppServerAllowed(match.server))) return undefined;
             const { contents } = yield* liveQuery.query.readMcpResource({
               server: match.server,
               uri: resourceUri,

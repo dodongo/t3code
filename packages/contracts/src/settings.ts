@@ -1711,6 +1711,7 @@ export const ServerSettings = Schema.Struct({
   ),
   usageBudgetCommand: forkServerSettingsFields.usageBudgetCommand,
   agentConfigRevision: forkServerSettingsFields.agentConfigRevision,
+  mcpAppAllowedServers: forkServerSettingsFields.mcpAppAllowedServers,
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2360,6 +2361,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   usageBudgetCommand: forkServerSettingsPatchFields.usageBudgetCommand,
   agentConfigRevision: forkServerSettingsPatchFields.agentConfigRevision,
+  mcpAppAllowedServers: forkServerSettingsPatchFields.mcpAppAllowedServers,
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),

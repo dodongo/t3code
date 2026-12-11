@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
+import { layerMcpAppServerPolicy } from "../../fork/mcp/mcpAppServerPolicy.testkit.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -6154,6 +6156,43 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each([
+    { server: "other", tool: "tool", renders: false },
+    { server: "codemode", tool: "x__show", renders: true },
+  ])("enforces the MCP App allowlist for Claude server $server", ({ server, tool, renders }) =>
+    Effect.gen(function* () {
+      const resourceUri = "ui://app/show";
+      const { item, mcpRequests } = yield* runClaudeMcpAppToolTurn(
+        MCP_APP_CAPABILITIES,
+        {
+          mcpServerStatus: Effect.succeed([
+            {
+              name: server,
+              status: "connected",
+              tools: [{ name: tool, _meta: { ui: { resourceUri } } }],
+            },
+          ]),
+        },
+        "mcp__" + server + "__" + tool,
+      );
+      assert.equal(mcpAppFromToolItem(item)?.server, renders ? server : undefined);
+      assert.deepEqual(mcpRequests, renders ? [{ server, uri: resourceUri }] : []);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerMcpAppServerPolicy.pipe(
+            Layer.provide(ServerSettingsService.layerTest({ mcpAppAllowedServers: ["codemode"] })),
+          ),
         ),
       ),
     ),

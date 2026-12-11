@@ -13,6 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { layerMcpAppServerPolicy } from "../fork/mcp/mcpAppServerPolicy.testkit.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -173,6 +175,39 @@ describe("McpAppRequests", () => {
         },
       });
     }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }))),
+  );
+
+  it.effect.each(["callTool", "readResource", "toolInfo", "updateModelContext"] as const)(
+    "rechecks the MCP App allowlist on every %s request for a stored reference",
+    (method) => {
+      const settings = ServerSettingsService.layerTest();
+      return Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const target = { threadId, itemId };
+        const request = {
+          callTool: requests.callTool({ ...target, name: "refresh", arguments: {} }),
+          readResource: requests.readResource({ ...target, uri: app.resourceUri }),
+          toolInfo: requests.toolInfo({ ...target, name: "refresh" }),
+          updateModelContext: requests.updateModelContext({
+            ...target,
+            conversationThreadId: threadId,
+          }),
+        }[method].pipe(Effect.asVoid);
+        yield* request;
+        yield* service.updateSettings({ mcpAppAllowedServers: ["codemode"] });
+        assert.equal(yield* reason(request), "not-an-app");
+        yield* service.updateSettings({ mcpAppAllowedServers: [app.server] });
+        yield* request;
+      }).pipe(
+        Effect.provide(
+          makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }).pipe(
+            Layer.provide(layerMcpAppServerPolicy),
+            Layer.provideMerge(settings),
+          ),
+        ),
+      );
+    },
   );
 
   it.effect("refuses tools hidden from apps or missing from the server", () =>

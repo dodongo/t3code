@@ -6,6 +6,7 @@ import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ForkReadModel } from "./ReadModel.ts";
+import { makeMcpAppServerAllowed } from "./mcp/mcpAppServerPolicy.ts";
 import { makeAgentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
@@ -29,6 +30,7 @@ export const layerWithReadModel = Layer.effect(
           ),
         ),
       agentWorkspace: makeAgentWorkspace(getSettings),
+      mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
       beforeAgentRun: (input) =>
         cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),
       threadSendNotice: review.threadSendNotice,

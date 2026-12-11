@@ -21,6 +21,7 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
   readonly startReactors?: (
     engine: Parameters<typeof DeviceThreadActivity.run>[0],
     projections: Parameters<typeof DeviceThreadActivity.run>[1],
