@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -241,6 +242,7 @@ function OtherRepositoryItems(props: {
  * the worktrees in its task folder. Folded sections are not rendered, so they hold no subscription.
  */
 export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
+  const newWorktreesOff = useNewWorktreesOff(props.environmentId);
   const threadRef: ScopedThreadRef = {
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -273,7 +275,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     reachesTracked: props.reachesTracked,
   });
   const addWorktree = async (repository: { repositoryPath: string; name: string }) => {
-    if (addingName !== null) return;
+    if (newWorktreesOff || addingName !== null) return;
     setAddingName(repository.name);
     const result = await addTaskFolderRepository({
       environmentId: props.environmentId,
@@ -345,7 +347,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       ) : null}
       {props.reachesTracked &&
       canReadFiles &&
-      (taskFolder === null || (props.isServerThread && canAddWorktree)) ? (
+      (taskFolder === null || (!newWorktreesOff && props.isServerThread && canAddWorktree)) ? (
         <Menu open={isPickerOpen} onOpenChange={setIsPickerOpen}>
           <MenuTrigger
             render={<ThreadDetailsControl size="sm" variant="ghost" part="row" tone="muted" />}

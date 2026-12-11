@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -962,6 +963,7 @@ export function PullRequestDetailPanel({
   const acting =
     pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+  const newWorktreesOff = useNewWorktreesOff(actingEnvironmentId);
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
@@ -1067,7 +1069,7 @@ export function PullRequestDetailPanel({
   };
 
   const attachTarget = composerDraftTarget ?? null;
-  const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
+  const canPrepareWorktree = !newWorktreesOff && prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
   const guideWriter = useReviewGuideWriter({
@@ -1208,7 +1210,7 @@ export function PullRequestDetailPanel({
     }
     if (
       mode === "worktree" &&
-      !readEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope)
+      (newWorktreesOff || !readEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope))
     ) {
       releaseClaim();
       return;
@@ -1700,13 +1702,14 @@ export function PullRequestDetailPanel({
       />
     ) : null;
 
-  const resolveConflictsControl = (
-    <PullRequestResolveConflictsButton
-      handoff={handoff}
-      unavailable={attachTarget === null && (checkoutRoot === null || !canPrepareWorktree)}
-      onResolve={startResolveConflicts}
-    />
-  );
+  const resolveConflictsControl =
+    newWorktreesOff && attachTarget === null ? null : (
+      <PullRequestResolveConflictsButton
+        handoff={handoff}
+        unavailable={attachTarget === null && (checkoutRoot === null || !canPrepareWorktree)}
+        onResolve={startResolveConflicts}
+      />
+    );
 
   // The summary renders every comment; these change with every query state, and a new handler
   // would re-render that whole tree. They are only called from events.

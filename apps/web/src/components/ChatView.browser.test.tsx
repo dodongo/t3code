@@ -1,6 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  WS_METHODS,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -106,6 +111,61 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+it.each([false, undefined, true])(
+  "launches a worktree-mode draft in the project checkout only when new worktrees are off (%s)",
+  async (agentWorktrees) => {
+    using _environment = installFakeEnvironment([], {
+      settings: {
+        delegation: {
+          providerByVendor: {},
+          profiles: {},
+          ...(agentWorktrees === undefined ? {} : { agentWorktrees }),
+        },
+      },
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make(`draft-worktree-policy-${agentWorktrees}`);
+    const threadId = ThreadId.make(`thread-worktree-policy-${agentWorktrees}`);
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+        threadId,
+        envMode: "worktree",
+        branch: "main",
+      });
+    using _layout = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+      Effect.succeed({ commands: [] }),
+    );
+    using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      Effect.fail(new LaunchRefused()),
+    );
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    await editor.click();
+    await insertText("Run in the selected workspace");
+    await userEvent.keyboard("{Enter}");
+    try {
+      await vi.waitFor(() =>
+        expect(launch.calls, document.body.innerText.slice(-1200)).toHaveLength(1),
+      );
+      expect(launch.calls[0]?.workspaceStrategy.type).toBe(
+        agentWorktrees === false ? "root" : "worktree",
+      );
+    } finally {
+      launch.release();
+    }
+    await expect.element(page.getByText("Message not sent")).toBeVisible();
+  },
+);
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);

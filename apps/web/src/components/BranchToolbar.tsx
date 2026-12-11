@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -217,6 +218,7 @@ const RunContextSelector = memo(function RunContextSelector({
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
+  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const [menuOpen, setMenuOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -486,7 +488,7 @@ const RunContextSelector = memo(function RunContextSelector({
                   onUsePreviousWorktree();
                   return;
                 }
-                onEnvModeChange(value as EnvMode);
+                if (!newWorktreesOff || value === "local") onEnvModeChange(value as EnvMode);
               }}
             >
               <MenuRadioItem
@@ -503,12 +505,14 @@ const RunContextSelector = memo(function RunContextSelector({
                   <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
                 </span>
               </MenuRadioItem>
-              <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <FolderGit2Icon className="size-3" />
-                  <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
-                </span>
-              </MenuRadioItem>
+              {!newWorktreesOff ? (
+                <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FolderGit2Icon className="size-3" />
+                    <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
+                  </span>
+                </MenuRadioItem>
+              ) : null}
               {previousWorktreeLabel ? (
                 <MenuRadioItem disabled={envModeLocked} value="previous-worktree" closeOnClick>
                   <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
@@ -686,7 +690,7 @@ function useLabelsOverflow(): readonly [
 export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
   panelSection = "all",
-  forceNewWorktree = false,
+  forceNewWorktree: requestedForceNewWorktree = false,
   ref,
   environmentId,
   threadId,
@@ -718,8 +722,14 @@ export const BranchToolbar = memo(function BranchToolbar({
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
+  const newWorktreesOff = useNewWorktreesOff(environmentId);
+  const forceNewWorktree = !newWorktreesOff && requestedForceNewWorktree;
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
-  const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
+  const effectiveEnvMode = forceNewWorktree
+    ? "worktree"
+    : newWorktreesOff && activeWorktreePath === null
+      ? "local"
+      : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
@@ -901,6 +911,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           )}
           {showGitControls ? (
             <BranchToolbarEnvModeSelector
+              environmentId={environmentId}
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}
               effectiveEnvMode={effectiveEnvMode}

@@ -60,6 +60,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
+  const newWorktreesOff = targets.some(
+    (candidate) => candidate.settings.delegation?.agentWorktrees === false,
+  );
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
@@ -241,9 +244,15 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       }
       control={
         <Select
-          value={mixedWorkspace ? null : (effective?.defaultThreadEnvMode ?? null)}
+          value={
+            mixedWorkspace
+              ? null
+              : newWorktreesOff && effective?.defaultThreadEnvMode === "worktree"
+                ? "local"
+                : (effective?.defaultThreadEnvMode ?? null)
+          }
           onValueChange={(value) => {
-            if (value === "local" || value === "worktree")
+            if (value === "local" || (!newWorktreesOff && value === "worktree"))
               updateSettings({ defaultThreadEnvMode: value });
           }}
         >
@@ -260,7 +269,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             <SelectItem value="local">{resolveEnvModeLabel("local", m)}</SelectItem>
-            <SelectItem value="worktree">{resolveEnvModeLabel("worktree", m)}</SelectItem>
+            {!newWorktreesOff ? (
+              <SelectItem value="worktree">{resolveEnvModeLabel("worktree", m)}</SelectItem>
+            ) : null}
           </SelectPopup>
         </Select>
       }

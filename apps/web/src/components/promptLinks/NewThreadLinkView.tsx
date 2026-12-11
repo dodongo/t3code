@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -412,6 +413,7 @@ function PullRequestLinkCheckout({
   readonly link: Extract<NewThreadLink, { kind: "pull-request" }>;
   readonly project: EnvironmentProject;
 }) {
+  const newWorktreesOff = useNewWorktreesOff(project.environmentId);
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: project.environmentId,
     detail: {
@@ -432,7 +434,11 @@ function PullRequestLinkCheckout({
   return (
     <LinkPage
       title={gt`Check out ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}?`}
-      description={gt`This puts the pull request's code in a new worktree and runs your project's setup script on it.`}
+      description={
+        newWorktreesOff
+          ? gt`Switches the branch you are working in.`
+          : gt`This puts the pull request's code in a new worktree and runs your project's setup script on it.`
+      }
     >
       <Button
         size="sm"
@@ -441,6 +447,7 @@ function PullRequestLinkCheckout({
           void startHandoff(
             "prompt-link",
             link.prompt === null ? null : { prompt: link.prompt.text },
+            newWorktreesOff ? "local" : "worktree",
           )
         }
       >

@@ -242,6 +242,7 @@ interface ComposerSendInput {
   readonly phase: SessionPhase;
   readonly runtimeMode: RuntimeMode;
   readonly sendEnvMode: DraftThreadEnvMode;
+  readonly newWorktreesOff: boolean;
   /** Tracked repositories a new worktree takes; undefined leaves the choice to the server. */
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly startFromOrigin: boolean;
@@ -344,6 +345,7 @@ export function useComposerSend(input: ComposerSendInput) {
     phase,
     runtimeMode,
     sendEnvMode,
+    newWorktreesOff,
     worktreeRepositories,
     startFromOrigin,
     localCheckoutBranchMismatch,
@@ -426,6 +428,7 @@ export function useComposerSend(input: ComposerSendInput) {
     promptRef,
     runtimeMode,
     startFromOrigin,
+    newWorktreesOff,
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
@@ -788,6 +791,7 @@ export function useComposerSend(input: ComposerSendInput) {
         : multipleModelSendBlock({
             selectionCount: multipleModelSelections.length,
             serverSupportsWorktreeBootstrap:
+              newWorktreesOff ||
               readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
                 .capabilities.requiredWorktreeBootstrap === true,
             isLocalDraftThread,
@@ -1095,7 +1099,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (baseBranchForWorktree || multipleModelSelections !== null) {
+    if (baseBranchForWorktree || (!newWorktreesOff && multipleModelSelections !== null)) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1448,7 +1452,8 @@ export function useComposerSend(input: ComposerSendInput) {
     } else if (isCurrentRouteThread()) {
       beginLocalDispatch({
         providerInstanceId: ctxSelectedModelSelection.instanceId,
-        preparingWorktree: multipleModelSelections !== null || Boolean(baseBranchForWorktree),
+        preparingWorktree:
+          (!newWorktreesOff && multipleModelSelections !== null) || Boolean(baseBranchForWorktree),
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
             ? "foreground"

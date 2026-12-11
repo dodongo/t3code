@@ -106,7 +106,7 @@ export function createNewThreadHandler(router: AnyRouter) {
 
   return (
     projectRef: ScopedProjectRef,
-    options?: {
+    requestedOptions?: {
       branch?: string | null;
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
@@ -127,6 +127,11 @@ export function createNewThreadHandler(router: AnyRouter) {
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const targetServerSettings =
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const newWorktreesOff = targetServerSettings.delegation?.agentWorktrees === false;
+    const options =
+      newWorktreesOff && requestedOptions?.envMode === "worktree" && !requestedOptions.worktreePath
+        ? { ...requestedOptions, envMode: "local" as const, startFromOrigin: false }
+        : requestedOptions;
     const {
       getComposerDraft,
       getDraftSessionByLogicalProjectKey,
@@ -240,6 +245,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     // Its workspace default lands afterwards unless the user picked a workspace or sent first.
     const resolveDefaultEnvMode = () => {
       // Environment queries wait for a connection, so an offline machine's file is never read.
+      if (newWorktreesOff) return { envMode: "local" as const, applyProjectFile: () => {} };
       const consultProjectFile =
         project !== undefined &&
         projectSettings.settings.defaultThreadEnvMode === null &&
