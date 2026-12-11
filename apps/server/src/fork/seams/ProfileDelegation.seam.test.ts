@@ -1224,12 +1224,38 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         });
         const fallbackChild = yield* orchestration.getThreadProjection(fellBack.childThreadId!);
         assert.equal(fallbackChild.thread.delegationProfile, "shared");
+        const chosen = yield* Effect.flip(
+          service.delegateTask(scope, { ...request, target: { model: "openai:gpt-5.4" } }),
+        );
+        assert.equal(chosen.code, "provider_unavailable");
+        assert.equal(chosen.message, "Profile shared is unavailable: Neon is down.");
 
         yield* Ref.set(reason, undefined);
+        const malformed = yield* Effect.flip(
+          service.delegateTask(scope, {
+            ...request,
+            target: { model: "antigravity:gemini-4-neon" },
+          }),
+        );
+        assert.equal(malformed.code, "invalid_request");
+        assert.equal(
+          malformed.message,
+          "Model antigravity:gemini-4-neon must use openai:<model>, anthropic:<model> or google:<model>.",
+        );
+        const unmappedChoice = yield* Effect.flip(
+          service.delegateTask(scope, { ...request, target: { model: "anthropic:claude-test" } }),
+        );
+        assert.equal(unmappedChoice.code, "provider_unavailable");
+        assert.include(unmappedChoice.message, "No provider instance is mapped for anthropic");
         const own = yield* service.delegateTask(scope, request);
         assert.isUndefined(own.notice);
         assert.equal((yield* model(own.childThreadId)).instanceId, "pi");
-        assert.deepEqual(yield* Ref.get(asked), ["shared@pi", "shared@pi", "shared@pi"]);
+        assert.deepEqual(yield* Ref.get(asked), [
+          "shared@pi",
+          "shared@pi",
+          "shared@pi",
+          "shared@pi",
+        ]);
 
         yield* worker.drain();
         const child = yield* orchestration.getThreadProjection(own.childThreadId!);

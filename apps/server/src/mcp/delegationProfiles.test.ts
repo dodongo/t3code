@@ -87,7 +87,11 @@ describe("resolveDelegationRoute", () => {
       const unknown = yield* resolveDelegationRoute(routes, "bedrock:openai-model").pipe(
         Effect.flip,
       );
-      assert.equal(unknown.code, "model_unavailable");
+      assert.equal(unknown.code, "invalid_request");
+      assert.equal(
+        unknown.message,
+        "Model bedrock:openai-model must use openai:<model>, anthropic:<model> or google:<model>.",
+      );
     }),
   );
 });

@@ -50,8 +50,8 @@ export function resolveDelegationRoute(
   if (reference._tag === "None") {
     return Effect.fail(
       new OrchestratorMcpFailure({
-        code: "model_unavailable",
-        message: "Profile models must use openai:<model>, anthropic:<model> or google:<model>.",
+        code: "invalid_request",
+        message: `Model ${model} must use openai:<model>, anthropic:<model> or google:<model>.`,
       }),
     );
   }

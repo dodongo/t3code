@@ -471,14 +471,15 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
 
   /**
    * Resolves a profiled child's own model, or the main default model when no provider can run the
-   * profile's model or the profile is cooling down after provider failures on its instance.
+   * profile's model or the profile is cooling down after provider failures on its instance. Without
+   * a fallback, as for a model the caller chose, those cases fail instead.
    */
   const withProfileFallback = Effect.fnUntraced(function* <
     A extends { readonly modelSelection: ModelSelection },
   >(input: {
     readonly profileName: string | undefined;
     readonly own: Effect.Effect<A, OrchestratorMcpFailure>;
-    readonly fallback: Effect.Effect<A, OrchestratorMcpFailure>;
+    readonly fallback: Effect.Effect<A, OrchestratorMcpFailure> | undefined;
   }) {
     const { profileName } = input;
     if (profileName === undefined) {
@@ -487,8 +488,8 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     const own = yield* Effect.result(input.own);
     if (
       Result.isFailure(own) &&
-      own.failure.code !== "provider_unavailable" &&
-      own.failure.code !== "model_unavailable"
+      (input.fallback === undefined ||
+        (own.failure.code !== "provider_unavailable" && own.failure.code !== "model_unavailable"))
     ) {
       return yield* own.failure;
     }
@@ -504,6 +505,12 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
     if (Result.isSuccess(own) && reason === undefined) {
       return { ...own.success, fallbackNotice: undefined };
+    }
+    if (input.fallback === undefined) {
+      return yield* failure(
+        "provider_unavailable",
+        `Profile ${profileName} is unavailable: ${reason}`,
+      );
     }
     const fallback = yield* input.fallback.pipe(
       Effect.mapError((error) =>

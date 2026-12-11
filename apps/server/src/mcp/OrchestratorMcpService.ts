@@ -3027,7 +3027,12 @@ const make = Effect.gen(function* () {
                 parentRuntimeMode: parent.thread.runtimeMode,
                 requestedRuntimeMode: input.runtimeMode,
               }),
-        fallback: mainTarget === undefined ? noMainDefault : resolveFor(mainTarget),
+        fallback:
+          input.target?.model !== undefined
+            ? undefined
+            : mainTarget === undefined
+              ? noMainDefault
+              : resolveFor(mainTarget),
       });
       const interactionMode = parent.thread.interactionMode;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
