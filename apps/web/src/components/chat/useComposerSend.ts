@@ -790,8 +790,8 @@ export function useComposerSend(input: ComposerSendInput) {
         ? null
         : multipleModelSendBlock({
             selectionCount: multipleModelSelections.length,
+            needsWorktreeBootstrap: !newWorktreesOff,
             serverSupportsWorktreeBootstrap:
-              newWorktreesOff ||
               readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
                 .capabilities.requiredWorktreeBootstrap === true,
             isLocalDraftThread,

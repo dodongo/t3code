@@ -76,17 +76,20 @@ export function loadBalancingSendWarning(
 }
 
 /**
- * Why a multiple-model send cannot start: the server predates worktree bootstrap, or the
- * draft is not a new thread on a Git branch with at least one model.
+ * Why a multiple-model send cannot start: it needs worktree bootstrap the server predates, or
+ * the draft is not a new thread on a Git branch with at least one model.
  */
 export function multipleModelSendBlock(input: {
   readonly selectionCount: number;
+  readonly needsWorktreeBootstrap: boolean;
   readonly serverSupportsWorktreeBootstrap: boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
   readonly branch: string | null;
 }): "server-outdated" | "needs-new-git-thread" | null {
-  if (!input.serverSupportsWorktreeBootstrap) return "server-outdated";
+  if (input.needsWorktreeBootstrap && !input.serverSupportsWorktreeBootstrap) {
+    return "server-outdated";
+  }
   if (
     !input.isLocalDraftThread ||
     !input.isGitRepo ||

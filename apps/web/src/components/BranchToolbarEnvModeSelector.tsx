@@ -45,7 +45,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   environmentId,
   forceNewWorktree = false,
   envLocked,
-  effectiveEnvMode: requestedEnvMode,
+  effectiveEnvMode,
   activeWorktreePath,
   onEnvModeChange,
   previousWorktreeLabel,
@@ -53,8 +53,6 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   onUsePreviousWorktree,
 }: BranchToolbarEnvModeSelectorProps) {
   const newWorktreesOff = useNewWorktreesOff(environmentId);
-  const effectiveEnvMode =
-    newWorktreesOff && activeWorktreePath === null ? "local" : requestedEnvMode;
   const gt = useGT();
   const m = useMessages();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -117,13 +115,13 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   return (
     <Select
       modal={false}
-      value={newWorktreesOff ? "local" : effectiveEnvMode}
+      value={effectiveEnvMode}
       onValueChange={(value: string | null) => {
         if (value === PREVIOUS_WORKTREE_SELECT_VALUE) {
           onUsePreviousWorktree?.();
           return;
         }
-        if (!newWorktreesOff || value === "local") onEnvModeChange(value as EnvMode);
+        onEnvModeChange(value as EnvMode);
       }}
       items={envModeItems}
     >

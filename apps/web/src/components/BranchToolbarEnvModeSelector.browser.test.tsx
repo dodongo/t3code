@@ -17,7 +17,7 @@ it.each([false, undefined, true])(
         <BranchToolbarEnvModeSelector
           {...environment}
           envLocked={false}
-          effectiveEnvMode="worktree"
+          effectiveEnvMode={agentWorktrees === false ? "local" : "worktree"}
           activeWorktreePath={null}
           previousWorktreeLabel="Previous worktree"
           onUsePreviousWorktree={() => {}}

@@ -67,6 +67,7 @@ it("detects draft edits during upload preparation without treating upload metada
 describe("multipleModelSendBlock", () => {
   const ready = {
     selectionCount: 2,
+    needsWorktreeBootstrap: true,
     serverSupportsWorktreeBootstrap: true,
     isLocalDraftThread: true,
     isGitRepo: true,
@@ -85,6 +86,16 @@ describe("multipleModelSendBlock", () => {
         isGitRepo: false,
       }),
     ).toBe("server-outdated");
+  });
+
+  it("skips the server check when sends stay in the project checkout", () => {
+    expect(
+      multipleModelSendBlock({
+        ...ready,
+        needsWorktreeBootstrap: false,
+        serverSupportsWorktreeBootstrap: false,
+      }),
+    ).toBeNull();
   });
 
   it.each([
