@@ -148,11 +148,9 @@ export class ForkReadModel extends Context.Service<
               CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = s.child_thread_id
               WHERE s.thread_id = ${parent} AND s.origin = 'app_owned' AND t.deleted_at IS NULL
                 AND json_extract(t.payload_json, '$.delegationProfile') IN ${sql.in(profiles)}
-                AND s.rowid = (
-                  SELECT MIN(initial.rowid) FROM orchestration_v2_projection_subagents initial INDEXED BY orchestration_v2_projection_subagents_child_thread_idx
-                  WHERE initial.child_thread_id = s.child_thread_id AND initial.origin = 'app_owned'
-                )
-              ORDER BY s.rowid DESC LIMIT ${limit}
+                AND json_extract(t.payload_json, '$.forkedFrom.type') = 'node'
+                AND s.subagent_id = json_extract(t.payload_json, '$.forkedFrom.nodeId')
+              ORDER BY s.started_at DESC, s.subagent_id DESC LIMIT ${limit}
             `.pipe(readOnly);
           },
         ),

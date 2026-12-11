@@ -53,7 +53,7 @@ it.effect(
           branch: null,
           worktreePath: null,
           activeProviderThreadId: null,
-          forkedFrom: null,
+          forkedFrom: delegationProfile ? { type: "node", nodeId: id } : null,
           createdBy: "system",
           creationSource: "server",
           archivedAt: null,
@@ -72,6 +72,7 @@ it.effect(
       };
       yield* thread("main");
       yield* thread("other");
+      let ordinal = 0;
       const task = (
         id: string,
         child: string,
@@ -80,10 +81,13 @@ it.effect(
         assigned = head,
         origin = "app_owned",
         parent = "main",
-      ) => sql`
+      ) => {
+        const startedAt = `2026-01-01T00:00:00.${String(ordinal++).padStart(3, "0")}Z`;
+        return sql`
         INSERT INTO orchestration_v2_projection_subagents
-        (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, completion_delivery_state, payload_json)
-        VALUES (${id}, ${parent}, 'root', 'pi', ${child}, ${origin}, ${status}, ${time}, 'pending', ${JSON.stringify({ prompt: `# Task: Review\nHEAD: ${assigned}\nBase: ${other}`, result })})`;
+        (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, started_at, updated_at, completion_delivery_state, payload_json)
+        VALUES (${id}, ${parent}, 'root', 'pi', ${child}, ${origin}, ${status}, ${startedAt}, ${startedAt}, 'pending', ${JSON.stringify({ prompt: `# Task: Review\nHEAD: ${assigned}\nBase: ${other}`, result })})`;
+      };
       const call = (threadId = "main") =>
         tools.handle("t3_review_approvals", { threadId }).pipe(Effect.flatMap(Stream.runCollect));
       const blocked = [{ result: { isChild: false, approvedHeads: [] } }];
@@ -112,6 +116,7 @@ it.effect(
       yield* task("worker", "worker", "completed", approve);
       yield* task("disabled", "disabled", "running", null);
       expect(yield* call()).toMatchObject(blocked);
+      yield* task("question", "three", "completed", approve);
       yield* task("three", "three", "running", null);
       expect(yield* call()).toMatchObject(blocked);
       const finish = (status: string, result: string | null) =>
@@ -144,7 +149,7 @@ it.effect(
       yield* finish("completed", withExecutedModelNote(changes, "requested", "actual"));
       expect(yield* call()).toMatchObject(passed);
       yield* finish("completed", changes.replace(head, head.toUpperCase()));
-      yield* task("question", "three", "running", null);
+      yield* task("followup", "three", "running", null);
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
       const before = yield* delivery;
       expect(yield* call()).toMatchObject(passed);
