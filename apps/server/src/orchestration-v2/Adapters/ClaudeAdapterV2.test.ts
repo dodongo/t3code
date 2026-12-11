@@ -3296,7 +3296,14 @@ describe("ClaudeAdapterV2 native session identity", () => {
       assert.equal(options?.resume !== undefined, ordinal === 2);
       assert.deepInclude(options?.settings, {
         skillOverrides: { "allowed-fixture": "name-only", "denied-fixture": "off" },
-        env: { FIXTURE_SETTING: "kept" },
+        env: {
+          FIXTURE_SETTING: "kept",
+          T3_PI_SKILL_POLICY: JSON.stringify({
+            deniedNames: ["denied-fixture"],
+            deniedRoots: [],
+            deniedFiles: [],
+          }),
+        },
       });
       assert.includeMembers(options?.disallowedTools ?? [], [
         "Skill(denied-fixture)",
@@ -3309,8 +3316,29 @@ describe("ClaudeAdapterV2 native session identity", () => {
     }),
   );
 
+  it.effect("hands a denied skill Claude does not load to MCP skill servers", () =>
+    Effect.gen(function* () {
+      const { openedQueries } = yield* openTurnWithOrdinal(1, undefined, undefined, {
+        deniedSkills: ["mcp-hosted-fixture"],
+      });
+      const options = openedQueries[0]?.options;
+      assert.exists(options);
+      assert.deepNestedInclude(options?.settings, { "skillOverrides.mcp-hosted-fixture": "off" });
+      assert.deepInclude(options?.settings, {
+        env: {
+          FIXTURE_SETTING: "kept",
+          T3_PI_SKILL_POLICY: JSON.stringify({
+            deniedNames: ["mcp-hosted-fixture"],
+            deniedRoots: [],
+            deniedFiles: [],
+          }),
+        },
+      });
+      assert.include(options?.disallowedTools ?? [], "Skill(mcp-hosted-fixture)");
+    }),
+  );
+
   it.effect.each([
-    { name: "unknown-fixture", source: "unknown" },
     { name: "fixture-plugin:skill", source: "plugin" },
     { name: "mcp__fixture__skill", source: "MCP" },
   ])("refuses a denied skill from $source", ({ name, source }) =>

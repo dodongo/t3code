@@ -81,13 +81,11 @@ export const resolveClaudeSkillDeny = Effect.fn("resolveClaudeSkillDeny")(functi
   }
   const readRules = new Set<string>();
   for (const name of names) {
-    let found = false;
     for (const root of roots) {
       const directory = path.join(root, "skills", name);
       const legacyCommand = path.join(root, "commands", `${name}.md`);
       for (const candidate of [path.join(directory, "SKILL.md"), legacyCommand]) {
         if (!(yield* fileSystem.exists(candidate))) continue;
-        found = true;
         const isDirectorySkill = candidate !== legacyCommand;
         if (
           isDirectorySkill &&
@@ -113,7 +111,6 @@ export const resolveClaudeSkillDeny = Effect.fn("resolveClaudeSkillDeny")(functi
         }
       }
     }
-    if (!found) return yield* refuse(name, "unknown");
     readRules.add(`Read(.claude/skills/${name}/**)`);
     readRules.add(`Read(.claude/commands/${name}.md)`);
   }
@@ -142,6 +139,16 @@ export function applyClaudeSkillDeny(
           permissions: {
             ...flagSettings?.permissions,
             deny: [...new Set([...(flagSettings?.permissions?.deny ?? []), ...denyRules])],
+          },
+          // MCP servers inherit Claude's environment, so skill servers that read this policy
+          // hide the skills Claude Code itself does not load.
+          env: {
+            ...flagSettings?.env,
+            T3_PI_SKILL_POLICY: JSON.stringify({
+              deniedNames: skillDeny.names,
+              deniedRoots: [],
+              deniedFiles: [],
+            }),
           },
         };
   return { disallowedTools, enforcedSettings };

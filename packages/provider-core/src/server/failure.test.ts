@@ -288,7 +288,6 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
 it.each([
   { skillName: "fixture-plugin:private-skill", source: "plugin or MCP namespace" },
   { skillName: "mcp__fixture__private-skill", source: "MCP" },
-  { skillName: "missing-skill", source: "unknown" },
 ])(
   "shows a denied Claude skill and its $source source without exposing defect text",
   ({ skillName, source }) => {

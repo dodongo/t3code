@@ -47,7 +47,6 @@ export class ClaudeSkillDenyRefusalError extends Schema.TaggedError<ClaudeSkillD
       "MCP",
       "plugin or MCP namespace",
       "skill-directory plugin",
-      "unknown",
       "unsupported permission path",
     ]),
   },
