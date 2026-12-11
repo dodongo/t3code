@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { ForkHooks } from "./ForkHooks.ts";
+import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
 import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -38,6 +38,20 @@ export const layerWithReadModel = Layer.effect(
       beforeQueuedDelivery,
       profileUnavailable: cooldown.profileUnavailable,
       runtimeInstructions: makeRuntimeInstructions(getSettings),
+      profileEnvironment: (profile) =>
+        getSettings.pipe(
+          Effect.map(({ delegation }) =>
+            Object.hasOwn(delegation.profiles, profile)
+              ? delegation.profiles[profile]?.environment
+              : undefined,
+          ),
+          Effect.mapError(
+            (error) =>
+              new ForkRefusal({
+                message: `Could not load delegation profile ${profile}: ${error.message}`,
+              }),
+          ),
+        ),
     } satisfies ForkHooks["Service"];
   }),
 );

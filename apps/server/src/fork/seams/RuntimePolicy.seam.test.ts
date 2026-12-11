@@ -9,13 +9,17 @@ import * as RuntimePolicy from "../../orchestration-v2/RuntimePolicy.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
-import { ForkHooks } from "../ForkHooks.ts";
+import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 
 const threadId = ThreadId.make("thread:fork-runtime-policy");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 
-const resolve = (hooks: Layer.Layer<ForkHooks>, excluded?: "sideChat" | "workflowStep") =>
+const resolve = (
+  hooks: Layer.Layer<ForkHooks>,
+  excluded?: "sideChat" | "workflowStep",
+  delegationProfile = excluded === undefined ? undefined : "reviewer",
+) =>
   Effect.gen(function* () {
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     return yield* policy.resolve({
@@ -33,7 +37,7 @@ const resolve = (hooks: Layer.Layer<ForkHooks>, excluded?: "sideChat" | "workflo
         branch: null,
         worktreePath: "/project",
         activeProviderThreadId: null,
-        ...(excluded === undefined ? {} : { delegationProfile: "reviewer" }),
+        ...(delegationProfile === undefined ? {} : { delegationProfile }),
         lineage: {
           parentThreadId: null,
           relationshipToParent: null,
@@ -114,6 +118,58 @@ describe("RuntimePolicyV2.resolve", () => {
         });
         expect(yield* resolve(hooks, excluded)).not.toHaveProperty("instructions");
       }),
+  );
+
+  const environmentHooks = (environment: Readonly<Record<string, string>> | undefined) =>
+    Layer.succeed(ForkHooks, {
+      agentWorkspace: ForkHooks.keepAgentWorktree,
+      beforeAgentRun: () => Effect.void,
+      beforeQueuedDelivery: () => Effect.void,
+      runtimeInstructions: () => Effect.undefined,
+      profileEnvironment: (profile) =>
+        Effect.sync(() => {
+          expect(profile).toBe("coworker");
+          return environment;
+        }),
+    });
+
+  it.effect(
+    "returns the profile's environment for a profiled thread",
+    Effect.fnUntraced(function* () {
+      const environment = { PI_SUBAGENT_PROFILE: "coworker", GIT_REPO_DELEGATE: "1" };
+      const result = yield* resolve(environmentHooks(environment), undefined, "coworker");
+      expect(result.environment).toEqual(environment);
+    }),
+  );
+
+  it.effect(
+    "omits an empty or missing profile environment",
+    Effect.fnUntraced(function* () {
+      expect(yield* resolve(environmentHooks({}), undefined, "coworker")).not.toHaveProperty(
+        "environment",
+      );
+      expect(yield* resolve(environmentHooks(undefined), undefined, "coworker")).not.toHaveProperty(
+        "environment",
+      );
+    }),
+  );
+
+  it.effect(
+    "fails when the profile environment cannot load",
+    Effect.fnUntraced(function* () {
+      const error = yield* resolve(
+        Layer.succeed(ForkHooks, {
+          agentWorkspace: ForkHooks.keepAgentWorktree,
+          beforeAgentRun: () => Effect.void,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+          profileEnvironment: () => Effect.fail(new ForkRefusal({ message: "settings broken" })),
+        }),
+        undefined,
+        "coworker",
+      ).pipe(Effect.flip);
+      expect(error._tag).toBe("RuntimePolicyResolveError");
+    }),
   );
 
   it.effect(

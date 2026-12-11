@@ -692,7 +692,50 @@ describe("AntigravityAdapterV2 skill policy", () => {
         defaultModel: Effect.undefined,
       });
       assert.isTrue(adapter.supportsSkillDenyList);
+      assert.isTrue(adapter.supportsSessionEnvironment);
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("passes the profile's environment and skill policy to the agent process", () =>
+    Effect.gen(function* () {
+      const environments: Array<NodeJS.ProcessEnv | undefined> = [];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-profile-environment-test"),
+        random: yield* SecureRandom.SecureRandom,
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: ({ processEnvironment }) =>
+          Effect.sync(() => {
+            environments.push(processEnvironment);
+            return {} as AcpSessionRuntime.AcpSessionRuntime["Service"];
+          }),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      yield* flavor.makeRuntime({
+        cwd: "/project",
+        processEnvironment: { T3CODE_THREAD_ID: "thread-1" },
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/project",
+          deniedSkills: ["grilling"],
+          environment: { PI_SUBAGENT_PROFILE: "reviewer", GIT_REPO_DELEGATE: "1" },
+        }),
+        mcpServers: [],
+        clientCapabilities: {},
+        clientInfo: { name: "test", version: "1.0.0" },
+        protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
+        onTermination: () => Effect.void,
+      });
+      const [environment] = environments;
+      assert.equal(environment?.T3CODE_THREAD_ID, "thread-1");
+      assert.equal(environment?.PI_SUBAGENT_PROFILE, "reviewer");
+      assert.equal(environment?.GIT_REPO_DELEGATE, "1");
+      assert.include(environment?.T3_PI_SKILL_POLICY ?? "", "grilling");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
 

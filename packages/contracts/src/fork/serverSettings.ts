@@ -1,7 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
-import { ProviderInstanceId } from "../providerInstance.ts";
+import {
+  ProviderInstanceEnvironmentVariableName,
+  ProviderInstanceId,
+} from "../providerInstance.ts";
 import { VOICE_OFF, VoiceState } from "../speech.ts";
 import { agentWorktreeFields } from "./agentWorktrees.ts";
 import { delegationInstructionFields, PolicyInstructionText } from "./delegationInstructions.ts";
@@ -65,6 +68,22 @@ const DelegationProfile = rejectUnknownProfileFields(
     providerInstanceId: Schema.optionalKey(ProviderInstanceId),
     options: Schema.optionalKey(DelegationProfileOptions),
     deniedSkills: Schema.Array(SkillName).check(Schema.isMaxLength(256), Schema.isUnique()),
+    environment: Schema.optionalKey(
+      Schema.Record(
+        ProviderInstanceEnvironmentVariableName,
+        Schema.String.check(Schema.isMaxLength(8_192)),
+      )
+        .check(
+          Schema.makeFilter(
+            (variables) =>
+              Object.keys(variables).length <= 64 || "At most 64 profile environment variables.",
+          ),
+        )
+        .annotate({
+          description:
+            "Variables set in this profile's delegated sessions, over the provider instance's environment.",
+        }),
+    ),
     checkout: Schema.Literals(["shared", "worktree"]),
     persistent: Schema.optionalKey(Schema.Boolean),
     inheritContext: Schema.optionalKey(Schema.Boolean),

@@ -70,6 +70,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   matchProviderSessionCwd: OrchestrationV2AppThread.fields.matchProviderSessionCwd,
   deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
   delegationProfile: OrchestrationV2AppThread.fields.delegationProfile,
+  /** The delegation profile's variables, set over the provider instance's environment. */
+  environment: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   instructions: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
@@ -943,6 +945,8 @@ export class ProviderAdapterV2 extends Context.Service<
      */
     readonly retired?: Effect.Effect<void>;
     readonly supportsSkillDenyList?: boolean;
+    /** True when sessions set `runtimePolicy.environment` in the agent's process environment. */
+    readonly supportsSessionEnvironment?: boolean;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

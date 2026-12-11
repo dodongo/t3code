@@ -56,6 +56,32 @@ export function skillDenyListRefusal(
   });
 }
 
+export class SessionEnvironmentUnsupportedError extends Schema.TaggedError<SessionEnvironmentUnsupportedError>()(
+  "SessionEnvironmentUnsupportedError",
+  {
+    driver: ProviderDriverKind,
+    delegationProfile: OrchestrationV2AppThread.fields.delegationProfile,
+  },
+) {
+  override get message(): string {
+    return `Delegation profile "${this.delegationProfile}" sets environment variables, which driver ${this.driver} cannot pass to its sessions.`;
+  }
+}
+
+export function sessionEnvironmentRefusal(
+  adapter: Pick<
+    ProviderAdapter.ProviderAdapterV2["Service"],
+    "driver" | "supportsSessionEnvironment"
+  >,
+  policy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "environment" | "delegationProfile">,
+): SessionEnvironmentUnsupportedError | undefined {
+  if (policy.environment === undefined || adapter.supportsSessionEnvironment === true) return;
+  return new SessionEnvironmentUnsupportedError({
+    driver: adapter.driver,
+    delegationProfile: policy.delegationProfile,
+  });
+}
+
 export const requireSkillDenyListSupport = (
   adapters: ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"],
   instanceId: ProviderInstanceId,
@@ -249,8 +275,27 @@ export const layerFromProjectStore: Layer.Layer<
               lineage,
             })
           : undefined;
+        const profileEnvironment = Option.isSome(hooks)
+          ? hooks.value.profileEnvironment
+          : undefined;
+        const environment =
+          delegationProfile === undefined || profileEnvironment === undefined
+            ? undefined
+            : yield* profileEnvironment(delegationProfile).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new RuntimePolicyResolveError({
+                      projectId: input.thread.projectId,
+                      providerInstanceId: input.modelSelection.instanceId,
+                      cause,
+                    }),
+                ),
+              );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           ...(instructions === undefined ? {} : { instructions }),
+          ...(environment === undefined || Object.keys(environment).length === 0
+            ? {}
+            : { environment }),
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,

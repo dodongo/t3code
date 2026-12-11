@@ -62,6 +62,10 @@ interface ForkHooksShape {
     readonly profile: string;
     readonly providerInstanceId: ProviderInstanceId;
   }) => Effect.Effect<string | undefined, ForkRefusal>;
+  /** The variables a delegation profile sets in its sessions, or undefined for none. */
+  readonly profileEnvironment?: (
+    profile: string,
+  ) => Effect.Effect<Readonly<Record<string, string>> | undefined, ForkRefusal>;
   readonly runtimeInstructions: (input: {
     readonly threadId: ThreadId;
     readonly delegationProfile?: string;

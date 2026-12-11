@@ -48,6 +48,7 @@ describe("delegation profiles", () => {
           providerInstanceId: "pi-reviewer",
           persistent: true,
           inheritContext: true,
+          environment: { PI_SUBAGENT_PROFILE: "reviewer", GIT_REPO_DELEGATE: "1" },
         },
         transient: { ...profile, persistent: false, inheritContext: false },
       },
@@ -74,13 +75,20 @@ describe("delegation profiles", () => {
     }
   });
 
-  it("rejects non-boolean profile flags and unknown profile fields", () => {
+  it("rejects non-boolean profile flags, invalid environments and unknown profile fields", () => {
     for (const fields of [
       { persistent: "true" },
       { persistent: null },
       { inheritContext: "true" },
       { inheritContext: null },
       { persist: true },
+      { environment: { "NOT-A-NAME": "1" } },
+      { environment: { GIT_REPO_DELEGATE: 1 } },
+      {
+        environment: Object.fromEntries(
+          Array.from({ length: 65 }, (_, index) => [`VARIABLE_${index}`, "1"]),
+        ),
+      },
     ]) {
       const input = {
         delegation: { providerByVendor: {}, profiles: { advisor: { ...profile, ...fields } } },

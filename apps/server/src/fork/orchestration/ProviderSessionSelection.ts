@@ -22,7 +22,8 @@ export const makeProviderSessionSelection = (
     const capabilities = yield* adapter.getCapabilities();
     if (
       capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-      !thread.deniedSkills?.length
+      !thread.deniedSkills?.length &&
+      thread.delegationProfile === undefined
     ) {
       const sharedId = idAllocator.derive.providerSession({ providerInstanceId });
       if (thread.matchProviderSessionCwd !== true || thread.worktreePath === null) return sharedId;

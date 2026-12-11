@@ -5885,6 +5885,44 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 refuses a profile environment on an adapter that cannot set it",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-session-profile-environment");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const refusal = yield* manager
+          .open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy: {
+              ...runtimePolicy,
+              delegationProfile: "coworker",
+              environment: { GIT_REPO_DELEGATE: "1" },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.include(
+          String(refusal.cause),
+          'Delegation profile "coworker" sets environment variables, which driver codex cannot pass to its sessions.',
+        );
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 passes the skill deny list to adapter open and native resume after a restart",
   () =>
     Effect.gen(function* () {

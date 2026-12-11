@@ -406,6 +406,26 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(environment.PATH, "/usr/bin");
   });
 
+  it("sets the delegation profile's variables over the instance environment", () => {
+    const appThread = {
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("t"),
+      },
+    };
+    const environment = ClaudeAdapterV2.claudeQueryEnvironment(
+      { GIT_REPO_DELEGATE: "0", PATH: "/usr/bin" },
+      appThread,
+      undefined,
+      false,
+      { GIT_REPO_DELEGATE: "1", PI_SUBAGENT_PROFILE: "reviewer" },
+    );
+    assert.equal(environment.GIT_REPO_DELEGATE, "1");
+    assert.equal(environment.PI_SUBAGENT_PROFILE, "reviewer");
+    assert.equal(environment.PATH, "/usr/bin");
+  });
+
   it("maps canonical read-only never policy to Claude dontAsk with read-only tools", () => {
     const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
       ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({

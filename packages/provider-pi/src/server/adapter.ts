@@ -515,6 +515,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
     supportsSkillDenyList: true,
+    supportsSessionEnvironment: true,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
       return Effect.succeed(PiProviderCapabilitiesV2);
     }),
@@ -529,6 +530,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const deniedNames = new Set(input.runtimePolicy.deniedSkills);
+      const sessionEnvironment = { ...options.environment, ...input.runtimePolicy.environment };
       const resolvedLaunchArgs = resolvePiLaunchArgs(
         options.settings.launchArgs,
         deniedNames.size > 0,
@@ -592,7 +594,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (deniedNames.size > 0) {
         const commands = yield* readPiCommandsForCwd(
           options.settings,
-          options.environment,
+          sessionEnvironment,
           cwd,
           resolvedLaunchArgs.args,
           PI_REQUEST_TIMEOUT_MS,
@@ -677,7 +679,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
+            environment: { ...sessionEnvironment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
             sessionPath,

@@ -202,12 +202,13 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
-            ...(skillPolicy === undefined
+            ...(skillPolicy === undefined && input.runtimePolicy.environment === undefined
               ? {}
               : {
                   processEnvironment: {
                     ...input.processEnvironment,
-                    T3_PI_SKILL_POLICY: skillPolicy,
+                    ...input.runtimePolicy.environment,
+                    ...(skillPolicy === undefined ? {} : { T3_PI_SKILL_POLICY: skillPolicy }),
                   },
                 }),
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
@@ -479,5 +480,5 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
       ? {}
       : { continuationRequests: options.continuationRequests }),
   });
-  return { ...adapter, supportsSkillDenyList: true };
+  return { ...adapter, supportsSkillDenyList: true, supportsSessionEnvironment: true };
 });

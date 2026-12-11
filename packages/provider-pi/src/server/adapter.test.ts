@@ -750,6 +750,7 @@ describe("PiAdapterV2", () => {
         ...runtimePolicy,
         cwd,
         deniedSkills: ["private:denied"],
+        environment: { PI_SUBAGENT_PROFILE: "coworker", T3CODE_THREAD_ID: "spoofed" },
         workspace: {
           folders: [
             { name: "App", path: cwd, isGitRepository: true },
@@ -774,6 +775,9 @@ describe("PiAdapterV2", () => {
       assert.include(fake.lastSpawn().args, allowed);
       assert.notInclude(fake.lastSpawn().args, denied);
       assert.include(fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV] ?? "", "private:denied");
+      assert.equal(probe.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
+      assert.equal(fake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
+      assert.equal(fake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
       const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
       if (typeof framing !== "string") return assert.fail("expected Pi framing in the environment");
       assert.include(framing, "<workspace_folders>");
