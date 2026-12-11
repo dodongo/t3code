@@ -5,6 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  injectMcpAppRandomUuidBootstrap,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -241,5 +242,44 @@ describe("MCP App cookie bootstrap", () => {
     expect(document.cookie).toBe("");
     expect(() => document.indexedDB).toThrow(blocked);
     expect(() => Reflect.get(prototype, "cookie")).toThrow(blocked);
+  });
+});
+
+describe("MCP App randomUUID bootstrap", () => {
+  const vendor = `<script>window.id=crypto.randomUUID();</script>`;
+  const execute = (html: string, window: { crypto: object; id?: string }) => {
+    for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      NodeVM.runInNewContext(script[1]!, { window, crypto: window.crypto, Uint8Array });
+    }
+  };
+
+  it("gives apps in an insecure context a random version 4 UUID", () => {
+    const window: { crypto: object; id?: string } = {
+      crypto: {
+        getRandomValues: (bytes: Uint8Array<ArrayBuffer>) =>
+          globalThis.crypto.getRandomValues(bytes),
+      },
+    };
+    const saved = injectMcpAppCsp(vendor, undefined);
+    const html = injectMcpAppRandomUuidBootstrap(saved);
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
+    execute(html, window);
+    const first = window.id;
+    execute(html, window);
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(window.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(window.id).not.toBe(first);
+  });
+
+  it("keeps the browser's randomUUID in a secure context", () => {
+    const native = () => "native-uuid";
+    const window: { crypto: { randomUUID: () => string }; id?: string } = {
+      crypto: { randomUUID: native },
+    };
+    execute(injectMcpAppRandomUuidBootstrap(vendor), window);
+    expect(window.crypto.randomUUID).toBe(native);
+    expect(window.id).toBe("native-uuid");
   });
 });

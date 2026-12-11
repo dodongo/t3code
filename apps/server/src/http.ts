@@ -8,6 +8,7 @@ import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  injectMcpAppRandomUuidBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
@@ -300,6 +301,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       new TextDecoder().decode(bytes),
       injectMcpAppThemeBootstrap,
       injectMcpAppCookieBootstrap,
+      injectMcpAppRandomUuidBootstrap,
     );
     // Never return the proof in a readable cross-origin fetch or cache it for one.
     const proof = asset.mcpAppDocumentProof;

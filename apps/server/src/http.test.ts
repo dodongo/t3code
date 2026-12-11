@@ -32,6 +32,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
+  injectMcpAppRandomUuidBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
@@ -81,7 +82,9 @@ describe("MCP app asset responses", () => {
             yield* assetFileResponse(asset, "bytes=0-1", undefined, method, true),
           );
           const expected = injectMcpAppDocumentBootstrap(
-            injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(html)),
+            injectMcpAppRandomUuidBootstrap(
+              injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(html)),
+            ),
             proof,
           );
           expect(response.status).toBe(200);

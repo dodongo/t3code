@@ -251,6 +251,17 @@ export function injectMcpAppCookieBootstrap(html: string): string {
   return `${prefix}${bootstrap}${html.slice(prefix.length)}`;
 }
 
+/** Insecure contexts, such as the mobile WebView's frames, lack `crypto.randomUUID` that apps call freely. */
+export function injectMcpAppRandomUuidBootstrap(html: string): string {
+  const bootstrap = `<script>(function(){var c=window.crypto;if(!c||typeof c.randomUUID==="function"||typeof c.getRandomValues!=="function")return;Object.defineProperty(c,"randomUUID",{configurable:true,writable:true,value:function(){var b=c.getRandomValues(new Uint8Array(16)),h=[];b[6]=b[6]&15|64;b[8]=b[8]&63|128;for(var i=0;i<16;i++)h.push((b[i]+256).toString(16).slice(1));h=h.join("");return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);}});})();</script>`;
+  // Preserve captured CSP ahead of executable code, including this bootstrap.
+  const prefix =
+    /^(?:\uFEFF?\s*<!doctype[^>]*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
+      html,
+    )![0];
+  return `${prefix}${bootstrap}${html.slice(prefix.length)}`;
+}
+
 export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
 export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
 
