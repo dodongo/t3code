@@ -1,12 +1,12 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
 
-import { getPropertyName, unwrapExpression } from "../utils.ts";
+import { getPropertyName, isTestFile, unwrapExpression } from "../utils.ts";
 
-const TEST_FILE =
-  /(?:\.(?:test|spec|testkit)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|tests|testkit|testing|fixtures|integration)\/)/u;
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionDeclaration", "FunctionExpression"]);
-const BOUND_MEMBERS = new Set(["delete", "clear", "size"]);
+const ESCAPES = new Set(["ReturnStatement", "ArrowFunctionExpression", "ExportDefaultDeclaration"]);
+const BOUND_MEMBERS = new Set(["delete", "clear"]);
+const SIZE_COMPARISONS = new Set(["<", "<=", ">", ">=", "===", "!=="]);
 
 type Kind = "Map" | "Set";
 
@@ -43,21 +43,32 @@ function collectionKind(node: ESTree.Node | null | undefined): Kind | undefined 
 
 function recordUse(refNode: ESTree.Node, state: CollectionState): void {
   const parent = parentOf(refNode);
-  if (parent?.type !== "MemberExpression" || parent.object !== refNode || parent.computed) {
+  if (parent === undefined) return;
+  if (ESCAPES.has(parent.type)) {
     state.bounded = true;
     return;
   }
+  if (parent.type !== "MemberExpression" || parent.object !== refNode) return;
   const prop = getPropertyName(parent.property);
-  if (Option.isNone(prop) || BOUND_MEMBERS.has(prop.value)) {
+  if (Option.isNone(prop)) return;
+  if (BOUND_MEMBERS.has(prop.value)) {
     state.bounded = true;
     return;
   }
-  if (prop.value !== GROW_METHOD[state.kind]) return;
-  const call = parent.parent;
+  const outer = parent.parent;
   if (
-    call.type === "CallExpression" &&
-    call.callee === parent &&
-    enclosingFunction(call) !== undefined
+    prop.value === "size" &&
+    outer.type === "BinaryExpression" &&
+    SIZE_COMPARISONS.has(outer.operator)
+  ) {
+    state.bounded = true;
+    return;
+  }
+  if (
+    prop.value === GROW_METHOD[state.kind] &&
+    outer.type === "CallExpression" &&
+    outer.callee === parent &&
+    enclosingFunction(outer) !== undefined
   ) {
     state.grown = true;
   }
@@ -68,11 +79,11 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Disallow module-scope Map/Set collections that grow at runtime without any delete, clear, or size bound.",
+        "Disallow module-scope Map/Set collections that grow at runtime without any delete, clear, or size-cap guard.",
     },
   },
   create(context) {
-    if (TEST_FILE.test(context.filename)) return {};
+    if (isTestFile(context.filename)) return {};
     const collections: Array<CollectionState> = [];
     return {
       VariableDeclarator(node) {

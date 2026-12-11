@@ -34,6 +34,34 @@ describe("t3code/no-shallow-helpers", () => {
   );
 
   rule.invalid(
+    "rejects async whole-body thunk awaited by its enclosing function",
+    `
+      export async function outer(x: number) {
+        const dispatch = async () => {
+          if (x > 1) return 1;
+          if (x > 2) return 2;
+          return 0;
+        };
+        return await dispatch();
+      }
+    `,
+  );
+
+  rule.invalid(
+    "rejects generator whole-body thunk yielded by its enclosing function",
+    `
+      export function* outer(x: number) {
+        const dispatch = function* () {
+          if (x > 1) return 1;
+          if (x > 2) return 2;
+          return 0;
+        };
+        return yield* dispatch();
+      }
+    `,
+  );
+
+  rule.invalid(
     "rejects shallow single-caller private helper",
     `
       const twice = (x: number) => x * 2;

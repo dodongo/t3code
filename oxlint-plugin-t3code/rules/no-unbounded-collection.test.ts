@@ -59,6 +59,96 @@ describe("t3code/no-unbounded-collection", () => {
     `,
   );
 
+  rule.valid(
+    "allows module-level Map guarded by a size comparison cap",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        if (cache.size >= 100) return;
+        cache.set(k, v);
+      };
+    `,
+  );
+
+  rule.invalid(
+    "rejects module-level Map whose only size use is a passive read/log",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        cache.set(k, v);
+        console.log(cache.size);
+      };
+    `,
+  );
+
+  rule.invalid(
+    "rejects module-level Map read via Array.from without eviction",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        cache.set(k, v);
+        return Array.from(cache);
+      };
+    `,
+  );
+
+  rule.invalid(
+    "rejects module-level Map iterated via for-of or spread without eviction",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        cache.set(k, v);
+        for (const [key] of cache) console.log(key);
+        return [...cache];
+      };
+    `,
+  );
+
+  rule.valid(
+    "allows module-level Map guarded by a size comparison cap",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        if (cache.size >= 100) return;
+        cache.set(k, v);
+      };
+    `,
+  );
+
+  rule.invalid(
+    "rejects module-level Map whose only size use is a passive read/log",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        cache.set(k, v);
+        console.log(cache.size);
+      };
+    `,
+  );
+
+  rule.invalid(
+    "rejects module-level Map read via Array.from without eviction",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        cache.set(k, v);
+        return Array.from(cache);
+      };
+    `,
+  );
+
+  rule.invalid(
+    "rejects module-level Map iterated via for-of or spread without eviction",
+    `
+      const cache = new Map<string, number>();
+      export const put = (k: string, v: number) => {
+        cache.set(k, v);
+        for (const [key] of cache) console.log(key);
+        return [...cache];
+      };
+    `,
+  );
+
   rule.invalid(
     "rejects module-level Set grown at runtime without cleanup",
     `

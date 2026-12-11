@@ -47,6 +47,13 @@ export function getPropertyName(node: unknown): Option.Option<string> {
   });
 }
 
+const TEST_FILE =
+  /(?:\.(?:test|spec|testkit|test-support)\.[cm]?[jt]sx?$|(?:^|\/)(?:test|tests|testkit|testing|fixtures|integration)\/)/u;
+
+export function isTestFile(filename: string): boolean {
+  return TEST_FILE.test(filename);
+}
+
 export function isIdentifier(node: Option.Option<AstNode>, name?: string): boolean {
   if (Option.isNone(node)) return false;
   const expression = node.value;
