@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -182,6 +183,8 @@ export function ThreadDetailsPrRow({
     onFailure: () => detailQuery.refresh(),
   });
   const { handoff, startHandoff } = usePullRequestHandoffs({ environmentId, detail });
+  const newWorktreesOff = useNewWorktreesOff(environmentId);
+  const canHandOff = composerTarget !== undefined || !newWorktreesOff;
   const lastSelectedMergeMethod = useUiStateStore((state) => state.pullRequestMergeMethod);
   const resolveProjectDefaultMergeMethod = usePullRequestDefaultMergeMethodResolver(
     environmentId,
@@ -424,7 +427,7 @@ export function ThreadDetailsPrRow({
       <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
     ) : null;
   const trailingAction =
-    rowAction === "resolve"
+    rowAction === "resolve" && canHandOff
       ? {
           label: gt({ context: "verb, resolves merge conflicts" })`Resolve`,
           pendingLabel: gt`Preparing...`,
@@ -454,7 +457,7 @@ export function ThreadDetailsPrRow({
             )} as ready for review`,
             onClick: () => void perform("ready"),
           }
-        : rowAction === "fix"
+        : rowAction === "fix" && canHandOff
           ? {
               label: gt({ context: "verb, fixes failing checks" })`Fix`,
               pendingLabel: gt({ context: "verb, fixes failing checks" })`Fix`,

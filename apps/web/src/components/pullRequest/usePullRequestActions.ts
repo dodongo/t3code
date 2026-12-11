@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -454,6 +455,7 @@ export function usePullRequestHandoffs({
   detail: PullRequestHandoffDetail | null;
 }) {
   const newThread = useNewThreadHandler();
+  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId,
     cwd: detail?.workspaceRoot ?? null,
@@ -522,7 +524,7 @@ export function usePullRequestHandoffs({
     task: PullRequestThreadTask | null,
     mode: "worktree" | "local" = "worktree",
   ) => {
-    if (!detail || handoff !== null) return;
+    if (!detail || handoff !== null || (newWorktreesOff && mode === "worktree")) return;
     setHandoff(kind);
     // Dismissing the loading toast cancels the handoff before it touches a draft.
     const cancel = new AbortController();

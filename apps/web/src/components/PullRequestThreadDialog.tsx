@@ -1,3 +1,4 @@
+import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -81,6 +82,7 @@ export function PullRequestThreadDialog({
   onPrepared,
 }: PullRequestThreadDialogProps) {
   const gt = useGT();
+  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);
@@ -152,7 +154,7 @@ export function PullRequestThreadDialog({
     if (!preparePullRequestThreadAction.isAllowed) return;
     if (
       mode === "worktree" &&
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      (newWorktreesOff || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       return;
     }
@@ -257,14 +259,16 @@ export function PullRequestThreadDialog({
             )}`}
           </DialogTitle>
           <DialogDescription>
-            {gt`Resolve a ${{ provider: sourceControlPresentation.providerName }} ${select(
-              { term },
-              {
-                mr: "merge request",
-                cr: "change request",
-                other: "pull request",
-              },
-            )}, then create the draft thread in the main repo or in a dedicated worktree.`}
+            {newWorktreesOff
+              ? gt`Switches the branch you are working in.`
+              : gt`Resolve a ${{ provider: sourceControlPresentation.providerName }} ${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}, then create the draft thread in the main repo or in a dedicated worktree.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -288,7 +292,7 @@ export function PullRequestThreadDialog({
                 setReference(event.target.value);
               }}
               onKeyDown={(event) => {
-                if (event.key !== "Enter") {
+                if (newWorktreesOff || event.key !== "Enter") {
                   return;
                 }
                 if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -373,23 +377,25 @@ export function PullRequestThreadDialog({
               ? gt`Preparing local...`
               : gt({ context: "checkout in the main repo" })`Local`}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => handleConfirm("worktree")}
-            disabled={
-              !preparePullRequestThreadAction.isAllowed ||
-              !canOperateThread ||
-              !cwd ||
-              !resolvedPullRequest ||
-              isResolving ||
-              preparePullRequestThreadAction.isPending
-            }
-          >
-            {preparingMode === "worktree"
-              ? gt`Preparing worktree...`
-              : gt({ context: "checkout in a new git worktree" })`Worktree`}
-          </Button>
+          {!newWorktreesOff ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => handleConfirm("worktree")}
+              disabled={
+                !preparePullRequestThreadAction.isAllowed ||
+                !canOperateThread ||
+                !cwd ||
+                !resolvedPullRequest ||
+                isResolving ||
+                preparePullRequestThreadAction.isPending
+              }
+            >
+              {preparingMode === "worktree"
+                ? gt`Preparing worktree...`
+                : gt({ context: "checkout in a new git worktree" })`Worktree`}
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

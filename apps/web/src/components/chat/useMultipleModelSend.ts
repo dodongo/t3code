@@ -56,6 +56,7 @@ interface MultipleModelSendInput {
   readonly promptRef: { current: string };
   readonly runtimeMode: RuntimeMode;
   readonly startFromOrigin: boolean;
+  readonly newWorktreesOff: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
@@ -77,6 +78,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     promptRef,
     runtimeMode,
     startFromOrigin,
+    newWorktreesOff,
     worktreeRepositories,
     resetLocalDispatch,
     setThreadError,
@@ -207,14 +209,18 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       createdAt: createdAt,
                       ...(group ? { group } : {}),
                     },
-                    prepareWorktree: {
-                      projectCwd: project.workspaceRoot,
-                      baseBranch: branch,
-                      requireWorktree: true,
-                      ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-                    },
-                    runSetupScript: true,
+                    ...(!newWorktreesOff
+                      ? {
+                          prepareWorktree: {
+                            projectCwd: project.workspaceRoot,
+                            baseBranch: branch,
+                            requireWorktree: true,
+                            ...(startFromOrigin ? { startFromOrigin: true } : {}),
+                            ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                          },
+                          runSetupScript: true,
+                        }
+                      : {}),
                   },
                   createdAt: createdAt,
                 },
