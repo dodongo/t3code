@@ -39,6 +39,7 @@ import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { RuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -146,6 +147,7 @@ export const layer: Layer.Layer<
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const worktreeRefusal = yield* WorktreeCreationRefusal;
 
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
       readonly threadId: ThreadId;
@@ -178,7 +180,8 @@ export const layer: Layer.Layer<
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
       const restoreFiles = input.restoreFiles !== false;
-      const { worktreePath, branch } = context.thread;
+      const { worktreePath } = context.thread;
+      const branch = (yield* worktreeRefusal) === undefined ? context.thread.branch : null;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
       const linkedProjectFolder = taskFolder !== null && !taskFolder.projectIsWorktree;

@@ -1423,6 +1423,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
       Layer.provideMerge(Fork.layerCheckpointDiffs),
+      Layer.provideMerge(Fork.layerWorktreeCreation.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),

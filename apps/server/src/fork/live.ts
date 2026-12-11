@@ -15,6 +15,7 @@ import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";
+export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 
 export const layerWithReadModel = Layer.effect(
   ForkHooks,

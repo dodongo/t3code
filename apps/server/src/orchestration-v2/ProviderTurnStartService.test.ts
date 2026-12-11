@@ -51,6 +51,7 @@ import {
   layerThreadWorktreeRestore,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -112,6 +113,7 @@ function startWithMissingWorktree(
     [`${managedWorktreesDir}/project`]: `${managedWorktreesDir}/project`,
   },
   createWorktreeFailure?: GitCommandError,
+  worktreeRefusal?: string,
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_projection_failure");
   const runId = RunId.make("run_provider_turn_start_projection_failure");
@@ -207,6 +209,7 @@ function startWithMissingWorktree(
         }),
         layerWorktreeLocation(),
         layerNoTaskFolders,
+        Layer.succeed(WorktreeCreationRefusal, Effect.succeed(worktreeRefusal)),
         Layer.mock(GitWorkflow.GitWorkflowService)({
           pruneWorktrees,
           createWorktree,
@@ -323,6 +326,18 @@ it.each([
   const harness = startWithMissingWorktree(input.worktreePath, input.realPaths);
   await harness.start;
   expect(harness.createWorktree).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
+});
+
+it("leaves a missing worktree missing while T3 worktrees are off", async () => {
+  const harness = startWithMissingWorktree(
+    `${managedWorktreesDir}/project/feature-restore`,
+    undefined,
+    undefined,
+    "worktrees off",
+  );
+  await harness.start;
+  expect(harness.createWorktree).not.toHaveBeenCalled();
+  expect(harness.pruneWorktrees).not.toHaveBeenCalled();
 });
 
 const restoreLeaseExists = vi.fn(() => Effect.succeed(false));

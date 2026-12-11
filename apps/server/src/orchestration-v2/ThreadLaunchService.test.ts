@@ -80,6 +80,7 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ForkHooks } from "../fork/ForkHooks.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const otherProjectId = ProjectId.make("project:launch-other");
@@ -1249,6 +1250,38 @@ it.effect("launches a worktree request for Scratch at the root, in its own folde
     assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.cwd, "/other-repo");
     assert.deepEqual(harness.claimed, [launched.threadId]);
   }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("launches a worktree request at the project root while T3 worktrees are off", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    assert.deepEqual(
+      yield* launches.resolveClientWorkspaceStrategy({
+        projectId,
+        workspaceStrategy: worktreeStrategy,
+      }),
+      { type: "root" },
+    );
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:worktrees-off",
+        thread: "thread:launch:worktrees-off",
+        message: "Fix the bug",
+        workspace: worktreeStrategy,
+      }),
+    );
+    const projection = yield* preparationSettled(launched.threadId);
+    assert.equal(projection.thread.worktreePath, null);
+    assert.notEqual(projection.runs[0]?.workspacePreparation?.type, "worktree");
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+  }).pipe(
+    Effect.provide(
+      harness.layer.pipe(
+        Layer.provide(Layer.succeed(WorktreeCreationRefusal, Effect.succeed("worktrees off"))),
+      ),
+    ),
+  );
 });
 
 it.effect.each([false])(

@@ -44,6 +44,7 @@ import {
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { guardWorktreeCreation } from "../fork/agentWorktrees/creation.ts";
 import { CheckpointDiffHooks } from "../fork/vcs/CheckpointDiffHooks.ts";
 import { NestedReviewHooks } from "../fork/vcs/nestedReview.ts";
 import {
@@ -3081,7 +3082,7 @@ export const makeVcsDriver = Effect.gen(function* () {
 
 export const make = Effect.gen(function* () {
   const git = yield* makeGitVcsDriverCore().pipe(Effect.provide(NestedReviewHooks.layer));
-  return GitVcsDriver.of(git);
+  return GitVcsDriver.of(yield* guardWorktreeCreation(git));
 });
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);

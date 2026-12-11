@@ -26,6 +26,7 @@ import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
@@ -135,6 +136,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         ),
       );
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const worktreeRefusal = yield* WorktreeCreationRefusal;
   // Git keeps a checkout whose post-checkout hook failed, before setup could run in it.
   // The next restore hands it over as recreated instead of skipping it as present.
   const checkoutsAwaitingSetup = new Set<string>();
@@ -271,6 +273,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
+    if ((yield* worktreeRefusal) !== undefined) return;
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
