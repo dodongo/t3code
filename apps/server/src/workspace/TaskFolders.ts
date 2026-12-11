@@ -46,6 +46,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
@@ -399,6 +400,7 @@ const make = Effect.gen(function* () {
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const layoutCommandsOffBy = ManagedPolicy.deniedBy(managedPolicy, "worktreeLayoutCommands");
+  const worktreeRefusal = yield* WorktreeCreationRefusal;
   // Set when the administrator's limit leaves no thread in Full access: "Example Corp limits…".
   const fullAccessOff = managedRuntimeModeDenial(managedPolicy.summary, "full-access");
 
@@ -469,6 +471,8 @@ const make = Effect.gen(function* () {
       const text = (yield* worktreeLayout(project.projectRoot))?.[kind];
       if (text === undefined) return null;
       const refuse = (refusal: string) => ({ refusal }) as const;
+      const worktreesOff = kind === "create" ? yield* worktreeRefusal : undefined;
+      if (worktreesOff !== undefined) return refuse(`which T3 does not run now. ${worktreesOff}`);
       const asked = typeof projectCommands === "string" ? projectCommands : yield* projectCommands;
       if (asked === "request-not-permitted")
         return refuse("which this request is not permitted to run.");

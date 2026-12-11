@@ -18,6 +18,7 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -99,9 +100,13 @@ const withState = <A, E>(
     state: TaskFoldersTestState,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
   policy?: ManagedPolicyDocument,
+  worktreeRefusal?: string,
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
-  return test(state).pipe(Effect.provide(layerFor(state, policy)), Effect.scoped);
+  const layer = layerFor(state, policy).pipe(
+    Layer.provide(Layer.succeed(WorktreeCreationRefusal, Effect.succeed(worktreeRefusal))),
+  );
+  return test(state).pipe(Effect.provide(layer), Effect.scoped);
 };
 
 it.live("lays a plain wrapper out as links around its repositories' worktrees", () =>
@@ -560,6 +565,52 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
     }),
   ),
+);
+
+it.live.each([
+  { name: "off", refusal: "worktrees off" },
+  { name: "on or unset", refusal: undefined },
+])(
+  "runs an approved layout create command only while T3 worktrees are allowed ($name)",
+  ({ refusal }) =>
+    withState(
+      (state) =>
+        Effect.gen(function* () {
+          const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+          const shop = path.join(tmp, "shop");
+          const api = yield* repository("shop/api");
+          const ran = path.join(tmp, "ran");
+          yield* fileSystem.writeFileString(
+            path.join(shop, "t3.json"),
+            JSON.stringify({
+              worktreeLayout: {
+                create: `echo create >> "${ran}" && mkdir -p "$T3_WORKTREE_PROJECT_PATH" && git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api"`,
+              },
+            }),
+          );
+          state.workspaceRoot = shop;
+          state.trackedFolders = tracked(api);
+          yield* approveLayoutCommands;
+          const created = yield* (yield* TaskFolders.TaskFolders)
+            .createForProjectFolder(
+              { cwd: shop, refName: "main", newRefName: "feature", path: null },
+              { projectCommands: "permitted" },
+            )
+            .pipe(Effect.result);
+          if (refusal === undefined) {
+            assert.isTrue(created._tag === "Success");
+            assert.equal(yield* worktreeCount(api), 2);
+            return;
+          }
+          assert.isTrue(created._tag === "Failure");
+          if (created._tag === "Failure") assert.include(created.failure.detail, refusal);
+          assert.isFalse(yield* fileSystem.exists(ran));
+          assert.equal(yield* worktreeCount(api), 1);
+          assert.equal(yield* run(api, "branch", "--list", "feature"), "");
+        }),
+      undefined,
+      refusal,
+    ),
 );
 
 it.live("leaves a project's layout commands out for a request that may not run them", () =>
