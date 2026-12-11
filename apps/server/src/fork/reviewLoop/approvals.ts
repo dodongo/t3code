@@ -50,7 +50,10 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
           }
           const header =
             /^\s*VERDICT: (APPROVE|CHANGES)\r?\nSCORE: ([1-5])\/5\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(
-              result ?? "",
+              result?.replace(
+                /^Requested model [^\r\n]+; the provider reported running [^\r\n]+\.\n\n/,
+                "",
+              ) ?? "",
             );
           if (status !== "completed" || header?.[3]?.toLowerCase() !== head) {
             votes.set(profile, "pending");

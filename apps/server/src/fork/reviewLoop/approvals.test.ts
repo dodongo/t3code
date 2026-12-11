@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
+import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -123,6 +124,7 @@ it.effect(
         null,
         "",
         `Quoted:\n${approve}`,
+        withExecutedModelNote(`Quoted:\n${approve}`, "requested", "actual"),
         approve.replace(head, other),
         approve.replace(head, head.slice(1)),
         approve.replace(head, head + "a"),
@@ -139,6 +141,8 @@ it.effect(
         yield* finish(status, null);
         expect(yield* call()).toMatchObject(passed);
       }
+      yield* finish("completed", withExecutedModelNote(changes, "requested", "actual"));
+      expect(yield* call()).toMatchObject(passed);
       yield* finish("completed", changes.replace(head, head.toUpperCase()));
       yield* task("question", "three", "running", null);
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
