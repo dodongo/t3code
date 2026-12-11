@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -162,6 +163,8 @@ interface AntigravityFlavorServices {
   readonly host: ProviderHost.ProviderHost["Service"];
 }
 
+const encodeSkillPolicy = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
@@ -183,6 +186,15 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
+      const deniedNames = input.runtimePolicy.deniedSkills ?? [];
+      const skillPolicy =
+        deniedNames.length === 0
+          ? undefined
+          : yield* encodeSkillPolicy({
+              deniedNames,
+              deniedRoots: [],
+              deniedFiles: [],
+            }).pipe(Effect.orDie);
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
@@ -190,6 +202,14 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            ...(skillPolicy === undefined
+              ? {}
+              : {
+                  processEnvironment: {
+                    ...input.processEnvironment,
+                    T3_PI_SKILL_POLICY: skillPolicy,
+                  },
+                }),
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: buildRuntimeInstructions({

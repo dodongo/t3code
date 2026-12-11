@@ -280,9 +280,6 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             ["worker", true],
           ],
         );
-        assert.deepEqual(capabilities.profiles?.[0]?.constraints, [
-          "skill limits not applied on Antigravity",
-        ]);
         assert.equal(capabilities.profiles?.[1]?.deniedSkillCount, 1);
         assert.notInclude(JSON.stringify(capabilities), "private:skill");
         assert.isTrue(capabilities.providers.every((provider) => provider.models.length === 0));
@@ -353,10 +350,6 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           assert.equal(child.providerInstanceId, instanceId);
           assert.equal(child.model, model);
           assert.deepEqual(child.options, options);
-          assert.equal(
-            child.notice,
-            instanceId === agy ? "skill limits not applied on Antigravity" : undefined,
-          );
         }
         assert.isTrue(dispatched.every((command) => command.workspaceStrategy === undefined));
         assert.isUndefined(dispatched.at(-1)?.modelSelection.options);

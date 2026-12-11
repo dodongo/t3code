@@ -27,7 +27,6 @@ import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
   antigravitySuffixedModel,
-  ANTIGRAVITY_SKILL_NOTICE,
   profileProviderInstance,
   resolveDelegationModel,
   resolveDelegationRoute,
@@ -357,10 +356,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                   checkout: profile.checkout,
                   deniedSkillCount: profile.deniedSkills.length,
                   canRunChildTask: constraint === null,
-                  constraints: [
-                    ...(constraint === null ? [] : [constraint]),
-                    ...(route.vendor === "google" ? [ANTIGRAVITY_SKILL_NOTICE] : []),
-                  ],
+                  constraints: constraint === null ? [] : [constraint],
                 };
               }),
           );
@@ -875,7 +871,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           "Delegated task command did not produce a task projection.",
         );
       }
-      const { id: taskId, childThreadId, driver } = taskEvent.event.payload;
+      const { id: taskId, childThreadId } = taskEvent.event.payload;
       if (childThreadId !== null && !result.replayed) {
         const childRunEvent = result.storedEvents.find(
           (stored) =>
@@ -892,19 +888,9 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           });
         }
       }
-      const response = yield* input.mode === "wait"
+      return yield* input.mode === "wait"
         ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
         : restore(readTask(scope, taskId, false, true));
-      return driver === "antigravity" &&
-        (input.profile !== undefined ||
-          result.storedEvents.some(
-            ({ event }) =>
-              event.type === "thread.created" &&
-              event.threadId === childThreadId &&
-              Boolean(event.payload.deniedSkills?.length),
-          ))
-        ? { ...response, notice: ANTIGRAVITY_SKILL_NOTICE }
-        : response;
     });
 
   const finishThreadSend = Effect.fnUntraced(function* (

@@ -19,8 +19,6 @@ const driverByVendor = {
 
 const parseModelReference = Schema.decodeUnknownOption(DelegationModelReferenceParts);
 
-export const ANTIGRAVITY_SKILL_NOTICE = "skill limits not applied on Antigravity";
-
 export const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
   provider.models.find((candidate) =>

@@ -761,11 +761,11 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const sessionEnvironment: NodeJS.ProcessEnv = { ...processEnvironment };
+      delete sessionEnvironment.T3_PI_SKILL_POLICY;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
-        threadEnvironment === undefined
-          ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
+        { ...sessionEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
