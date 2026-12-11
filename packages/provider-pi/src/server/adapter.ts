@@ -1134,12 +1134,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         };
       };
 
-      const rememberModelContextWindow = (model: unknown): number | null => {
+      const modelSlugOf = (model: unknown): string | undefined => {
         const provider = recordString(model, "provider");
         const id = recordString(model, "id");
+        return provider !== undefined && id !== undefined ? `${provider}/${id}` : undefined;
+      };
+
+      const rememberModelContextWindow = (model: unknown, overwrite = true): number | null => {
+        const slug = modelSlugOf(model);
         const capacity = nonNegativeInteger(model, "contextWindow");
-        if (provider !== undefined && id !== undefined && capacity !== undefined && capacity > 0) {
-          modelContextWindows.set(`${provider}/${id}`, capacity);
+        if (slug !== undefined && capacity !== undefined && capacity > 0) {
+          if (overwrite || !modelContextWindows.has(slug)) {
+            modelContextWindows.set(slug, capacity);
+          }
           return capacity;
         }
         return null;
@@ -1237,16 +1244,32 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return { usedTokens, maxTokens, ...messageUsage, updatedAt: DateTime.formatIso(updatedAt) };
       };
 
-      const readTokenUsage = (turn: ActivePiTurn, updatedAt: DateTime.Utc) =>
+      const readTokenUsage = (
+        turn: ActivePiTurn,
+        updatedAt: DateTime.Utc,
+        activeModelSlug?: string,
+      ) =>
         request({ type: "get_session_stats" }, 2_000).pipe(
-          Effect.map((stats) =>
-            tokenUsageFromStats(
+          Effect.map((stats) => {
+            const tokenUsage = tokenUsageFromStats(
               stats,
               turn.latestCompactionAfterTokens,
               turn.lastMessageUsage,
               updatedAt,
-            ),
-          ),
+            );
+            if (
+              tokenUsage !== undefined &&
+              tokenUsage.maxTokens !== undefined &&
+              tokenUsage.maxTokens !== null &&
+              tokenUsage.maxTokens > 0
+            ) {
+              contextWindow = tokenUsage.maxTokens;
+              if (activeModelSlug !== undefined) {
+                modelContextWindows.set(activeModelSlug, tokenUsage.maxTokens);
+              }
+            }
+            return tokenUsage;
+          }),
           Effect.orElseSucceed(() => undefined),
         );
 
@@ -2277,7 +2300,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         };
       });
 
-      const finalizeTurn = Effect.fnUntraced(function* (state: PiThreadState, readUsage = true) {
+      const finalizeTurn = Effect.fnUntraced(function* (
+        state: PiThreadState,
+        readUsage = true,
+        activeModelSlug?: string,
+      ) {
         const turn = state.activeTurn;
         if (turn === null) return;
         state.activeTurn = null;
@@ -2305,7 +2332,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         const treeRefs =
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
-        const tokenUsage = readUsage ? yield* readTokenUsage(turn, completedAt) : undefined;
+        const tokenUsage = readUsage
+          ? yield* readTokenUsage(turn, completedAt, activeModelSlug)
+          : undefined;
         const failure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
         const status = interrupted ? "interrupted" : failure !== null ? "failed" : "completed";
         yield* emit({
@@ -2835,7 +2864,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 Effect.orElseSucceed(() => undefined),
               );
               adoptLiveSessionFile(state, liveState);
-              yield* finalizeTurn(state);
+              yield* finalizeTurn(state, true, modelSlugOf(recordField(liveState, "model")));
               return;
             }
             if (turn !== null) {
@@ -3070,7 +3099,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turn.settleWhenIdle = false;
               if (state === null) return;
               adoptLiveSessionFile(state, data);
-              yield* finalizeTurn(state);
+              yield* finalizeTurn(state, true, modelSlugOf(recordField(data, "model")));
             }
             return;
           }
@@ -3204,7 +3233,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         );
         const models = recordField(modelsData, "models");
         if (Array.isArray(models)) {
-          for (const model of models) rememberModelContextWindow(model);
+          for (const model of models) rememberModelContextWindow(model, false);
           discoveredModels = models;
         }
       });
@@ -3563,12 +3592,29 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // Confirm cached selections against Pi before skipping them.
         const modelCached =
           modelSelection.model !== PI_INHERIT_MODEL_SLUG && modelSelection.model === appliedModel;
+        const willSwitchModel =
+          modelSelection.model === PI_INHERIT_MODEL_SLUG
+            ? appliedModel !== null && baselineModel !== null
+            : !modelCached;
         let modelDrifted = false;
-        if (modelCached || (thinking !== undefined && thinking === appliedThinking)) {
+        const resolveModelContextWindow = (fallbackModel: unknown) =>
+          request({ type: "get_state" }, 2_000).pipe(
+            Effect.map((state) => rememberModelContextWindow(recordField(state, "model"))),
+            Effect.orElseSucceed(() => null),
+            Effect.map((window) => window ?? rememberModelContextWindow(fallbackModel)),
+          );
+        if (
+          modelCached ||
+          (!willSwitchModel && thinking !== undefined && thinking === appliedThinking)
+        ) {
           const state = yield* request({ type: "get_state" });
           const stateModel = recordField(state, "model");
           const piModel = `${recordString(stateModel, "provider")}/${recordString(stateModel, "id")}`;
           modelDrifted = modelCached && piModel !== appliedModel;
+          if (!modelDrifted) {
+            const currentWindow = rememberModelContextWindow(stateModel);
+            if (currentWindow !== null) contextWindow = currentWindow;
+          }
           appliedThinking = recordString(state, "thinkingLevel") ?? null;
         }
         if (modelSelection.model === PI_INHERIT_MODEL_SLUG) {
@@ -3580,7 +3626,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (appliedModel !== null && baselineModel !== null) {
             const restoredModel = yield* request({ type: "set_model", ...baselineModel });
             appliedThinking = null;
-            contextWindow = rememberModelContextWindow(restoredModel);
+            contextWindow = yield* resolveModelContextWindow(restoredModel);
             appliedModel = null;
             const updatedAt = yield* DateTime.now;
             sessionEntity = { ...sessionEntity, model: PI_INHERIT_MODEL_SLUG, updatedAt };
@@ -3618,7 +3664,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           });
           // Pi resets thinking to the target model's configured default on set_model.
           appliedThinking = null;
-          contextWindow = rememberModelContextWindow(selectedModel);
+          contextWindow = yield* resolveModelContextWindow(selectedModel);
           appliedModel = modelSelection.model;
           const updatedAt = yield* DateTime.now;
           sessionEntity = { ...sessionEntity, model: modelSelection.model, updatedAt };

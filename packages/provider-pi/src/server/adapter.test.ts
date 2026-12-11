@@ -317,11 +317,21 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
             ...stateQueue.shift(),
           },
         };
-      case "set_model":
-        // Pi reapplies the target model's configured thinking default.
+      case "set_model": {
+        // Pi reapplies the target model's configured thinking default and returns the snapshot model.
         thinkingLevel = "low";
         currentModel = `${String(record["provider"])}/${String(record["modelId"])}`;
-        return base;
+        const matched = models.find(
+          (entry) =>
+            typeof entry === "object" &&
+            entry !== null &&
+            "provider" in entry &&
+            "id" in entry &&
+            entry.provider === record["provider"] &&
+            entry.id === record["modelId"],
+        );
+        return matched === undefined ? base : { ...base, data: matched };
+      }
       case "set_thinking_level":
         if (failThinking) {
           failThinking = false;
@@ -3664,6 +3674,10 @@ describe("PiAdapterV2", () => {
     ({ change, setModels }) =>
       Effect.gen(function* () {
         const fake = yield* makeFakePi;
+        fake.queueModels([
+          { provider: "acme", id: "model-a", contextWindow: 32_000 },
+          { provider: "openai", id: "model-b", contextWindow: 1_000_000 },
+        ]);
         const { runtime, takeEvent } = yield* openRuntime(fake);
         const selection: ModelSelection = {
           instanceId: PI_INSTANCE_ID,
@@ -3679,8 +3693,14 @@ describe("PiAdapterV2", () => {
         yield* fake.takeRequest("prompt");
         yield* fake.emit({ type: "agent_start" });
         fake.changeNatively(change);
+        fake.queueStats({
+          tokens: { total: 45_000 },
+          contextUsage: { tokens: 12_000, contextWindow: 272_000 },
+        });
         yield* fake.emit({ type: "agent_settled" });
         yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.equal(runtime.getModelContextWindow?.(modelSelection("acme/model-a")), 32_000);
+        assert.equal(runtime.getModelContextWindow?.(modelSelection("openai/model-b")), 272_000);
 
         yield* startTurn(runtime, providerThread, "acme/model-a", [], "Next", selection, 2);
         yield* fake.takeRequest("prompt");
@@ -3747,6 +3767,80 @@ describe("PiAdapterV2", () => {
         { inputTokens: 50_668, cachedInputTokens: 40_101 },
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "uses the post-hook context window from get_state and get_session_stats after set_model",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        fake.queueState({
+          sessionFile: FAKE_SESSION_FILE,
+          model: { provider: "acme", id: "default-model", contextWindow: 272_000 },
+        });
+        fake.queueModels([{ provider: "acme", id: "capped-model", contextWindow: 1_050_000 }]);
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        // After set_model returns the uncapped 1,050,000 snapshot model, get_state reflects the hook's 172,000 cap.
+        fake.queueState({
+          sessionFile: FAKE_SESSION_FILE,
+          model: { provider: "acme", id: "capped-model", contextWindow: 172_000 },
+        });
+        yield* startTurn(runtime, providerThread, "acme/capped-model", [], "First");
+        yield* fake.takeRequest("set_model");
+        yield* fake.takeRequest("prompt");
+        assert.equal(runtime.getModelContextWindow?.(modelSelection("acme/capped-model")), 172_000);
+        fake.queueStats({
+          contextUsage: { tokens: 40_000, contextWindow: 160_000 },
+        });
+        yield* fake.emit({ type: "response", command: "prompt", success: true });
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+        yield* fake.emit({
+          type: "message_update",
+          usage: { input: 100, cacheRead: 39_000, cacheWrite: 0, output: 900, totalTokens: 40_000 },
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ok" },
+        });
+        const live = yield* takeEvent(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.tokenUsage !== undefined,
+        );
+        assert.equal(
+          live.type === "provider_turn.updated"
+            ? live.providerTurn.tokenUsage?.maxTokens
+            : undefined,
+          172_000,
+        );
+        yield* fake.emit({ type: "agent_settled" });
+        const completed = yield* takeEvent(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        assert.equal(
+          completed.type === "provider_turn.updated"
+            ? completed.providerTurn.tokenUsage?.maxTokens
+            : undefined,
+          160_000,
+        );
+        // Stats cap updates getModelContextWindow and survives a later model catalog refresh.
+        assert.equal(runtime.getModelContextWindow?.(modelSelection("acme/capped-model")), 160_000);
+        const unknownSelection = modelSelection("acme/uncached-model");
+        yield* startTurn(
+          runtime,
+          providerThread,
+          "acme/uncached-model",
+          [],
+          "Hi",
+          unknownSelection,
+          2,
+        );
+        yield* fake.takeRequest("prompt");
+        assert.equal(runtime.getModelContextWindow?.(modelSelection("acme/capped-model")), 160_000);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("does not reconcile a replacement session tree as a native rewind", () =>
