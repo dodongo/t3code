@@ -68,20 +68,6 @@ export class SessionEnvironmentUnsupportedError extends Schema.TaggedError<Sessi
   }
 }
 
-export function sessionEnvironmentRefusal(
-  adapter: Pick<
-    ProviderAdapter.ProviderAdapterV2["Service"],
-    "driver" | "supportsSessionEnvironment"
-  >,
-  policy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "environment" | "delegationProfile">,
-): SessionEnvironmentUnsupportedError | undefined {
-  if (policy.environment === undefined || adapter.supportsSessionEnvironment === true) return;
-  return new SessionEnvironmentUnsupportedError({
-    driver: adapter.driver,
-    delegationProfile: policy.delegationProfile,
-  });
-}
-
 export const requireSkillDenyListSupport = (
   adapters: ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"],
   instanceId: ProviderInstanceId,

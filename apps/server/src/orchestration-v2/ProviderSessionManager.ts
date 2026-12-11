@@ -92,7 +92,7 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { sessionEnvironmentRefusal, skillDenyListRefusal } from "./RuntimePolicy.ts";
+import { SessionEnvironmentUnsupportedError, skillDenyListRefusal } from "./RuntimePolicy.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -3812,7 +3812,13 @@ export const layerWithOptions = (
               yield* checkDriver(target, adapter.driver);
               const refusal =
                 skillDenyListRefusal(adapter, input.runtimePolicy) ??
-                sessionEnvironmentRefusal(adapter, input.runtimePolicy);
+                (input.runtimePolicy.environment !== undefined &&
+                adapter.supportsSessionEnvironment !== true
+                  ? new SessionEnvironmentUnsupportedError({
+                      driver: adapter.driver,
+                      delegationProfile: input.runtimePolicy.delegationProfile,
+                    })
+                  : undefined);
               if (refusal !== undefined) {
                 return yield* new ProviderSessionOpenError({
                   instanceId: input.modelSelection.instanceId,
