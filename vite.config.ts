@@ -485,6 +485,27 @@ export default defineConfig({
         },
       },
       {
+        files: ["apps/server/src/**", "**/fork/**"],
+        excludeFiles: ["**/*.{test,spec,testkit}.{ts,tsx}", "**/testkit/**", "**/fixtures/**"],
+        rules: {
+          "t3code/no-unbounded-collection": "error",
+        },
+      },
+      {
+        files: ["**/fork/**"],
+        excludeFiles: ["**/*.{test,spec,testkit}.{ts,tsx}", "**/testkit/**", "**/fixtures/**"],
+        rules: {
+          "t3code/no-shallow-helpers": "error",
+        },
+      },
+      {
+        files: ["apps/server/src/fork/**"],
+        excludeFiles: ["**/*.{test,spec,testkit}.{ts,tsx}", "**/testkit/**", "**/fixtures/**"],
+        rules: {
+          "t3code/no-unbounded-sqlite-query": ["error", { strictForkSql: true }],
+        },
+      },
+      {
         files: ["apps/server/src/**", "packages/source-control-*/src/server/**"],
         rules: {
           "eslint/no-restricted-imports": [

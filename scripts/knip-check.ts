@@ -54,6 +54,50 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-testing",
 ];
 
+const UNCHECKED_EXPORT_WORKSPACES = [
+  "apps/docs",
+  "apps/marketing",
+  "apps/mobile",
+  "apps/mobile-nitro",
+  "packages/audio-cpp",
+  "packages/issue-tracker-jira",
+  "packages/issue-tracker-linear",
+];
+
+const validateWorkspaceCoverage = Effect.fn("knipCheck.validateWorkspaceCoverage")(function* (
+  cwd: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const discovered = new Set<string>();
+  for (const group of ["apps", "packages"]) {
+    const groupDir = path.join(cwd, group);
+    const entries = yield* fs
+      .readDirectory(groupDir)
+      .pipe(Effect.orElseSucceed(() => [] as Array<string>));
+    for (const entry of entries) {
+      const workspace = `${group}/${entry}`;
+      const manifest = path.join(cwd, workspace, "package.json");
+      if (yield* fs.exists(manifest)) discovered.add(workspace);
+    }
+  }
+  const tracked = new Set([...EXPORT_WORKSPACES, ...UNCHECKED_EXPORT_WORKSPACES]);
+  const missing = [...discovered].filter((workspace) => !tracked.has(workspace)).toSorted();
+  const stale = [...tracked].filter((workspace) => !discovered.has(workspace)).toSorted();
+  if (missing.length === 0 && stale.length === 0) return true;
+  if (missing.length > 0) {
+    process.stderr.write(
+      `knip-check: workspaces missing from EXPORT_WORKSPACES / UNCHECKED_EXPORT_WORKSPACES: ${missing.join(", ")}\n`,
+    );
+  }
+  if (stale.length > 0) {
+    process.stderr.write(
+      `knip-check: stale workspaces listed in EXPORT_WORKSPACES / UNCHECKED_EXPORT_WORKSPACES: ${stale.join(", ")}\n`,
+    );
+  }
+  return false;
+});
+
 // Files that decide how an import resolves or what Knip reports, beyond the
 // source file that holds the import.
 const RESOLUTION_FILE =
@@ -126,6 +170,13 @@ export const knipCheck = Effect.fn("knipCheck")(function* (input: {
   const cwd = Option.isSome(input.cwd)
     ? path.resolve(input.cwd.value)
     : yield* path.fromFileUrl(new URL("..", import.meta.url));
+  if (Option.isNone(input.cwd)) {
+    const coverageOk = yield* validateWorkspaceCoverage(cwd);
+    if (!coverageOk) {
+      yield* Effect.sync(() => (process.exitCode = 1));
+      return;
+    }
+  }
   const preprocessor = yield* path.fromFileUrl(new URL("knip-schemas.ts", import.meta.url));
   const cli = path.join(
     path.dirname(yield* path.fromFileUrl(new URL(import.meta.resolve("knip")))),

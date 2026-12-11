@@ -74,6 +74,11 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
     previousSweep === undefined ||
     nowMs - previousSweep >= PENDING_ATTACHMENT_SWEEP_INTERVAL_MS
   ) {
+    for (const [directory, sweptAt] of lastPendingSweepByDirectory) {
+      if (nowMs - sweptAt >= PENDING_ATTACHMENT_SWEEP_INTERVAL_MS) {
+        lastPendingSweepByDirectory.delete(directory);
+      }
+    }
     lastPendingSweepByDirectory.set(config.attachmentsDir, nowMs);
     const swept = sweepStalePendingAttachments({
       attachmentsDir: config.attachmentsDir,
