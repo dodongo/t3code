@@ -2574,10 +2574,9 @@ function claudeLiveSelectionFlagSettings(
   };
 }
 
-// A delegated child is its own SDK session, so Claude Code gives it the main-conversation cache
-// TTL. When the user sets Claude's subagentPromptCacheTtl, the child follows it like a native
-// subagent would. A resumed session waits for its MCP servers, and Claude Code tells its servers
-// that T3 renders MCP Apps. Explicit instance values still win.
+// A delegated child follows the user's subagentPromptCacheTtl like a native subagent. A resumed
+// session waits for its MCP servers, and servers learn that T3 renders MCP Apps. Explicit instance
+// values win, but an inherited skill policy is dropped so only the thread's deny settings apply.
 export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
   appThread: Pick<OrchestrationV2AppThread, "lineage">,
@@ -2591,9 +2590,10 @@ export function claudeQueryEnvironment(
       ? subagentPromptCacheTtl
       : undefined;
   const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
+  const { T3_PI_SKILL_POLICY: _inheritedSkillPolicy, ...threadEnvironment } = environment;
   return {
     CLAUDE_CODE_MCP_APPS_HOST: "1",
-    ...environment,
+    ...threadEnvironment,
     ...(promptCacheTtl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl }),
     ...(blockingMcpConnect ? { MCP_CONNECTION_NONBLOCKING: "0" } : {}),
   };

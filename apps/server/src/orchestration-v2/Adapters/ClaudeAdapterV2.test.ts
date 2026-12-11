@@ -389,6 +389,23 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(appsHost({ CLAUDE_CODE_MCP_APPS_HOST: "0" }), "0");
   });
 
+  it("drops an inherited skill policy so only the thread's deny settings reach MCP servers", () => {
+    const appThread = {
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("t"),
+      },
+    };
+    const environment = ClaudeAdapterV2.claudeQueryEnvironment(
+      { T3_PI_SKILL_POLICY: "ambient-policy", PATH: "/usr/bin" },
+      appThread,
+      undefined,
+    );
+    assert.notProperty(environment, "T3_PI_SKILL_POLICY");
+    assert.equal(environment.PATH, "/usr/bin");
+  });
+
   it("maps canonical read-only never policy to Claude dontAsk with read-only tools", () => {
     const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
       ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
