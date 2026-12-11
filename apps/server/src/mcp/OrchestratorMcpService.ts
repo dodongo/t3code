@@ -131,6 +131,7 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { delegatedTaskResult } from "../fork/reviewLoop/report.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   clientModeCeiling,
@@ -2115,19 +2116,32 @@ const make = Effect.gen(function* () {
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
             })
             .pipe(Effect.mapError(threadManagementFailure));
-    const resultText = (run: OrchestrationV2Run) =>
-      subagentResultForRun(
-        {
-          providerTurns: childControls.providerTurns,
-          messages: [...childControls.messages, ...resultRecords.messages],
-          turnItems: resultRecords.turnItems,
-          runs: run.id === taskResultRun?.id ? reportRuns : [],
-        },
-        run,
-      ).text;
-    const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
+    const resultProjection = {
+      thread: childControls.thread,
+      providerTurns: childControls.providerTurns,
+      messages: resultRecords.messages,
+      turnItems: resultRecords.turnItems,
+      runs: reportRuns,
+    };
+    const derivedResult =
+      summaryRun === undefined
+        ? task.result
+        : (yield* delegatedTaskResult(
+            resultProjection,
+            summaryRun,
+            task,
+            serverSettings.getSettings,
+          ).pipe(Effect.mapError((error) => failure("orchestration_error", error.message)))).text;
     const latestTerminalSummary =
-      latestSummaryRun === undefined ? null : resultText(latestSummaryRun);
+      latestSummaryRun === undefined
+        ? null
+        : subagentResultForRun(
+            {
+              ...resultProjection,
+              runs: latestSummaryRun.id === taskResultRun?.id ? reportRuns : [],
+            },
+            latestSummaryRun,
+          ).text;
     const resultTransfers = childControls.contextTransfers.filter(
       (transfer) =>
         transfer.type === "subagent_result" &&

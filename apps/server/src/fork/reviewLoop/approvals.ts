@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkReadModel } from "../ReadModel.ts";
+import { reviewHeader } from "./report.ts";
 import { DEFAULT_REVIEW_APPROVE_SCORE, reviewTaskHead } from "./hooks.ts";
 
 const recentReviewTaskLimit = 50;
@@ -48,13 +49,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
             votes.set(profile, "finished");
             continue;
           }
-          const header =
-            /^\s*VERDICT: (APPROVE|CHANGES)\r?\nSCORE: ([1-5])\/5\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(
-              result?.replace(
-                /^Requested model [^\r\n]+; the provider reported running [^\r\n]+\.\n\n/,
-                "",
-              ) ?? "",
-            );
+          const header = reviewHeader(result ?? "");
           if (status !== "completed" || header?.[3]?.toLowerCase() !== head) {
             votes.set(profile, "pending");
             continue;

@@ -15,6 +15,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import { delegatedTaskResult } from "../fork/reviewLoop/report.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 
 import {
   delegatedTaskProgress,
@@ -265,6 +268,103 @@ it("waits for nested work and retains the report across monitor acknowledgements
   });
   assert.equal(afterMonitorEnded.resultRun?.id, ended.id);
 });
+
+it.effect(
+  "retains the review and subsequent assistant updates only for the original review task",
+  () => {
+    const profile = { model: "openai:replay", checkout: "shared", deniedSkills: [] } as const;
+    const reviewLoop = { maxRounds: 1, maxLowScores: 1, lowScore: 3 };
+    return Effect.gen(function* () {
+      const { getSettings } = yield* ServerSettingsService;
+      const { projection, run } = taskFixture();
+      const head = "a".repeat(40);
+      const task = { id: NodeId.make("review"), prompt: `# Task: Review\nHEAD: ${head}` };
+      const thread = {
+        delegationProfile: "reviewer",
+        forkedFrom: { type: "node" as const, nodeId: task.id },
+      };
+      const wake = { ...run, id: RunId.make("wake"), ordinal: 2, startedAt: childCreatedAt };
+      const answer = (text: string, ordinal: number, runId = run.id) => {
+        const { turnItem } = makeSubagentConversationArtifacts({
+          messageId: MessageId.make(`message-${ordinal}`),
+          turnItemId: TurnItemId.make(`reply-${ordinal}`),
+          threadId: parentThreadId,
+          rootNodeId: NodeId.make("root"),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          role: "assistant",
+          text,
+          ordinal,
+          now: childCreatedAt,
+        });
+        return { ...turnItem, runId };
+      };
+      const approval = `VERDICT: APPROVE\nSCORE: 4/5\nHEAD: ${head}\nEvidence`;
+      const changes = `VERDICT: CHANGES\nSCORE: 2/5\nHEAD: ${head}\nBlocker`;
+      const update = answer("New finding", 3);
+      const last = answer("Check finished", 4, wake.id);
+      const child = {
+        ...projection,
+        thread,
+        turnItems: [update, answer("Checking", 1), answer(approval, 2)],
+      };
+      const same = yield* delegatedTaskResult({ ...child, runs: [] }, run, task, getSettings);
+      assert.equal(same.text, `${approval}\n\nNew finding`);
+      assert.equal(same.turnItemId, update.id);
+      const later = { ...child, turnItems: [last, update, answer(changes, 2)] };
+      const combined = yield* delegatedTaskResult(later, wake, task, getSettings);
+      assert.equal(combined.text, `${changes}\n\nNew finding\n\nCheck finished`);
+      assert.equal(combined.turnItemId, last.id);
+      for (const other of [
+        { ...later, runs: [] },
+        { ...later, thread: { ...thread, delegationProfile: "worker" } },
+        {
+          ...later,
+          turnItems: [last, answer(approval, 1), answer(changes.replace(head, "b".repeat(40)), 2)],
+        },
+        { ...later, turnItems: [last, answer(approval, 1), answer("VERDICT: invalid", 2)] },
+        { ...later, turnItems: [last, answer(`Quoted:\n${approval}`, 1)] },
+      ])
+        assert.equal(
+          (yield* delegatedTaskResult(other, wake, task, getSettings)).text,
+          "Check finished",
+        );
+      assert.equal(
+        (yield* delegatedTaskResult(
+          later,
+          wake,
+          { ...task, id: NodeId.make("question") },
+          getSettings,
+        )).text,
+        "Check finished",
+      );
+      assert.equal(
+        (yield* delegatedTaskResult(later, { ...wake, status: "failed" }, task, getSettings)).text,
+        "Check finished",
+      );
+      const outOfOrder = {
+        ...later,
+        turnItems: [last, answer("First update", 7), answer(approval, 6)],
+      };
+      assert.equal(
+        (yield* delegatedTaskResult(outOfOrder, wake, task, getSettings)).text,
+        `${approval}\n\nFirst update\n\nCheck finished`,
+      );
+      const correction = {
+        ...later,
+        turnItems: [answer(approval, 1), answer(changes, 2, wake.id)],
+      };
+      assert.equal((yield* delegatedTaskResult(correction, wake, task, getSettings)).text, changes);
+    }).pipe(
+      Effect.provide(
+        ServerSettingsService.layerTest({
+          delegation: { profiles: { reviewer: { ...profile, reviewLoop }, worker: profile } },
+        }),
+      ),
+    );
+  },
+);
 
 it("keeps the report when a run queued behind it ends without assistant text", () => {
   const { projection, run } = taskFixture();

@@ -133,6 +133,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import { delegatedTaskResult } from "../fork/reviewLoop/report.ts";
 import { ForkHooks, SteerQueueFallback } from "../fork/ForkHooks.ts";
 import { makeProviderSessionSelection } from "../fork/orchestration/ProviderSessionSelection.ts";
 import {
@@ -253,7 +254,6 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
-  subagentResultForRun,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
@@ -16946,7 +16946,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
-      const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      const result = yield* delegatedTaskResult(
+        childProjection,
+        { ...childRun, status: outcome },
+        task,
+        serverSettings.getSettings,
+      ).pipe(Effect.orDie);
       const resultText = yield* inheritedFollowupResultText(
         projectionStore,
         childThreadId,
