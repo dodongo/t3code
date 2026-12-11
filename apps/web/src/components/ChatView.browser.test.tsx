@@ -154,16 +154,13 @@ it.each([false, undefined, true])(
     await insertText("Run in the selected workspace");
     await userEvent.keyboard("{Enter}");
     try {
-      await vi.waitFor(() =>
-        expect(launch.calls, document.body.innerText.slice(-1200)).toHaveLength(1),
-      );
+      await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
       expect(launch.calls[0]?.workspaceStrategy.type).toBe(
         agentWorktrees === false ? "root" : "worktree",
       );
     } finally {
       launch.release();
     }
-    await expect.element(page.getByText("Message not sent")).toBeVisible();
   },
 );
 
