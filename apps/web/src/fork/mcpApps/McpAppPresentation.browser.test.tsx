@@ -1,0 +1,367 @@
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
+import { userEvent } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+
+import "~/index.css";
+import { McpAppFrame } from "~/components/chat/McpAppFrame";
+import {
+  readConfirmDialogState,
+  requestConfirmDialog,
+  respondToConfirmDialog,
+  completeConfirmDialogClose,
+  subscribeConfirmDialogHost,
+} from "~/confirmDialog";
+import { render } from "../../../test/render";
+
+const proof = "pip-document-proof";
+const html = injectMcpAppDocumentBootstrap(
+  `<script>
+const send = (method, params, id) => parent.postMessage({ jsonrpc: "2.0", method, params, ...(id === undefined ? {} : { id }) }, "*");
+addEventListener("message", ({ data }) => {
+  if (data?.id === "init") {
+    send("ui/notifications/initialized", {});
+    send("ui/notifications/size-changed", { height: 321 });
+  }
+  if (data?.method === "ui/resource-teardown") {
+    parent.postMessage({ jsonrpc: "2.0", id: data.id, result: {} }, "*");
+  }
+  if (data?.drive) send(data.drive, data.params, data.requestId);
+  else parent.postMessage({ appMessage: data }, "*");
+});
+send("ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "fullscreen", "pip"] } }, "init");
+</script>`,
+  proof,
+);
+
+vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: `data:text/html,${encodeURIComponent(html)}`,
+    mcpAppDocumentProof: proof,
+    expiresAt: 60 * 60_000,
+  }),
+}));
+
+function appFrame(
+  server = "Demo",
+  options?: {
+    readonly onPipChange?: (active: boolean) => void;
+    readonly onFullscreenChange?: (active: boolean) => void;
+    readonly awaitingUser?: boolean;
+  },
+) {
+  return (
+    <McpAppFrame
+      environmentId={EnvironmentId.make("environment")}
+      threadId={ThreadId.make("thread")}
+      conversationThreadId={ThreadId.make("thread")}
+      itemId={TurnItemId.make(server)}
+      revision="1"
+      app={{
+        attachmentId: "attachment",
+        server,
+        tool: "show",
+        resourceUri: "ui://demo/app",
+      }}
+      onSendMessage={undefined}
+      {...options}
+    />
+  );
+}
+
+function observeApp() {
+  const abort = new AbortController();
+  const messages: Array<{
+    readonly source: MessageEventSource | null;
+    readonly data: {
+      readonly id?: string;
+      readonly method?: string;
+      readonly params?: Record<string, unknown>;
+      readonly result?: {
+        readonly mode?: string;
+        readonly hostContext?: unknown;
+        readonly isError?: boolean;
+      };
+    };
+  }> = [];
+  window.addEventListener(
+    "message",
+    (event) => {
+      if (event.data?.appMessage)
+        messages.push({ source: event.source, data: event.data.appMessage });
+    },
+    { signal: abort.signal },
+  );
+  return {
+    messagesFor: (frame: HTMLIFrameElement) =>
+      messages.filter(({ source }) => source === frame.contentWindow).map(({ data }) => data),
+    [Symbol.dispose]: () => abort.abort(),
+  };
+}
+
+it("admits app-requested PiP only from focused app activation", async () => {
+  using app = observeApp();
+  const ui = (awaitingUser = false) => (
+    <>
+      {appFrame("Demo", { awaitingUser })}
+      <div role="group" aria-label="Other app">
+        {appFrame("Other")}
+      </div>
+    </>
+  );
+  await using screen = await render(ui());
+  const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+  const otherApp = screen.getByRole("group", { name: "Other app" });
+  await expect.element(frame).toHaveStyle({ height: "321px" });
+  await vi.waitFor(() =>
+    expect(
+      app.messagesFor(frame).find(({ id }) => id === "init")?.result?.hostContext,
+    ).toMatchObject({ availableDisplayModes: ["inline", "fullscreen", "pip"] }),
+  );
+  const request = (requestId: string) =>
+    frame.contentWindow!.postMessage(
+      { drive: "ui/request-display-mode", params: { mode: "pip" }, requestId },
+      "*",
+    );
+  const response = (id: string) =>
+    app.messagesFor(frame).find((message) => message.id === id)?.result;
+  frame.focus();
+  using clock = vi.spyOn(performance, "now").mockReturnValue(1_000_000_000);
+  const original = Object.getOwnPropertyDescriptor(navigator, "userActivation");
+  const activation = { isActive: false, hasBeenActive: false };
+  Object.defineProperty(navigator, "userActivation", { configurable: true, value: activation });
+  try {
+    request("no-activation");
+    await vi.waitFor(() => expect(response("no-activation")).toEqual({ mode: "inline" }));
+    activation.isActive = true;
+    frame.blur();
+    request("no-focus");
+    await vi.waitFor(() => expect(response("no-focus")).toEqual({ mode: "inline" }));
+    await screen.rerender(ui(true));
+    frame.focus();
+    request("awaiting-user");
+    await vi.waitFor(() => expect(response("awaiting-user")).toEqual({ mode: "inline" }));
+    await screen.rerender(ui());
+    const unsubscribe = subscribeConfirmDialogHost(vi.fn());
+    try {
+      const confirmation = requestConfirmDialog("Test confirmation");
+      request("confirmation-open");
+      await vi.waitFor(() => expect(response("confirmation-open")).toEqual({ mode: "inline" }));
+      respondToConfirmDialog(false);
+      completeConfirmDialogClose();
+      await confirmation;
+    } finally {
+      unsubscribe();
+    }
+    const expandOther = otherApp.getByRole("button", { name: "Full screen", exact: true });
+    const exitOther = otherApp.getByRole("button", { name: "Exit full screen", exact: true });
+    (expandOther.element() as HTMLButtonElement).click();
+    await expect.element(exitOther).toBeVisible();
+    frame.focus();
+    request("other-fullscreen");
+    await vi.waitFor(() => expect(response("other-fullscreen")).toEqual({ mode: "inline" }));
+    (exitOther.element() as HTMLButtonElement).click();
+    await expect.element(expandOther).toBeVisible();
+    frame.focus();
+    request("activated");
+    await vi.waitFor(() => expect(response("activated")).toEqual({ mode: "pip" }));
+    await expect.element(screen.getByRole("button", { name: "Back to chat" })).toBeVisible();
+    frame.contentWindow!.postMessage(
+      { drive: "ui/request-display-mode", params: { mode: "inline" }, requestId: "inline" },
+      "*",
+    );
+    await vi.waitFor(() => expect(response("inline")).toEqual({ mode: "inline" }));
+    clock.mockRestore();
+    window.dispatchEvent(new KeyboardEvent("keydown"));
+    frame.focus();
+    request("page-input");
+    await vi.waitFor(() => expect(response("page-input")).toEqual({ mode: "inline" }));
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(navigator, "userActivation");
+    else Object.defineProperty(navigator, "userActivation", original);
+  }
+});
+
+it("preserves the iframe and delivers each host mode change while PiP stays open outside the app", async () => {
+  using app = observeApp();
+  const onPipChange = vi.fn<(active: boolean) => void>();
+  const onFullscreenChange = vi.fn<(active: boolean) => void>();
+  const ui = (awaitingUser = false) => (
+    <>
+      <input aria-label="Chat input" className="relative z-10" />
+      <div role="region" aria-label="Conversation" className="h-96 overflow-auto">
+        {appFrame("Demo", { awaitingUser, onPipChange, onFullscreenChange })}
+        <div className="h-screen" />
+      </div>
+    </>
+  );
+  await using screen = await render(ui());
+  const frameLocator = screen.getByTitle("Demo app");
+  const frame = frameLocator.element() as HTMLIFrameElement;
+  const box = frame.parentElement!;
+  const chat = screen.getByRole("textbox", { name: "Chat input" });
+  await expect.element(frame).toHaveStyle({ height: "321px" });
+  const contextChanges = () =>
+    app
+      .messagesFor(frame)
+      .flatMap(({ method, params }) =>
+        method === "ui/notifications/host-context-changed" && params ? [params] : [],
+      );
+  const modes = () =>
+    contextChanges().flatMap(({ displayMode }) => (displayMode ? [displayMode] : []));
+  const transition = async (button: string, expected: string) => {
+    await screen.getByRole("button", { name: button, exact: true }).click();
+    await vi.waitFor(() => expect(modes().at(-1)).toEqual(expected));
+    expect(frameLocator.element()).toBe(frame);
+    expect(box.matches(":popover-open")).toBe(expected !== "inline");
+  };
+
+  expect(frame.getBoundingClientRect().top).toBe(box.getBoundingClientRect().top);
+  (chat.element() as HTMLInputElement).focus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: "Pop out" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(modes().at(-1)).toBe("pip"));
+  expect(frameLocator.element()).toBe(frame);
+  expect(box.popover).toBe("manual");
+  expect(
+    contextChanges().find(({ displayMode }) => displayMode === "pip")?.containerDimensions,
+  ).toEqual({ width: frame.clientWidth, height: frame.clientHeight });
+  const conversation = screen.getByRole("region", { name: "Conversation" }).element();
+  const pipPosition = box.getBoundingClientRect().toJSON();
+  conversation.scrollTop = 350;
+  expect(conversation.scrollTop).toBe(350);
+  expect(box.getBoundingClientRect().toJSON()).toEqual(pipPosition);
+  frame.focus();
+  expect(document.activeElement).toBe(frame);
+  await chat.click();
+  await userEvent.keyboard("hello{Escape}");
+  await expect.element(chat).toHaveValue("hello");
+  await screen.rerender(ui(true));
+  expect(box.matches(":popover-open")).toBe(true);
+  expect(onPipChange.mock.calls).toEqual([[true]]);
+  expect(onFullscreenChange).not.toHaveBeenCalled();
+  conversation.scrollTop = 0;
+  await screen.rerender(ui());
+
+  await transition("Full screen", "fullscreen");
+  expect(box.popover).toBe("auto");
+  expect(
+    contextChanges().find(({ displayMode }) => displayMode === "fullscreen")?.containerDimensions,
+  ).toEqual({ width: frame.clientWidth, height: frame.clientHeight });
+  box.dispatchEvent(new ToggleEvent("toggle", { oldState: "open", newState: "closed" }));
+  await transition("Pop out", "pip");
+  await transition("Back to chat", "inline");
+  expect(modes()).toEqual(["pip", "fullscreen", "pip", "inline"]);
+  expect(app.messagesFor(frame).filter(({ id }) => id === "init")).toHaveLength(1);
+  expect(frame.clientHeight).toBe(321);
+  expect(onPipChange.mock.calls).toEqual([[true], [false], [true], [false]]);
+  expect(onFullscreenChange.mock.calls).toEqual([[true], [false]]);
+
+  await transition("Full screen", "fullscreen");
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(screen.getByRole("button", { name: "Full screen", exact: true }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(modes().at(-1)).toBe("inline"));
+  await transition("Full screen", "fullscreen");
+  frame.focus();
+  (chat.element() as HTMLInputElement).focus();
+  await expect
+    .element(screen.getByRole("button", { name: "Full screen", exact: true }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Full screen", exact: true }).click();
+  await screen.getByRole("button", { name: "Exit full screen", exact: true }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Full screen", exact: true }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Full screen", exact: true }).click();
+  await screen.rerender(ui(true));
+  await expect
+    .element(screen.getByRole("button", { name: "Full screen", exact: true }))
+    .toBeDisabled();
+  expect(box.matches(":popover-open")).toBe(false);
+});
+
+it("evicts the old PiP without losing the new claim and clears the pin on unmount", async () => {
+  const firstPin = vi.fn<(active: boolean) => void>();
+  const secondPin = vi.fn<(active: boolean) => void>();
+  const thirdPin = vi.fn<(active: boolean) => void>();
+  const ui = (showSecond: boolean) => (
+    <div className="grid w-1/2 grid-cols-2 gap-2">
+      <div role="group" aria-label="First">
+        {appFrame("First", { onPipChange: firstPin })}
+      </div>
+      {showSecond && (
+        <div role="group" aria-label="Second">
+          {appFrame("Second", { onPipChange: secondPin })}
+        </div>
+      )}
+      <div role="group" aria-label="Third">
+        {appFrame("Third", { onPipChange: thirdPin })}
+      </div>
+    </div>
+  );
+  await using screen = await render(ui(true));
+  const first = screen.getByRole("group", { name: "First" });
+  const second = screen.getByRole("group", { name: "Second" });
+  const third = screen.getByRole("group", { name: "Third" });
+  const box = screen.getByTitle("Second app").element().parentElement!;
+
+  await first.getByRole("button", { name: "Pop out" }).click();
+  await second.getByRole("button", { name: "Pop out" }).click();
+  await expect
+    .element(first.getByRole("button", { name: "Full screen", exact: true }))
+    .toBeVisible();
+  expect(first.getByRole("button", { name: "Back to chat" }).query()).toBeNull();
+  expect(firstPin.mock.calls).toEqual([[true], [false]]);
+  await third.getByRole("button", { name: "Pop out" }).click();
+  await vi.waitFor(() => expect(secondPin.mock.calls).toEqual([[true], [false]]));
+  await second.getByRole("button", { name: "Pop out" }).click();
+  await vi.waitFor(() => expect(thirdPin.mock.calls).toEqual([[true], [false]]));
+  expect(box.matches(":popover-open")).toBe(true);
+  await screen.rerender(ui(false));
+  expect(box.matches(":popover-open")).toBe(false);
+  expect(secondPin.mock.calls).toEqual([[true], [false], [true], [false]]);
+  await first.getByRole("button", { name: "Pop out" }).click();
+  await expect.element(first.getByRole("button", { name: "Back to chat" })).toBeVisible();
+});
+
+it("keeps inline sizing and returns inline before approvals or teardown", async () => {
+  using app = observeApp();
+  await using screen = await render(appFrame());
+  const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+  await expect.element(frame).toHaveStyle({ height: "321px" });
+  const send = (drive: string, params = {}, requestId?: string) =>
+    frame.contentWindow!.postMessage({ drive, params, requestId }, "*");
+  await screen.getByRole("button", { name: "Pop out" }).click();
+  send("ui/notifications/size-changed", { height: 777 });
+  const unsubscribe = subscribeConfirmDialogHost(vi.fn());
+  try {
+    send(
+      "ui/download-file",
+      { contents: [{ type: "resource_link", uri: "ui://demo/file", name: "file" }] },
+      "download",
+    );
+    await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
+    expect(frame.parentElement?.matches(":popover-open")).toBe(false);
+    await expect.element(frame).toHaveStyle({ height: "321px" });
+    respondToConfirmDialog(false);
+    completeConfirmDialogClose();
+    await vi.waitFor(() =>
+      expect(app.messagesFor(frame).find(({ id }) => id === "download")?.result).toEqual({
+        isError: true,
+      }),
+    );
+  } finally {
+    unsubscribe();
+  }
+  await screen.getByRole("button", { name: "Pop out" }).click();
+  send("ui/notifications/request-teardown");
+  await expect.element(screen.getByRole("button", { name: "Pop out" })).toBeVisible();
+  expect(screen.getByTitle("Demo app").element()).toBe(frame);
+  send("ui/notifications/request-teardown");
+  await expect.element(screen.getByRole("button", { name: "Show app" })).toBeVisible();
+  expect(screen.getByTitle("Demo app").query()).toBeNull();
+});

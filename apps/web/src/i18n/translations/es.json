@@ -10012,6 +10012,9 @@
   "f068d785016c5b55": ["¿Enviar este mensaje desde ", ["server"], "?"],
   "87a3348166130447": ["¿Guardar ", ["names"], " desde ", ["server"], "?"],
   "bdbb9f9945e2b8cf": "Salir de pantalla completa",
+  "41400da8e25200a4": "Abrir en ventana flotante",
+  "6c2d7560f06ab8b3": "Pantalla completa",
+  "f685b6f885e3b148": "Volver al chat",
   "993cd6be4bbfd191": ["App ", ["server"]],
   "dfc9e11501adf0a2": [
     "Se cerró la app ",

@@ -10082,6 +10082,9 @@
   "f068d785016c5b55": ["Envoyer ce message depuis ", ["server"], " ?"],
   "87a3348166130447": ["Enregistrer ", ["names"], " depuis ", ["server"], " ?"],
   "bdbb9f9945e2b8cf": "Quitter le plein écran",
+  "41400da8e25200a4": "Ouvrir en fenêtre flottante",
+  "6c2d7560f06ab8b3": "Plein écran",
+  "f685b6f885e3b148": "Retour au chat",
   "993cd6be4bbfd191": ["App ", ["server"]],
   "dfc9e11501adf0a2": [
     "L’app ",

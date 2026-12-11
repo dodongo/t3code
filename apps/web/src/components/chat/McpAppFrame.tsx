@@ -22,8 +22,7 @@ import {
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
-import { Minimize2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -33,6 +32,12 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
+import {
+  McpAppModeBar,
+  McpAppModeChrome,
+  mcpAppPopoverSupported,
+  useMcpAppPresentation,
+} from "~/fork/mcpApps/McpAppPresentation";
 import { m } from "~/i18n/messages";
 import { cn, randomUUID } from "~/lib/utils";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
@@ -55,9 +60,6 @@ const commandFailure = (result: {
       error instanceof Error && error.message.trim() !== "" ? error.message : "Request failed.",
   });
 };
-
-const fullscreenSupported =
-  typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 // Exclude activation left by input elsewhere in T3.
@@ -116,10 +118,11 @@ export function McpAppFrame(props: {
     boxRef.current = box;
     setWidth(box.clientWidth);
     const stopResize = observeResize(box, ([entry]) => {
-      if (entry) setWidth(Math.round(entry.contentRect.width));
-      // Full screen reports the viewport, which can change height alone.
-      if (fullscreenSupported && box.matches(":popover-open")) {
+      // Top-layer modes report their own size, so keep the inline width for the return.
+      if (mcpAppPopoverSupported && box.matches(":popover-open")) {
         hostRef.current?.updateHostContext();
+      } else if (entry) {
+        setWidth(Math.round(entry.contentRect.width));
       }
     });
     return () => {
@@ -197,35 +200,14 @@ export function McpAppFrame(props: {
   const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
   if (stepAsideFor !== props.awaitingUser) {
     setStepAsideFor(props.awaitingUser);
-    if (props.awaitingUser === true) setDisplayMode("inline");
+    if (props.awaitingUser === true && displayMode === "fullscreen") setDisplayMode("inline");
   }
-  // The box is in the top layer exactly while its full-screen chrome is
-  // mounted, so every way out of full screen (including the step-aside above,
-  // decided during render) closes the popover and releases the timeline pin.
-  const attachFullscreenChrome = (chrome: HTMLDivElement) => {
-    const box = chrome.parentElement;
-    if (box === null) return;
-    if (!box.matches(":popover-open")) box.showPopover();
-    readLive().props.onFullscreenChange?.(true);
-    return () => {
-      if (box.matches(":popover-open")) box.hidePopover();
-      readLive().props.onFullscreenChange?.(false);
-    };
-  };
-  // Light dismiss (Escape) closes the popover without React.
-  const onBoxToggle = (event: ToggleEvent<HTMLDivElement>) => {
-    if (event.newState === "closed") setDisplayMode("inline");
-  };
-  const onBoxBlur = (event: FocusEvent<HTMLDivElement>) => {
-    const next = event.relatedTarget;
-    if (
-      displayMode === "fullscreen" &&
-      next instanceof Node &&
-      !event.currentTarget.contains(next)
-    ) {
-      setDisplayMode("inline");
-    }
-  };
+  const { attachChrome, boxProps } = useMcpAppPresentation({
+    mode: displayMode,
+    setMode: setDisplayMode,
+    onFullscreenChange: props.onFullscreenChange,
+    onPipChange: props.onPipChange,
+  });
 
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
@@ -236,9 +218,11 @@ export function McpAppFrame(props: {
         theme: current.theme.appearance,
         styles: { variables: mcpAppStyleVariables(current.theme.variables) },
         displayMode: current.displayMode,
-        availableDisplayModes: fullscreenSupported ? ["inline", "fullscreen"] : ["inline"],
+        availableDisplayModes: mcpAppPopoverSupported
+          ? ["inline", "fullscreen", "pip"]
+          : ["inline"],
         containerDimensions:
-          current.displayMode === "fullscreen"
+          current.displayMode !== "inline"
             ? {
                 width: frameRef.current?.clientWidth || window.innerWidth,
                 height: frameRef.current?.clientHeight || window.innerHeight,
@@ -366,8 +350,8 @@ export function McpAppFrame(props: {
       requestDisplayMode: async (mode) => {
         const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
         if (
-          mode === "fullscreen" &&
-          (!fullscreenSupported ||
+          mode !== "inline" &&
+          (!mcpAppPopoverSupported ||
             document.activeElement !== frameRef.current ||
             !navigator.userActivation?.isActive ||
             performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
@@ -412,7 +396,7 @@ export function McpAppFrame(props: {
         }
       },
       onRequestTeardown: () => {
-        if (readLive().displayMode === "fullscreen") {
+        if (readLive().displayMode !== "inline") {
           setDisplayMode("inline");
           return;
         }
@@ -422,8 +406,8 @@ export function McpAppFrame(props: {
         });
       },
       onSizeChanged: (size) => {
-        // Ignore fullscreen height when restoring inline sizing.
-        if (readLive().displayMode === "fullscreen") return;
+        // Preserve inline height while the app is in the top layer.
+        if (readLive().displayMode !== "inline") return;
         if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
       },
     });
@@ -488,75 +472,71 @@ export function McpAppFrame(props: {
   }
 
   const fullscreen = displayMode === "fullscreen";
+  const appRunning = !navigatedAway && appDocument !== null;
   return (
-    // Preserve inline row height during fullscreen to prevent timeline jumps.
-    <div
-      // Content-box keeps the iframe at the height the app reported.
-      className={
-        app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border"
-          : undefined
-      }
-      style={{ height }}
-    >
+    <>
+      {appRunning && (
+        <McpAppModeBar
+          mode={displayMode}
+          setMode={setDisplayMode}
+          canFullscreen={props.awaitingUser !== true}
+        />
+      )}
+      {/* Preserve inline row height in the top layer to prevent timeline jumps. */}
       <div
-        ref={attachBox}
-        // Preserve the frame's parent to avoid reloads; the top layer escapes timeline containment.
-        {...(fullscreenSupported
-          ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
-          : {})}
-        data-mcp-app-fullscreen={fullscreen ? "" : undefined}
-        className={cn(
-          "relative size-full overflow-hidden",
-          fullscreen
-            ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
-            : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
-        )}
-        // Keep the header clear of the native window controls.
-        style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
+        // Content-box keeps the iframe at the height the app reported.
+        className={
+          app.prefersBorder === true
+            ? "box-content overflow-hidden rounded-lg border border-border"
+            : undefined
+        }
+        style={{ height }}
       >
-        {fullscreen ? (
-          <div
-            ref={attachFullscreenChrome}
-            className="flex h-10 shrink-0 items-center justify-between border-border border-b px-3 text-sm"
-          >
-            <span className="truncate">{app.server}</span>
-            <Button
-              aria-label={gt`Exit full screen`}
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => setDisplayMode("inline")}
-            >
-              <Minimize2Icon className="size-4" />
-            </Button>
-          </div>
-        ) : null}
-        {navigatedAway ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            <T>
-              The <Var>{app.server}</Var> app left its page and was stopped
-            </T>
-          </p>
-        ) : appDocument !== null ? (
-          <iframe
-            ref={attachFrame}
-            src={appDocument.src}
-            referrerPolicy="no-referrer"
-            title={gt`${{ server: app.server }} app`}
-            // Omitting allow-same-origin isolates the app from the session.
-            sandbox="allow-scripts allow-forms"
-            allow={mcpAppAllowAttribute(app.permissions)}
-            className={cn("block w-full border-0", fullscreen ? "min-h-0 flex-1" : "h-full")}
-            style={{ colorScheme: theme.appearance }}
-          />
-        ) : asset._tag === "Failure" ? (
-          <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
-            <T>
-              Unable to load the <Var>{app.server}</Var> app
-            </T>
-          </p>
-        ) : null}
+        <div
+          ref={attachBox}
+          // Preserve the frame's parent to avoid reloads; the top layer escapes timeline containment.
+          {...boxProps}
+          style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
+        >
+          {appRunning && (
+            <McpAppModeChrome
+              mode={displayMode}
+              server={app.server}
+              setMode={setDisplayMode}
+              canFullscreen={props.awaitingUser !== true}
+              attachChrome={attachChrome}
+            />
+          )}
+          {navigatedAway ? (
+            <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+              <T>
+                The <Var>{app.server}</Var> app left its page and was stopped
+              </T>
+            </p>
+          ) : appDocument !== null ? (
+            <iframe
+              ref={attachFrame}
+              src={appDocument.src}
+              referrerPolicy="no-referrer"
+              title={gt`${{ server: app.server }} app`}
+              // Omitting allow-same-origin isolates the app from the session.
+              sandbox="allow-scripts allow-forms"
+              allow={mcpAppAllowAttribute(app.permissions)}
+              className={cn(
+                "block w-full border-0",
+                displayMode === "inline" ? "h-full" : "min-h-0 flex-1",
+              )}
+              style={{ colorScheme: theme.appearance }}
+            />
+          ) : asset._tag === "Failure" ? (
+            <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
+              <T>
+                Unable to load the <Var>{app.server}</Var> app
+              </T>
+            </p>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

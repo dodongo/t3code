@@ -9857,6 +9857,9 @@
   "f068d785016c5b55": ["Send this message from ", ["server"], "?"],
   "87a3348166130447": ["Save ", ["names"], " from ", ["server"], "?"],
   "bdbb9f9945e2b8cf": "Exit full screen",
+  "41400da8e25200a4": "Pop out",
+  "6c2d7560f06ab8b3": "Full screen",
+  "f685b6f885e3b148": "Back to chat",
   "993cd6be4bbfd191": [["server"], " app"],
   "dfc9e11501adf0a2": [
     "The ",
