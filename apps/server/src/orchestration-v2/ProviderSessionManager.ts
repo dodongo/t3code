@@ -5,7 +5,6 @@ import {
   CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
-  type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   type OrchestrationV2PromptSuggestion,
@@ -13,7 +12,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -96,7 +94,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { skillDenyListRefusal } from "./RuntimePolicy.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -135,30 +133,6 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
-
-/** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
-const delegatedTaskWillWake = (records: {
-  readonly thread: Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt">;
-  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "delegatedCompletion">>;
-  readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "origin" | "status" | "runId" | "completionDelivery">
-  >;
-}): boolean =>
-  records.thread.archivedAt === null &&
-  records.thread.deletedAt === null &&
-  records.subagents.some((task) => {
-    const run = records.runs.find((candidate) => candidate.id === task.runId);
-    const delivery = task.completionDelivery?.state;
-    return (
-      task.origin === "app_owned" &&
-      isOrchestrationV2WorkActive(task.status) &&
-      run !== undefined &&
-      (run.delegatedCompletion?.disposition ?? "open") === "open" &&
-      delivery !== "acknowledged" &&
-      delivery !== "delivered" &&
-      delivery !== "disposed"
-    );
-  });
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
@@ -398,6 +372,7 @@ interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
+  readonly pinnedSinceMs: number | null;
 }
 
 type ProviderSessionEventSignal =
@@ -568,6 +543,47 @@ export const layerWithOptions = (
           : portDiscovery.value
               .hasAgentServerForThreads(threadIds)
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
+      const hasPendingDelegatedWake = Effect.fn("ProviderSessionManager.hasPendingDelegatedWake")(
+        function* (threadId: ThreadId) {
+          const { thread, subagents } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["subagents"],
+            { omitSettledSubagents: true },
+          );
+          if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+          const runIds = new Set<RunId>();
+          for (const task of subagents) {
+            const delivery = task.completionDelivery?.state;
+            if (
+              task.origin === "app_owned" &&
+              task.runId !== null &&
+              isOrchestrationV2WorkActive(task.status) &&
+              delivery !== "acknowledged" &&
+              delivery !== "delivered" &&
+              delivery !== "disposed"
+            ) {
+              runIds.add(task.runId);
+            }
+          }
+          if (runIds.size === 0) return false;
+          const runRecords = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runIds: [...runIds],
+          });
+          return (
+            runRecords.thread.archivedAt === null &&
+            runRecords.thread.deletedAt === null &&
+            runRecords.runs.some(
+              (run) => (run.delegatedCompletion?.disposition ?? "open") === "open",
+            )
+          );
+        },
+        (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+      );
+      const hasPendingDelegatedWakeFor = (threadIds: ReadonlySet<ThreadId>) =>
+        threadIds.size === 0
+          ? Effect.succeed(false)
+          : Effect.findFirst(threadIds, hasPendingDelegatedWake).pipe(Effect.map(Option.isSome));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
@@ -884,12 +900,7 @@ export const layerWithOptions = (
                     credential.config,
                     tools,
                   ),
-                  hasPendingWake: projectionStore
-                    .getThreadRecords(threadId, ["runs", "subagents"])
-                    .pipe(
-                      Effect.map(delegatedTaskWillWake),
-                      Effect.orElseSucceed(() => false),
-                    ),
+                  hasPendingWake: hasPendingDelegatedWake(threadId),
                 });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
@@ -1915,9 +1926,14 @@ export const layerWithOptions = (
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasPendingDelegatedWake =
+            hasPendingRuntimeWork || hasListeningAgentServer
+              ? false
+              : yield* hasPendingDelegatedWakeFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            hasPendingDelegatedWake ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -1953,6 +1969,7 @@ export const layerWithOptions = (
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
+                ...(hasPendingDelegatedWake ? { delegatedTaskWillWake: true } : {}),
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
               yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
@@ -2394,6 +2411,7 @@ export const layerWithOptions = (
               providerThread: input.providerThread,
               generation: (current?.generation ?? 0) + 1,
               fiber: null,
+              pinnedSinceMs: null,
             }),
           );
           yield* cancelIdleFiber(previous?.fiber ?? null);
@@ -2423,7 +2441,7 @@ export const layerWithOptions = (
             providerThreadId,
             (current) =>
               current?.generation === pending.generation
-                ? { ...current, generation, fiber }
+                ? { ...current, generation, fiber, pinnedSinceMs: null }
                 : current,
           );
           yield* cancelIdleFiber(
@@ -2572,6 +2590,30 @@ export const layerWithOptions = (
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
                 return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              }
+              if (input.archiveOnly !== true && (yield* hasPendingDelegatedWake(input.threadId))) {
+                const now = yield* Clock.currentTimeMillis;
+                const pinnedSinceMs = pending.pinnedSinceMs ?? now;
+                if (now - pinnedSinceMs < maxIdlePinMs) {
+                  yield* updateIdleThreadUnload(
+                    input.providerSessionId,
+                    input.providerThreadId,
+                    (current) =>
+                      current?.generation === input.generation
+                        ? { ...current, pinnedSinceMs }
+                        : current,
+                  );
+                  return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                }
+                yield* Effect.logWarning(
+                  "orchestration-v2.driver-session.idle-thread-unload-pin-expired",
+                  {
+                    providerSessionId: input.providerSessionId,
+                    threadId: input.threadId,
+                    providerThreadId: input.providerThreadId,
+                    pinnedForMs: now - pinnedSinceMs,
+                  },
+                );
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.

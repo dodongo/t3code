@@ -3,7 +3,7 @@
     {
       "name": "device_list",
       "title": "List devices",
-      "description": "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before `device_open` when you do not know a device id.",
+      "description": "List iOS Simulators, Android Emulators, host capabilities, and devices open in this thread's Device panel. Call before `device_open` if deviceId is unknown.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -643,7 +643,7 @@
     {
       "name": "device_close",
       "title": "Close device",
-      "description": "Remove a device from this thread's Device panel. `shutdown=true` also turns it off.",
+      "description": "Close a device in the Device panel (`shutdown=true` powers it off).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -674,7 +674,7 @@
     {
       "name": "device_screenshot",
       "title": "Screenshot device",
-      "description": "Get a PNG of an open device's screen. For taps and text, use the `agent-device` CLI.",
+      "description": "PNG screenshot of an open device. Use `agent-device` CLI for input.",
       "inputSchema": {
         "type": "object",
         "properties": {
