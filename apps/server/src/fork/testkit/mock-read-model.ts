@@ -30,7 +30,7 @@ export function mockReadModel(input: {
           .reverse()
           .map(({ id }) => id),
       ),
-    completedChildReviewRuns: () => Effect.succeed([]),
+    childReviewTasks: () => Effect.succeed([]),
     finalReplies: (_, ids) =>
       Effect.succeed(ids.map((id) => input.runs.find((run) => run.id === id)?.text ?? "")),
     recentProfileOutcomes: ({ limit }) =>

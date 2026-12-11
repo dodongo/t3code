@@ -433,6 +433,25 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.include(cannotDelegate.message, "worker may not delegate tasks");
 
         callerProfile = undefined;
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              reviewer: {
+                ...delegation.profiles.reviewer,
+                reviewLoop: { maxRounds: 1, lowScore: 3, maxLowScores: 1 },
+              },
+            },
+          },
+        });
+        const missingHead = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
+        assert.equal(missingHead.code, "invalid_request");
+        assert.include(missingHead.message, "HEAD:");
+        yield* start({
+          profile: "reviewer",
+          task: "# Task: Check this change\nHEAD: " + "a".repeat(40),
+        });
         yield* settings.updateSettings({ delegation });
 
         const wrongModel = yield* start({ target: { model: "openai:review-model" } }).pipe(
@@ -519,7 +538,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           assert.lengthOf(constraints, 1);
           assert.include(invalidReviewer.message, constraints.join(""));
         }
-        assert.lengthOf(dispatched, 13);
+        assert.lengthOf(dispatched, 14);
       }).pipe(Effect.provide(serviceLayer));
     }),
   );

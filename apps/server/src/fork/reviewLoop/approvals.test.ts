@@ -16,8 +16,11 @@ const layer = Layer.mergeAll(
   layerReadModel,
   ServerSettingsService.layerTest({
     delegation: {
+      mainProfiles: ["worker", "reviewer", "reviewer-neon", "reviewer-security"],
       profiles: {
         worker: profile,
+        disabled: { ...profile, reviewLoop },
+        "reviewer-security": { ...profile, reviewLoop },
         reviewer: { ...profile, reviewLoop },
         "reviewer-neon": { ...profile, reviewLoop },
       },
@@ -26,33 +29,21 @@ const layer = Layer.mergeAll(
 ).pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provideMerge(layerMemory));
 
 it.effect(
-  "t3_review_approvals: returns approvals from the newest 50 completed runs of every review loop profile without delivering a child result",
+  "t3_review_approvals: requires every configured reviewer on the same head, without acknowledging results",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient;
       const tools = yield* toolkit;
       const time = "2026-01-01T00:00:00.000Z";
-      const newest = "a".repeat(40);
-      const oldest = "b".repeat(40);
-      const rejected = "c".repeat(40);
-      const neon = "e".repeat(40);
-      const neonLow = "1".repeat(40);
-      const approve = (head: string, score = 4) =>
-        `VERDICT: APPROVE\nSCORE: ${score}/5\nHEAD: ${head}`;
-      const modelSelection = { instanceId: "pi", model: "replay" };
-      for (const [id, delegationProfile, origin] of [
-        ["main", undefined, undefined],
-        ["fork", undefined, undefined],
-        ["reviewer", "reviewer", "app_owned"],
-        ["neon", "reviewer-neon", "app_owned"],
-        ["worker", "worker", "app_owned"],
-        ["native", "reviewer", "provider_native"],
-        ["second", "reviewer", "app_owned"],
-      ] as const) {
+      const head = "a".repeat(40);
+      const other = "b".repeat(40);
+      const approve = `VERDICT: APPROVE\nSCORE: 4/5\nHEAD: ${head}`;
+      const changes = `VERDICT: CHANGES\nSCORE: 2/5\nHEAD: ${head}`;
+      const thread = (id: string, delegationProfile?: string) => {
         const payload = {
           id,
           delegationProfile,
-          modelSelection,
+          modelSelection: { instanceId: "pi", model: "replay" },
           projectId: "project",
           title: id,
           providerInstanceId: "pi",
@@ -69,99 +60,94 @@ it.effect(
           createdAt: time,
           updatedAt: time,
           lineage: {
-            parentThreadId: id === "main" ? null : "main",
-            relationshipToParent: id === "main" ? null : id === "fork" ? "fork" : "subagent",
+            parentThreadId: delegationProfile ? "main" : null,
+            relationshipToParent: delegationProfile ? "subagent" : null,
             rootThreadId: "main",
           },
         };
-        yield* sql`INSERT INTO orchestration_v2_projection_threads
+        return sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-        VALUES (${id}, 'project', ${id}, 'pi', 'full-access', 'default', ${time}, ${time}, ${JSON.stringify(payload)})`;
-        if (origin) {
-          yield* sql`INSERT INTO orchestration_v2_projection_subagents
-          (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, completion_delivery_state, payload_json)
-          VALUES (${`task-${id}`}, 'main', 'root', 'pi', ${id}, ${origin}, 'completed', ${time}, 'pending', '{}')`;
-        }
-      }
-      for (const [index, { text, status = "completed", threadId = "reviewer" }] of [
-        { text: approve("d".repeat(40)) },
-        ...Array.from({ length: 38 }, () => ({ text: "No approval" })),
-        { text: approve(oldest) },
-        { text: "VERDICT: APPROVE\nSCORE: 4/5" },
-        { text: `VERDICT: APPROVE\nSCORE: 9/10\nHEAD: ${rejected}` },
-        { text: approve(rejected, 4.5) },
-        { text: approve(rejected, 6) },
-        { text: approve("f".repeat(39)) },
-        { text: approve("g".repeat(40)) },
-        { text: approve("f".repeat(41)) },
-        { text: approve(rejected, 3) },
-        { text: approve(rejected).replace("VERDICT: ", "VERDICT:  ") },
-        { text: `${approve(rejected)} ` },
-        { text: approve(rejected).replace("APPROVE", "CHANGES") },
-        { text: `Quoted reply:\n${approve(rejected)}` },
-        { text: approve(rejected), status: "failed" },
-        { text: approve(rejected), status: "interrupted" },
-        { text: approve(rejected), threadId: "worker" },
-        { text: approve(rejected), threadId: "native" },
-        { text: `Ruling:\n${approve(rejected)}`, threadId: "neon" },
-        { text: approve(neonLow, 3), threadId: "neon" },
-        { text: approve(neon, 5), threadId: "neon" },
-        { text: ` \n${approve(newest)}\n\nReviewed.`, threadId: "second" },
-      ].entries()) {
-        const id = `run-${index}`;
-        const ordinal = index + 1;
-        const messageId = `message-${index}`;
-        const run = {
-          id,
-          threadId,
-          ordinal,
-          providerInstanceId: "pi",
-          modelSelection,
-          providerThreadId: null,
-          userMessageId: `user-${index}`,
-          rootNodeId: null,
-          activeAttemptId: null,
-          status,
-          requestedAt: time,
-          startedAt: time,
-          completedAt: time,
-          checkpointId: null,
-          contextHandoffId: null,
-        };
-        yield* sql`INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
-        VALUES (${id}, ${threadId}, ${ordinal}, 'pi', ${status}, ${time}, ${time}, ${JSON.stringify(run)})`;
-        const message = {
-          id: messageId,
-          threadId,
-          runId: id,
-          nodeId: null,
-          role: "assistant",
-          text,
-          streaming: false,
-          attachments: [],
-          createdAt: time,
-          updatedAt: time,
-          createdBy: "agent",
-          creationSource: "server",
-        };
-        yield* sql`INSERT INTO orchestration_v2_projection_messages
-        (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
-        VALUES (${messageId}, ${threadId}, ${id}, 'assistant', 0, ${time}, ${time}, ${JSON.stringify(message)})`;
-      }
-      const call = (threadId: string) =>
+        VALUES (${id}, 'project', 'review', 'pi', 'full-access', 'default', ${time}, ${time}, ${JSON.stringify(payload)})`;
+      };
+      yield* thread("main");
+      yield* thread("other");
+      const task = (
+        id: string,
+        child: string,
+        status: string,
+        result: string | null,
+        assigned = head,
+        origin = "app_owned",
+        parent = "main",
+      ) => sql`
+        INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, completion_delivery_state, payload_json)
+        VALUES (${id}, ${parent}, 'root', 'pi', ${child}, ${origin}, ${status}, ${time}, 'pending', ${JSON.stringify({ prompt: `# Task: Review\nHEAD: ${assigned}\nBase: ${other}`, result })})`;
+      const call = (threadId = "main") =>
         tools.handle("t3_review_approvals", { threadId }).pipe(Effect.flatMap(Stream.runCollect));
+      const blocked = [{ result: { isChild: false, approvedHeads: [] } }];
+      const passed = [{ result: { isChild: false, approvedHeads: [head] } }];
+      for (const [child, role] of [
+        ["one", "reviewer"],
+        ["two", "reviewer-neon"],
+        ["three", "reviewer-security"],
+        ["copy", "reviewer"],
+        ["foreign", "reviewer-security"],
+        ["native", "reviewer-security"],
+        ["deleted", "reviewer-security"],
+        ["other-head", "reviewer-security"],
+        ["worker", "worker"],
+        ["disabled", "disabled"],
+      ] as const)
+        yield* thread(child, role);
+      yield* task("one", "one", "completed", ` \r\n${approve.replaceAll("\n", "\r\n")}\r\nNotes`);
+      yield* task("two", "two", "completed", changes);
+      yield* task("copy", "copy", "completed", approve);
+      yield* task("foreign", "foreign", "completed", approve, head, "app_owned", "other");
+      yield* task("native", "native", "completed", approve, head, "provider_native");
+      yield* task("deleted", "deleted", "completed", approve);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${time} WHERE thread_id = 'deleted'`;
+      yield* task("other-head", "other-head", "failed", null, other);
+      yield* task("worker", "worker", "completed", approve);
+      yield* task("disabled", "disabled", "running", null);
+      expect(yield* call()).toMatchObject(blocked);
+      yield* task("three", "three", "running", null);
+      expect(yield* call()).toMatchObject(blocked);
+      const finish = (status: string, result: string | null) =>
+        sql`UPDATE orchestration_v2_projection_subagents SET status=${status},payload_json=json_set(payload_json,'$.result',${result}) WHERE subagent_id='three'`;
+      for (const status of ["pending", "running", "waiting", "idle"]) {
+        yield* finish(status, approve);
+        expect(yield* call()).toMatchObject(blocked);
+      }
+      for (const invalid of [
+        null,
+        "",
+        `Quoted:\n${approve}`,
+        approve.replace(head, other),
+        approve.replace(head, head.slice(1)),
+        approve.replace(head, head + "a"),
+        approve.replace("4/5", "9/10"),
+        approve.replace("4/5", "6/5"),
+        approve.replace("4/5", "4.5/5"),
+        approve.replace(": APPROVE", ":  APPROVE"),
+        approve + " ",
+      ]) {
+        yield* finish("completed", invalid);
+        expect(yield* call()).toMatchObject(blocked);
+      }
+      for (const status of ["failed", "interrupted", "cancelled"]) {
+        yield* finish(status, null);
+        expect(yield* call()).toMatchObject(passed);
+      }
+      yield* finish("completed", changes.replace(head, head.toUpperCase()));
+      yield* task("question", "three", "running", null);
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
       const before = yield* delivery;
-      expect(yield* call("main")).toMatchObject([
-        { result: { isChild: false, approvedHeads: [newest, neon, oldest] } },
-      ]);
-      expect(yield* call("fork")).toMatchObject([
-        { result: { isChild: false, approvedHeads: [] } },
-      ]);
-      expect(yield* call("reviewer")).toMatchObject([
-        { result: { isChild: true, approvedHeads: [] } },
-      ]);
+      expect(yield* call()).toMatchObject(passed);
+      expect(yield* call("other")).toMatchObject(blocked);
+      expect(yield* call("one")).toMatchObject([{ result: { isChild: true, approvedHeads: [] } }]);
+      expect(yield* call("missing")).toMatchObject([{ isFailure: true }]);
+      expect(yield* delivery).toEqual(before);
       const settings = yield* ServerSettingsService;
       const { delegation } = yield* settings.getSettings;
       yield* settings.updateSettings({
@@ -170,14 +156,23 @@ it.effect(
           profiles: {
             ...delegation.profiles,
             reviewer: { ...profile, reviewLoop: { ...reviewLoop, approveScore: 5 } },
-            "reviewer-neon": { ...profile, reviewLoop: { ...reviewLoop, approveScore: 3 } },
           },
         },
       });
-      expect(yield* call("main")).toMatchObject([
-        { result: { isChild: false, approvedHeads: [neon, neonLow] } },
-      ]);
-      expect(yield* delivery).toEqual(before);
-      expect(yield* call("missing")).toMatchObject([{ isFailure: true }]);
+      expect(yield* call()).toMatchObject(blocked);
+      yield* finish("failed", approve.replace("4/5", "5/5"));
+      expect(yield* call()).toMatchObject(blocked);
+      yield* thread("retry", "reviewer");
+      yield* task("retry", "retry", "running", null);
+      yield* settings.updateSettings({ delegation });
+      expect(yield* call()).toMatchObject(blocked);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET status='completed', payload_json=json_set(payload_json,'$.result',${approve}) WHERE subagent_id='retry'`;
+      expect(yield* call()).toMatchObject(passed);
+      for (let i = 0; i < 50; i++) {
+        const id = `new-${i}`;
+        yield* thread(id, "reviewer");
+        yield* task(id, id, "completed", approve, other);
+      }
+      expect(yield* call()).toMatchObject(blocked);
     }).pipe(Effect.provide(layer)),
 );

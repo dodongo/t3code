@@ -23,6 +23,13 @@ export interface ProfileRunOutcome {
   readonly failure: OrchestrationV2ProviderFailure | undefined;
 }
 
+interface ReviewTask {
+  readonly profile: string;
+  readonly prompt: string;
+  readonly status: string;
+  readonly result: string | null;
+}
+
 const decodeErrorItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ failure: OrchestrationV2ProviderFailure })),
 );
@@ -49,14 +56,11 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<RunId>, Error>;
-    readonly completedChildReviewRuns: (
+    readonly childReviewTasks: (
       parent: ThreadId,
       profiles: ReadonlyArray<string>,
       limit: number,
-    ) => Effect.Effect<
-      ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
-      Error
-    >;
+    ) => Effect.Effect<ReadonlyArray<ReviewTask>, SqlError>;
     readonly finalReplies: (
       id: ThreadId,
       runs: ReadonlyArray<RunId>,
@@ -133,31 +137,23 @@ export class ForkReadModel extends Context.Service<
             return rows.map(({ id }) => RunId.make(id));
           },
         ),
-        completedChildReviewRuns: Effect.fn("ForkReadModel.completedChildReviewRuns")(
+        childReviewTasks: Effect.fn("ForkReadModel.childReviewTasks")(
           function* (parent, profiles, limit) {
             if (profiles.length === 0) return [];
-            const rows = yield* sql<{ threadId: string; runId: string }>`
-            WITH children AS (
-              SELECT DISTINCT child_thread_id
-              FROM orchestration_v2_projection_subagents INDEXED BY orchestration_v2_projection_subagents_thread_idx
-              WHERE thread_id = ${parent} AND origin = 'app_owned' AND child_thread_id IS NOT NULL
-            ), reviewers AS (
-              SELECT t.thread_id
-              FROM children c
-              CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = c.child_thread_id
-              WHERE t.deleted_at IS NULL
+            return yield* sql<ReviewTask>`
+              SELECT json_extract(t.payload_json, '$.delegationProfile') AS profile,
+                json_extract(s.payload_json, '$.prompt') AS prompt, s.status,
+                json_extract(s.payload_json, '$.result') AS result
+              FROM orchestration_v2_projection_subagents s INDEXED BY orchestration_v2_projection_subagents_thread_idx
+              CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = s.child_thread_id
+              WHERE s.thread_id = ${parent} AND s.origin = 'app_owned' AND t.deleted_at IS NULL
                 AND json_extract(t.payload_json, '$.delegationProfile') IN ${sql.in(profiles)}
-            )
-            SELECT t.thread_id AS threadId, r.run_id AS runId
-            FROM reviewers t
-            CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-              ON r.thread_id = t.thread_id AND r.status = 'completed'
-            ORDER BY r.rowid DESC LIMIT ${limit}
-          `.pipe(readOnly);
-            return rows.map(({ threadId, runId }) => ({
-              threadId: ThreadId.make(threadId),
-              runId: RunId.make(runId),
-            }));
+                AND s.rowid = (
+                  SELECT MIN(initial.rowid) FROM orchestration_v2_projection_subagents initial INDEXED BY orchestration_v2_projection_subagents_child_thread_idx
+                  WHERE initial.child_thread_id = s.child_thread_id AND initial.origin = 'app_owned'
+                )
+              ORDER BY s.rowid DESC LIMIT ${limit}
+            `.pipe(readOnly);
           },
         ),
         finalReplies: Effect.fn("ForkReadModel.finalReplies")(function* (threadId, ids) {

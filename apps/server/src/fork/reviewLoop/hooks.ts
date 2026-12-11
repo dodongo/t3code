@@ -6,6 +6,9 @@ import { ForkReadModel } from "../ReadModel.ts";
 
 export const DEFAULT_REVIEW_APPROVE_SCORE = 4;
 
+export const reviewTaskHead = (task: string) =>
+  /^# Task: [^\r\n]+\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(task)?.[1]?.toLowerCase();
+
 const defaultStopInstruction =
   "This reviewer's rounds on the change are over. Decide yourself: fix the findings that hold up and land, or rethink the change toward a simpler, more robust approach, reimplement it, and review it with new reviewers.";
 const questionsNote = "You can still ask this reviewer questions with t3_thread_send.";

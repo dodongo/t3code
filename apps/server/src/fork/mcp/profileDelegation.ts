@@ -54,6 +54,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
+import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
@@ -409,6 +410,12 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
         : undefined;
       if (profile === undefined) {
         return yield* unknownDelegationProfile(profileName, problem);
+      }
+      if (profile.reviewLoop !== undefined && reviewTaskHead(input.task) === undefined) {
+        return yield* failure(
+          "invalid_request",
+          "Start every reviewer task with # Task: <title> and put HEAD: <40-hex commit> on line 2.",
+        );
       }
       const thinking = input.target?.thinking;
       profiled = {
