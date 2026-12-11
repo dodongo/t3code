@@ -84,6 +84,8 @@ describe("delegation profiles", () => {
       { persist: true },
       { environment: { "NOT-A-NAME": "1" } },
       { environment: { GIT_REPO_DELEGATE: 1 } },
+      { environment: { T3CODE_THREAD_ID: "other-thread" } },
+      { environment: { T3_ACP_MCP_AUTHORIZATION: "Bearer stale" } },
       {
         environment: Object.fromEntries(
           Array.from({ length: 65 }, (_, index) => [`VARIABLE_${index}`, "1"]),

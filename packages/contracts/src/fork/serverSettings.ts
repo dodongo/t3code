@@ -78,6 +78,11 @@ const DelegationProfile = rejectUnknownProfileFields(
             (variables) =>
               Object.keys(variables).length <= 64 || "At most 64 profile environment variables.",
           ),
+          Schema.makeFilter(
+            (variables) =>
+              Object.keys(variables).every((name) => !/^T3(?:CODE)?_/.test(name)) ||
+              "T3_ and T3CODE_ variables are set by T3 Code, not by profiles.",
+          ),
         )
         .annotate({
           description:
