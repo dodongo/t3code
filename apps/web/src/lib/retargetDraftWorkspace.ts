@@ -81,7 +81,9 @@ export async function retargetDraftWorkspace(
   projectRef: ScopedProjectRef,
   signal: AbortSignal,
 ): Promise<{ envMode?: DraftSessionState["envMode"]; startFromOrigin?: boolean }> {
-  return draft.workspaceExplicit || draft.worktreePath !== null
-    ? {}
-    : newThreadWorkspace(projectRef, signal);
+  if (draft.worktreePath !== null) return {};
+  if (readWorkspaceContext(projectRef).settings.delegation?.agentWorktrees === false) {
+    return { envMode: "local", startFromOrigin: false };
+  }
+  return draft.workspaceExplicit ? {} : newThreadWorkspace(projectRef, signal);
 }

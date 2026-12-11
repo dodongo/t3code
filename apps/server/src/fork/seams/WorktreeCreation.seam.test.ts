@@ -3,10 +3,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
-import { createPendingAttachmentId } from "../../attachmentStore.ts";
+import { createPendingAttachmentId, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as HandoffGit from "../../peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "../../peer/handoff/HandoffImport.ts";
@@ -48,12 +50,19 @@ it.effect.each([
   ),
 );
 
-it.effect("HandoffImport refuses a bundle before reading it", () =>
+it.effect("HandoffImport refuses a bundle before reading it and deletes the upload", () =>
   Effect.gen(function* () {
     const handoffs = yield* HandoffImport.HandoffImport;
     const owners = yield* PendingUploadOwners.PendingUploadOwners;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const attachmentId = createPendingAttachmentId("bundle");
     yield* owners.record(attachmentId, "client:sender");
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const bundlePath = path.join(attachmentsDir, `${attachmentId}.bundle`);
+    yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+    yield* fileSystem.writeFileString(bundlePath, "bundle");
+    expect(resolveAttachmentPathById({ attachmentsDir, attachmentId })).toBe(bundlePath);
 
     const failure = yield* handoffs
       .applyBundle({
@@ -67,15 +76,18 @@ it.effect("HandoffImport refuses a bundle before reading it", () =>
       .pipe(Effect.flip);
 
     expect(failure).toMatchObject({ code: "invalid_request", message: "worktrees off" });
-    expect(owners.owns(attachmentId, "client:sender")).toBe(true);
+    expect(owners.owns(attachmentId, "client:sender")).toBe(false);
+    expect(yield* fileSystem.exists(bundlePath)).toBe(false);
   }).pipe(
     Effect.provide(
       Layer.merge(HandoffImport.layer, PendingUploadOwners.layer).pipe(
         Layer.provide(Layer.mock(HandoffGit.HandoffGit)({})),
         Layer.provide(refusalLayer("worktrees off")),
         Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-refusal-" })),
-        Layer.provide(NodeServices.layer),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-refusal-" }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
       ),
     ),
   ),

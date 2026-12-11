@@ -100,11 +100,11 @@ const withState = <A, E>(
     state: TaskFoldersTestState,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
   policy?: ManagedPolicyDocument,
-  worktreeRefusal?: string,
+  worktreeRefusal: () => string | undefined = () => undefined,
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   const layer = layerFor(state, policy).pipe(
-    Layer.provide(Layer.succeed(WorktreeCreationRefusal, Effect.succeed(worktreeRefusal))),
+    Layer.provide(Layer.succeed(WorktreeCreationRefusal, Effect.sync(worktreeRefusal))),
   );
   return test(state).pipe(Effect.provide(layer), Effect.scoped);
 };
@@ -603,15 +603,42 @@ it.live.each([
             return;
           }
           assert.isTrue(created._tag === "Failure");
-          if (created._tag === "Failure") assert.include(created.failure.detail, refusal);
+          if (created._tag === "Failure") assert.equal(created.failure.detail, refusal);
           assert.isFalse(yield* fileSystem.exists(ran));
           assert.equal(yield* worktreeCount(api), 1);
           assert.equal(yield* run(api, "branch", "--list", "feature"), "");
         }),
       undefined,
-      refusal,
+      () => refusal,
     ),
 );
+
+it.live("refuses to add a repository to a task folder while T3 worktrees are off", () => {
+  let refusal: string | undefined;
+  return withState(
+    (state) =>
+      Effect.gen(function* () {
+        const { path, tmp, repository, worktreeCount } = yield* fixture;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const shop = path.join(tmp, "shop");
+        const api = yield* repository("shop/api");
+        const web = yield* repository("shop/web");
+        state.workspaceRoot = shop;
+        const { taskFolder } = yield* create("feature", [{ path: api }]);
+        state.thread = { worktreePath: taskFolder.root, branch: "feature" };
+
+        refusal = "worktrees off";
+        const error = yield* taskFolders
+          .addRepository({ threadId, repositoryPath: web })
+          .pipe(Effect.flip);
+        assert.equal(error.detail, "worktrees off");
+        assert.lengthOf((yield* taskFolders.find(taskFolder.root))!.repositories, 1);
+        assert.equal(yield* worktreeCount(web), 1);
+      }),
+    undefined,
+    () => refusal,
+  );
+});
 
 it.live("leaves a project's layout commands out for a request that may not run them", () =>
   withState((state) =>

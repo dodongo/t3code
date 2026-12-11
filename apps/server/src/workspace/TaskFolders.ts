@@ -1206,6 +1206,9 @@ const make = Effect.gen(function* () {
 
   const create: TaskFolders["Service"]["create"] = Effect.fn("TaskFolders.create")(
     function* (input) {
+      const worktreesOff = yield* worktreeRefusal;
+      if (worktreesOff !== undefined)
+        return yield* new TaskFolderError({ operation: "create", detail: worktreesOff });
       const taskPlan = input.plan;
       const listFailed = fail("create", "Could not list branches");
       const names = yield* branchNames(
@@ -1572,6 +1575,8 @@ const make = Effect.gen(function* () {
     "TaskFolders.addRepository",
   )(function* (input) {
     const refuse = (detail: string) => new TaskFolderError({ operation: "add-repository", detail });
+    const worktreesOff = yield* worktreeRefusal;
+    if (worktreesOff !== undefined) return yield* refuse(worktreesOff);
     const thread = yield* projections
       .getThreadShell(input.threadId)
       .pipe(Effect.mapError(fail("add-repository", "Could not read the thread")));

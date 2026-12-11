@@ -56,7 +56,6 @@ const make = Effect.gen(function* () {
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
   )(function* (input) {
-    yield* importAllowed;
     if (parseThreadSegmentFromAttachmentId(input.bundle.attachmentId) !== "pending") {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
@@ -86,6 +85,7 @@ const make = Effect.gen(function* () {
       Effect.andThen(uploadOwners.forget(input.bundle.attachmentId)),
     );
     return yield* Effect.gen(function* () {
+      yield* importAllowed;
       const currentSettings = yield* settings.getSettings.pipe(
         Effect.mapError(
           () =>

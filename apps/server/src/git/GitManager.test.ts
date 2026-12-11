@@ -74,6 +74,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
 type FakeChangeRequest = Omit<ChangeRequest, "provider" | "state" | "updatedAt"> & {
@@ -647,6 +648,7 @@ function makeManager(input?: {
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  worktreeRefusal?: string;
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
   gitCommands?: string[];
@@ -771,6 +773,7 @@ function makeManager(input?: {
       },
     ),
     layerServerSettings,
+    Layer.succeed(WorktreeCreationRefusal, Effect.succeed(input?.worktreeRefusal)),
   ).pipe(
     Layer.provideMerge(layerSourceControlRegistry),
     Layer.provideMerge(layerVcsDriver),
@@ -4872,6 +4875,52 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           (yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
         ).toBe("origin/feature/pr-local-upstream");
       }),
+  );
+
+  it.effect("refuses a new PR worktree before fetching while T3 worktrees are off", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/worktrees-off"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "head.txt"), "head\n");
+      yield* runGit(repoDir, ["add", "head.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Head"]);
+      yield* runGit(repoDir, ["push", "origin", "feature/worktrees-off"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["branch", "-D", "feature/worktrees-off"]);
+      const remoteUrl = "https://dev.azure.com/org/project/_git/repo";
+      yield* runGit(repoDir, ["remote", "set-url", "origin", remoteUrl]);
+      yield* runGit(repoDir, ["config", `url.${remoteDir}.insteadOf`, remoteUrl]);
+      const gitCommands: string[] = [];
+      const { manager } = yield* makeManager({
+        worktreeRefusal: "worktrees off",
+        gitCommands,
+        providerScenario: {
+          pullRequest: {
+            number: 80,
+            title: "Azure DevOps PR",
+            url: "https://dev.azure.com/org/project/_git/repo/pullrequest/80",
+            baseRefName: "main",
+            headRefName: "feature/worktrees-off",
+            state: "open",
+            isCrossRepository: false,
+          },
+        },
+      });
+      const failure = yield* Effect.flip(
+        preparePullRequestThread(manager, { cwd: repoDir, reference: "80", mode: "worktree" }),
+      );
+      expect(failure.message).toContain("worktrees off");
+      expect(gitCommands.filter((command) => /\b(fetch|worktree add)\b/u.test(command))).toEqual(
+        [],
+      );
+      expect((yield* runGit(repoDir, ["branch", "--list"])).stdout).not.toContain(
+        "feature/worktrees-off",
+      );
+    }),
   );
 
   it.effect("prepares a worktree from the head branch when the host has no pull ref", () =>
