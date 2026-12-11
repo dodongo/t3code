@@ -1596,7 +1596,7 @@ function makeLocalCommandHarness(input: {
 effectIt.effect.each([
   { driver: "codex", deniedSkills: ["git-work"], allowed: false },
   { driver: "codex", deniedSkills: ["git-work"], supported: true, allowed: true },
-  { driver: "antigravity", deniedSkills: ["git-work"], allowed: true },
+  { driver: "antigravity", deniedSkills: ["git-work"], supported: true, allowed: true },
   { driver: "codex", deniedSkills: [], allowed: true },
 ] as const)(
   "checks $driver skill policy before starting a run (allowed: $allowed)",

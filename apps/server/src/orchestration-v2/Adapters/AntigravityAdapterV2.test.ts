@@ -681,6 +681,21 @@ describe("AntigravityAdapterV2 session open", () => {
   );
 });
 
+describe("AntigravityAdapterV2 skill policy", () => {
+  it.effect("declares deny-list support so profile threads with denied skills can start", () =>
+    Effect.gen(function* () {
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId: ProviderInstanceId.make("antigravity-skill-policy-test"),
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: () => Effect.die("unused"),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      assert.isTrue(adapter.supportsSkillDenyList);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapterV2 client file system", () => {
   it.effect("serves confined reads and leaves edits to the agent's diff tools", () =>
     Effect.gen(function* () {

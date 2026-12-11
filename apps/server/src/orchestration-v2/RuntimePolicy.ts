@@ -48,12 +48,7 @@ export function skillDenyListRefusal(
   policy: SkillPolicy,
 ): SkillDenyListUnsupportedError | undefined {
   const { deniedSkills, delegationProfile } = policy;
-  if (
-    !deniedSkills?.length ||
-    adapter.supportsSkillDenyList === true ||
-    adapter.driver === "antigravity"
-  )
-    return;
+  if (!deniedSkills?.length || adapter.supportsSkillDenyList === true) return;
   return new SkillDenyListUnsupportedError({
     driver: adapter.driver,
     deniedSkills,

@@ -100,6 +100,7 @@ export const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstance
               driver: ProviderDriverKind.make(
                 instanceId === antigravityInstanceId ? "antigravity" : "codex",
               ),
+              supportsSkillDenyList: instanceId === antigravityInstanceId,
             } as unknown as ProviderAdapter.ProviderAdapterV2["Service"])
           : Effect.fail(
               new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
