@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { ThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,8 @@ import { SqlClient } from "effect/sql/SqlClient";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { ForkReadModel } from "../ReadModel.ts";
+import { makeReviewLoopHooks } from "./hooks.ts";
 import { handlers, layerReadModel, toolkit } from "./approvals.ts";
 
 const profile = { model: "openai:replay", checkout: "shared", deniedSkills: [] } as const;
@@ -105,7 +108,47 @@ it.effect(
         ["disabled", "disabled"],
       ] as const)
         yield* thread(child, role);
-      yield* task("one", "one", "completed", ` \r\n${approve.replaceAll("\n", "\r\n")}\r\nNotes`);
+      const review = withExecutedModelNote(
+        ` \r\n${approve.replaceAll("\n", "\r\n")}\r\nNotes\n\nLate finding`,
+        "requested",
+        "actual",
+      );
+      yield* task("one", "one", "completed", review);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at=${time} WHERE subagent_id='one'`;
+      for (const ordinal of [1, 2]) {
+        const id = `review-${ordinal}`;
+        const payload = {
+          id,
+          threadId: "one",
+          ordinal,
+          providerInstanceId: "pi",
+          modelSelection: { instanceId: "pi", model: "replay" },
+          providerThreadId: null,
+          userMessageId: `prompt-${ordinal}`,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: time,
+          startedAt: time,
+          completedAt: time,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+        yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+          VALUES (${id},'one',${ordinal},'pi','completed',${time},${time},${JSON.stringify(payload)})`;
+      }
+      const store = yield* ForkReadModel;
+      const reviewer = ThreadId.make("one");
+      const runs = yield* store.completedReviewRuns(reviewer, 3);
+      expect(yield* store.finalReplies(reviewer, runs)).toEqual([review]);
+      const hooks = yield* makeReviewLoopHooks;
+      expect(
+        yield* hooks.threadSendNotice({
+          targetThreadId: reviewer,
+          profile: "reviewer",
+          parentThreadId: ThreadId.make("main"),
+        }),
+      ).toContain("already approved");
       yield* task("two", "two", "completed", changes);
       yield* task("copy", "copy", "completed", approve);
       yield* task("foreign", "foreign", "completed", approve, head, "app_owned", "other");

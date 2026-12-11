@@ -166,8 +166,30 @@ export class ForkReadModel extends Context.Service<
               turnItemRunIds: ids,
             },
           );
-          return ids.map((id) => {
+          const fork = records.thread.forkedFrom;
+          const [original] =
+            fork?.type !== "node"
+              ? []
+              : yield* sql<{ result: string | null; completedAt: string }>`
+            SELECT json_extract(payload_json,'$.result') AS result, completed_at AS completedAt
+            FROM orchestration_v2_projection_subagents
+            WHERE subagent_id=${fork.nodeId} AND child_thread_id=${threadId} AND origin='app_owned'
+              AND status='completed' AND completed_at IS NOT NULL
+          `.pipe(readOnly);
+          let counted = false;
+          return ids.flatMap((id) => {
             const run = records.runs.find((entry) => entry.id === id);
+            if (
+              original?.result != null &&
+              run !== undefined &&
+              run.delegatedTaskId === undefined &&
+              run.completedAt !== null &&
+              DateTime.formatIso(run.completedAt) <= original.completedAt
+            ) {
+              if (counted) return [];
+              counted = true;
+              return original.result;
+            }
             return run === undefined
               ? ""
               : subagentResultForRun(

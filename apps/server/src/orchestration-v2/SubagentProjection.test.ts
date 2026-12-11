@@ -285,7 +285,7 @@ it.effect(
       };
       const wake = { ...run, id: RunId.make("wake"), ordinal: 2, startedAt: childCreatedAt };
       const answer = (text: string, ordinal: number, runId = run.id) => {
-        const { turnItem } = makeSubagentConversationArtifacts({
+        const { message, turnItem } = makeSubagentConversationArtifacts({
           messageId: MessageId.make(`message-${ordinal}`),
           turnItemId: TurnItemId.make(`reply-${ordinal}`),
           threadId: parentThreadId,
@@ -298,7 +298,8 @@ it.effect(
           ordinal,
           now: childCreatedAt,
         });
-        return { ...turnItem, runId };
+        if (turnItem.type !== "assistant_message") throw new Error("Expected assistant reply");
+        return { ...turnItem, runId, message: { ...message, runId } };
       };
       const approval = `VERDICT: APPROVE\nSCORE: 4/5\nHEAD: ${head}\nEvidence`;
       const changes = `VERDICT: CHANGES\nSCORE: 2/5\nHEAD: ${head}\nBlocker`;
@@ -309,7 +310,7 @@ it.effect(
         thread,
         turnItems: [update, answer("Checking", 1), answer(approval, 2)],
       };
-      const same = yield* delegatedTaskResult({ ...child, runs: [] }, run, task, getSettings);
+      const same = yield* delegatedTaskResult(child, run, task, getSettings);
       assert.equal(same.text, `${approval}\n\nNew finding`);
       assert.equal(same.turnItemId, update.id);
       const later = { ...child, turnItems: [last, update, answer(changes, 2)] };
@@ -341,6 +342,29 @@ it.effect(
       );
       assert.equal(
         (yield* delegatedTaskResult(later, { ...wake, status: "failed" }, task, getSettings)).text,
+        "Check finished",
+      );
+      const spoken = answer("Still checking", 5);
+      const commentary = {
+        ...later,
+        messages: [{ ...spoken.message, streaming: true }],
+        turnItems: [
+          last,
+          spoken,
+          { ...answer("Progress", 6), phase: "commentary" as const },
+          { ...answer("Partial", 7), phase: "partial_answer" as const },
+          answer(changes, 2),
+        ],
+      };
+      assert.equal(
+        (yield* delegatedTaskResult(commentary, wake, task, getSettings)).text,
+        `${changes}\n\nCheck finished`,
+      );
+      const full = { ...later, runs: [run, wake] };
+      assert.equal((yield* delegatedTaskResult(full, wake, task, getSettings)).text, combined.text);
+      const unrelated = { ...later, runs: [{ ...run, delegatedTaskId: NodeId.make("other") }] };
+      assert.equal(
+        (yield* delegatedTaskResult(unrelated, wake, task, getSettings)).text,
         "Check finished",
       );
       const outOfOrder = {

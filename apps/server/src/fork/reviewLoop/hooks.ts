@@ -6,6 +6,9 @@ import { ForkReadModel } from "../ReadModel.ts";
 
 export const DEFAULT_REVIEW_APPROVE_SCORE = 4;
 
+export const reviewBody = (text: string) =>
+  text.replace(/^Requested model [^\r\n]+; the provider reported running [^\r\n]+\.\n\n/, "");
+
 export const reviewTaskHead = (task: string) =>
   /^# Task: [^\r\n]+\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(task)?.[1]?.toLowerCase();
 
@@ -32,7 +35,7 @@ export const makeReviewLoopHooks = Effect.gen(function* () {
       for (const [index, text] of replies.entries()) {
         const header =
           /^\s*VERDICT:[ \t]+(APPROVE|CHANGES)[ \t]*\r?\nSCORE:[ \t]+([1-5])\/5[ \t]*(?:\r?\n|$)/.exec(
-            text,
+            reviewBody(text),
           );
         const score = header === null ? null : Number(header[2]);
         if (header?.[1] === "APPROVE" && score !== null && score >= approveScore) {
