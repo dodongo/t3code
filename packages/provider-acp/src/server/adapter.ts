@@ -2193,8 +2193,10 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   backgroundFinalizeGeneration: number;
-  /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
+  /** `replyEndsWithUsageUpdate`: a reply is expected or in progress and its closing `usage_update` has not arrived. */
   replyOpen: boolean;
+  /** A detached unawaited tool completed while this turn was open; offer a wake when it settles. */
+  pendingDetachedToolWake: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -7767,15 +7769,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
           if (yield* projectDetachedBackgroundCommand(notification, context)) return;
           if (context !== null && (yield* projectDetachedUnawaitedTool(notification, context))) {
-            // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
             if (
-              context.finalized &&
-              context.finalizedStatus === "completed" &&
               postSettleContinuationEnabled &&
-              (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
               acpPostSettleContinuationOfferEvidence(notification, flavor)
             ) {
-              yield* offerContinuationRun(notification.sessionId);
+              if (context.finalized) {
+                if (
+                  context.finalizedStatus === "completed" &&
+                  (yield* Ref.get(runningBackgroundTaskIds)).size === 0
+                ) {
+                  yield* offerContinuationRun(notification.sessionId);
+                }
+              } else if (!context.interrupted) {
+                context.pendingDetachedToolWake = true;
+                if (
+                  context.promptSettled &&
+                  !hasDeferredBackgroundWork(context) &&
+                  !context.replyOpen
+                ) {
+                  yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
+                }
+              }
             }
             return;
           }
@@ -7785,7 +7799,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? extractPromptUsageMeta(update)
               : undefined;
           if (flavor.replyEndsWithUsageUpdate === true) {
-            if (context === null) {
+            if (
+              context === null ||
+              (context.finalized && context.finalizedStatus === "completed")
+            ) {
               // A reply can end before its continuation run starts; replay its end with its output.
               if (
                 (update.sessionUpdate === "usage_update" || promptUsage !== undefined) &&
@@ -7793,7 +7810,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               }
-            } else if (context.nativeThreadId === notification.sessionId) {
+            } else if (!context.finalized && context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
                 yield* reconcileOutlivingSubagents(context);
@@ -8025,7 +8042,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* recordLoadedHistory(notification, true);
             return;
           }
-          if (context.finalized) return;
+          if (context.finalized) {
+            if (context.finalizedStatus === "completed") {
+              const bufferOutcome = yield* bufferPostSettleWake(notification);
+              if (bufferOutcome.offerContinuation) {
+                yield* offerContinuationRun(notification.sessionId);
+              }
+            }
+            return;
+          }
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (notification.sessionId !== rootSessionId) {
             if (context.finalized) return;
@@ -8048,7 +8073,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return;
           }
           // The activeSessionId yield may let idle/prompt settlement finalize this context.
-          if (context.finalized) return;
+          if (context.finalized) {
+            if (context.finalizedStatus === "completed") {
+              const bufferOutcome = yield* bufferPostSettleWake(notification);
+              if (bufferOutcome.offerContinuation) {
+                yield* offerContinuationRun(notification.sessionId);
+              }
+            }
+            return;
+          }
           if (
             context.promptSettled &&
             !acpIsProviderContinuationMessage(context.input.message) &&
@@ -10969,9 +11002,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             settledStatus === "completed" &&
             !directStopQuarantine &&
             (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
-            (yield* Ref.get(wakeBuffer)).some((notification) =>
-              acpPostSettleContinuationOfferEvidence(notification, flavor),
-            )
+            (context.pendingDetachedToolWake ||
+              (yield* Ref.get(wakeBuffer)).some((notification) =>
+                acpPostSettleContinuationOfferEvidence(notification, flavor),
+              ))
           ) {
             const sessionId = yield* Ref.get(activeSessionId);
             if (sessionId !== null) {
@@ -11941,6 +11975,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
               replyOpen: false,
+              pendingDetachedToolWake: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
@@ -12094,19 +12129,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // The replayed reply ended before the prompt counted as settled.
               yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
               if (drainedWakeCount === 0) {
-                if (continuationWasRequested && defersFinalizeForBackgroundWork) {
-                  if (hasDeferredBackgroundWork(context)) {
-                    yield* rearmDeferredFinalize(context);
-                  } else {
-                    if (flavor.replyEndsWithUsageUpdate === true) {
-                      context.replyOpen = true;
-                    }
-                    yield* scheduleDeferredFinalize(context);
-                  }
-                } else {
+                if (!continuationWasRequested || !defersFinalizeForBackgroundWork) {
                   yield* finalizeTurn(context, "completed");
+                  return;
                 }
-                return;
+                if (
+                  flavor.replyEndsWithUsageUpdate === true &&
+                  !hasDeferredBackgroundWork(context)
+                ) {
+                  context.replyOpen = true;
+                }
               }
               if (!context.finalized) {
                 yield* schedulePostSettleHoldExpiry(context);

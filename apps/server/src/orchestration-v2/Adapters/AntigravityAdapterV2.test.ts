@@ -2911,6 +2911,170 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
+    "retains a second detached proxy card reply and usage arriving while the first continuation is finalizing",
+    () =>
+      Effect.gen(function* () {
+        const initialReached = yield* Deferred.make<void>();
+        const initialRelease = yield* Deferred.make<void>();
+        yield* Deferred.succeed(initialRelease, undefined);
+        const finalizeGate = { reached: initialReached, release: initialRelease };
+        const startCard = (task: number) =>
+          ({
+            sessionUpdate: "tool_call",
+            toolCallId: `dotfiles-background:codemode-race-${task}`,
+            kind: "other",
+            title: `Background codemode task ${task}`,
+            status: "in_progress",
+            _meta: { "t3code/outlivesPrompt": true },
+          }) as const;
+        const finishCard = (task: number) =>
+          ({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `dotfiles-background:codemode-race-${task}`,
+            status: "completed",
+            content: [{ type: "content", content: { type: "text", text: `Result ${task}` } }],
+          }) as const;
+        const say = (text: string) =>
+          ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }) as const;
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [startCard(1), startCard(2)],
+          finalizeGate,
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughTerminal;
+
+        yield* run.send(finishCard(1));
+        yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        Object.assign(finalizeGate, { reached, release });
+        yield* run.startTurn(2, true);
+        yield* run.send(say("First task reply."));
+        yield* run.send(run.usage);
+        const advance = yield* Effect.forkChild(TestClock.adjust("3 seconds"));
+        yield* Deferred.await(reached);
+
+        yield* run.send(finishCard(2));
+        yield* run.send(say("Second task reply must survive."));
+        yield* run.send(run.usage);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(advance);
+        yield* run.throughTerminal;
+
+        assert.lengthOf(run.offers, 2);
+        yield* run.offers[1]!.dispatchIfCurrent!(Effect.void);
+        const releaseTurn3 = yield* Deferred.make<void>();
+        yield* Deferred.succeed(releaseTurn3, undefined);
+        Object.assign(finalizeGate, {
+          reached: yield* Deferred.make<void>(),
+          release: releaseTurn3,
+        });
+        yield* run.startTurn(3, true);
+        yield* TestClock.adjust("3 seconds");
+        const turn3 = yield* run.throughTerminal;
+        assert.deepInclude(turn3.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.include(JSON.stringify(turn3), "Second task reply must survive.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "hands off immediately to a new continuation when a second detached proxy card finishes during the 3 s debounce",
+    () =>
+      Effect.gen(function* () {
+        const startCard = (task: number) =>
+          ({
+            sessionUpdate: "tool_call",
+            toolCallId: `dotfiles-background:codemode-debounce-${task}`,
+            kind: "other",
+            title: `Background codemode task ${task}`,
+            status: "in_progress",
+            _meta: { "t3code/outlivesPrompt": true },
+          }) as const;
+        const finishCard = (task: number) =>
+          ({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `dotfiles-background:codemode-debounce-${task}`,
+            status: "completed",
+            content: [{ type: "content", content: { type: "text", text: `Result ${task}` } }],
+          }) as const;
+        const say = (text: string) =>
+          ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }) as const;
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [startCard(1), startCard(2)],
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughTerminal;
+
+        yield* run.send(finishCard(1));
+        assert.lengthOf(run.offers, 1);
+        yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(2, true);
+        yield* run.send(say("First reply."));
+        yield* run.send(run.usage);
+
+        // Card 2 completes during Turn 2's 3 s post-usage debounce before the model starts replying.
+        yield* run.send(finishCard(2));
+        const turn2 = yield* run.throughTerminal;
+        assert.deepInclude(turn2.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.lengthOf(run.offers, 2);
+
+        yield* run.offers[1]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(3, true);
+        yield* TestClock.adjust("10 seconds");
+        yield* run.send(say("Second reply after 10 s TTFT."));
+        yield* run.send(run.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn3 = yield* run.throughTerminal;
+        assert.deepInclude(turn3.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.include(JSON.stringify(turn3), "Second reply after 10 s TTFT.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "expires a silent native command started inside an empty-wake continuation turn after the post-settle hold",
+    () =>
+      Effect.gen(function* () {
+        const cardId = "dotfiles-background:codemode-hold-1";
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: cardId,
+              kind: "other",
+              title: "Background codemode task 1",
+              status: "in_progress",
+              _meta: { "t3code/outlivesPrompt": true },
+            },
+          ],
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughTerminal;
+
+        yield* run.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: cardId,
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "Done." } }],
+        });
+        assert.lengthOf(run.offers, 1);
+        yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(2, true);
+        yield* run.send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_silent_cmd",
+          kind: "execute",
+          title: "sleep 9999",
+          status: "in_progress",
+          rawInput: { CommandLine: "sleep 9999", WaitMsBeforeAsync: 500 },
+        });
+        yield* run.send(run.usage);
+        yield* TestClock.adjust("30 minutes");
+        const turn2 = yield* run.throughTerminal;
+        assert.deepInclude(turn2.at(-1), { type: "turn.terminal", status: "completed" });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "emits partial turn usage while steered prompts run and totals them on completion",
     () =>
       Effect.gen(function* () {
