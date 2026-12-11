@@ -118,6 +118,13 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
   }
 }
 
+const isProfileRefusal = Schema.is(
+  Schema.Union([
+    RuntimePolicy.SessionEnvironmentUnsupportedError,
+    RuntimePolicy.SkillDenyListUnsupportedError,
+  ]),
+);
+
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "failed",
@@ -1315,7 +1322,9 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        const profileRefused = "cause" in failure && isProfileRefusal(failure.cause);
+        if (input.willRetry === true && !requiresSignIn && !workspaceMissing && !profileRefused)
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",

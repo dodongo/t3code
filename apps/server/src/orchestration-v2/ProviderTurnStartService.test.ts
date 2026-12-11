@@ -2889,6 +2889,27 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
   }),
 );
 
+effectIt.effect.each([
+  new RuntimePolicy.SessionEnvironmentUnsupportedError({
+    driver: ProviderDriverKind.make("codex"),
+    delegationProfile: "reviewer",
+  }),
+  new RuntimePolicy.SkillDenyListUnsupportedError({
+    driver: ProviderDriverKind.make("codex"),
+    deniedSkills: ["git-repo"],
+    delegationProfile: "reviewer",
+  }),
+])("fails the run without a retry when the driver refuses the profile: $_tag", (openFailure) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Continue", openFailure });
+
+    yield* harness.startWithRetry;
+
+    expect(harness.open).toHaveBeenCalledOnce();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+  }),
+);
+
 effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>
   Effect.gen(function* () {
     const detail = "This conversation is open in another Codex client.";
