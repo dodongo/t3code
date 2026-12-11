@@ -19,11 +19,10 @@ import {
   ACP_RAW_INPUT_PATH_KEYS,
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
-import {
-  acpToolCallIsBackground,
-  type AcpAdapterV2Flavor,
-  type AcpApprovalPresentation,
-  type AcpPromptSteerBoundary,
+import type {
+  AcpAdapterV2Flavor,
+  AcpApprovalPresentation,
+  AcpPromptSteerBoundary,
 } from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
@@ -80,12 +79,10 @@ export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boole
 }
 
 /**
- * A non-daemon command the agent awaits, or a tool call a proxy marks with
- * `_meta["t3code/outlivesPrompt"]`; unlike a schedule, it reports when it ends.
+ * A non-daemon command the agent awaits; unlike a schedule, it reports when it ends.
  */
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
-  if (acpToolCallIsBackground(toolCall)) return true;
   const input = toolCall.data.rawInput;
   return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
 }

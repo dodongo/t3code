@@ -26,7 +26,10 @@ import {
   parseSessionUpdateEvent,
   withTrackedPermissionToolCall,
 } from "@t3tools/provider-acp/server/runtimeModel";
-import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
+import {
+  acpToolCallDiffPatch,
+  acpToolCallIsBackground,
+} from "@t3tools/provider-acp/server/adapter";
 import { acpChangedPathsOfToolCall } from "@t3tools/provider-acp/server/clientPolicy";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
 
@@ -808,22 +811,26 @@ describe("Antigravity tool results", () => {
   );
 
   it.each([
-    { marker: true, outlives: true },
-    { marker: false, outlives: false },
-    { marker: "true", outlives: false },
-  ])("only honors a boolean true outlivesPrompt marker ($marker)", ({ marker, outlives }) => {
-    const { toolCall } = parseToolUpdate({
-      sessionId: "session-1",
-      update: {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "call_codemode",
-        status: "in_progress",
-        _meta: { "t3code/outlivesPrompt": marker },
-      },
-    });
-    expect(antigravityToolOutlivesPrompt(toolCall)).toBe(outlives);
-    expect(antigravityCommandOutlivesPrompt(toolCall)).toBe(outlives);
-  });
+    { marker: true, isBackground: true },
+    { marker: false, isBackground: false },
+    { marker: "true", isBackground: false },
+  ])(
+    "leaves outlivesPrompt proxy tools to detached background work instead of holding the turn ($marker)",
+    ({ marker, isBackground }) => {
+      const { toolCall } = parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_codemode",
+          status: "in_progress",
+          _meta: { "t3code/outlivesPrompt": marker },
+        },
+      });
+      expect(acpToolCallIsBackground(toolCall)).toBe(isBackground);
+      expect(antigravityToolOutlivesPrompt(toolCall)).toBe(false);
+      expect(antigravityCommandOutlivesPrompt(toolCall)).toBe(false);
+    },
+  );
 
   it.each([
     { name: "a command", update: commandStarted.update, outlives: true },

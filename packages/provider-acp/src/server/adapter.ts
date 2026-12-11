@@ -6373,6 +6373,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     : setToolOutputText(normalized, completion.output)),
                   status: completion.status,
                 };
+          if (postSettleContinuationEnabled && acpToolCallIsBackground(toolCall)) {
+            context.unawaitedToolCallIds.add(toolCall.toolCallId);
+          }
           context.tools.set(
             toolCall.toolCallId,
             backgroundCommandTaskId === undefined
@@ -12095,6 +12098,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (hasDeferredBackgroundWork(context)) {
                     yield* rearmDeferredFinalize(context);
                   } else {
+                    if (flavor.replyEndsWithUsageUpdate === true) {
+                      context.replyOpen = true;
+                    }
                     yield* scheduleDeferredFinalize(context);
                   }
                 } else {
@@ -12596,6 +12602,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if ((yield* Ref.get(midTurnUnreportedCompletedTaskIds)).size > 0) return true;
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
+          const hasRunningDetachedUnawaitedTool = [
+            ...(yield* Ref.get(detachedUnawaitedTools)),
+          ].some(([toolCallId, owner]) => {
+            const tool = owner.tools.get(toolCallId);
+            const status = tool === undefined ? "completed" : toolStatus(tool.status);
+            return status === "pending" || status === "running";
+          });
+          if (hasRunningDetachedUnawaitedTool) return true;
           const active = yield* Ref.get(activeTurn);
           if (
             active !== null &&
@@ -13111,6 +13125,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               yield* advanceRuntimeCallbackGeneration;
                             }),
                           );
+                          yield* endReleasedTools("interrupted");
                           const orphanCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
                           yield* quarantineStoppedRun();
                           yield* cancelPendingRuntimeRequests();
@@ -13222,6 +13237,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
                       if (hardRestart || turnInput.requestRuntimeRestart === true) {
+                        yield* endReleasedTools("interrupted");
                         yield* quarantineStoppedRun();
                       }
                       // A settled soft interrupt keeps background subagents, and with them their MCP calls.

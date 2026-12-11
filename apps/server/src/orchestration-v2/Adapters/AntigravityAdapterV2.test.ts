@@ -20,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
@@ -2512,7 +2513,7 @@ describe("AntigravityAdapterV2 native turn outcomes", () => {
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {
   it.effect.each([true, false])(
-    "finalizes the MCP tool turn at the right boundary (background: %s)",
+    "settles the MCP tool turn and keeps a background tool running for continuation (background: %s)",
     (background) =>
       Effect.gen(function* () {
         const tool = {
@@ -2540,40 +2541,48 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ],
         });
         yield* run.startTurn(1, false);
-        const settled = yield* run.throughPromptSettled;
-        if (background) {
-          const promoted = settled.findLast(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.nativeItemRef?.nativeId === tool.toolCallId,
-          );
+        const turn1Events = yield* run.throughTerminal;
+        assert.deepInclude(turn1Events.at(-1), { type: "turn.terminal", status: "completed" });
+        const itemAtSettle = turn1Events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === tool.toolCallId,
+        );
+        if (!background) {
           assert.deepInclude(
-            promoted?.type === "turn_item.updated" ? promoted.turnItem : undefined,
-            { type: "dynamic_tool", background: true },
+            itemAtSettle?.type === "turn_item.updated" ? itemAtSettle.turnItem : undefined,
+            { type: "dynamic_tool", status: "completed" },
           );
-          yield* TestClock.adjust("10 seconds");
-          const pending = yield* Queue.clear(run.events);
-          assert.isFalse(pending.some((event) => event.type === "turn.terminal"));
-          yield* run.send(completed);
-          yield* run.send({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "The query returned 42 rows." },
-          });
-          yield* run.send(run.usage);
-          yield* TestClock.adjust("3 seconds");
+          assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
+          assert.lengthOf(run.offers, 0);
+          return;
         }
-        const events = yield* run.throughTerminal;
-        assert.deepInclude(events.at(-1), { type: "turn.terminal", status: "completed" });
-        if (background) {
-          assert.include(JSON.stringify(events), "The query returned 42 rows.");
-        }
+        assert.deepInclude(
+          itemAtSettle?.type === "turn_item.updated" ? itemAtSettle.turnItem : undefined,
+          { type: "dynamic_tool", background: true, status: "running" },
+        );
+        assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+        yield* run.send(completed);
+        assert.lengthOf(run.offers, 1);
+        yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(2, true);
+        yield* TestClock.adjust("10 seconds");
+        yield* run.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The query returned 42 rows." },
+        });
+        yield* run.send(run.usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn2Events = yield* run.throughTerminal;
+        assert.deepInclude(turn2Events.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.include(JSON.stringify(turn2Events), "The query returned 42 rows.");
+        assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
         assert.lengthOf(run.prompts, 1);
-        assert.lengthOf(run.offers, 0);
       }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect.each(["card at reply start", "card then 10 s gap"] as const)(
-    "holds the turn for a proxy card that outlives the prompt (%s)",
+    "settles a proxy background card into pending background work and wakes on completion (%s)",
     (order) =>
       Effect.gen(function* () {
         const cardDone = {
@@ -2595,7 +2604,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               sessionUpdate: "tool_call",
               toolCallId: "dotfiles-background:codemode-7-1",
               kind: "other",
-              title: "Background codemode task codemode-7-1",
+              title: "Query rows",
+              rawInput: { code: "return 42;", toolSummary: "Query rows" },
               status: "in_progress",
               _meta: { "t3code/outlivesPrompt": true },
             },
@@ -2613,20 +2623,20 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ],
         });
         yield* run.startTurn(1, false);
-        const settled = yield* run.throughPromptSettled;
-        yield* TestClock.adjust("60 seconds");
-        const pending = yield* Queue.clear(run.events);
-        assert.isFalse(pending.some((event) => event.type === "turn.terminal"));
-        const backgroundCard = settled.find(
+        const turn1Events = yield* run.throughTerminal;
+        assert.deepInclude(turn1Events.at(-1), { type: "turn.terminal", status: "completed" });
+        const backgroundCard = turn1Events.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.nativeItemRef?.nativeId === "dotfiles-background:codemode-7-1",
         );
-        assert.deepInclude(
-          backgroundCard?.type === "turn_item.updated" ? backgroundCard.turnItem : undefined,
-          { type: "dynamic_tool", background: true },
-        );
-        const foregroundCard = settled.find(
+        assert(backgroundCard?.type === "turn_item.updated");
+        assert.deepInclude(backgroundCard.turnItem, {
+          type: "dynamic_tool",
+          background: true,
+          status: "running",
+        });
+        const foregroundCard = turn1Events.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.nativeItemRef?.nativeId === "call_codemode",
@@ -2637,6 +2647,26 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             ? foregroundCard.turnItem.background
             : undefined,
         );
+        assert.deepEqual(
+          derivePendingBackgroundWork({
+            latestRun: {
+              id: RunId.make("run-antigravity-wake-1"),
+              ordinal: 1,
+              status: "completed",
+            },
+            providerThreads: [run.providerThread],
+            turnItems: [backgroundCard.turnItem],
+          }),
+          [
+            {
+              taskId: "dotfiles-background:codemode-7-1",
+              description: "Query rows",
+              kind: "background_task",
+            },
+          ],
+        );
+        assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+
         const thought = {
           sessionUpdate: "agent_thought_chunk",
           content: { type: "text", text: "Reading the result." },
@@ -2648,27 +2678,150 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         if (order === "card at reply start") {
           yield* run.send(thought);
           yield* run.send(cardDone);
-          yield* TestClock.adjust("10 seconds");
-          yield* run.send(message);
-          yield* run.send(run.usage);
         } else {
           yield* run.send(cardDone);
-          yield* TestClock.adjust("10 seconds");
-          yield* run.send(message);
-          yield* run.send(run.usage);
         }
+        assert.lengthOf(run.offers, 1);
+        const completedCard = (yield* run.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "dotfiles-background:codemode-7-1" &&
+            event.turnItem.status === "completed",
+        )).at(-1);
+        assert.equal(
+          completedCard?.type === "turn_item.updated" && completedCard.turnItem.id,
+          backgroundCard.turnItem.id,
+        );
+        yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(2, true);
+        yield* TestClock.adjust("10 seconds");
+        yield* run.send(message);
+        yield* run.send(run.usage);
         yield* TestClock.adjust("3 seconds");
-        const events = [...pending, ...(yield* run.throughTerminal)];
-        assert.deepInclude(events.at(-1), { type: "turn.terminal", status: "completed" });
-        const terminal = events.findIndex((event) => event.type === "turn.terminal");
-        assert.include(JSON.stringify(events.slice(0, terminal)), "The query returned 42 rows.");
+        const turn2Events = yield* run.throughTerminal;
+        assert.deepInclude(turn2Events.at(-1), { type: "turn.terminal", status: "completed" });
+        const terminal = turn2Events.findIndex((event) => event.type === "turn.terminal");
+        assert.include(
+          JSON.stringify(turn2Events.slice(0, terminal)),
+          "The query returned 42 rows.",
+        );
+        assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
         assert.lengthOf(run.prompts, 1);
-        assert.lengthOf(run.offers, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("stops a settled proxy background card and marks its row interrupted", () =>
+    Effect.gen(function* () {
+      const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        initialToolCalls: [
+          {
+            sessionUpdate: "tool_call",
+            toolCallId: "dotfiles-background:codemode-7-stop",
+            kind: "other",
+            title: "Long check",
+            rawInput: {
+              code: "await tools.bash({ command: 'sleep 99' });",
+              toolSummary: "Long check",
+            },
+            status: "in_progress",
+            _meta: { "t3code/outlivesPrompt": true },
+          },
+        ],
+      });
+      yield* run.startTurn(1, false);
+      const turn1Events = yield* run.throughTerminal;
+      const completedTurn = turn1Events.findLast((event) => event.type === "provider_turn.updated");
+      assert(completedTurn?.type === "provider_turn.updated");
+      assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+
+      yield* run.session.interruptTurn({
+        providerThread: run.providerThread,
+        providerTurnId: completedTurn.providerTurn.id,
+        requestRuntimeRestart: true,
+      });
+      const interrupted = (yield* run.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "dotfiles-background:codemode-7-stop" &&
+          event.turnItem.status === "interrupted",
+      )).at(-1);
+      assert.isDefined(interrupted);
+      assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a settled proxy background card alive across a user turn and interrupts it if that turn is stopped",
+    () =>
+      Effect.gen(function* () {
+        const cardId = "dotfiles-background:codemode-7-user-turn";
+        const turn3Started = yield* Deferred.make<void>();
+        const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: cardId,
+              kind: "other",
+              title: "Long check",
+              rawInput: {
+                code: "await tools.bash({ command: 'sleep 99' });",
+                toolSummary: "Long check",
+              },
+              status: "in_progress",
+              _meta: { "t3code/outlivesPrompt": true },
+            },
+          ],
+          onSteerPrompt: ({ attempt, send }) =>
+            attempt === 1
+              ? Effect.gen(function* () {
+                  yield* send({
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "Quick answer." },
+                  });
+                  yield* send({ sessionUpdate: "usage_update", used: 20, size: 100 });
+                  return { stopReason: "end_turn" as const };
+                })
+              : Deferred.succeed(turn3Started, undefined).pipe(Effect.as(undefined)),
+        });
+        yield* run.startTurn(1, false);
+        yield* run.throughTerminal;
+        assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+
+        yield* run.startTurn(2, false);
+        const turn2 = yield* run.throughTerminal;
+        assert.deepInclude(turn2.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.include(JSON.stringify(turn2), "Quick answer.");
+        assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+
+        yield* run.startTurn(3, false);
+        yield* Deferred.await(turn3Started);
+        const turn3Event = (yield* run.until((event) => event.type === "provider_turn.updated")).at(
+          -1,
+        );
+        assert(turn3Event?.type === "provider_turn.updated");
+        const interruptFiber = yield* Effect.forkChild(
+          run.session.interruptTurn({
+            providerThread: run.providerThread,
+            providerTurnId: turn3Event.providerTurn.id,
+            requestRuntimeRestart: true,
+          }),
+        );
+        const interrupted = (yield* run.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === cardId &&
+            event.turnItem.status === "interrupted",
+        )).at(-1);
+        assert.isDefined(interrupted);
+        yield* run.releaseSteer;
+        yield* Fiber.join(interruptFiber);
+        yield* run.throughTerminal;
+        assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect.each(["moved during the reply", "second card still running"] as const)(
-    "holds the turn while another proxy card runs (%s)",
+    "delivers each proxy background card reply in its own continuation while another card runs (%s)",
     (scenario) =>
       Effect.gen(function* () {
         const cardId = (task: number) => `dotfiles-background:codemode-7-${task}`;
@@ -2722,31 +2875,38 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               : [...moved("call_one", 1), ...moved("call_two", 2)],
         });
         yield* run.startTurn(1, false);
-        yield* run.throughPromptSettled;
-        yield* TestClock.adjust("60 seconds");
-        const seen = [...(yield* Queue.clear(run.events))];
-        assert.isFalse(seen.some((event) => event.type === "turn.terminal"));
+        const turn1 = yield* run.throughTerminal;
+        assert.deepInclude(turn1.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+
         yield* run.send(end(1));
+        assert.lengthOf(run.offers, 1);
+        yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(2, true);
         if (scenario === "moved during the reply") {
           for (const update of moved("call_two", 2)) yield* run.send(update);
         }
         yield* run.send(say("First reply."));
         yield* run.send(run.usage);
-        yield* TestClock.adjust("60 seconds");
-        seen.push(...(yield* Queue.clear(run.events)));
-        assert.isFalse(seen.some((event) => event.type === "turn.terminal"));
+        yield* TestClock.adjust("3 seconds");
+        const turn2 = yield* run.throughTerminal;
+        assert.deepInclude(turn2.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.include(JSON.stringify(turn2), "First reply.");
+        assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
+
         yield* run.send(end(2));
+        assert.lengthOf(run.offers, 2);
+        yield* run.offers[1]!.dispatchIfCurrent!(Effect.void);
+        yield* run.startTurn(3, true);
         yield* TestClock.adjust("5 seconds");
         yield* run.send(say("Second reply."));
         yield* run.send(run.usage);
         yield* TestClock.adjust("3 seconds");
-        const events = [...seen, ...(yield* run.throughTerminal)];
-        assert.deepInclude(events.at(-1), { type: "turn.terminal", status: "completed" });
-        const shown = JSON.stringify(events);
-        assert.include(shown, "First reply.");
-        assert.include(shown, "Second reply.");
+        const turn3 = yield* run.throughTerminal;
+        assert.deepInclude(turn3.at(-1), { type: "turn.terminal", status: "completed" });
+        assert.include(JSON.stringify(turn3), "Second reply.");
+        assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
         assert.lengthOf(run.prompts, 1);
-        assert.lengthOf(run.offers, 0);
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2857,11 +3017,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             Effect.gen(function* () {
               yield* send({
                 sessionUpdate: "tool_call",
-                toolCallId: "dotfiles-background:codemode-7-1",
-                kind: "other",
-                title: "Background codemode task codemode-7-1",
+                toolCallId: "call_sleep_usage",
+                kind: "execute",
+                title: "sleep 30",
                 status: "in_progress",
-                _meta: { "t3code/outlivesPrompt": true },
+                rawInput: { CommandLine: "sleep 30", WaitMsBeforeAsync: 500 },
               });
               yield* send({
                 sessionUpdate: "agent_message_chunk",
@@ -2893,7 +3053,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         });
         yield* run.send({
           sessionUpdate: "tool_call_update",
-          toolCallId: "dotfiles-background:codemode-7-1",
+          toolCallId: "call_sleep_usage",
           status: "completed",
           content: [{ type: "content", content: { type: "text", text: "Done." } }],
         });
