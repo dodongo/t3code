@@ -96,6 +96,7 @@ export function McpAppFrame(props: {
   readonly onSendMessage: ((text: string) => Promise<void>) | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  readonly onPipChange?: (pip: boolean) => void;
 }) {
   const { app } = props;
   const gt = useGT();
