@@ -512,6 +512,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () => new Map(),
   );
   const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  const [pipAppRowId, setPipAppRowId] = useState<string | null>(null);
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
@@ -901,6 +902,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
+  const onAppPipChange = (rowId: string, pip: boolean) => {
+    setPipAppRowId((current) => (pip ? rowId : current === rowId ? null : current));
+  };
   const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
@@ -915,6 +919,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
+    ...(pipAppRowId === null || pipAppRowId === fullscreenAppRowId ? [] : [pipAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
     ),
@@ -1346,6 +1351,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onUseArtifactTemplate,
     onSendAppMessage,
     onAppFullscreenChange,
+    onAppPipChange,
     onFileDownload,
     openPullRequest,
     onOpenToolDiff,

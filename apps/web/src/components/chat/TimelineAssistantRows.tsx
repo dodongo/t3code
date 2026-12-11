@@ -421,6 +421,7 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
         onSendMessage={ctx.onSendAppMessage}
         awaitingUser={awaitingUser}
         onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
+        onPipChange={(pip) => ctx.onAppPipChange(row.id, pip)}
       />
     </div>
   );
