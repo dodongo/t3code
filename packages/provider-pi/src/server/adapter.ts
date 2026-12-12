@@ -2603,14 +2603,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             (status !== "succeeded" && status !== "failed" && status !== "cancelled")
           )
             return;
-          task.outcome = status === "succeeded" ? "completed" : status;
+          const outcome =
+            status === "succeeded" ? "completed" : status === "failed" ? "failed" : "cancelled";
+          task.outcome = outcome;
           if (task.acceptance !== undefined) {
             yield* emitToolItem(openToolTurn, task.acceptance, "end");
             if (delivery === "wake" && turn === null && pendingWake === null) {
               codemodeReports.push({
                 kind: "background_task",
                 label: `codemode ${id}`,
-                outcome: task.outcome,
+                outcome,
               });
             }
           }
