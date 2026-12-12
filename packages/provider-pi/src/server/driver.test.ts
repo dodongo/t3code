@@ -17,6 +17,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type { PiSettings } from "../settings.ts";
+import { PiUsageLimits } from "./usageLimits.ts";
 import { PiDriver } from "./driver.ts";
 
 const layerTest = Layer.mergeAll(
@@ -57,6 +58,25 @@ const makePiSpawner = Effect.fnUntraced(function* (
       const version = command.args.includes("--version");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
+      if (command.options.env?.PI_USAGE === "1") {
+        for (const [statusKey, statusText] of [
+          ["test-limits", "old"],
+          ["test-limits", "fresh"],
+          ["other", "ignore"],
+        ]) {
+          yield* Queue.offer(
+            stdout,
+            encoder.encode(
+              JSON.stringify({
+                type: "extension_ui_request",
+                method: "setStatus",
+                statusKey,
+                statusText,
+              }) + "\n",
+            ),
+          );
+        }
+      }
       return ChildProcessSpawner.makeHandle({
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
@@ -127,6 +147,38 @@ const create = (config: Partial<PiSettings> = {}, enabled = true) =>
   });
 
 it.layer(layerTest)("PiDriver workspace discovery", (it) => {
+  it.effect("requests extension status only on usage refresh in the isolated instance probe", () =>
+    Effect.gen(function* () {
+      const { spawner, launches } = yield* makePiSpawner();
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(PiUsageLimits, (read) =>
+          read({ PI_USAGE: "1" }, "test-limits").pipe(
+            Effect.orDie,
+            Effect.map((status) => {
+              assert.equal(status, "fresh");
+              return { checkedAt: "2026-12-12T00:00:00.000Z", windows: [] };
+            }),
+          ),
+        ),
+      );
+      yield* instance.snapshot.refresh;
+      const probes = () => launches.filter((launch) => launch.options.env?.PI_USAGE === "1");
+      assert.lengthOf(probes(), 0);
+      yield* instance.snapshot.refreshUsage!();
+      assert.lengthOf(probes(), 1);
+      const probe = probes()[0]!;
+      assert.equal(probe.command, "custom-pi");
+      assert.equal(probe.options.env?.PI_CODING_AGENT_DIR, "/isolated-pi");
+      assert.isTrue(probe.options.cwd?.endsWith("/pi-status-probe"));
+      assert.includeMembers([...probe.args], ["--offline", "--no-tools", "--no-session"]);
+      assert.equal(
+        (yield* instance.snapshot.getSnapshot).usageLimits?.checkedAt,
+        "2026-12-12T00:00:00.000Z",
+      );
+    }),
+  );
+
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();

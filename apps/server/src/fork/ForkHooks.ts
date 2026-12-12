@@ -6,6 +6,7 @@ import type {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { PiUsageLimits } from "@t3tools/provider-pi/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +22,7 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly piUsageLimits?: PiUsageLimits["Service"];
   readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
   readonly startReactors?: (
     engine: Parameters<typeof DeviceThreadActivity.run>[0],

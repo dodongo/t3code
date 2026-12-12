@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { piCodexLimits } from "./piCodexLimits.ts";
 import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
 import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
@@ -30,6 +31,7 @@ export const layerWithReadModel = Layer.effect(
             forkParked(DeviceThreadActivity.run(engine, projections, devices)),
           ),
         ),
+      piUsageLimits: piCodexLimits,
       agentWorkspace,
       mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
       beforeAgentRun: (input) =>

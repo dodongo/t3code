@@ -8,6 +8,8 @@ import {
   type ProviderInstanceConfigMap,
   ServerSettings,
 } from "@t3tools/contracts";
+import { PiUsageLimits } from "@t3tools/provider-pi/server";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -199,6 +201,8 @@ export const layer: Layer.Layer<
     );
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
+    const hooks = yield* Effect.serviceOption(ForkHooks);
+    const piUsageLimits = hooks._tag === "Some" ? hooks.value.piUsageLimits : undefined;
     const layerMutable = ProviderInstanceRegistry.layer({
       drivers: BUILT_IN_DRIVERS,
       configMap: initialConfigMap,
@@ -208,6 +212,7 @@ export const layer: Layer.Layer<
       Layer.provide(ProviderOrchestrationAdapterInfrastructure.layer),
       Layer.provide(AcpRegistrySupport.layerFromHost),
       Layer.provide(providerHostLayer),
+      Layer.provide(piUsageLimits ? Layer.succeed(PiUsageLimits, piUsageLimits) : Layer.empty),
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
       Layer.provide(SecretResolver.layer),
     );
