@@ -10,6 +10,7 @@ import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import { snapshotMcpApp } from "../mcpApps/McpAppSnapshot.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -63,6 +64,11 @@ export const layer = Layer.effect(
       ...Option.match(portDiscovery, {
         onNone: () => ({}),
         onSome: (discovery) => ({ trackAgent: discovery.trackAgent }),
+      }),
+      snapshotMcpApp: Effect.fn("ProviderHost.snapshotMcpApp")(function* (input) {
+        return yield* snapshotMcpApp({ ...input, attachmentsDir: config.attachmentsDir }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        );
       }),
       resolveAttachmentPath: (attachment) =>
         resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment }),

@@ -63,6 +63,7 @@ import {
   T3_PI_RUNTIME_INSTRUCTIONS_ENV,
   T3_PI_SKILL_POLICY_ENV,
 } from "./mcpExtensionSource.ts";
+import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -239,6 +240,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   override?: (request: PiRpcRecord, response: PiRpcRecord) => Effect.Effect<PiRpcRecord>,
 ) {
   const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+  const appResponses = yield* Queue.unbounded<Uint8Array>();
   const requests = yield* Queue.unbounded<PiRpcRecord>();
   const entriesQueue: Array<unknown> = [];
   let sessionEntries: ReadonlyArray<ReturnType<typeof sessionMessage>> | undefined;
@@ -476,8 +478,30 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         stdout: Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
+        getInputFd: () =>
+          Sink.forEach((bytes: Uint8Array) =>
+            Effect.gen(function* () {
+              const request = decodeJsonLine(new TextDecoder().decode(bytes)) as PiRpcRecord;
+              const data =
+                request.method === "tools/list"
+                  ? [{ name: "speak", inputSchema: { type: "object" } }]
+                  : request.method === "tools/call"
+                    ? { content: [] }
+                    : { contents: [{ text: "app" }] };
+              const response = {
+                type: "response",
+                command: request.type,
+                id: request.id,
+                success: true,
+                data,
+              };
+              yield* Queue.offer(
+                appResponses,
+                new TextEncoder().encode(encodeJsonLine(response) + "\n"),
+              );
+            }),
+          ),
+        getOutputFd: () => Stream.fromQueue(appResponses),
       });
     }),
   );
@@ -2633,6 +2657,81 @@ describe("PiAdapterV2", () => {
       assert.equal(
         fake.allRequests().findLast((request) => request.type === "switch_session")?.sessionPath,
         forkFile,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("captures Pi apps for the owning thread and fails closed on disallowed servers", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake).pipe(
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          settings: {
+            ...host.settings,
+            get: host.settings.get.pipe(
+              Effect.map((settings) => ({ ...settings, mcpAppAllowedServers: ["voice"] })),
+            ),
+          },
+          snapshotMcpApp: ({ threadId, server, tool, resourceUri, contents }) => {
+            assert.equal(threadId, THREAD_ID);
+            assert.deepEqual(contents, [{ text: "app" }]);
+            return Effect.succeed({ attachmentId: "app-html", server, tool, resourceUri });
+          },
+        }),
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      for (const server of ["voice", "denied"]) {
+        const resourceUri = `ui://${server}/page`;
+        yield* fake.emit({
+          type: "tool_execution_end",
+          toolCallId: server,
+          toolName: "mcp__codemode__open",
+          args: {},
+          result: {
+            content: [{ type: "text", text: "ok" }],
+            structuredContent: { content: [], structuredContent: { text: "hello" } },
+            details: { server, tool: "open", appAlias: "open", resourceUri },
+          },
+          isError: false,
+        });
+        const event = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
+        );
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
+          return yield* Effect.die("Expected a tool");
+        assert.deepEqual(
+          mcpAppFromToolItem(event.turnItem),
+          server === "voice"
+            ? { attachmentId: "app-html", server, tool: "open", resourceUri }
+            : undefined,
+        );
+      }
+      const apps = runtime.mcpApps!;
+      const input = { providerThread, server: "voice" };
+      assert.deepEqual(yield* apps.listTools(input), [
+        { name: "speak", inputSchema: { type: "object" } },
+      ]);
+      assert.deepEqual(yield* apps.callTool({ ...input, tool: "speak", arguments: {} }), {
+        content: [],
+      });
+      assert.deepEqual(yield* apps.readResource({ ...input, uri: "ui://voice/page" }), {
+        contents: [{ text: "app" }],
+      });
+      yield* Effect.flip(apps.listTools({ ...input, server: "denied" }));
+      yield* Effect.flip(
+        apps.listTools({
+          ...input,
+          providerThread: { ...providerThread, id: ProviderThreadId.make("other") },
+        }),
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );

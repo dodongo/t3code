@@ -28,6 +28,7 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY, mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
 import { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -105,6 +106,25 @@ const PI_INHERIT_MODEL_SLUG = "default";
 
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
+const isAppTools = Schema.is(
+  Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      inputSchema: Schema.Unknown,
+      annotations: Schema.optionalKey(Schema.Unknown),
+      _meta: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+);
+const isAppResult = Schema.is(
+  Schema.Struct({
+    content: Schema.Array(Schema.Unknown),
+    structuredContent: Schema.optionalKey(Schema.Unknown),
+    _meta: Schema.optionalKey(Schema.Unknown),
+    isError: Schema.optionalKey(Schema.Boolean),
+  }),
+);
+const isAppResource = Schema.is(Schema.Struct({ contents: Schema.Array(Schema.Unknown) }));
 const isPiCommandsInventory = Schema.is(
   Schema.Struct({
     commands: Schema.Array(
@@ -713,6 +733,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             command: scopedLaunch.command,
             args: scopedLaunch.args,
             cwd,
+            mcpApps: host.snapshotMcpApp !== undefined,
             env: launch.env,
           });
           yield* verifySkillInventory(connection);
@@ -841,6 +862,47 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
       const sessionEventPermit = yield* Semaphore.make(1);
       let threadState: PiThreadState | null = null;
+      const appRequest = Effect.fn("PiAdapter.appRequest")(function* <A>(
+        providerThread: OrchestrationV2ProviderThread,
+        server: string,
+        command: PiRpcRecord,
+        valid: (data: unknown) => data is A,
+      ) {
+        const settings = yield* host.settings.get.pipe(
+          Effect.mapError(() => protocolError("Cannot read MCP app policy")),
+        );
+        if (settings.mcpAppAllowedServers && !settings.mcpAppAllowedServers.includes(server)) {
+          return yield* protocolError("MCP app server is not allowed");
+        }
+        if (
+          closed ||
+          stopRequested ||
+          registrationInProgress ||
+          rollbackBarrier !== null ||
+          threadState?.providerThread.id !== providerThread.id ||
+          !isLiveSessionOf(threadState, providerThread.nativeThreadRef?.nativeId)
+        ) {
+          return yield* protocolError("Pi MCP app session is no longer active");
+        }
+        const data = yield* connection
+          .request({ type: "t3_mcp_app", server, ...command }, PI_REQUEST_TIMEOUT_MS)
+          .pipe(Effect.mapError((error) => protocolError(error.message)));
+        if (!valid(data)) return yield* protocolError("Invalid Pi MCP app response");
+        return data;
+      });
+      const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
+        listTools: ({ providerThread, server }) =>
+          appRequest(providerThread, server, { method: "tools/list" }, isAppTools),
+        callTool: ({ providerThread, server, tool, arguments: args }) =>
+          appRequest(
+            providerThread,
+            server,
+            { method: "tools/call", tool, arguments: args },
+            isAppResult,
+          ),
+        readResource: ({ providerThread, server, uri }) =>
+          appRequest(providerThread, server, { method: "resources/read", uri }, isAppResource),
+      };
       let registrationAttempted = initialSessionPath !== undefined;
       let registrationInProgress = false;
       let lastNativeThreadId: string | null = initialSessionPath ?? null;
@@ -1732,7 +1794,50 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
         }
-        const output = piToolOutput(resultRecord, toolName);
+        let output = piToolOutput(resultRecord, toolName);
+        let displayedTool = toolName;
+        const appAlias = recordString(details, "appAlias");
+        const server = recordString(details, "server");
+        const tool = recordString(details, "tool");
+        const resourceUri = mcpAppToolResourceUri({ ui: details });
+        const snapshot = host.snapshotMcpApp;
+        if (
+          completed &&
+          !isError &&
+          snapshot &&
+          server &&
+          tool &&
+          appAlias &&
+          toolName === "mcp__codemode__" + appAlias &&
+          resourceUri?.startsWith("ui://" + encodeURIComponent(server) + "/")
+        ) {
+          const reference = yield* appRequest(
+            turn.turnInput.providerThread,
+            server,
+            {
+              method: "resources/read",
+              uri: resourceUri,
+              tool,
+              appAlias,
+            },
+            isAppResource,
+          ).pipe(
+            Effect.flatMap(({ contents }) =>
+              snapshot({ threadId: turn.turnInput.threadId, server, tool, resourceUri, contents }),
+            ),
+            Effect.timeout("5 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to capture Pi MCP app", { cause }).pipe(
+                Effect.as(undefined),
+              ),
+            ),
+          );
+          if (reference) {
+            displayedTool = server + "." + tool;
+            output = { [MCP_APP_OUTPUT_KEY]: reference, result: output };
+          }
+        }
+
         // Pi strips @ only at the start of the raw argument, before preview trimming.
         const readPath =
           toolName === "read"
@@ -1748,8 +1853,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...shared,
             title: toolName,
             type: "dynamic_tool",
-            ...mcpToolPresentation({ toolName }),
-            toolName,
+            ...mcpToolPresentation({ toolName: displayedTool }),
+            toolName: displayedTool,
             input: args ?? {},
             ...(output === undefined ? {} : { output }),
             ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
@@ -3823,6 +3928,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         canResumeAfterRestart: true,
         idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
         events: Stream.fromQueue(events),
+        ...(host.snapshotMcpApp ? { mcpApps } : {}),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
         hasPendingBackgroundWork: Effect.sync(

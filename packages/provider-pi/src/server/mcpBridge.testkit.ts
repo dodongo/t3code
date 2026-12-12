@@ -54,6 +54,7 @@ function activatesOnRegistration(tool: RegisteredTool) {
 
 export async function loadMcpBridge(
   options: {
+    readonly appClient?: unknown;
     readonly modern?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
@@ -68,6 +69,9 @@ export async function loadMcpBridge(
     readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
+  let appStart: AgentStartHook | undefined;
+  let receive: ((line: string) => Promise<void>) | undefined;
+  const replies: unknown[] = [];
   const handlers = new Map<string, AgentStartHook>();
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
@@ -104,8 +108,21 @@ export async function loadMcpBridge(
     ),
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    Socket: class {
+      unref() {}
+      on() {}
+      write(line: string) {
+        replies.push(JSON.parse(line));
+      }
+    },
+    createInterface: () => ({
+      on(name: string, listener: (line: string) => Promise<void>) {
+        if (name === "line") receive = listener;
+      },
+    }),
     process: {
       env: {
+        T3_PI_MCP_APPS: options.appClient ? "1" : undefined,
         T3_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
         T3_MCP_URL: options.omitCredentials ? undefined : "http://fixture.invalid/mcp",
         T3_MCP_BEARER_TOKEN: options.omitCredentials ? undefined : "fixture-token",
@@ -145,7 +162,14 @@ export async function loadMcpBridge(
       });
     },
     pi: {
-      on: (name: string, handler: AgentStartHook) => handlers.set(name, handler),
+      events: {
+        emit: (_name: string, event: { resolve: (value: unknown) => void }) =>
+          event.resolve(options.appClient),
+      },
+      on: (name: string, handler: AgentStartHook) => {
+        if (options.appClient && name === "before_agent_start") appStart ??= handler;
+        handlers.set(name, handler);
+      },
       registerCommand: () => {},
       registerTool: (tool: RegisteredTool) => {
         if (options.allowsTool && !options.allowsTool(tool.name)) return;
@@ -209,6 +233,11 @@ export async function loadMcpBridge(
     return active.map((tool) => tool.name).filter((name) => !hidden.has(name));
   };
   return {
+    appStart,
+    requestApp: async (request: unknown) => {
+      await receive?.(JSON.stringify(request));
+      return replies.shift();
+    },
     handlers,
     tools,
     declaredTools,

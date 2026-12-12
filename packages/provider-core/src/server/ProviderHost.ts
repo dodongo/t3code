@@ -3,10 +3,13 @@ import type {
   ChatAttachment,
   ServerSettings,
   ServerSettingsError,
+  ThreadId,
 } from "@t3tools/contracts";
+import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
@@ -49,6 +52,13 @@ export class ProviderHost extends Context.Service<
     readonly awaitServerReady?: Effect.Effect<void>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+    readonly snapshotMcpApp?: (input: {
+      readonly threadId: ThreadId;
+      readonly server: string;
+      readonly tool: string;
+      readonly resourceUri: string;
+      readonly contents: ReadonlyArray<unknown>;
+    }) => Effect.Effect<McpAppReference | undefined, PlatformError.PlatformError>;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     /**
      * Counts a running agent for local server discovery, so listeners carrying its

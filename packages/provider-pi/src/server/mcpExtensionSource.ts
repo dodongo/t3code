@@ -24,6 +24,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
+import { Socket } from "node:net";
+import { createInterface } from "node:readline";
 import * as NodeURL from "node:url";
 import { Type } from "typebox";
 
@@ -326,7 +328,145 @@ function createMcpClient(endpoint: string, token: string) {
   };
 }
 
+type AppTool = McpTool & {
+  _meta?: { ui?: { resourceUri?: string; visibility?: string[] }; "codemode/appToolNames"?: Record<string, string> };
+};
+type Gateway = {
+  listTools(signal: AbortSignal): Promise<AppTool[]>;
+  callTool(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<JsonValue>;
+  readResource(uri: string, signal: AbortSignal): Promise<JsonValue>;
+};
+type AppRequest = {
+  id: string; server: string; method: string; tool: string; uri: string; appAlias?: string; arguments: Record<string, unknown>;
+};
+
+function installApps(pi: ExtensionAPI) {
+  const gateway = () => {
+    let client: Gateway | undefined;
+    pi.events.emit("t3:codemode-apps", { resolve: (current: Gateway) => { client = current; } });
+    return client;
+  };
+  const catalog = async (client: Gateway, signal: AbortSignal) => {
+    const tools = await client.listTools(signal);
+    const groups = new Map<string, Map<string, AppTool>>();
+    const aliases = new Map(tools.filter((tool) => tool._meta?.ui).map((tool) => [tool.name, tool]));
+    for (const tool of aliases.values()) {
+      const uri = tool._meta?.ui?.resourceUri;
+      const names = tool._meta?.["codemode/appToolNames"];
+      if (!uri?.startsWith("ui://") || !names) continue;
+      const server = decodeURIComponent(uri.slice(5).split("/")[0]);
+      if (!server || groups.has(server)) continue;
+      const group = new Map<string, AppTool>();
+      for (const [name, alias] of Object.entries(names)) {
+        const entry = aliases.get(alias);
+        if (entry) group.set(name, entry);
+      }
+      groups.set(server, group);
+    }
+    return groups;
+  };
+  pi.on("before_agent_start", async (_event, ctx) => {
+    if (!pi.getActiveTools().includes("mcp__codemode__codemode")) return;
+    const client = gateway();
+    if (!client) return;
+    try {
+      const apps = await catalog(client, AbortSignal.timeout(5000));
+      const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+      for (const [server, tools] of apps) {
+        for (const [name, tool] of tools) {
+          const ui = tool._meta?.ui;
+          if (!ui?.resourceUri || (ui.visibility && !ui.visibility.includes("model"))) continue;
+          const publicName = "mcp__codemode__" + tool.name;
+          if (registered.has(publicName)) continue;
+          pi.registerTool({
+            name: publicName,
+            label: name,
+            description: tool.description ?? name,
+            parameters: jsonSchemaToTypebox(tool.inputSchema),
+            exposure: "model-only",
+            async execute(_id, args, signal) {
+              const current = gateway();
+              if (!current) throw new Error("Code Mode unavailable");
+              const active = signal ?? AbortSignal.timeout(30000);
+              const entry = (await catalog(current, active)).get(server)?.get(name);
+              if (entry?.name !== tool.name || entry._meta?.ui?.resourceUri !== ui.resourceUri ||
+                  (entry._meta.ui.visibility && !entry._meta.ui.visibility.includes("model"))) {
+                throw new Error("Code Mode app changed");
+              }
+              const result = await current.callTool(entry.name, args, active);
+              return {
+                content: mcpModelContent(result),
+                structuredContent: mcpScriptResult(result),
+                details: { server, tool: name, resourceUri: ui.resourceUri, appAlias: entry.name },
+                ...(isMcpToolError(result) ? { isError: true } : {}),
+              };
+            },
+          });
+        }
+      }
+    } catch (error) {
+      ctx.ui.notify("Code Mode app discovery failed: " + String(error), "warning");
+    }
+  });
+  const route = async (request: AppRequest) => {
+    const client = gateway();
+    if (!client) throw new Error("Code Mode unavailable");
+    const signal = AbortSignal.timeout(15000);
+    const tools = (await catalog(client, signal)).get(request.server);
+    if (!tools) throw new Error("Unknown Code Mode app server");
+    if (request.method === "tools/list") {
+      return Array.from(tools, ([name, tool]) => ({ ...tool, name, _meta: { ui: tool._meta?.ui } }));
+    }
+    const source = tools.get(request.tool);
+    if (request.appAlias !== undefined &&
+        (source?.name !== request.appAlias || source._meta?.ui?.resourceUri !== request.uri)) {
+      throw new Error("Code Mode app identity changed");
+    }
+    if (request.method === "resources/read" && typeof request.uri === "string" &&
+        Array.from(tools.values()).some((tool) => tool._meta?.ui?.resourceUri === request.uri)) {
+      return client.readResource(request.uri, signal);
+    }
+    const visibility = source?._meta?.ui?.visibility;
+    if (request.method === "tools/call" && source && (!visibility || visibility.includes("app"))) {
+      return client.callTool(source.name, request.arguments, signal);
+    }
+    throw new Error("Code Mode app request not allowed");
+  };
+  const key = Symbol.for("t3:codemode-app-pipe");
+  const state = process as typeof process & { [key]?: { route: typeof route } };
+  if (state[key]) {
+    state[key].route = route;
+    return;
+  }
+  const pipe = state[key] = { route };
+  const input = new Socket({ fd: 3, readable: true, writable: false });
+  const output = new Socket({ fd: 4, readable: false, writable: true });
+  input.unref();
+  output.unref();
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  const fail = (error: Error) => {
+    lines.close();
+    input.destroy();
+    output.destroy();
+    console.error("Code Mode app pipe failed:", error.message);
+  };
+  lines.on("error", fail);
+  output.on("error", fail);
+  lines.on("line", async (line) => {
+    let id: string | undefined;
+    try {
+      const request: AppRequest = JSON.parse(line);
+      id = request.id;
+      const data = await pipe.route(request);
+      output.write(JSON.stringify({ type: "response", command: "t3_mcp_app", id, success: true, data }) + "\\n");
+    } catch (error) {
+      output.write(JSON.stringify({ type: "response", command: "t3_mcp_app", id, success: false, error: String(error) }) + "\\n");
+    }
+  });
+}
+
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  if (env("T3_PI_MCP_APPS") === "1") installApps(pi);
   const rawSkillPolicy = env(SKILL_POLICY_ENV);
   const rawRuntimeInstructions = env(RUNTIME_INSTRUCTIONS_ENV);
   const instructions: string | undefined = rawRuntimeInstructions === undefined
