@@ -19,15 +19,13 @@
       :root {
         color-scheme: light dark;
         font:
-          100%/1.45 system-ui,
+          100%/1.5 system-ui,
           sans-serif;
-        --ink: light-dark(#18181b, #f4f4f5);
-        --muted: light-dark(#52525b, #b4b4bf);
-        --panel: light-dark(#f4f4f6, #202024);
-        --line: light-dark(#d4d4d8, #484851);
-        --accent: light-dark(#4338ca, #b5baff);
-        --tint: light-dark(#eef0ff, #272744);
-        --danger: light-dark(#b42318, #ffaaa4);
+        color: light-dark(#17211f, #f2f7f5);
+        background: light-dark(#f8faf9, #101514);
+        --muted: light-dark(#4f605b, #b1c3bd);
+        --accent: light-dark(#076653, #70e2be);
+        --danger: light-dark(#ac2527, #ffaca8);
       }
       * {
         box-sizing: border-box;
@@ -37,251 +35,100 @@
       p {
         margin: 0;
       }
-      body {
-        background: light-dark(white, #0e0e11);
-        color: var(--ink);
-        overflow-wrap: anywhere;
-      }
       main {
+        max-width: 25rem;
+        min-height: 100dvh;
+        margin: auto;
+        padding: max(1.5rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right))
+          max(1.5rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
         display: flex;
         flex-direction: column;
-        gap: 0.8rem;
-        height: 100dvh;
-        max-width: 42rem;
-        margin: auto;
-        padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
-          max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
-      }
-      .row,
-      button,
-      strong {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-      .row {
-        flex-wrap: wrap;
-      }
-      .row > :last-child {
-        margin-left: auto;
-      }
-      button,
-      textarea {
-        color: inherit;
-        font: inherit;
-        border-radius: 0.85rem;
-      }
-      button {
         justify-content: center;
-        min-height: 2.875rem;
-        padding: 0.65rem 0.9rem;
-        border: 0;
-        background: var(--panel);
-        cursor: pointer;
-        font-weight: 600;
-        touch-action: manipulation;
+        gap: 1rem;
+        overflow-wrap: anywhere;
+        text-align: center;
       }
-      button:disabled {
-        cursor: default;
-        opacity: 0.52;
-      }
-      button:enabled:active {
-        filter: brightness(0.88);
-      }
-      :focus-visible {
-        outline: 3px solid var(--accent);
-        outline-offset: 2px;
-      }
-      strong,
-      .row label {
-        font-weight: 650;
-      }
-      strong svg {
+      svg {
+        margin-inline: auto;
         color: var(--accent);
-      }
-      #end {
-        color: var(--danger);
-        min-width: 4rem;
-      }
-      #state,
-      #model,
-      #privacy,
-      #notice,
-      #task,
-      #count,
-      small {
-        font-size: 0.875rem;
-        color: var(--muted);
-      }
-      #state {
-        margin-left: 0.25rem;
-      }
-      #state.live {
-        color: light-dark(#087048, #67e8bb);
-      }
-      #state.live::before {
-        content: "● ";
       }
       h1 {
-        font-size: 1.35rem;
-        line-height: 1.25;
-        margin: 0.35rem 0 0.15rem;
+        font-size: 1.6rem;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
       }
-      #privacy {
-        margin-top: 0.55rem;
-      }
-      #conversation {
-        flex: 1 0 9rem;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        border-block: 1px solid var(--line);
-        padding: 0.35rem 0.25rem;
-      }
-      #hint {
-        color: var(--muted);
-        padding: 1.2rem 0;
-      }
-      #messages > *,
-      #partial {
-        display: block;
-        max-width: 92%;
-        margin-block: 0.6rem;
-        padding: 0.65rem 0.9rem;
-        border-radius: 1rem;
-        white-space: pre-wrap;
-        text-align: left;
-        font-weight: 400;
-        background: var(--panel);
-      }
-      small {
-        display: block;
-        font-weight: 600;
-        margin-bottom: 0.15rem;
-      }
-      #messages button,
-      #partial {
-        margin-left: auto;
-        background: var(--tint);
-      }
-      #messages button small {
-        color: var(--accent);
-      }
-      [aria-pressed="true"] {
-        box-shadow: inset 0 0 0 2px var(--accent);
-      }
-      #partial {
-        color: var(--muted);
-        width: fit-content;
-      }
-      #partial:empty,
-      #notice:empty {
-        display: none;
-      }
+      #thread,
+      #privacy,
       #notice {
-        max-height: 5rem;
+        color: var(--muted);
+        font-size: 0.9375rem;
+      }
+      #thread {
+        margin-top: 0.35rem;
+        max-height: 4.5em;
         overflow: auto;
       }
-      #notice.error,
-      #count.error {
+      #state {
+        font-weight: 600;
+      }
+      #state.live {
+        color: var(--accent);
+      }
+      button {
+        font: inherit;
+        font-weight: 650;
+        background: var(--accent);
+        color: light-dark(white, #101514);
+        border: 0;
+        border-radius: 1rem;
+        min-height: 3.5rem;
+        padding: 0.8rem;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      button.stop {
+        background: var(--danger);
+      }
+      button:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+      button:disabled {
+        opacity: 0.62;
+        cursor: default;
+      }
+      #notice {
         color: var(--danger);
       }
-      #controls button {
-        flex: 1 0 auto;
-      }
-      #mic,
-      #send {
-        color: white;
-        background: #4f46d9;
-      }
-      #mic.active {
-        color: var(--accent);
-        background: var(--tint);
-      }
-      textarea {
-        display: block;
-        width: 100%;
-        margin-block: 0.4rem 0.6rem;
-        padding: 0.7rem;
-        resize: vertical;
-        background: transparent;
-        border: 1px solid var(--line);
-      }
-      textarea::placeholder {
-        color: var(--muted);
-        opacity: 1;
-      }
-      @media (max-height: 700px), (max-width: 360px) {
-        main {
-          gap: 0.5rem;
-        }
-        button {
-          padding-inline: 0.625rem;
-        }
-        #controls,
-        #send {
-          font-size: 0.9375rem;
-        }
+      #notice:empty {
+        display: none;
       }
     </style>
   </head>
   <body>
     <main>
+      <svg
+        aria-hidden="true"
+        width="48"
+        height="48"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+        stroke-width="2.5"
+        stroke-linecap="round"
+      >
+        <path d="M2 10v4M7 6v12M12 2v20M17 8v8M22 10v4" />
+      </svg>
       <header>
-        <div class="row">
-          <strong>
-            <svg
-              aria-hidden="true"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-            >
-              <path d="M2 10v4M7 6v12M12 2v20M17 8v8M22 10v4" />
-            </svg>
-            T3 Voice
-          </strong>
-          <span id="state" role="status">Connecting…</span>
-          <button id="end">End</button>
-        </div>
-        <h1 id="thread">Voice conversation</h1>
-        <p id="model"></p>
-        <p id="privacy">
-          Your Mac transcribes audio from T3 Connect. Starting the mic sends transcripts to Astra on
-          Amazon Bedrock. Voice remembers recent exchanges, not your thread. Only messages you
-          review and send can start work in T3.
-        </p>
+        <h1>Talk to Astra</h1>
+        <p id="thread"></p>
       </header>
-      <section id="conversation" aria-label="Conversation" tabindex="0">
-        <p id="hint">Start the microphone to talk to Astra.</p>
-        <div id="messages" role="log" aria-label="Messages"></div>
-        <p id="partial"></p>
-      </section>
-      <p id="notice" role="status"></p>
-      <div id="controls" class="row">
-        <button id="mic" aria-describedby="privacy" disabled>Start microphone</button>
-        <button id="interrupt" disabled>Stop speech</button>
-      </div>
-      <section id="review">
-        <div class="row">
-          <label for="draft">Review for thread</label>
-          <span id="task" role="status"></span>
-        </div>
-        <textarea
-          id="draft"
-          maxlength="2000"
-          rows="3"
-          autocomplete="off"
-          aria-describedby="count"
-          placeholder="Tap a transcript to edit it here."
-          disabled
-        ></textarea>
-        <div class="row">
-          <span id="count"></span>
-          <button id="send" disabled>Send to thread</button>
-        </div>
-      </section>
+      <p id="state" role="status">Connecting…</p>
+      <button id="mic" aria-describedby="privacy" disabled>Start realtime voice</button>
+      <p id="notice" role="alert"></p>
+      <p id="privacy">
+        T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra
+        on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.
+      </p>
     </main>
     <script type="text/plain" id="capture">
       class VoiceCapture extends AudioWorkletProcessor {
@@ -327,16 +174,7 @@
         const element = (id) => document.getElementById(id);
         const state = element("state");
         const notice = element("notice");
-        const end = element("end");
         const mic = element("mic");
-        const interrupt = element("interrupt");
-        const conversation = element("conversation");
-        const messages = element("messages");
-        const partial = element("partial");
-        const draft = element("draft");
-        const send = element("send");
-        const count = element("count");
-        const task = element("task");
         const encoder = new TextEncoder();
         const decoder = new TextDecoder("utf-8", { fatal: true });
         const playing = new Set();
@@ -345,38 +183,20 @@
         let context;
         let stream;
         let capture;
-        let selected;
-        let ended = false;
-        let ready = false;
-        let busy = false;
-        let sending = false;
+        let phase = "connecting";
+        let stalledAt;
+        let timeout;
 
-        function updateReview() {
-          const length = draft.value.length;
-          count.textContent = selected ? `${length} / ${draft.maxLength}` : "";
-          count.classList.toggle("error", length > draft.maxLength);
-          task.textContent = busy ? "Thread busy" : sending ? "Sending…" : "";
-          send.disabled =
-            ended ||
-            !ready ||
-            !selected ||
-            busy ||
-            sending ||
-            !draft.value.trim() ||
-            length > draft.maxLength;
-        }
-
-        function following() {
-          return (
-            conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40
-          );
-        }
-
-        function showNotice(text, error = false) {
-          const follow = following();
-          notice.textContent = text;
-          notice.classList.toggle("error", error);
-          if (follow) conversation.scrollTop = conversation.scrollHeight;
+        function show(next, label, message = "") {
+          phase = next;
+          clearTimeout(timeout);
+          const canStop = next === "live" || next === "starting";
+          mic.textContent = canStop ? "Stop realtime voice" : "Start realtime voice";
+          mic.classList.toggle("stop", canStop);
+          mic.disabled = !canStop && next !== "ready";
+          state.classList.toggle("live", next === "live");
+          state.textContent = label;
+          notice.textContent = message;
         }
 
         function stopSpeech() {
@@ -389,34 +209,27 @@
         }
 
         function stopAudio() {
-          for (const track of stream?.getTracks() ?? []) track.stop();
+          for (const track of stream?.getTracks() ?? []) {
+            track.onended = null;
+            track.stop();
+          }
           stream = undefined;
-          capture?.port.close();
-          capture?.disconnect();
-          capture = undefined;
+          if (capture) {
+            capture.onprocessorerror = null;
+            capture.port.close();
+            capture.disconnect();
+            capture = undefined;
+          }
           stopSpeech();
-          context?.close().catch(() => showNotice("Could not close audio. Close this tab.", true));
+          context?.close().catch(() => finish("Could not close audio. Close this tab."));
           context = undefined;
-          state.classList.remove("live");
-          mic.classList.remove("active");
-          mic.textContent = "Start microphone";
         }
 
-        function finish(reason) {
-          if (ended) return;
-          ended = true;
+        function finish(reason = "Open a new voice link from T3 to talk again.") {
+          if (phase === "ended") return;
+          show("ended", "Ended", reason);
           stopAudio();
           socket?.close();
-          end.disabled = mic.disabled = interrupt.disabled = true;
-          state.textContent = "Ended";
-          partial.textContent = "";
-          element("hint").hidden = true;
-          busy = sending = false;
-          updateReview();
-          showNotice(
-            reason ?? "Session ended. Open a new voice link to talk again.",
-            Boolean(reason),
-          );
         }
 
         const local =
@@ -427,7 +240,7 @@
           return;
         }
         if (!/^[\w-]{43}$/.test(token)) {
-          finish("This voice link is incomplete. Open a new link from your Mac.");
+          finish("This voice link is incomplete. Open a new link from T3.");
           return;
         }
         try {
@@ -436,23 +249,22 @@
             token,
           ]);
         } catch {
-          finish("Could not start voice. Open a new link from your Mac.");
+          finish();
           return;
         }
+        timeout = setTimeout(
+          () => finish("Connection timed out. Open a new voice link from T3."),
+          30000,
+        );
         socket.binaryType = "arraybuffer";
-        socket.onclose = socket.onerror = () => {
-          const reason = notice.classList.contains("error") ? notice.textContent + " " : "";
-          finish(reason + "Disconnected. Open a new voice link to talk again.");
-        };
-        end.onclick = () => finish();
+        socket.onclose = socket.onerror = () => finish();
         window.addEventListener("pagehide", () => finish());
         document.addEventListener("visibilitychange", () => {
           if (document.hidden) finish();
         });
 
-        let stalledAt;
         function write(message) {
-          if (ended) return false;
+          if (phase === "ended") return false;
           if (socket.bufferedAmount > 32 * 1024) stalledAt ??= performance.now();
           else stalledAt = undefined;
           if (
@@ -464,25 +276,33 @@
             return false;
           }
           if (stalledAt !== undefined && message.type === "pcm") return false;
-          socket.send(encoder.encode(JSON.stringify(message) + "\n"));
-          return true;
+          try {
+            socket.send(encoder.encode(JSON.stringify(message) + "\n"));
+            return true;
+          } catch {
+            finish();
+            return false;
+          }
         }
 
         mic.onclick = async () => {
-          if (stream) {
-            const track = stream.getAudioTracks()[0];
-            track.enabled = !track.enabled;
-            if (!track.enabled && !write({ type: "mute" })) return;
-            state.textContent = track.enabled ? "Listening" : "Muted";
-            mic.textContent = track.enabled ? "Mute microphone" : "Unmute microphone";
-            state.classList.toggle("live", track.enabled);
+          if (phase === "starting" || phase === "live") {
+            stopAudio();
+            if (phase === "starting") show("ready", "Ready");
+            else if (write({ type: "stop" })) {
+              show("stopping", "Stopping…");
+              timeout = setTimeout(
+                () => finish("No response. Open a new voice link from T3."),
+                8000,
+              );
+            }
             return;
           }
-          mic.disabled = true;
-          state.textContent = "Starting…";
-          showNotice("");
+          if (phase !== "ready") return;
+          show("starting", "Starting…");
+          let audio;
           try {
-            const audio = new AudioContext();
+            audio = new AudioContext();
             context = audio;
             await Promise.all([
               audio.resume(),
@@ -511,97 +331,66 @@
               channelCount: 1,
               channelCountMode: "explicit",
             });
-            if (!write({ type: "start-astra" })) return;
             capture = node;
             node.onprocessorerror = () =>
               finish("Microphone processing failed. Open a new link to restart.");
             node.port.onmessage = ({ data }) => {
-              if (capture !== node) return;
+              if (capture !== node || phase !== "live") return;
               node.port.postMessage(null);
-              if (stream.getAudioTracks()[0].enabled) {
-                write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
-              }
+              write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
             };
             const lowpass = audio.createBiquadFilter();
             lowpass.frequency.value = Math.min(7200, audio.sampleRate / 2);
             lowpass.Q.value = -3;
             audio.createMediaStreamSource(stream).connect(lowpass).connect(node);
             node.connect(audio.destination);
-            state.textContent = "Listening";
-            state.classList.add("live");
-            mic.classList.add("active");
-            mic.textContent = "Mute microphone";
-            mic.disabled = false;
-            element("hint").textContent =
-              "Speak now. Tap a transcript to send it to the work thread.";
+            if (write({ type: "start-realtime" })) show("live", "Listening");
           } catch (error) {
-            if (ended) return;
+            if (phase !== "starting" || context !== audio) return;
             stopAudio();
-            state.textContent = "Ready";
-            mic.disabled = false;
-            showNotice(
+            show(
+              "ready",
+              "Ready",
               error.name === "NotAllowedError"
-                ? "Allow microphone access, then tap Start microphone again."
+                ? "Allow microphone access, then tap Start realtime voice again."
                 : "Could not start audio. Check your microphone and try again.",
-              true,
             );
           }
         };
 
-        interrupt.onclick = () => {
-          stopSpeech();
-          write({ type: "interrupt" });
-        };
-
-        draft.oninput = () => {
-          selected.value = draft.value;
-          updateReview();
-        };
-        send.onclick = () => {
-          if (send.disabled || !write({ type: "send", text: draft.value.trim() })) return;
-          selected.setAttribute("aria-pressed", "false");
-          selected = undefined;
-          draft.value = "";
-          draft.disabled = true;
-          sending = true;
-          updateReview();
-        };
-
         function receive(message) {
           const { type, text } = message;
-          if (
+          if (type === "replaced") {
+            finish("A new voice session opened in T3.");
+          } else if (type === "error" && typeof text === "string") {
+            finish(text);
+          } else if (
             type === "ready" &&
-            !ready &&
-            typeof message.title === "string" &&
-            typeof message.model === "string"
+            phase === "connecting" &&
+            typeof message.title === "string"
           ) {
-            if (message.astraVoice !== true) {
+            if (message.astraVoice !== true || message.realtime !== true) {
               finish("Update the voice service on your Mac and open a new link.");
               return;
             }
             element("thread").textContent = message.title;
-            element("model").textContent = message.model;
-            ready = true;
-            state.textContent = "Ready";
-            mic.disabled = interrupt.disabled = false;
-            updateReview();
-          } else if (type === "task" && typeof message.busy === "boolean") {
-            busy = message.busy;
-            sending = false;
-            updateReview();
+            show("ready", "Ready");
+          } else if (type === "stopped" && phase === "stopping") {
+            show("ready", "Ready");
           } else if (type === "interrupt") {
             stopSpeech();
+          } else if (type === "notice" && typeof text === "string") {
+            if (phase === "live") notice.textContent = text;
           } else if (type === "pcm" && typeof message.audio === "string") {
-            if (!context) return;
+            if (phase !== "live") return;
             const bytes = Uint8Array.from(atob(message.audio), (byte) => byte.charCodeAt(0));
             if (!bytes.length || bytes.length % 2) throw new Error("Invalid PCM");
             playAt = Math.max(playAt, context.currentTime);
             if (playAt + bytes.length / 48000 > context.currentTime + 30 || playing.size >= 1024) {
-              stopSpeech();
-              write({ type: "interrupt" });
-              showNotice("Playback fell behind. Speech stopped.", true);
+              finish("Playback fell behind. Open a new voice link to restart.");
               return;
             }
+            notice.textContent = "";
             const buffer = context.createBuffer(1, bytes.length / 2, 24000);
             const samples = buffer.getChannelData(0);
             const pcm = new DataView(bytes.buffer);
@@ -613,44 +402,6 @@
             playing.add(source);
             source.start(playAt);
             playAt += buffer.duration;
-          } else if (typeof text !== "string") {
-            throw new Error("Invalid voice event");
-          } else if (type === "status" || type === "progress" || type === "error") {
-            if (type === "error") {
-              sending = false;
-              updateReview();
-            }
-            showNotice(text, type === "error");
-          } else if (type === "partial" || type === "transcript" || type === "reply") {
-            const follow = following();
-            element("hint").hidden = true;
-            if (type === "partial") {
-              partial.textContent = text;
-            } else {
-              const spoken = type === "transcript";
-              const item = document.createElement(spoken ? "button" : "p");
-              const label = document.createElement("small");
-              label.textContent = spoken ? "You · Tap to review" : "Astra";
-              item.append(label, text);
-              if (spoken) {
-                partial.textContent = "";
-                item.value = text;
-                item.setAttribute("aria-controls", "draft");
-                item.setAttribute("aria-pressed", "false");
-                item.onclick = (event) => {
-                  selected?.setAttribute("aria-pressed", "false");
-                  selected = item;
-                  item.setAttribute("aria-pressed", "true");
-                  draft.disabled = false;
-                  draft.value = item.value;
-                  updateReview();
-                  if (event.detail === 0) draft.focus();
-                  else element("review").scrollIntoView({ block: "nearest" });
-                };
-              }
-              messages.append(item);
-            }
-            if (follow) conversation.scrollTop = conversation.scrollHeight;
           } else {
             throw new Error("Unknown voice event");
           }
@@ -658,12 +409,12 @@
 
         let pending = "";
         socket.onmessage = ({ data }) => {
-          if (ended) return;
+          if (phase === "ended") return;
           try {
             const parts = decoder.decode(data, { stream: true }).split("\n");
-            for (let i = 0; i < parts.length; i++) {
+            for (let i = 0; i < parts.length && phase !== "ended"; i++) {
               pending += parts[i];
-              if (pending.length > 2 * 1024 * 1024) throw new Error("Voice message too large");
+              if (pending.length > 128 * 1024) throw new Error("Voice message too large");
               if (i < parts.length - 1) {
                 if (pending) receive(JSON.parse(pending));
                 pending = "";
