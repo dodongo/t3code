@@ -248,22 +248,24 @@
         <h1 id="thread">Voice conversation</h1>
         <p id="model"></p>
         <p id="privacy">
-          Audio goes through T3 Connect to your Mac. Only reviewed messages go to Astra.
+          Your Mac transcribes audio from T3 Connect. Starting the mic sends transcripts to Astra on
+          Amazon Bedrock. Voice remembers recent exchanges, not your thread. Only messages you
+          review and send can start work in T3.
         </p>
       </header>
       <section id="conversation" aria-label="Conversation" tabindex="0">
-        <p id="hint">Start the microphone to talk. Tap your words to review them before sending.</p>
+        <p id="hint">Start the microphone to talk to Astra.</p>
         <div id="messages" role="log" aria-label="Messages"></div>
         <p id="partial"></p>
       </section>
       <p id="notice" role="status"></p>
       <div id="controls" class="row">
-        <button id="mic" disabled>Start microphone</button>
+        <button id="mic" aria-describedby="privacy" disabled>Start microphone</button>
         <button id="interrupt" disabled>Stop speech</button>
       </div>
       <section id="review">
         <div class="row">
-          <label for="draft">Review message</label>
+          <label for="draft">Review for thread</label>
           <span id="task" role="status"></span>
         </div>
         <textarea
@@ -277,7 +279,7 @@
         ></textarea>
         <div class="row">
           <span id="count"></span>
-          <button id="send" disabled>Send to Astra</button>
+          <button id="send" disabled>Send to thread</button>
         </div>
       </section>
     </main>
@@ -353,7 +355,7 @@
           const length = draft.value.length;
           count.textContent = selected ? `${length} / ${draft.maxLength}` : "";
           count.classList.toggle("error", length > draft.maxLength);
-          task.textContent = busy ? "Astra is busy" : sending ? "Sending…" : "";
+          task.textContent = busy ? "Thread busy" : sending ? "Sending…" : "";
           send.disabled =
             ended ||
             !ready ||
@@ -509,6 +511,7 @@
               channelCount: 1,
               channelCountMode: "explicit",
             });
+            if (!write({ type: "start-astra" })) return;
             capture = node;
             node.onprocessorerror = () =>
               finish("Microphone processing failed. Open a new link to restart.");
@@ -530,7 +533,7 @@
             mic.textContent = "Mute microphone";
             mic.disabled = false;
             element("hint").textContent =
-              "Speak now. Tap a transcript to review it before sending.";
+              "Speak now. Tap a transcript to send it to the work thread.";
           } catch (error) {
             if (ended) return;
             stopAudio();
@@ -572,6 +575,10 @@
             typeof message.title === "string" &&
             typeof message.model === "string"
           ) {
+            if (message.astraVoice !== true) {
+              finish("Update the voice service on your Mac and open a new link.");
+              return;
+            }
             element("thread").textContent = message.title;
             element("model").textContent = message.model;
             ready = true;
@@ -623,7 +630,7 @@
               const spoken = type === "transcript";
               const item = document.createElement(spoken ? "button" : "p");
               const label = document.createElement("small");
-              label.textContent = spoken ? "You · Tap to review" : "Voice";
+              label.textContent = spoken ? "You · Tap to review" : "Astra";
               item.append(label, text);
               if (spoken) {
                 partial.textContent = "";
