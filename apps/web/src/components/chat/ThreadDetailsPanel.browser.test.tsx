@@ -382,7 +382,7 @@ it("keeps an existing checkout when a stale forceNewWorktree is set", async () =
   await expect.element(branchTrigger).toHaveAccessibleName("Branch: t3/previous");
   await branchTrigger.click();
   await expect
-    .element(page.getByRole("option", { name: "feature", exact: true }))
+    .element(page.getByRole("option", { name: /^feature/ }))
     .toHaveAttribute("aria-disabled", "true");
 
   await expect.element(branchTrigger).toHaveAccessibleName("Branch: t3/previous");
