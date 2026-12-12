@@ -35,7 +35,10 @@ it.effect(
       const path = dir + "/" + Buffer.from(hash).toString("base64url");
       const server = NodeNet.createServer((socket) => {
         server.close();
-        socket.on("data", (frame) => socket.write(frame));
+        socket.on("data", (frame) => {
+          socket.write(frame);
+          socket.write(Buffer.alloc(2 * 1024 * 1024, 0x61));
+        });
       });
       yield* Effect.acquireRelease(
         Effect.promise(
@@ -63,11 +66,23 @@ it.effect(
                 res.destroy();
                 resolve(res.statusCode ?? 0);
               });
+              const received: Buffer[] = [];
+              let total = 0;
               ws.once("open", () => ws.send(Buffer.from("sound")));
-              ws.once("message", (data: Buffer) => {
-                ws.close();
-                resolve(data.toString());
+              ws.on("message", (data: Buffer) => {
+                received.push(data);
+                total += data.length;
+                if (total >= 5 + 2 * 1024 * 1024) ws.close();
               });
+              ws.once("close", () =>
+                resolve(
+                  ws.extensions +
+                    ":" +
+                    Buffer.concat(received).subarray(0, 5).toString() +
+                    ":" +
+                    total,
+                ),
+              );
             }),
         );
       const valid = ["voice-v1", token];
@@ -81,7 +96,7 @@ it.effect(
           Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"),
         ]),
       ).toBe(404);
-      expect(yield* trySession(valid)).toBe("sound");
+      expect(yield* trySession(valid)).toBe(":sound:2097157");
       expect(yield* trySession(valid)).toBe(404);
     }),
 );

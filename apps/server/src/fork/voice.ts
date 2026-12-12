@@ -44,7 +44,21 @@ export const voiceRoute = (directory: string) =>
       ).toString("base64url");
       const path = `${directory}/${id}`;
       if (Buffer.byteLength(path) > 103) return unavailable;
-      const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
+      const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+      delete incoming.headers["sec-websocket-extensions"];
+      const connection = incoming.socket;
+      connection.setKeepAlive(true, 30000);
+      const drained = Effect.callback<void>((resume) => {
+        if (connection.destroyed || connection.writableLength <= 1024 * 1024)
+          return resume(Effect.void);
+        const cleanup = () => connection.off("drain", done).off("close", done);
+        const done = () => {
+          cleanup();
+          resume(Effect.void);
+        };
+        connection.on("drain", done).on("close", done);
+        return Effect.sync(cleanup);
+      }).pipe(Effect.timeout("10 seconds"));
       const relay = Effect.fnUntraced(function* (
         reader: Socket.Reader,
         writer: Socket.Writer,
@@ -52,12 +66,9 @@ export const voiceRoute = (directory: string) =>
       ) {
         while (true) {
           const chunks = yield* reader.pull;
-          if (
-            chunks.some((chunk) => chunk.length > 65536) ||
-            (sending && connection.writableLength > 1048576)
-          )
-            return;
+          if (!sending && chunks.some((chunk) => chunk.length > 65536)) return;
           yield* writer.writeAll(chunks);
+          if (sending && connection.writableLength > 1024 * 1024) yield* drained;
         }
       });
       return yield* Effect.gen(function* () {

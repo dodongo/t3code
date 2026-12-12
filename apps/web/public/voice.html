@@ -448,12 +448,20 @@
           if (document.hidden) finish();
         });
 
+        let stalledAt;
         function write(message) {
           if (ended) return false;
-          if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 32 * 1024) {
+          if (socket.bufferedAmount > 32 * 1024) stalledAt ??= performance.now();
+          else stalledAt = undefined;
+          if (
+            socket.readyState !== WebSocket.OPEN ||
+            socket.bufferedAmount > 256 * 1024 ||
+            (stalledAt !== undefined && performance.now() - stalledAt > 8000)
+          ) {
             finish("Voice connection stalled. Open a new link and try again.");
             return false;
           }
+          if (stalledAt !== undefined && message.type === "pcm") return false;
           socket.send(encoder.encode(JSON.stringify(message) + "\n"));
           return true;
         }
@@ -462,6 +470,7 @@
           if (stream) {
             const track = stream.getAudioTracks()[0];
             track.enabled = !track.enabled;
+            if (!track.enabled && !write({ type: "mute" })) return;
             state.textContent = track.enabled ? "Listening" : "Muted";
             mic.textContent = track.enabled ? "Mute microphone" : "Unmute microphone";
             state.classList.toggle("live", track.enabled);
