@@ -1,3 +1,4 @@
+import { WorktreeCreationRefusal } from "../../fork/agentWorktrees/creation.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -434,6 +435,27 @@ const makeLaptop = (
   });
 
 const threadId = ThreadId.make("thread:laptop-login");
+
+it.effect("hides move targets and refuses handoff before contacting the destination", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const { handoff } = yield* makeLaptop("/missing", turns);
+      expect(yield* handoff.options(threadId)).toEqual([]);
+      const failure = yield* Effect.flip(
+        handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(failure).toMatchObject({ reason: "refused", message: "worktrees off" });
+    }),
+  ).pipe(
+    Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
+    Effect.provide(layerTestHost),
+  ),
+);
 
 /** The laptop's thread: one finished turn about the bug, on the laptop's checkout. */
 const createThread = (

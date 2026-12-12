@@ -1,3 +1,4 @@
+import { WorktreeCreationRefusal } from "../../fork/agentWorktrees/creation.ts";
 import {
   CommandId,
   type EnvironmentId,
@@ -194,6 +195,14 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
+  const worktreeRefusal = yield* WorktreeCreationRefusal;
+  const allowMove = worktreeRefusal.pipe(
+    Effect.flatMap((message) =>
+      message === undefined
+        ? Effect.void
+        : Effect.fail(new ThreadHandoffError({ reason: "refused", message })),
+    ),
+  );
   const git = yield* HandoffGit.HandoffGit;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
@@ -556,6 +565,7 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      if (!uncertain) yield* allowMove;
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -790,6 +800,7 @@ const make = Effect.gen(function* () {
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
+      if ((yield* worktreeRefusal) !== undefined) return [];
       const records = yield* threads
         .getThreadRecords(threadId, [])
         .pipe(
@@ -917,6 +928,7 @@ const make = Effect.gen(function* () {
 
   const propose: ThreadHandoff["Service"]["propose"] = Effect.fn("ThreadHandoff.propose")(
     function* (scope, input) {
+      yield* allowMove;
       if (scope.thread === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
@@ -992,6 +1004,7 @@ const make = Effect.gen(function* () {
 
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
+      yield* allowMove;
       const records = yield* threads
         .getThreadRecords(input.threadId, ["runs"])
         .pipe(Effect.mapError(notFound));
