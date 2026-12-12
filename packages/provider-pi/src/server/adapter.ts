@@ -2608,7 +2608,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           task.outcome = outcome;
           if (task.acceptance !== undefined) {
             yield* emitToolItem(openToolTurn, task.acceptance, "end");
-            if (delivery === "wake" && turn === null && pendingWake === null) {
+            if (delivery === "wake" && pendingWake === null) {
               codemodeReports.push({
                 kind: "background_task",
                 label: `codemode ${id}`,

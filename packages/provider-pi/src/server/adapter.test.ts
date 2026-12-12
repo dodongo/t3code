@@ -2840,6 +2840,8 @@ describe("PiAdapterV2", () => {
 
   it.effect.each([
     { status: "succeeded", outcome: "completed" },
+    { status: "settling", outcome: "completed" },
+    { status: "user", outcome: "completed" },
     { status: "failed", outcome: "failed" },
     { status: "cancelled", outcome: "cancelled" },
     { status: "inline", outcome: "failed" },
@@ -2911,23 +2913,37 @@ describe("PiAdapterV2", () => {
       const accepted = yield* takeToolItem(toolCallId);
       const live = status !== "legacy" && status !== "inline";
       assert.equal(accepted.status, live ? "running" : outcome);
-      yield* fake.emit({ type: "agent_settled" });
-      yield* takeEvent((event) => event.type === "turn.terminal");
-      assert.equal(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread), live);
+      const settle = Effect.gen(function* () {
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+      });
+      const settling = status === "settling" || status === "user";
+      if (!settling) {
+        yield* settle;
+        assert.equal(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread), live);
+      }
       if (live) {
         yield* report("failed", "wake", "ex8");
-        yield* report(status, "wake");
+        yield* report(settling ? "succeeded" : status, "wake");
         const final = yield* takeToolItem(toolCallId);
         assert.equal(final.status, outcome);
         assert.equal(final.id, original.id);
         assert.equal(final.runId, original.runId);
         assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
       }
+      if (settling) yield* settle;
+      if (status === "user") {
+        yield* startTurn(runtime, providerThread, "default", [], "next", undefined, 2);
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        yield* settle;
+      }
       yield* report("failed", "wake");
       yield* fake.emit({ type: "agent_start" });
       const offer = yield* Queue.take(offers);
-      assert.equal(offer.notification?.outcome, live ? outcome : undefined);
-      if (live) {
+      const shouldReport = live && status !== "user";
+      assert.equal(offer.notification?.outcome, shouldReport ? outcome : undefined);
+      if (shouldReport) {
         assert.include(offer.notification!.summary, "codemode ex7");
         assert.notInclude(offer.notification!.summary, "private");
         assert.equal(offer.detail, offer.notification!.summary);
