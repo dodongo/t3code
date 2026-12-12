@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -183,7 +183,6 @@ export function ThreadDetailsPrRow({
     onFailure: () => detailQuery.refresh(),
   });
   const { handoff, startHandoff } = usePullRequestHandoffs({ environmentId, detail });
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const canHandOff = composerTarget !== undefined || !newWorktreesOff;
   const lastSelectedMergeMethod = useUiStateStore((state) => state.pullRequestMergeMethod);
   const resolveProjectDefaultMergeMethod = usePullRequestDefaultMergeMethodResolver(

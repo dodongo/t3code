@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -798,8 +798,7 @@ function ScheduledTaskRow({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
-  const unavailableWorkspace =
-    useNewWorktreesOff(environmentId) && task.workspaceStrategy.type === "worktree";
+  const unavailableWorkspace = newWorktreesOff && task.workspaceStrategy.type === "worktree";
   const isWebhook = task.schedule.type === "webhook";
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
@@ -1483,7 +1482,6 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   // Older servers reject one-time schedules, so offer Once only where it can save.
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||

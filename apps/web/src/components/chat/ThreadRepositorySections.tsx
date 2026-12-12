@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -242,7 +242,6 @@ function OtherRepositoryItems(props: {
  * the worktrees in its task folder. Folded sections are not rendered, so they hold no subscription.
  */
 export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
-  const newWorktreesOff = useNewWorktreesOff(props.environmentId);
   const threadRef: ScopedThreadRef = {
     environmentId: props.environmentId,
     threadId: props.threadId,

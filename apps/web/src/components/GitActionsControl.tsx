@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
@@ -2215,7 +2215,6 @@ export default function ThreadGitActionsControl({
     persistThreadBranchSync(branch);
   });
 
-  const newWorktreesOff = useNewWorktreesOff(activeEnvironmentId);
   const isSelectingWorktreeBase =
     !newWorktreesOff &&
     !activeServerThread &&

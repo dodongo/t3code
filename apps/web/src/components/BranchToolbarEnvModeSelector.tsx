@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { FolderGit2Icon, FolderGitIcon, FolderIcon } from "lucide-react";
@@ -42,7 +42,6 @@ interface BranchToolbarEnvModeSelectorProps {
 }
 
 export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSelector({
-  environmentId,
   forceNewWorktree: requestedForceNewWorktree = false,
   envLocked,
   effectiveEnvMode: requestedEnvMode,
@@ -52,7 +51,6 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   previousWorktreeBranch = null,
   onUsePreviousWorktree,
 }: BranchToolbarEnvModeSelectorProps) {
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const forceNewWorktree = !newWorktreesOff && requestedForceNewWorktree;
   const effectiveEnvMode =
     newWorktreesOff && activeWorktreePath === null ? "local" : requestedEnvMode;
