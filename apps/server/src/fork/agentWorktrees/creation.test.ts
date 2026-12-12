@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as ServerSettings from "../../serverSettings.ts";
 import { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import {
-  guardWorktrees,
+  guardWorktreeCreation,
   layer,
   WorktreeCreationRefusal,
   worktreeImportAllowed,
@@ -18,7 +18,7 @@ const createWith = (refusal: Layer.Layer<never, ServerSettingsError>) =>
   Effect.gen(function* () {
     const calls: unknown[] = [];
     const driver = yield* GitVcsDriver.pipe(
-      Effect.flatMap(guardWorktrees),
+      Effect.flatMap(guardWorktreeCreation),
       Effect.provide(
         Layer.mock(GitVcsDriver)({
           removeWorktree: () => Effect.die("unexpected removal"),

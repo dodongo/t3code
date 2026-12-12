@@ -13,7 +13,7 @@ export class WorktreeCreationRefusal extends Context.Reference<Effect.Effect<str
 
 export const layer = Layer.succeed(WorktreeCreationRefusal, Effect.succeed(worktreeRefusal));
 
-export const guardWorktrees = (driver: GitVcsDriver["Service"]) =>
+export const guardWorktreeCreation = (driver: GitVcsDriver["Service"]) =>
   WorktreeCreationRefusal.pipe(
     Effect.map((refusal): GitVcsDriver["Service"] => {
       const guard = <T>(

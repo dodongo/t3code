@@ -241,6 +241,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
         yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: baseDirOrPrefix.prefix }));
   const derivedPaths = yield* deriveServerPaths(baseDir, devUrl);
   yield* ensureServerDirectories(derivedPaths);
+  yield* fs.makeDirectory(derivedPaths.worktreesDir, { recursive: true });
 
   return ServerConfig.of({
     logLevel: "Error",
