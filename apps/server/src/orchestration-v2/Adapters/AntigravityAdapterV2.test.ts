@@ -2622,6 +2622,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
         yield* run.send(completed);
         assert.lengthOf(run.offers, 1);
+        assert.isUndefined(run.offers[0]!.notification);
         yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
         yield* run.startTurn(2, true);
         yield* TestClock.adjust("10 seconds");
@@ -2740,6 +2741,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           yield* run.send(cardDone);
         }
         assert.lengthOf(run.offers, 1);
+        assert.deepEqual(run.offers[0]!.notification, {
+          source: { kind: "background_task" },
+          outcome: "completed",
+          summary: 'Background task "Query rows" finished',
+        });
         const completedCard = (yield* run.until(
           (event) =>
             event.type === "turn_item.updated" &&
@@ -2804,6 +2810,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           event.turnItem.status === "interrupted",
       )).at(-1);
       assert.isDefined(interrupted);
+      yield* run.send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "dotfiles-background:codemode-7-stop",
+        status: "failed",
+      });
+      assert.lengthOf(run.offers, 0);
       assert.isFalse(yield* run.session.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerSession)),
   );
@@ -2878,6 +2890,52 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("reports detached proxy failures that arrive during a user turn only once", () =>
+    Effect.gen(function* () {
+      const toolCallId = "dotfiles-background:codemode-7-3";
+      const failed = {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "failed",
+        title: "Raw failure",
+        rawOutput: "Private output",
+      } as const;
+      const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+        initialToolCalls: [
+          {
+            sessionUpdate: "tool_call",
+            toolCallId,
+            kind: "other",
+            title: "Run check",
+            rawInput: { code: "return secret;", toolSummary: "Check service" },
+            status: "in_progress",
+            _meta: { "t3code/outlivesPrompt": true },
+          },
+        ],
+        onSteerPrompt: ({ send }) =>
+          Effect.gen(function* () {
+            yield* send(failed);
+            yield* send(failed);
+            return { stopReason: "end_turn" as const };
+          }),
+      });
+      yield* run.startTurn(1, false);
+      yield* run.throughTerminal;
+      yield* run.startTurn(2, false);
+      yield* run.throughTerminal;
+      assert.deepEqual(
+        run.offers.map((offer) => offer.notification),
+        [
+          {
+            source: { kind: "background_task" },
+            outcome: "failed",
+            summary: 'Background task "Check service" failed',
+          },
+        ],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each(["moved during the reply", "second card still running"] as const)(
     "delivers each proxy background card reply in its own continuation while another card runs (%s)",
     (scenario) =>
@@ -2889,6 +2947,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             toolCallId: cardId(task),
             kind: "other",
             title: `Background codemode task codemode-7-${task}`,
+            rawInput: { code: "return secret;", toolSummary: "return secret;" },
             status: "in_progress",
             _meta: { "t3code/outlivesPrompt": true },
           }) as const;
@@ -2952,8 +3011,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         assert.include(JSON.stringify(turn2), "First reply.");
         assert.isTrue(yield* run.session.hasPendingBackgroundWork!);
 
-        yield* run.send(end(2));
+        yield* run.send(end(1));
+        assert.lengthOf(run.offers, 1);
+        yield* run.send({ ...end(2), status: "failed", title: "Private error text" });
         assert.lengthOf(run.offers, 2);
+        assert.deepEqual(run.offers[1]!.notification, {
+          source: { kind: "background_task" },
+          outcome: "failed",
+          summary: 'Background task "codemode-7-2" failed',
+        });
         yield* run.offers[1]!.dispatchIfCurrent!(Effect.void);
         yield* run.startTurn(3, true);
         yield* TestClock.adjust("5 seconds");
@@ -2995,13 +3061,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const say = (text: string) =>
           ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }) as const;
         const run = yield* openSessionWithRunningCommand({}, undefined, undefined, {
-          initialToolCalls: [startCard(1), startCard(2)],
+          initialToolCalls: [startCard(1), startCard(2), startCard(3)],
           finalizeGate,
         });
         yield* run.startTurn(1, false);
         yield* run.throughTerminal;
 
         yield* run.send(finishCard(1));
+        yield* run.send(finishCard(3));
         yield* run.offers[0]!.dispatchIfCurrent!(Effect.void);
         const reached = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -3020,6 +3087,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* run.throughTerminal;
 
         assert.lengthOf(run.offers, 2);
+        assert.equal(
+          run.offers[1]!.notification?.summary,
+          'Background task "codemode-race-2" finished',
+        );
         yield* run.offers[1]!.dispatchIfCurrent!(Effect.void);
         const releaseTurn3 = yield* Deferred.make<void>();
         yield* Deferred.succeed(releaseTurn3, undefined);
@@ -3071,10 +3142,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* run.send(run.usage);
 
         // Card 2 completes during Turn 2's 3 s post-usage debounce before the model starts replying.
-        yield* run.send(finishCard(2));
+        yield* run.send({ ...finishCard(2), status: "failed" });
         const turn2 = yield* run.throughTerminal;
         assert.deepInclude(turn2.at(-1), { type: "turn.terminal", status: "completed" });
         assert.lengthOf(run.offers, 2);
+        assert.deepEqual(run.offers[1]!.notification, {
+          source: { kind: "background_task" },
+          outcome: "failed",
+          summary: 'Background task "codemode-debounce-2" failed',
+        });
 
         yield* run.offers[1]!.dispatchIfCurrent!(Effect.void);
         yield* run.startTurn(3, true);
