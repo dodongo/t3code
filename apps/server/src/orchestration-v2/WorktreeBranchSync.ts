@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
@@ -70,6 +71,7 @@ export const makeReconcile = Effect.gen(function* () {
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
+    if ((yield* yield* WorktreeCreationRefusal) !== undefined) return;
     const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const reconcile = yield* makeReconcile;
     // Each update waits on its thread's lock, so a busy thread delays only its own worktree.

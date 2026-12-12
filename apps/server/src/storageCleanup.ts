@@ -44,6 +44,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "./config.ts";
+import { WorktreeCreationRefusal } from "./fork/agentWorktrees/creation.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -334,6 +335,7 @@ export class StorageCleanup extends Context.Service<
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
+  const worktreesAllowed = (yield* yield* WorktreeCreationRefusal) === undefined;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1243,6 +1245,7 @@ const make = Effect.gen(function* () {
   const retryLeftovers = Effect.fn("StorageCleanup.retryLeftovers")(function* (
     entries: StorageCleanupReportEntry[],
   ) {
+    if (!worktreesAllowed) return;
     const leftovers = yield* readLeftovers;
     const remaining: Array<(typeof leftovers)[number]> = [];
     for (const leftover of leftovers) {
@@ -1286,7 +1289,7 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
   ) {
-    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
+    if (!worktreesAllowed || !anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
       return { waiting: false, kept: [] };
     let waiting = false;
     const kept: string[] = [];
@@ -2544,9 +2547,13 @@ const make = Effect.gen(function* () {
     yield* forkParked(
       Stream.runForEach(changes, (settings) => {
         if (
-          Equal.equals(settings.storageCleanup, lastSettings.storageCleanup) &&
-          Equal.equals(settings.worktreeCleanup, lastSettings.worktreeCleanup) &&
-          sameProjectWorktreePolicies(settings, lastSettings)
+          worktreesAllowed
+            ? Equal.equals(settings.storageCleanup, lastSettings.storageCleanup) &&
+              Equal.equals(settings.worktreeCleanup, lastSettings.worktreeCleanup) &&
+              sameProjectWorktreePolicies(settings, lastSettings)
+            : settings.storageCleanup.logsAfterDays === lastSettings.storageCleanup.logsAfterDays &&
+              settings.storageCleanup.browserArtifactsAfterDays ===
+                lastSettings.storageCleanup.browserArtifactsAfterDays
         )
           return Effect.void;
         lastSettings = settings;
@@ -2555,6 +2562,7 @@ const make = Effect.gen(function* () {
     );
     yield* forkParked(
       Stream.runForEach(events, (event) => {
+        if (!worktreesAllowed) return event.type === "thread.deleted" ? requestSweep : Effect.void;
         if (event.type === "thread.deleted") deletions++;
         else if (
           event.type !== "provider-session.updated" ||
