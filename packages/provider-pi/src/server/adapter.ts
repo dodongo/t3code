@@ -420,6 +420,7 @@ interface ActivePiTurn {
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly appCaptures: Set<Fiber.Fiber<void>>;
   readonly commandOutputBytes: Map<string, number>;
   interrupted: boolean;
   nativeAborted: boolean;
@@ -1740,7 +1741,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               : "completed"
             : "running";
         const base = baseItemFields(turn, toolCallId, startedAt, emittedAt, parentToolCallId);
-        yield* emitItemNode(
+        const node = emitItemNode(
           turn,
           toolCallId,
           "tool_call",
@@ -1755,6 +1756,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           completedAt: completed ? emittedAt : null,
         } as const;
         if (toolName === "bash" || toolName === "powershell") {
+          yield* node;
           const exitCode =
             recordNumber(recordField(resultRecord, "structuredContent"), "exit_code") ??
             recordNumber(recordField(resultRecord, "details"), "exitCode");
@@ -1775,6 +1777,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (toolName === "edit" || toolName === "write") {
           const fileName = recordString(args, "path") ?? recordString(args, "file_path");
           if (fileName !== undefined) {
+            yield* node;
             const diffStr =
               recordString(recordField(resultRecord, "details"), "patch") ??
               (isError && outputText.trim().length > 0 ? outputText : undefined);
@@ -1794,9 +1797,35 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
         }
-        let output = piToolOutput(resultRecord, toolName);
-        let displayedTool = toolName;
+        // Pi strips @ only at the start of the raw argument, before preview trimming.
+        const readPath =
+          toolName === "read"
+            ? (recordString(args, "path") ?? recordString(args, "file_path"))
+                ?.replace(/^@/, "")
+                .trim()
+            : undefined;
+        const viewedImagePath = viewedImagePreviewPath(readPath);
+        const publish = (displayedTool: string, output: unknown) =>
+          node.pipe(
+            Effect.andThen(
+              emit({
+                type: "turn_item.updated",
+                driver: PI_PROVIDER,
+                turnItem: {
+                  ...shared,
+                  title: toolName,
+                  type: "dynamic_tool",
+                  ...mcpToolPresentation({ toolName: displayedTool }),
+                  toolName: displayedTool,
+                  input: args ?? {},
+                  ...(output === undefined ? {} : { output }),
+                  ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
+                },
+              }),
+            ),
+          );
         const appAlias = recordString(details, "appAlias");
+        const appResult = recordField(details, "appResult");
         const server = recordString(details, "server");
         const tool = recordString(details, "tool");
         const resourceUri = mcpAppToolResourceUri({ ui: details });
@@ -1808,10 +1837,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           server &&
           tool &&
           appAlias &&
+          isAppResult(appResult) &&
+          isBoundedStructuredToolValue(appResult) &&
           toolName === "mcp__codemode__" + appAlias &&
           resourceUri?.startsWith("ui://" + encodeURIComponent(server) + "/")
         ) {
-          const reference = yield* appRequest(
+          const capture = appRequest(
             turn.turnInput.providerThread,
             server,
             {
@@ -1826,40 +1857,44 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               snapshot({ threadId: turn.turnInput.threadId, server, tool, resourceUri, contents }),
             ),
             Effect.timeout("5 seconds"),
-            Effect.catch((cause) =>
-              Effect.logWarning("Failed to capture Pi MCP app", { cause }).pipe(
-                Effect.as(undefined),
+          );
+          const fiber: Fiber.Fiber<void> = yield* Effect.uninterruptibleMask((restore) =>
+            restore(capture).pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.void
+                  : Effect.logWarning("Failed to capture Pi MCP app", { cause }).pipe(
+                      Effect.as(undefined),
+                    ),
+              ),
+              Effect.flatMap((reference) =>
+                reference
+                  ? publish(server + "." + tool, {
+                      [MCP_APP_OUTPUT_KEY]: reference,
+                      result: appResult,
+                    })
+                  : publish(toolName, piToolOutput(resultRecord, toolName)),
               ),
             ),
+          ).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                turn.appCaptures.delete(fiber);
+                return turn.appCaptures.size === 0 &&
+                  turn.settleWhenIdle &&
+                  !turn.interrupted &&
+                  !closed &&
+                  !stopRequested
+                  ? scheduleSettleProbe(turn, true).pipe(Effect.asVoid)
+                  : Effect.void;
+              }),
+            ),
+            Effect.forkIn(scope),
           );
-          if (reference) {
-            displayedTool = server + "." + tool;
-            output = { [MCP_APP_OUTPUT_KEY]: reference, result: output };
-          }
+          turn.appCaptures.add(fiber);
+          return;
         }
-
-        // Pi strips @ only at the start of the raw argument, before preview trimming.
-        const readPath =
-          toolName === "read"
-            ? (recordString(args, "path") ?? recordString(args, "file_path"))
-                ?.replace(/^@/, "")
-                .trim()
-            : undefined;
-        const viewedImagePath = viewedImagePreviewPath(readPath);
-        yield* emit({
-          type: "turn_item.updated",
-          driver: PI_PROVIDER,
-          turnItem: {
-            ...shared,
-            title: toolName,
-            type: "dynamic_tool",
-            ...mcpToolPresentation({ toolName: displayedTool }),
-            toolName: displayedTool,
-            input: args ?? {},
-            ...(output === undefined ? {} : { output }),
-            ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
-          },
-        });
+        yield* publish(toolName, piToolOutput(resultRecord, toolName));
         if (toolName === "subagent") {
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
         }
@@ -2441,8 +2476,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       ) {
         const turn = state.activeTurn;
         if (turn === null) return;
-        state.activeTurn = null;
         const interrupted = turn.interrupted || turn.nativeAborted;
+        if (turn.appCaptures.size > 0) {
+          if (!interrupted && !closed && !stopRequested && readUsage) {
+            turn.settleWhenIdle = true;
+            return;
+          }
+          yield* Fiber.interruptAll([...turn.appCaptures]);
+        }
+        state.activeTurn = null;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
         if (turn.activeCompaction !== null) {
@@ -4074,6 +4116,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               streamItems: new Map(),
               toolArgs: new Map(),
               toolStartedAt: new Map(),
+              appCaptures: new Set(),
               commandOutputBytes: new Map(),
               interrupted: false,
               nativeAborted: false,

@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import * as NodeURL from "node:url";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 
 import {
   PI_T3_MCP_EXTENSION_SOURCE,
@@ -145,6 +145,124 @@ describe("Pi image media types", () => {
 });
 
 describe("Pi Code Mode apps", () => {
+  it.each([3, 4])(
+    "keeps permissions and HTTP tools when fd %i is unavailable",
+    async (closedFd) => {
+      const bridge = await loadMcpBridge({ modern: true, appClient: {}, closedFd });
+      assert.isTrue(bridge.handlers.has("tool_call"));
+      assert.isUndefined(await bridge.requestApp({}));
+      assert.isTrue(bridge.tools.some((tool) => tool.name === "mcp__t3-code__preview_snapshot"));
+    },
+  );
+  it.each(["metadata", "refresh", "removal"])("handles app %s", async (scenario) => {
+    const name = "mcp__codemode__open";
+    const result = { content: [], _meta: { token: "ui-only" } };
+    let uri = "ui://voice/v1";
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      appClient: {
+        listTools: async () =>
+          uri
+            ? [
+                {
+                  name: "open",
+                  inputSchema: { type: "object" },
+                  _meta: { ui: { resourceUri: uri }, "codemode/appToolNames": { open: "open" } },
+                },
+              ]
+            : [],
+        callTool: async () => result,
+      },
+    });
+    bridge.restoreActiveTools(["mcp__codemode__codemode"]);
+    const discover = () => bridge.appStart!({ systemPrompt: "" }, { ui: { notify: assert.fail } });
+    await discover();
+    const original = bridge.tools.find((tool) => tool.name === name)!;
+    if (scenario === "metadata") {
+      const output = await original.execute("call", {});
+      assert.notInclude(JSON.stringify([output.content, output.structuredContent]), "ui-only");
+      assert.deepInclude(output, {
+        details: {
+          server: "voice",
+          tool: "open",
+          resourceUri: uri,
+          appAlias: "open",
+          appResult: result,
+        },
+      });
+      return;
+    }
+    if (scenario === "removal") {
+      uri = "";
+      await discover();
+      assert.notInclude(bridge.declaredTools(), name);
+      uri = "ui://voice/v1";
+    } else {
+      uri = "ui://voice/v2";
+      await expect(original.execute("stale", {})).rejects.toThrow(/app changed/);
+    }
+    await discover();
+    assert.include(bridge.declaredTools(), name);
+    assert.deepInclude(await bridge.callModelTool(name, {}), {
+      details: {
+        server: "voice",
+        tool: "open",
+        resourceUri: uri,
+        appAlias: "open",
+        appResult: result,
+      },
+    });
+  });
+
+  it("shares discovery for simultaneous app requests and limits work per pipe", async () => {
+    let listings = 0;
+    const bridge = await loadMcpBridge({
+      modern: true,
+      appClient: {
+        listTools: async () => {
+          listings++;
+          return [
+            {
+              name: "open",
+              _meta: {
+                ui: { resourceUri: "ui://voice/one" },
+                "codemode/appToolNames": { open: "open" },
+              },
+            },
+          ];
+        },
+      },
+    });
+    const request = (id: number) =>
+      bridge.requestApp({ id: String(id), server: "voice", method: "tools/list" });
+    const responses = await Promise.all(Array.from({ length: 9 }, (_, i) => request(i)));
+    assert.equal(listings, 1);
+    assert.equal(responses.filter((r) => (r as { success: boolean }).success).length, 8);
+    assert.deepInclude(await request(10), { success: true });
+    assert.equal(listings, 2);
+  });
+
+  it("keeps unrelated apps available when one server URI is malformed", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      appClient: {
+        listTools: async () =>
+          ["%xx", "voice"].map((name) => ({
+            name,
+            _meta: {
+              ui: { resourceUri: `ui://${name}/page` },
+              "codemode/appToolNames": { open: name },
+            },
+          })),
+      },
+    });
+    assert.deepInclude(
+      await bridge.requestApp({ id: "a", server: "voice", method: "tools/list" }),
+      { success: true },
+    );
+  });
+
   it("scopes app actions to the local names of the launching server", async () => {
     const uri = "ui://voice/ui%3A%2F%2Fvoice%2Fplayer";
     const calls: string[] = [];

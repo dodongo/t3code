@@ -273,15 +273,14 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {
     env: options.env,
   }).pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+  const enableApps = options.mcpApps && !spawnCommand.shell;
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-        env: { ...options.env, T3_PI_MCP_APPS: options.mcpApps ? "1" : undefined },
+        env: { ...options.env, T3_PI_MCP_APPS: enableApps ? "1" : undefined },
         extendEnv: false,
-        additionalFds: options.mcpApps
-          ? { fd3: { type: "input" }, fd4: { type: "output" } }
-          : undefined,
+        additionalFds: enableApps ? { fd3: { type: "input" }, fd4: { type: "output" } } : undefined,
         shell: spawnCommand.shell,
         detached: platform !== "win32",
         // On stdin EOF Pi quits without its SIGTERM handler, so the later SIGTERM kills it mid-cleanup.
@@ -351,7 +350,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
 
   const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
   const pi = yield* makeTransport;
-  const apps = options.mcpApps ? yield* makeTransport : undefined;
+  const apps = enableApps ? yield* makeTransport : undefined;
   const exitDeferred = yield* Deferred.make<number, PiRpcError>();
   let nextRequestId = 0;
   let sessionCwd: string | undefined;

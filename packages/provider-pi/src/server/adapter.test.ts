@@ -2664,6 +2664,8 @@ describe("PiAdapterV2", () => {
   it.effect("captures Pi apps for the owning thread and fails closed on disallowed servers", () =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
+      const blocked = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
       const fake = yield* makeFakePi;
       const { runtime, takeEvent } = yield* openRuntime(fake).pipe(
         Effect.provideService(ProviderHost.ProviderHost, {
@@ -2677,7 +2679,10 @@ describe("PiAdapterV2", () => {
           snapshotMcpApp: ({ threadId, server, tool, resourceUri, contents }) => {
             assert.equal(threadId, THREAD_ID);
             assert.deepEqual(contents, [{ text: "app" }]);
-            return Effect.succeed({ attachmentId: "app-html", server, tool, resourceUri });
+            return Deferred.succeed(blocked, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({ attachmentId: "app-html", server, tool, resourceUri }),
+            );
           },
         }),
       );
@@ -2699,15 +2704,42 @@ describe("PiAdapterV2", () => {
           result: {
             content: [{ type: "text", text: "ok" }],
             structuredContent: { content: [], structuredContent: { text: "hello" } },
-            details: { server, tool: "open", appAlias: "open", resourceUri },
+            details: {
+              server,
+              tool: "open",
+              appAlias: "open",
+              resourceUri,
+              appResult: { content: [], _meta: { private: true } },
+            },
           },
           isError: false,
         });
+        if (server === "voice") {
+          yield* Deferred.await(blocked);
+          yield* fake.emit({
+            type: "tool_execution_start",
+            toolCallId: "next",
+            toolName: "next",
+            args: {},
+          });
+          yield* takeEvent(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.type === "dynamic_tool" &&
+              e.turnItem.toolName === "next",
+          );
+          yield* Deferred.succeed(release, undefined);
+        }
         const event = yield* takeEvent(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
         );
         if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
           return yield* Effect.die("Expected a tool");
+        if (server === "voice")
+          assert.deepInclude(event.turnItem.output, {
+            result: { content: [], _meta: { private: true } },
+          });
+        else assert.notInclude(JSON.stringify(event.turnItem.output), "private");
         assert.deepEqual(
           mcpAppFromToolItem(event.turnItem),
           server === "voice"

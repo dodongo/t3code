@@ -31,6 +31,7 @@ interface RegisteredTool {
       readonly mimeType?: string;
     }>;
     readonly structuredContent?: unknown;
+    readonly details?: unknown;
     readonly isError?: boolean;
   }>;
 }
@@ -55,6 +56,7 @@ function activatesOnRegistration(tool: RegisteredTool) {
 export async function loadMcpBridge(
   options: {
     readonly appClient?: unknown;
+    readonly closedFd?: number;
     readonly modern?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
@@ -109,6 +111,10 @@ export async function loadMcpBridge(
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     Socket: class {
+      constructor({ fd }: { fd: number }) {
+        if (options.closedFd === fd) throw new Error("descriptor unavailable");
+      }
+      destroy() {}
       unref() {}
       on() {}
       write(line: string) {

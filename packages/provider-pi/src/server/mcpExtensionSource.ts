@@ -212,8 +212,8 @@ function mcpModelContent(result: unknown): ModelContent[] {
   }
   // Structured output belongs to scripts. Only use it as model text when
   // the server supplied no model-facing blocks, matching Pi's native MCP tools.
-  if (content.length === 0) {
-    content.push({ type: "text", text: JSON.stringify(record.structuredContent ?? result) });
+  if (content.length === 0 && record.structuredContent != null) {
+    content.push({ type: "text", text: JSON.stringify(record.structuredContent) });
   }
   return content;
 }
@@ -354,7 +354,12 @@ function installApps(pi: ExtensionAPI) {
       const uri = tool._meta?.ui?.resourceUri;
       const names = tool._meta?.["codemode/appToolNames"];
       if (!uri?.startsWith("ui://") || !names) continue;
-      const server = decodeURIComponent(uri.slice(5).split("/")[0]);
+      let server: string;
+      try {
+        server = decodeURIComponent(uri.slice(5).split("/")[0]);
+      } catch {
+        continue;
+      }
       if (!server || groups.has(server)) continue;
       const group = new Map<string, AppTool>();
       for (const [name, alias] of Object.entries(names)) {
@@ -365,7 +370,10 @@ function installApps(pi: ExtensionAPI) {
     }
     return groups;
   };
-  pi.on("before_agent_start", async (_event, ctx) => {
+  const owned = new Map<string, string>();
+  const visible = new Set<string>();
+  const discover = async (_event: unknown, ctx: ExtensionContext) => {
+    visible.clear();
     if (!pi.getActiveTools().includes("mcp__codemode__codemode")) return;
     const client = gateway();
     if (!client) return;
@@ -377,13 +385,17 @@ function installApps(pi: ExtensionAPI) {
           const ui = tool._meta?.ui;
           if (!ui?.resourceUri || (ui.visibility && !ui.visibility.includes("model"))) continue;
           const publicName = "mcp__codemode__" + tool.name;
-          if (registered.has(publicName)) continue;
+          if (registered.has(publicName) && !owned.has(publicName)) continue;
+          visible.add(publicName);
+          const version = JSON.stringify([server, name, ui.resourceUri, tool.description, tool.inputSchema]);
+          if (owned.get(publicName) === version && registered.has(publicName)) continue;
           pi.registerTool({
             name: publicName,
             label: name,
             description: tool.description ?? name,
             parameters: jsonSchemaToTypebox(tool.inputSchema),
             exposure: "model-only",
+            prepareLoadout: () => visible.has(publicName) ? undefined : { hiddenDeclarations: [publicName] },
             async execute(_id, args, signal) {
               const current = gateway();
               if (!current) throw new Error("Code Mode unavailable");
@@ -397,22 +409,29 @@ function installApps(pi: ExtensionAPI) {
               return {
                 content: mcpModelContent(result),
                 structuredContent: mcpScriptResult(result),
-                details: { server, tool: name, resourceUri: ui.resourceUri, appAlias: entry.name },
+                details: { server, tool: name, resourceUri: ui.resourceUri, appAlias: entry.name, appResult: result },
                 ...(isMcpToolError(result) ? { isError: true } : {}),
               };
             },
           });
+          owned.set(publicName, version);
         }
       }
     } catch (error) {
       ctx.ui.notify("Code Mode app discovery failed: " + String(error), "warning");
     }
-  });
+  };
+  const listings = new WeakMap<Gateway, ReturnType<typeof catalog>>();
   const route = async (request: AppRequest) => {
     const client = gateway();
     if (!client) throw new Error("Code Mode unavailable");
     const signal = AbortSignal.timeout(15000);
-    const tools = (await catalog(client, signal)).get(request.server);
+    let listing = listings.get(client);
+    if (!listing) {
+      listing = catalog(client, signal).finally(() => listings.delete(client));
+      listings.set(client, listing);
+    }
+    const tools = (await listing).get(request.server);
     if (!tools) throw new Error("Unknown Code Mode app server");
     if (request.method === "tools/list") {
       return Array.from(tools, ([name, tool]) => ({ ...tool, name, _meta: { ui: tool._meta?.ui } }));
@@ -436,31 +455,52 @@ function installApps(pi: ExtensionAPI) {
   const state = process as typeof process & { [key]?: { route: typeof route } };
   if (state[key]) {
     state[key].route = route;
+    pi.on("before_agent_start", discover);
+    return;
+  }
+  let input: Socket | undefined;
+  let output: Socket;
+  try {
+    input = new Socket({ fd: 3, readable: true, writable: false });
+    output = new Socket({ fd: 4, readable: false, writable: true });
+  } catch (error) {
+    input?.destroy();
+    console.error("Code Mode app pipes unavailable:", error);
     return;
   }
   const pipe = state[key] = { route };
-  const input = new Socket({ fd: 3, readable: true, writable: false });
-  const output = new Socket({ fd: 4, readable: false, writable: true });
+  pi.on("before_agent_start", discover);
   input.unref();
   output.unref();
   const lines = createInterface({ input, crlfDelay: Infinity });
   const fail = (error: Error) => {
     lines.close();
+    delete state[key];
     input.destroy();
     output.destroy();
     console.error("Code Mode app pipe failed:", error.message);
   };
   lines.on("error", fail);
   output.on("error", fail);
+  let active = 0;
+  const respond = (id: string | undefined, result: object) => {
+    if (output.destroyed || output.writableEnded) return;
+    output.write(JSON.stringify({ type: "response", command: "t3_mcp_app", id, ...result }) + "\\n");
+    if (output.writableNeedDrain) lines.pause();
+  };
+  output.on("drain", () => lines.resume());
   lines.on("line", async (line) => {
     let id: string | undefined;
+    active++;
     try {
       const request: AppRequest = JSON.parse(line);
       id = request.id;
-      const data = await pipe.route(request);
-      output.write(JSON.stringify({ type: "response", command: "t3_mcp_app", id, success: true, data }) + "\\n");
+      if (active > 8 || output.writableNeedDrain) throw new Error("Code Mode app pipe busy");
+      respond(id, { success: true, data: await pipe.route(request) });
     } catch (error) {
-      output.write(JSON.stringify({ type: "response", command: "t3_mcp_app", id, success: false, error: String(error) }) + "\\n");
+      respond(id, { success: false, error: String(error) });
+    } finally {
+      active--;
     }
   });
 }
