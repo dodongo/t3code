@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { makeAgentWorkspace } from "../fork/agentWorktrees/policy.ts";
-import { ForkHooks } from "../fork/ForkHooks.ts";
+import { rootOnly } from "../fork/mcp/workspace.test-support.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -2286,6 +2285,18 @@ describe("OrchestratorMcpService provider resolution", () => {
         );
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const refused = yield* service
+            .delegateTask(scope, {
+              task: "Add a line to a/README.md.",
+              userWords: delegationUserWords,
+              isolation: "worktree",
+              target: { environmentId: EnvironmentId.make("environment:remote") },
+              mode: "async",
+            })
+            .pipe(Effect.provide(rootOnly), Effect.flip);
+          assert.equal(refused.code, "invalid_request");
+          assert.include(refused.message, "git-repo");
+          assert.deepEqual(commands, []);
           const result = yield* service
             .delegateTask(scope, {
               task: "Add a line to a/README.md.",
@@ -3683,29 +3694,13 @@ describe("OrchestratorMcpService provider resolution", () => {
             }),
           ),
         );
-        const { getSettings } = yield* ServerSettings.ServerSettingsService;
-        yield* Effect.gen(function* () {
-          yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
-          yield* mcp.updateScheduledTask(client, {
-            scheduledTaskId: existing.id,
-            bindToCurrentThread: false,
-          });
-        }).pipe(
-          Effect.provideService(ForkHooks, {
-            agentWorkspace: makeAgentWorkspace(getSettings),
-            beforeAgentRun: ForkHooks.allowAgentRun,
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-          }),
-        );
+        yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+        yield* mcp.updateScheduledTask(client, {
+          scheduledTaskId: existing.id,
+          bindToCurrentThread: false,
+        });
         assert.deepEqual(yield* Ref.get(saved), [{ type: "root" }, { type: "root" }]);
-      }).pipe(
-        Effect.provide(
-          ServerSettings.layerTest({
-            delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
-          }),
-        ),
-      ),
+      }).pipe(Effect.provide(rootOnly)),
     );
 
     it.effect.each([

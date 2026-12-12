@@ -1,4 +1,5 @@
 import * as DeviceHandlers from "../device/DeviceCaller.ts";
+import { advertiseWorkspace, registerWorktreeTools } from "../fork/agentWorktrees/visibility.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ForkToolRegistration from "../fork/mcp/toolRegistration.ts";
 import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
@@ -347,14 +348,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
-      agentWorktrees: settings.delegation.agentWorktrees !== false,
       threadGroups: settings.threadGroupsEnabled,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
-      agentWorktrees: false,
       threadGroups: false,
     })),
   );
@@ -434,8 +433,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows, agentWorktrees, threadGroups } =
-      yield* settingsFlags;
+    const { linkedEnvironments, agentFeedback, workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -455,7 +453,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
-      agentWorktrees,
       threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
@@ -1333,6 +1330,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
 >(toolkit: Toolkit.Toolkit<Tools>, registration: Effect.Effect<A, E, R>) {
   const server = yield* McpServer.McpServer;
   const tools: Record<string, Tool.Any> = toolkit.tools;
+  const advertise = yield* advertiseWorkspace;
   const advertisingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -1342,7 +1340,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
-              tool: withAdvertisedInputSchema(tool, options.tool),
+              tool: advertise(withAdvertisedInputSchema(tool, options.tool)),
             },
       );
     }),
@@ -1428,10 +1426,10 @@ const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandle
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
-const layerWorktreeToolkitRegistration = toolkitRegistration(
+export const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
-).pipe(Layer.provide(WorktreeMcpService.layer));
+).pipe(Layer.provide(WorktreeMcpService.layer), registerWorktreeTools);
 
 const layerPreviewControlsRegistration = toolkitRegistration(
   PreviewControlsToolkit,

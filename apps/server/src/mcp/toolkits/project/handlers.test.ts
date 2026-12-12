@@ -13,6 +13,7 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
+  type OrchestratorMcpThreadImportInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -27,8 +28,7 @@ import * as Stream from "effect/Stream";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
-import { ForkHooks } from "../../../fork/ForkHooks.ts";
-import { makeAgentWorkspace } from "../../../fork/agentWorktrees/policy.ts";
+import { rootOnly } from "../../../fork/mcp/workspace.test-support.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -688,21 +688,6 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
-    const settings = yield* ServerSettings.ServerSettingsService.pipe(
-      Effect.flatMap(({ getSettings }) => getSettings),
-      Effect.provide(dependencies),
-    );
-    const hooks = {
-      agentWorkspace: makeAgentWorkspace(
-        Effect.succeed({
-          ...settings,
-          delegation: { ...settings.delegation, agentWorktrees: false },
-        }),
-      ),
-      beforeAgentRun: ForkHooks.allowAgentRun,
-      beforeQueuedDelivery: () => Effect.void,
-      runtimeInstructions: () => Effect.undefined,
-    };
     const launchInto = (worktreePath: string, clientRequestId?: string) =>
       toolkit
         .handle("t3_thread_launch", {
@@ -711,12 +696,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
           workspaceStrategy: { type: "existing_worktree", worktreePath },
         })
-        .pipe(
-          Stream.unwrap,
-          Stream.runCollect,
-          Effect.provide(dependencies),
-          Effect.provideService(ForkHooks, hooks),
-        );
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect((yield* launchInto(worktree, "existing-checkout")).at(-1)?.result).toMatchObject({
       projectId,
@@ -739,6 +719,14 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       { type: "existing_worktree", worktreePath: worktree },
     ]);
 
+    for (const key of [undefined, "existing-checkout"]) {
+      const refused = yield* launchInto(alias, key).pipe(Effect.provide(rootOnly));
+      expect
+        .soft(refused.at(-1)?.result)
+        .toMatchObject({ code: "invalid_request", message: "Use git-repo." });
+    }
+    expect.soft(launched).toHaveLength(3);
+
     const imports = Layer.mock(ThreadImportService.ThreadImportService)({
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
@@ -750,27 +738,42 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         });
       },
     });
-    const imported = yield* toolkit
-      .handle("t3_thread_import", {
-        source: {
-          environmentId: EnvironmentId.make("elsewhere"),
-          threadId: ThreadId.make("thread-there"),
-          handoffId: "handoff-alias",
-        },
-        projectId,
-        title: "Moved",
-        modelSelection,
-        messages: [],
-        worktreePath: alias,
-      })
-      .pipe(
-        Stream.unwrap,
-        Stream.runCollect,
-        Effect.provide(
-          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
-        ),
-      );
+    const move = (
+      workspace:
+        | { worktreePath: string }
+        | { bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]> },
+    ) =>
+      toolkit
+        .handle("t3_thread_import", {
+          source: {
+            environmentId: EnvironmentId.make("elsewhere"),
+            threadId: ThreadId.make("thread-there"),
+            handoffId: "handoff-alias",
+          },
+          projectId,
+          title: "Moved",
+          modelSelection,
+          messages: [],
+          ...workspace,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(
+            Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+          ),
+        );
+    const imported = yield* move({ worktreePath: alias });
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
+    for (const workspace of [
+      { worktreePath: alias },
+      { bundle: { attachmentId: "upload", branch: null, tip: "tip", snapshot: "snapshot" } },
+    ]) {
+      const refused = yield* move(workspace).pipe(Effect.provide(rootOnly));
+      expect
+        .soft(refused.at(-1)?.result)
+        .toMatchObject({ code: "invalid_request", message: "Use git-repo." });
+    }
 
     yield* fileSystem.remove(worktree, { recursive: true });
     yield* fileSystem.makeDirectory(worktree);

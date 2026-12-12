@@ -431,7 +431,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       );
     }
     const isolation = profiled?.profile.checkout ?? input.isolation;
-    if (isolation === "worktree" && (profiled !== undefined || environmentId === undefined))
+    if (isolation === "worktree")
       yield* checkAgentWorkspace({
         request: "explicit",
         ...(profileName === undefined ? {} : { profile: profileName }),
