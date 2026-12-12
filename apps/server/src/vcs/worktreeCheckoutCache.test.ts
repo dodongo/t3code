@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
@@ -140,6 +141,21 @@ const indexMatchesFiles = (worktreePath: string) => {
   }
   return true;
 };
+
+it.effect("does not provide a checkout cache when worktrees are refused", () =>
+  Effect.gen(function* () {
+    const { worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
+    const driver = yield* makeGitVcsDriverCore();
+    const cache = yield* makeWorktreeCheckoutCache({
+      cacheDir: worktreeCheckoutCacheDir,
+      execute: driver.execute,
+    }).pipe(
+      Effect.provideService(CheckoutCloner.CheckoutCloner, yield* testCloner),
+      Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
+    );
+    assert.isUndefined(cache);
+  }).pipe(Effect.provide(layerTest)),
+);
 
 // The feature is macOS-only; the fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {

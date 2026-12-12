@@ -9,7 +9,9 @@ import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import { TestClock } from "effect/testing";
 
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -17,9 +19,9 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 
-it.effect.each([true])(
-  "reconciles shared worktree branches without changing root checkouts or detached HEADs, conflict=%s",
-  (conflict) => {
+it.effect.each(["enabled", "refused"] as const)(
+  "respects worktree policy for shared and archived branch updates (%s)",
+  (policy) => {
     const reconciled = Deferred.makeUnsafe<void>();
     const commands: OrchestrationV2ServerCommand[] = [];
     const thread = (id: string, branch: string, worktreePath: string | null) =>
@@ -37,6 +39,15 @@ it.effect.each([true])(
       archivedThreads: [thread("archived", "t3/bfc349ae", "/worktree")],
     };
     return Effect.gen(function* () {
+      if (policy === "refused") {
+        yield* Layer.build(WorktreeBranchSync.layer).pipe(
+          Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
+        );
+        yield* TestClock.adjust(0);
+        assert.deepEqual(commands, []);
+        assert.isFalse(yield* Deferred.isDone(reconciled));
+        return;
+      }
       yield* Layer.build(WorktreeBranchSync.layer);
       yield* Deferred.await(reconciled);
       assert.deepEqual(
@@ -91,8 +102,7 @@ it.effect.each([true])(
                 commands.push(command);
                 if (
                   command.type === "thread.metadata.update" &&
-                  command.threadId === ThreadId.make("generated") &&
-                  conflict
+                  command.threadId === ThreadId.make("generated")
                 ) {
                   return yield* new Orchestrator.OrchestratorDispatchError({
                     commandId: command.commandId,

@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
+import { WorktreeCreationRefusal } from "./fork/agentWorktrees/creation.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
@@ -368,6 +370,7 @@ const cleanupFixture = (
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
+    const changes = yield* Queue.unbounded<typeof settings>();
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -396,7 +399,7 @@ const cleanupFixture = (
       }),
       Effect.provideService(Settings.ServerSettingsService, {
         getSettings: Effect.sync(() => settings),
-        subscribeChanges: Effect.succeed(Stream.empty),
+        subscribeChanges: Effect.succeed(Stream.fromQueue(changes)),
       } as unknown as Settings.ServerSettingsService["Service"]),
       Effect.provideService(ProjectStore.ProjectStoreV2, {
         list: () => Effect.sync(() => projectRoots.map((workspaceRoot) => ({ workspaceRoot }))),
@@ -652,12 +655,16 @@ const cleanupFixture = (
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
       sessionLiveChecks: () => sessionLiveChecks,
+      notifySettings: () => Queue.offer(changes, settings),
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
         return Deferred.succeed(activated, undefined);
       },
     };
   });
+const cleanupWithoutWorktrees = cleanupFixture().pipe(
+  Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
+);
 const pausedMeasurementFixture = (storageCleanup?: StorageCleanupSettings) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -2149,6 +2156,29 @@ describe("deleted thread worktrees", () => {
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
+  it.effect("does not retry deleted worktrees on session stop when worktrees are refused", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const fixture = yield* cleanupWithoutWorktrees;
+      const owner = parent(fixture.worktree);
+      fixture.setDeletedThreads([owner]);
+      fixture.setThreads([]);
+      fixture.setOpenSessionCwd(fixture.worktree);
+      let startup: Effect.Success<typeof fixture.service.latestReport> = null;
+      yield* stopSessionAfterStartupSweep(
+        fixture,
+        owner.id,
+        Effect.gen(function* () {
+          fixture.setSessionLive(false);
+          startup = yield* fixture.service.latestReport;
+        }),
+      );
+      expect(yield* fixture.service.latestReport).toBe(startup);
+      expect(fixture.snapshotReads()).toBe(0);
+      expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+    }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
   it.effect("removes a deleted No project thread's scratch folder", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -2359,6 +2389,92 @@ describe("orphan worktree reports", () => {
 });
 
 describe("storage cleanup reports and local file policies", () => {
+  it.effect(
+    "keeps worktrees and leftover metadata on startup and manual cleanup when worktrees are refused",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupWithoutWorktrees;
+          const { fs, config, service, worktree } = fixture;
+          const record = `${config.stateDir}/storage-cleanup-leftovers.json`;
+          const adminDir = `${fixture.repo}/.git/worktrees/old`;
+          yield* fs.makeDirectory(adminDir, { recursive: true });
+          yield* fs.makeDirectory(config.stateDir, { recursive: true });
+          const leftovers = JSON.stringify([
+            {
+              adminDir,
+              entry: {
+                kind: "worktree",
+                outcome: "failed",
+                reason: "locked",
+                path: `${config.worktreesDir}/old`,
+                threadId: null,
+                threadTitle: null,
+                bytes: null,
+                files: null,
+              },
+            },
+          ]);
+          yield* fs.writeFileString(record, leftovers);
+          yield* fixture.activate(Stream.empty);
+          const reports = service.reports.pipe(Stream.filter((report) => report !== null));
+          const [startup] = yield* reports.pipe(Stream.take(1), Stream.runCollect);
+          expect(startup).toMatchObject({ trigger: "automatic", entries: [] });
+          expect(yield* fs.exists(adminDir)).toBe(true);
+          expect(yield* fs.readFileString(record)).toBe(leftovers);
+          yield* fs.writeFileString(record, "invalid json");
+          fixture.enableFiles();
+          yield* fs.makeDirectory(config.logsDir, { recursive: true });
+          const log = `${config.logsDir}/server.log.1`;
+          yield* fs.writeFileString(log, "rotated");
+          yield* fs.utimes(log, 1, 1);
+          const manual = yield* service.runNow;
+          expect(manual).toMatchObject({
+            trigger: "manual",
+            counts: { failed: 0, removed: 1, kept: 1 },
+            entries: [{ kind: "logs", outcome: "removed" }, { kind: "browser-artifacts" }],
+          });
+          expect(yield* fs.exists(log)).toBe(false);
+          expect(yield* fs.readFileString(record)).toBe("invalid json");
+          expect(yield* fs.exists(worktree)).toBe(true);
+          expect(fixture.gitInspections()).toBe(0);
+          expect(fixture.snapshotReads()).toBe(0);
+        }),
+      ),
+  );
+
+  it.effect(
+    "ignores worktree policy changes but still schedules file cleanup when worktrees are refused",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupWithoutWorktrees;
+          const { service } = fixture;
+          yield* fixture.activate(Stream.empty);
+          const reports = service.reports.pipe(Stream.filter((report) => report !== null));
+          const [startup] = yield* reports.pipe(Stream.take(1), Stream.runCollect);
+          fixture.setPolicy("tracked-changes");
+          yield* fixture.notifySettings();
+          yield* TestClock.adjust(0);
+          yield* service.drain;
+          expect(yield* service.latestReport).toBe(startup);
+          fixture.enableFiles();
+          yield* fixture.notifySettings();
+          const [next] = yield* reports.pipe(
+            Stream.filter((report) => report !== startup),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          expect(next).toMatchObject({
+            trigger: "automatic",
+            entries: [{ kind: "browser-artifacts" }, { kind: "logs" }],
+          });
+        }),
+      ),
+  );
+
   it.effect("automatically removes an eligible archived thread checkout", () =>
     runCleanupTest(
       Effect.gen(function* () {
