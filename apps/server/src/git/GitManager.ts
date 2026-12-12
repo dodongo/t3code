@@ -1113,13 +1113,14 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),
   );
   // Turning fast checkout off deletes its cache right away, not at the next worktree.
-  yield* serverSettingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.fastWorktreeCheckout),
-    Stream.changes,
-    Stream.filter((enabled) => !enabled),
-    Stream.runForEach(() => gitCore.clearWorktreeCheckoutCache),
-    Effect.forkScoped,
-  );
+  if ((yield* worktreeRefusal) === undefined)
+    yield* serverSettingsService.streamChanges.pipe(
+      Stream.map((settings) => settings.fastWorktreeCheckout),
+      Stream.changes,
+      Stream.filter((enabled) => !enabled),
+      Stream.runForEach(() => gitCore.clearWorktreeCheckoutCache),
+      Effect.forkScoped,
+    );
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
     "GitManager.createWorktree",
   )(function* (input, options) {
@@ -4156,6 +4157,15 @@ export const make = Effect.gen(function* () {
   const preparePullRequestThread: GitManager["Service"]["preparePullRequestThread"] = Effect.fn(
     "preparePullRequestThread",
   )(function* (input) {
+    if (input.mode !== "local") {
+      const detail = yield* worktreeRefusal;
+      if (detail !== undefined)
+        return yield* new GitManagerError({
+          operation: "preparePullRequestThread",
+          cwd: input.cwd,
+          detail,
+        });
+    }
     const maybeRunSetupScript = (worktreePath: string) => {
       if (!input.threadId) {
         return Effect.void;
@@ -4504,14 +4514,6 @@ export const make = Effect.gen(function* () {
           cwd: input.cwd,
           detail:
             "This PR branch is already checked out in the main repo. Use Local, or switch the main repo off that branch before creating a worktree thread.",
-        });
-      }
-      const worktreesOff = yield* worktreeRefusal;
-      if (worktreesOff !== undefined) {
-        return yield* new GitManagerError({
-          operation: "preparePullRequestThread",
-          cwd: input.cwd,
-          detail: worktreesOff,
         });
       }
       // Materializing would force this branch onto the head.

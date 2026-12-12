@@ -36,6 +36,13 @@ it.effect.each([
         path: null,
       })
       .pipe(Effect.flip);
+    if (refusal !== undefined) {
+      const cwd = "/nonexistent-t3-worktree-creation-seam";
+      expect(
+        (yield* Effect.flip(driver.removeWorktree({ cwd, path: cwd, force: true }))).detail,
+      ).toBe(refusal);
+      expect((yield* Effect.flip(driver.pruneWorktrees({ cwd }))).detail).toBe(refusal);
+    }
     if (refusal === undefined) expect(failure.detail).not.toBe("worktrees off");
     else
       expect(failure).toMatchObject({ operation: "GitVcsDriver.createWorktree", detail: refusal });

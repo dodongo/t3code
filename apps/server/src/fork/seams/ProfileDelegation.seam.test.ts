@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { makeAgentWorkspace } from "../../fork/agentWorktrees/policy.ts";
+import { agentWorkspace } from "../../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -885,8 +885,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     "delegateTask replays an accepted worktree request after worktrees are turned off",
     () =>
       Effect.gen(function* () {
-        const { service, scope, serverSettings, orchestration } =
-          yield* makeDelegationFixture(true);
+        const { service, scope, orchestration } = yield* makeDelegationFixture(true);
         const request = {
           task: "Review the diff",
           userWords: delegationUserWords,
@@ -896,14 +895,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const first = yield* service.delegateTask(scope, request);
         const retry = yield* service.delegateTask(scope, request).pipe(
           Effect.provideService(ForkHooks, {
-            agentWorkspace: makeAgentWorkspace(
-              serverSettings.getSettings.pipe(
-                Effect.map((settings) => ({
-                  ...settings,
-                  delegation: { ...settings.delegation, agentWorktrees: false },
-                })),
-              ),
-            ),
+            agentWorkspace,
             beforeAgentRun: ForkHooks.allowAgentRun,
             beforeQueuedDelivery: () => Effect.void,
             runtimeInstructions: () => Effect.undefined,
@@ -945,39 +937,33 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       }),
   );
 
-  it.effect.each([{ isolation: "worktree" }, { profile: "worktree" }] as const)(
-    "delegateTask refuses new worktrees for %j",
-    (checkout) =>
-      Effect.gen(function* () {
-        const { service, scope, serverSettings, orchestration, fs, parentCwd } =
-          yield* delegationFixture;
-        const before = yield* fs.readDirectory(parentCwd);
-        const request = { task: "Review the diff", userWords: delegationUserWords, ...checkout };
-        const refused = yield* service.delegateTask(scope, request).pipe(
-          Effect.provideService(ForkHooks, {
-            agentWorkspace: makeAgentWorkspace(
-              serverSettings.getSettings.pipe(
-                Effect.map((settings) => ({
-                  ...settings,
-                  delegation: { ...settings.delegation, agentWorktrees: false },
-                })),
-              ),
-            ),
-            beforeAgentRun: ForkHooks.allowAgentRun,
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-          }),
-          Effect.flip,
-        );
-        assert.equal(refused.code, "invalid_request");
-        assert.include(refused.message, "git-repo");
-        if ("profile" in checkout) assert.include(refused.message, "profile 'worktree'");
-        assert.deepEqual(
-          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
-          [],
-        );
-        assert.deepEqual(yield* fs.readDirectory(parentCwd), before);
-      }),
+  it.effect.each([
+    { isolation: "worktree" },
+    { profile: "worktree" },
+    { isolation: "worktree", target: { environmentId: EnvironmentId.make("remote") } },
+  ] as const)("delegateTask refuses new worktrees for %j", (checkout) =>
+    Effect.gen(function* () {
+      const { service, scope, orchestration, fs, parentCwd } = yield* delegationFixture;
+      const before = yield* fs.readDirectory(parentCwd);
+      const request = { task: "Review the diff", userWords: delegationUserWords, ...checkout };
+      const refused = yield* service.delegateTask(scope, request).pipe(
+        Effect.provideService(ForkHooks, {
+          agentWorkspace,
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+        Effect.flip,
+      );
+      assert.equal(refused.code, "invalid_request");
+      assert.include(refused.message, "git-repo");
+      if ("profile" in checkout) assert.include(refused.message, "profile 'worktree'");
+      assert.deepEqual(
+        (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+        [],
+      );
+      assert.deepEqual(yield* fs.readDirectory(parentCwd), before);
+    }),
   );
 
   const checkChildWorkspace = (

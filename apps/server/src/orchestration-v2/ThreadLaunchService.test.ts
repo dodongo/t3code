@@ -1263,6 +1263,13 @@ it.effect("launches a worktree request at the project root while T3 worktrees ar
       }),
       { type: "root" },
     );
+    assert.deepEqual(
+      yield* launches.resolveClientWorkspaceStrategy({
+        projectId,
+        workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo.worktrees/1" },
+      }),
+      { type: "root" },
+    );
     const launched = yield* launches.launch(
       launchInput({
         command: "command:launch:worktrees-off",

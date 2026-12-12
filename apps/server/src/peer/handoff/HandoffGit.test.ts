@@ -1,3 +1,4 @@
+import { WorktreeCreationRefusal } from "../../fork/agentWorktrees/creation.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -25,6 +26,30 @@ import * as HandoffGit from "./HandoffGit.ts";
 const layer = HandoffGit.layer.pipe(
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("refuses an incoming worktree before reading the repository or bundle", () =>
+  Effect.gen(function* () {
+    const git = yield* HandoffGit.HandoffGit;
+    const error = yield* Effect.flip(
+      git.apply({
+        repoRoot: "/missing",
+        worktreePath: "/missing/worktree",
+        bundlePath: "/missing/bundle",
+        handoffId: "id",
+        branch: null,
+        tip: "HEAD",
+        snapshot: "HEAD",
+      }),
+    );
+    assert.equal(error.message, "worktrees off");
+  }).pipe(
+    Effect.provide(
+      layer.pipe(
+        Layer.provide(Layer.succeed(WorktreeCreationRefusal, Effect.succeed("worktrees off"))),
+      ),
+    ),
+  ),
 );
 
 const sh = (cwd: string, args: ReadonlyArray<string>) =>

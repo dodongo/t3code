@@ -628,6 +628,33 @@ it.live("refuses to add a repository to a task folder while T3 worktrees are off
         state.thread = { worktreePath: taskFolder.root, branch: "feature" };
 
         refusal = "worktrees off";
+        const root = taskFolder.root;
+        for (const error of [
+          yield* Effect.flip(
+            taskFolders.remove({ root, force: true, forget: true, projectCommands: "permitted" }),
+          ),
+          yield* Effect.flip(
+            taskFolders.removeWorktree({
+              cwd: shop,
+              path: root,
+              force: true,
+              projectCommands: "permitted",
+            }),
+          ),
+          yield* Effect.flip(
+            taskFolders.renameBranch({ root, oldBranch: "feature", newBranch: "renamed" }),
+          ),
+          yield* Effect.flip(
+            taskFolders.restore({
+              taskFolder,
+              branch: "feature",
+              projectCommands: "permitted",
+              recreate: () => Effect.die("unexpected checkout"),
+            }),
+          ),
+        ])
+          assert.match(error.message, /worktrees off/);
+        assert.equal(yield* worktreeCount(api), 2);
         const error = yield* taskFolders
           .addRepository({ threadId, repositoryPath: web })
           .pipe(Effect.flip);

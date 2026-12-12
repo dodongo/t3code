@@ -1,5 +1,5 @@
 import { ForkHooks } from "../fork/ForkHooks.ts";
-import { makeAgentWorkspace } from "../fork/agentWorktrees/policy.ts";
+import { agentWorkspace } from "../fork/agentWorktrees/policy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
@@ -967,7 +967,6 @@ it.effect.each([
       const now = Date.parse("2026-11-01T07:00:00.000Z");
       yield* TestClock.setTime(now);
       const runDue = yield* Ref.make<Effect.Effect<void>>(Effect.void);
-      const { getSettings } = yield* ServerSettings.ServerSettingsService;
       const worktree = { type: "worktree", baseRef: "main" } as const;
       const projectId = ProjectId.make("project:test");
       const threadId = ThreadId.make("thread:scheduled");
@@ -979,7 +978,7 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ForkHooks, {
-              agentWorkspace: makeAgentWorkspace(getSettings),
+              agentWorkspace,
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: () => Effect.void,
               runtimeInstructions: () => Effect.undefined,
@@ -1039,7 +1038,7 @@ it.effect.each([
           createdBy,
           creationSource: "web",
         });
-        const strategy = createdBy === "agent" ? { type: "root" } : worktree;
+        const strategy = { type: "root" };
         const ran = yield* service.runNow({ id: task.id });
         assert.equal(ran.threadId, threadId);
         assert.deepEqual(yield* Ref.get(launches), [

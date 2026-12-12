@@ -1,3 +1,4 @@
+import { WorktreeCreationRefusal } from "../../fork/agentWorktrees/creation.ts";
 import {
   MAX_HANDOFF_SUBAGENT_BRANCHES,
   T3_PROJECT_FILE_NAME,
@@ -379,6 +380,7 @@ const HOOK_EVENT_DISABLES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const make = Effect.gen(function* () {
+  const worktreeRefusal = yield* WorktreeCreationRefusal;
   const processes = yield* VcsProcess.VcsProcess;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1909,6 +1911,8 @@ const make = Effect.gen(function* () {
   );
 
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
+    const detail = yield* worktreeRefusal;
+    if (detail !== undefined) return yield* new HandoffGitStepError({ step: "worktree", detail });
     const fetched = handoffRef(input.handoffId, "snapshot");
     const fetchedStaged = handoffRef(input.handoffId, "index");
     const fetchedBranches = handoffRef(input.handoffId, "branches");

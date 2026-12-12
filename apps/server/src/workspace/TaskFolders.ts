@@ -471,7 +471,7 @@ const make = Effect.gen(function* () {
       const text = (yield* worktreeLayout(project.projectRoot))?.[kind];
       if (text === undefined) return null;
       const refuse = (refusal: string) => ({ refusal }) as const;
-      const worktreesOff = kind === "create" ? yield* worktreeRefusal : undefined;
+      const worktreesOff = yield* worktreeRefusal;
       if (worktreesOff !== undefined) return refuse(`which T3 does not run now. ${worktreesOff}`);
       const asked = typeof projectCommands === "string" ? projectCommands : yield* projectCommands;
       if (asked === "request-not-permitted")
@@ -1715,6 +1715,9 @@ const make = Effect.gen(function* () {
   });
 
   const remove: TaskFolders["Service"]["remove"] = Effect.fnUntraced(function* (input) {
+    const worktreesOff = yield* worktreeRefusal;
+    if (worktreesOff !== undefined)
+      return yield* new TaskFolderError({ operation: "remove", detail: worktreesOff });
     const taskFolder = yield* store.findContaining(input.root);
     if (taskFolder === null || taskFolder.root !== input.root) return { removed: [], kept: [] };
     return yield* removeLocked(taskFolder, input);
@@ -1732,6 +1735,9 @@ const make = Effect.gen(function* () {
   const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
     "TaskFolders.removeWorktree",
   )(function* (input) {
+    const worktreesOff = yield* worktreeRefusal;
+    if (worktreesOff !== undefined)
+      return yield* new TaskFolderError({ operation: "remove", detail: worktreesOff });
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
     const taskFolder =
@@ -1777,6 +1783,9 @@ const make = Effect.gen(function* () {
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(
     "TaskFolders.renameBranch",
   )(function* (input) {
+    const worktreesOff = yield* worktreeRefusal;
+    if (worktreesOff !== undefined)
+      return yield* new TaskFolderError({ operation: "create", detail: worktreesOff });
     const taskFolder = yield* requireTaskFolder("create", input.root);
     const cwds = [
       ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
@@ -1826,6 +1835,9 @@ const make = Effect.gen(function* () {
     projectCommands,
     recreate,
   }) {
+    const worktreesOff = yield* worktreeRefusal;
+    if (worktreesOff !== undefined)
+      return yield* new TaskFolderError({ operation: "create", detail: worktreesOff });
     const restoreFailed = fail("create", "Could not restore the worktrees");
     // A project that lays its own folder out rebuilds it; whatever is still missing after that
     // comes back as a plain checkout below.

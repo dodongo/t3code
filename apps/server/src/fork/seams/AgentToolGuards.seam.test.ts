@@ -1,4 +1,4 @@
-import { makeAgentWorkspace } from "../agentWorktrees/policy.ts";
+import { agentWorkspace } from "../agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -146,9 +146,8 @@ it.effect.each(["race", "ui", "system", "agent"] as const)(
   "run_scheduled_task_now checks the dispatched %s task",
   (scenario) =>
     Effect.gen(function* () {
-      const { getSettings } = yield* ServerSettings.ServerSettingsService;
       const hooks = {
-        agentWorkspace: makeAgentWorkspace(getSettings),
+        agentWorkspace,
         beforeAgentRun: ForkHooks.allowAgentRun,
         beforeQueuedDelivery: () => Effect.void,
         runtimeInstructions: () => Effect.undefined,
@@ -248,7 +247,7 @@ it.effect.each(["race", "ui", "system", "agent"] as const)(
             lastRunStatus: task.lastRunStatus,
           });
           expect((yield* scheduler.runNow({ id: task.id })).threadId).toBe(threadId);
-          expect(yield* Ref.get(launches)).toEqual([worktree]);
+          expect(yield* Ref.get(launches)).toEqual([{ type: "root" }]);
         }
       }).pipe(
         Effect.provide(

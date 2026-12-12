@@ -664,6 +664,11 @@ const make = Effect.gen(function* () {
       ),
     );
 
+    if (input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined) {
+      const detail = yield* worktreeRefusal;
+      if (detail !== undefined)
+        return yield* mapError(input, "provision-worktree", threadId)(detail);
+    }
     const reused = input.reusedWorktree;
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
     let createdWorktreePath: string | null = null;
@@ -1502,8 +1507,8 @@ const make = Effect.gen(function* () {
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
-        request.workspaceStrategy.type === "worktree" &&
-        ((yield* worktreeRefusal) !== undefined ||
+        (request.workspaceStrategy.type !== "root" && (yield* worktreeRefusal) !== undefined) ||
+        (request.workspaceStrategy.type === "worktree" &&
           (yield* managedFolders.isScratchProject(request.projectId)))
           ? { ...request, workspaceStrategy: { type: "root" } }
           : request;
@@ -1957,7 +1962,7 @@ const make = Effect.gen(function* () {
   const resolveClientWorkspaceStrategy: ThreadLaunchService["Service"]["resolveClientWorkspaceStrategy"] =
     Effect.fn("ThreadLaunchService.resolveClientWorkspaceStrategy")(function* (input) {
       const strategy = input.workspaceStrategy;
-      if (strategy.type === "worktree" && (yield* worktreeRefusal) !== undefined)
+      if (strategy.type !== "root" && (yield* worktreeRefusal) !== undefined)
         return { type: "root" };
       if (strategy.type !== "worktree" || (strategy.repositories ?? []).length > 0) return strategy;
       if (!(yield* isNonGitProject(input.projectId))) return strategy;

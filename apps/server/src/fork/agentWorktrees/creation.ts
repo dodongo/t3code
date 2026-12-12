@@ -2,7 +2,7 @@ import { GitCommandError, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ServerSettingsService } from "../../serverSettings.ts";
+import { worktreeRefusal } from "./policy.ts";
 import type { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 
 /** Why T3 may not create a worktree now, or undefined when it may. */
@@ -11,47 +11,47 @@ export class WorktreeCreationRefusal extends Context.Reference<Effect.Effect<str
   { defaultValue: () => Effect.undefined },
 ) {}
 
-export const layer = Layer.effect(
-  WorktreeCreationRefusal,
-  ServerSettingsService.pipe(
-    Effect.map(({ getSettings }) =>
-      getSettings.pipe(
-        Effect.map(({ delegation }) =>
-          delegation.agentWorktrees === false
-            ? "T3 worktrees are off here (delegation.agentWorktrees). Use the project root or an existing worktree, and claim new worktrees with the git-repo skill."
-            : undefined,
-        ),
-        Effect.orElseSucceed(() => "Unable to read the agent worktree setting."),
-      ),
-    ),
-  ),
-);
+export const layer = Layer.succeed(WorktreeCreationRefusal, Effect.succeed(worktreeRefusal));
 
-/** The driver with worktree creation refused while `WorktreeCreationRefusal` gives a reason. */
-export const guardWorktreeCreation = <
-  Driver extends Pick<GitVcsDriver["Service"], "createWorktree">,
->(
-  driver: Driver,
-) =>
+export const guardWorktrees = (driver: GitVcsDriver["Service"]) =>
   WorktreeCreationRefusal.pipe(
-    Effect.map((refusal): Driver => ({
-      ...driver,
-      createWorktree: (input, options) =>
+    Effect.map((refusal): GitVcsDriver["Service"] => {
+      const guard = <T>(
+        operation: string,
+        command: string,
+        cwd: string,
+        run: () => Effect.Effect<T, GitCommandError>,
+      ) =>
         refusal.pipe(
           Effect.flatMap((detail) =>
             detail === undefined
-              ? driver.createWorktree(input, options)
+              ? run()
               : Effect.fail(
                   new GitCommandError({
-                    operation: "GitVcsDriver.createWorktree",
-                    command: "git worktree add",
-                    cwd: input.cwd,
+                    operation: `GitVcsDriver.${operation}`,
+                    command,
+                    cwd,
                     detail,
                   }),
                 ),
           ),
-        ),
-    })),
+        );
+      return {
+        ...driver,
+        createWorktree: (input, options) =>
+          guard("createWorktree", "git worktree add", input.cwd, () =>
+            driver.createWorktree(input, options),
+          ),
+        removeWorktree: (input) =>
+          guard("removeWorktree", "git worktree remove", input.cwd, () =>
+            driver.removeWorktree(input),
+          ),
+        pruneWorktrees: (input) =>
+          guard("pruneWorktrees", "git worktree prune", input.cwd, () =>
+            driver.pruneWorktrees(input),
+          ),
+      };
+    }),
   );
 
 /** Fails a thread import, which always makes a worktree, while worktree creation is refused. */

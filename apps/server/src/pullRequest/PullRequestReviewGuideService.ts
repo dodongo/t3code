@@ -1,3 +1,4 @@
+import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -64,6 +65,7 @@ const nowIso = Clock.currentTimeMillis.pipe(
 );
 
 const make = Effect.gen(function* () {
+  const worktreeRefusal = yield* WorktreeCreationRefusal;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const guides = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
   const projects = yield* ProjectService.ProjectService;
@@ -441,6 +443,12 @@ const make = Effect.gen(function* () {
   const generate: PullRequestReviewGuideService["Service"]["generate"] = Effect.fn(
     "PullRequestReviewGuideService.generate",
   )(function* (input) {
+    const refused = yield* worktreeRefusal;
+    if (refused !== undefined)
+      return yield* new PullRequestOperationError({
+        operation: "generateReviewGuide",
+        detail: refused,
+      });
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(
         (cause) =>

@@ -4,9 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { ForkHooks } from "../ForkHooks.ts";
-import { makeAgentWorkspace } from "../agentWorktrees/policy.ts";
+import { agentWorkspace } from "../agentWorktrees/policy.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
-import * as ServerSettings from "../../serverSettings.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ProjectHandlers from "../../mcp/toolkits/project/handlers.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -22,10 +21,6 @@ it.effect("agent worktree policy refuses explicit launches and uses root for def
       defaultThreadEnvMode: "worktree",
       checkWorktreeBase: () => Effect.die("Must not validate a refused worktree"),
     });
-    const settings = yield* ServerSettings.ServerSettingsService.pipe(
-      Effect.flatMap(({ getSettings }) => getSettings),
-      Effect.provide(dependencies),
-    );
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
@@ -43,12 +38,7 @@ it.effect("agent worktree policy refuses explicit launches and uses root for def
           Stream.runCollect,
           Effect.provide(dependencies),
           Effect.provideService(ForkHooks, {
-            agentWorkspace: makeAgentWorkspace(
-              Effect.succeed({
-                ...settings,
-                delegation: { ...settings.delegation, agentWorktrees: false },
-              }),
-            ),
+            agentWorkspace,
             beforeAgentRun: ForkHooks.allowAgentRun,
             beforeQueuedDelivery: () => Effect.void,
             runtimeInstructions: () => Effect.undefined,
@@ -109,10 +99,6 @@ it.effect.each([
               }),
             ),
     });
-    const settings = yield* ServerSettings.ServerSettingsService.pipe(
-      Effect.flatMap(({ getSettings }) => getSettings),
-      Effect.provide(dependencies),
-    );
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
@@ -137,12 +123,7 @@ it.effect.each([
     base.exists = false;
     const retry = (yield* launch(true, !acceptedWorktree || hadMessage).pipe(
       Effect.provideService(ForkHooks, {
-        agentWorkspace: makeAgentWorkspace(
-          Effect.succeed({
-            ...settings,
-            delegation: { ...settings.delegation, agentWorktrees: false },
-          }),
-        ),
+        agentWorkspace,
         beforeAgentRun: ForkHooks.allowAgentRun,
         beforeQueuedDelivery: () => Effect.void,
         runtimeInstructions: () => Effect.undefined,

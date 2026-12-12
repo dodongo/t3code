@@ -8,7 +8,7 @@ export const workflowWorkspace = ForkHooks.pipe(
     Effect.fn("ForkHooks.workflowWorkspace")(function* (
       workspace: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
     ) {
-      if (workspace?.type === "worktree") {
+      if (workspace !== undefined && workspace.type !== "root") {
         yield* hooks
           .agentWorkspace({ request: "explicit" })
           .pipe(Effect.mapError(({ message }) => new WorkflowAgentError({ reason: message })));

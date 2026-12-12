@@ -5,10 +5,9 @@ import { ForkHooks } from "../ForkHooks.ts";
 export const scheduledWorkspace = ForkHooks.pipe(
   Effect.map((hooks) =>
     Effect.fn("ForkHooks.scheduledWorkspace")(function* (
-      task: Pick<ScheduledTask, "createdBy" | "workspaceStrategy">,
+      task: Pick<ScheduledTask, "workspaceStrategy">,
     ) {
-      return task.createdBy === "agent" &&
-        task.workspaceStrategy.type === "worktree" &&
+      return task.workspaceStrategy.type !== "root" &&
         (yield* hooks.agentWorkspace({ request: "default" })) === "root"
         ? { type: "root" as const }
         : task.workspaceStrategy;
