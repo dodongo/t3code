@@ -121,9 +121,13 @@ export const createOxlintRuleHarness = (
     // shebang script, which Windows cannot spawn directly and which would
     // otherwise pick up whatever node is first on PATH.
     const output = yield* spawnAndCollectOutput(
-      ChildProcess.make(process.execPath, [oxlintBin, "--config", configPath, sourcePath], {
-        cwd: repoRoot,
-      }),
+      ChildProcess.make(
+        process.execPath,
+        [oxlintBin, "--threads=1", "--config", configPath, sourcePath],
+        {
+          cwd: repoRoot,
+        },
+      ),
     );
 
     if (output.exitCode !== 0) {
