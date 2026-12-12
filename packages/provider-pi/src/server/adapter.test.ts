@@ -2842,6 +2842,8 @@ describe("PiAdapterV2", () => {
     { status: "succeeded", outcome: "completed" },
     { status: "settling", outcome: "completed" },
     { status: "user", outcome: "completed" },
+    { status: "compact", outcome: "completed" },
+    { status: "rollback", outcome: "completed" },
     { status: "failed", outcome: "failed" },
     { status: "cancelled", outcome: "cancelled" },
     { status: "inline", outcome: "failed" },
@@ -2917,7 +2919,8 @@ describe("PiAdapterV2", () => {
         yield* fake.emit({ type: "agent_settled" });
         yield* takeEvent((event) => event.type === "turn.terminal");
       });
-      const settling = status === "settling" || status === "user";
+      const superseded = status === "user" || status === "compact" || status === "rollback";
+      const settling = status === "settling" || superseded;
       if (!settling) {
         yield* settle;
         assert.equal(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread), live);
@@ -2932,6 +2935,40 @@ describe("PiAdapterV2", () => {
         assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
       }
       if (settling) yield* settle;
+      if (status === "compact") {
+        yield* startTurn(runtime, providerThread, "default", [], "/compact", undefined, 2);
+        yield* fake.takeRequest("compact");
+        yield* fake.emit({
+          type: "response",
+          command: "compact",
+          success: false,
+          error: "No messages",
+        });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+      }
+      if (status === "rollback") {
+        yield* runtime.rollbackThread({
+          providerThread,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("start"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [
+            {
+              id: original.providerTurnId!,
+              providerThreadId: providerThread.id,
+              nodeId: NodeId.make("previous"),
+              runAttemptId: null,
+              nativeTurnRef: { driver: PI_PROVIDER, nativeId: "user-1", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: null,
+              completedAt: null,
+            },
+          ],
+        });
+      }
       if (status === "user") {
         yield* startTurn(runtime, providerThread, "default", [], "next", undefined, 2);
         yield* fake.takeRequest("prompt");
@@ -2941,7 +2978,7 @@ describe("PiAdapterV2", () => {
       yield* report("failed", "wake");
       yield* fake.emit({ type: "agent_start" });
       const offer = yield* Queue.take(offers);
-      const shouldReport = live && status !== "user";
+      const shouldReport = live && !superseded;
       assert.equal(offer.notification?.outcome, shouldReport ? outcome : undefined);
       if (shouldReport) {
         assert.include(offer.notification!.summary, "codemode ex7");

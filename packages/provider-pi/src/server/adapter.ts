@@ -2608,7 +2608,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           task.outcome = outcome;
           if (task.acceptance !== undefined) {
             yield* emitToolItem(openToolTurn, task.acceptance, "end");
-            if (delivery === "wake" && pendingWake === null) {
+            if (
+              delivery === "wake" &&
+              pendingWake === null &&
+              !closed &&
+              !stopRequested &&
+              rollbackBarrier === null
+            ) {
               codemodeReports.push({
                 kind: "background_task",
                 label: `codemode ${id}`,
@@ -3249,6 +3255,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               closed = true;
               openTools.clear();
               codemodeTasks.clear();
+              codemodeReports.length = 0;
               if (pendingPromptResponsesDrained !== null)
                 yield* Deferred.fail(
                   pendingPromptResponsesDrained,
@@ -4005,6 +4012,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   return yield* protocolError("Pi native wake belongs to a different app thread");
                 }
                 pendingWake = null;
+                codemodeReports.length = 0;
                 state.providerThread = {
                   ...turnInput.providerThread,
                   nativeThreadRef: state.providerThread.nativeThreadRef,
@@ -4418,6 +4426,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     void,
                     ProviderAdapter.ProviderAdapterProtocolError
                   >();
+                  codemodeReports.length = 0;
                   rollbackBarrier = barrier;
                   return barrier;
                 }),
