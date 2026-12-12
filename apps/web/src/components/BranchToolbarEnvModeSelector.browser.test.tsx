@@ -7,7 +7,7 @@ import { newWorktreeTestRegistry, TestRegistry } from "../fork/newWorktrees.test
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
 
 it.each([false, undefined, true])(
-  "offers new worktrees only when allowed (%s)",
+  "hides both worktree choices even with stale workspace state (%s)",
   async (agentWorktrees) => {
     const environment = { environmentId: EnvironmentId.make("toolbar-workspace") };
     const registry = newWorktreeTestRegistry(environment.environmentId, agentWorktrees);
@@ -17,7 +17,7 @@ it.each([false, undefined, true])(
         <BranchToolbarEnvModeSelector
           {...environment}
           envLocked={false}
-          effectiveEnvMode={agentWorktrees === false ? "local" : "worktree"}
+          effectiveEnvMode={"worktree"}
           activeWorktreePath={null}
           previousWorktreeLabel="Previous worktree"
           onUsePreviousWorktree={() => {}}
@@ -26,14 +26,13 @@ it.each([false, undefined, true])(
       </TestRegistry>,
     );
     const workspace = screen.getByRole("combobox", { name: "Workspace" });
-    await expect
-      .element(workspace)
-      .toHaveTextContent(agentWorktrees === false ? "Current checkout" : "New worktree");
+    await expect.element(workspace).toHaveTextContent("Current checkout");
     await workspace.click();
     await expect.element(page.getByRole("option", { name: "Current checkout" })).toBeVisible();
     const worktree = page.getByRole("option", { name: "New worktree" });
-    if (agentWorktrees === false) await expect.element(worktree).not.toBeInTheDocument();
-    else await expect.element(worktree).toBeVisible();
-    await expect.element(page.getByRole("option", { name: /previous worktree/i })).toBeVisible();
+    await expect.element(worktree).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("option", { name: /previous worktree/i }))
+      .not.toBeInTheDocument();
   },
 );

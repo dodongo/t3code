@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
@@ -20,9 +21,6 @@ function readWorkspaceContext(projectRef: ScopedProjectRef) {
 
 async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSignal) {
   let { project, serverConfig, settings } = readWorkspaceContext(projectRef);
-  if (settings.delegation?.agentWorktrees === false) {
-    return { envMode: "local" as const, startFromOrigin: false };
-  }
   let projectFile: T3ProjectFile | null = null;
   const workspaceRoot = project?.workspaceRoot;
   if (
@@ -45,24 +43,21 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
     project,
     projectFile,
   );
-  const envMode =
-    settings.delegation?.agentWorktrees === false
-      ? "local"
-      : resolveNewThreadEnvMode({
-          projectSettings,
-          workspaceRoot: project?.workspaceRoot ?? null,
-          newProjectsRoot: serverConfig?.newProjectsRoot,
-          projectHasThreads:
-            readThreadShells().some(
-              (thread) =>
-                thread.environmentId === projectRef.environmentId &&
-                thread.projectId === projectRef.projectId,
-            ) ||
-            readUnloadedThreadCount(
-              [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
-              [],
-            ) > 0,
-        });
+  const envMode = resolveNewThreadEnvMode({
+    projectSettings,
+    workspaceRoot: project?.workspaceRoot ?? null,
+    newProjectsRoot: serverConfig?.newProjectsRoot,
+    projectHasThreads:
+      readThreadShells().some(
+        (thread) =>
+          thread.environmentId === projectRef.environmentId &&
+          thread.projectId === projectRef.projectId,
+      ) ||
+      readUnloadedThreadCount(
+        [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
+        [],
+      ) > 0,
+  });
   return {
     envMode,
     startFromOrigin: resolveNewDraftStartFromOrigin({
@@ -82,7 +77,7 @@ export async function retargetDraftWorkspace(
   signal: AbortSignal,
 ): Promise<{ envMode?: DraftSessionState["envMode"]; startFromOrigin?: boolean }> {
   if (draft.worktreePath !== null) return {};
-  if (readWorkspaceContext(projectRef).settings.delegation?.agentWorktrees === false) {
+  if (newWorktreesOff) {
     return { envMode: "local", startFromOrigin: false };
   }
   return draft.workspaceExplicit ? {} : newThreadWorkspace(projectRef, signal);

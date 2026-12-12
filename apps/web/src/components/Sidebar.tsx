@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
@@ -3062,6 +3063,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canTriage: threadTriagePermitted(threadRef.environmentId),
               ...(groups ? { grouped: !!thread.group, groups } : {}),
               branch: thread.branch ?? null,
+              worktreePath: thread.worktreePath,
               // An archived project is not a filter choice.
               projectFilter:
                 threadProjectGroup && !threadProjectGroup.archived
@@ -3153,6 +3155,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               });
             return;
           case "new-thread-on-branch": {
+            if (newWorktreesOff && thread.worktreePath) return;
             if (isMobile) setOpenMobile(false);
             const result = await settlePromise(() =>
               handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {

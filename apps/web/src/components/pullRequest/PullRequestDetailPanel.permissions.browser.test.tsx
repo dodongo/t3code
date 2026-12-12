@@ -196,16 +196,16 @@ function setup() {
 }
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
-  "disables conflict checkout when the connection loses %s",
+  "keeps the worktree conflict action hidden when the connection loses %s",
   async (scope) => {
     setup();
     await using screen = await render(panel());
     const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
-    await expect.element(resolve).toBeEnabled();
+    await expect.element(resolve).not.toBeInTheDocument();
     if (scope === AuthSourceControlWriteScope) permissions.checkout = false;
     else permissions.operate = false;
     await screen.rerender(panel());
-    await expect.element(resolve).toBeDisabled();
+    await expect.element(resolve).not.toBeInTheDocument();
   },
 );
 
@@ -273,7 +273,7 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
     _tag: "Success";
     value: {
       branch: string;
-      worktreePath: string;
+      worktreePath: null;
       isOnPullRequestHead: boolean;
       pullRequest: { url: string };
     };
@@ -289,8 +289,10 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   prepareThread.mockReturnValueOnce(prepared.promise);
 
   await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
-  const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+  const resolve = screen.getByRole("button", { name: "Check out" });
   await userEvent.click(resolve);
+  await expect.element(page.getByText("In a separate worktree")).not.toBeInTheDocument();
+  await userEvent.click(page.getByText("In this repository"));
   const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
   await expect.element(toast).toBeVisible();
   await vi.waitFor(() => {
@@ -302,15 +304,14 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   await expect.element(toast).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(toast).not.toBeInTheDocument();
-  await expect(waitingSend).resolves.toBe(false);
-  expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
+  expect(readPendingWorkspaceDefault(checkoutDraftId)).toBe(waitingSend);
 
   await act(async () => {
     prepared.resolve({
       _tag: "Success",
       value: {
         branch: "feature",
-        worktreePath: "/workspace-worktrees/feature",
+        worktreePath: null,
         isOnPullRequestHead: true,
         pullRequest: { url: detail.url },
       },
@@ -318,6 +319,7 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
     await prepared.promise;
   });
 
+  await expect(waitingSend).resolves.toBe(false);
   await expect.element(resolve).toBeEnabled();
   await vi.waitFor(() => {
     expect(

@@ -153,7 +153,7 @@ it.each([
       _tag: "Success";
       value: {
         branch: string;
-        worktreePath: string;
+        worktreePath: null;
         isOnPullRequestHead: boolean;
         pullRequest: { url: string };
       };
@@ -175,6 +175,12 @@ it.each([
 
     const fixButton = screen.getByRole("button", { name: "Fix" });
     await userEvent.click(fixButton);
+    if (mode === "worktree") {
+      expect(state.newThread).not.toHaveBeenCalled();
+      expect(state.prepareThread).not.toHaveBeenCalled();
+      await expect.element(fixButton).toBeEnabled();
+      return;
+    }
     const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
     await expect.element(toast).toBeVisible();
     await vi.waitFor(() => {
@@ -191,20 +197,14 @@ it.each([
     }
     await expect.element(toast).not.toBeInTheDocument();
     await expect.element(fixButton).toBeDisabled();
-    if (mode === "worktree") {
-      await expect(waitingSend).resolves.toBe(false);
-      expect(readPendingWorkspaceDefault(draftId)).toBeNull();
-    } else {
-      // A local checkout still moves the project's ref, so the draft's send keeps waiting.
-      expect(readPendingWorkspaceDefault(draftId)).toBe(waitingSend);
-    }
+    expect(readPendingWorkspaceDefault(draftId)).toBe(waitingSend);
 
     await act(async () => {
       prepared.resolve({
         _tag: "Success",
         value: {
           branch: "pr-1",
-          worktreePath: "/repo-worktrees/pr-1",
+          worktreePath: null,
           isOnPullRequestHead: true,
           pullRequest: { url: "https://github.com/owner/repo/pull/1" },
         },
@@ -242,7 +242,9 @@ function CheckOutButton({
     <button
       type="button"
       disabled={handoff !== null}
-      onClick={() => void startHandoff("checkout", prompt === undefined ? null : { prompt })}
+      onClick={() =>
+        void startHandoff("checkout", prompt === undefined ? null : { prompt }, "local")
+      }
     >
       {label}
     </button>
@@ -255,7 +257,7 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     _tag: "Success";
     value: {
       branch: string;
-      worktreePath: string;
+      worktreePath: null;
       isOnPullRequestHead: boolean;
       pullRequest: { url: string };
     };
@@ -291,21 +293,21 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
       _tag: "Success",
       value: {
         branch: "pr-1",
-        worktreePath: "/repo-worktrees/pr-1",
+        worktreePath: null,
         isOnPullRequestHead: true,
         pullRequest: { url: "https://github.com/owner/repo/pull/1" },
       },
     });
     await prepared.promise;
   });
-  await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
+  await expect.element(screen.getByRole("dialog", { name: "Checked out here" })).toBeVisible();
 
   expect(useComposerDraftStore.getState().getComposerDraft(opened)?.prompt).toBe(
     "Review this pull request",
   );
   expect(useComposerDraftStore.getState().getDraftSession(opened)).toMatchObject({
     branch: "pr-1",
-    worktreePath: "/repo-worktrees/pr-1",
+    worktreePath: null,
   });
   expect(readPendingWorkspaceDefault(opened)).toBeNull();
 });

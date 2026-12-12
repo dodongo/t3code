@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
@@ -699,7 +700,7 @@ function ProjectDetail({
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />
-        <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+        {!newWorktreesOff ? <ProjectWorktreeLayoutSettings members={group.memberProjects} /> : null}
         {checkoutChoices}
         <SettingsSection title={gt`Danger`}>
           <SettingsRow

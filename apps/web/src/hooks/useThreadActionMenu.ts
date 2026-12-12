@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -152,6 +153,7 @@ export function useThreadActionMenu(input: {
       canRename: onStartRename !== undefined,
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
+      worktreePath: thread.worktreePath,
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -245,6 +247,7 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "new-thread-on-branch": {
+          if (newWorktreesOff && thread.worktreePath) return;
           const result = await settlePromise(() =>
             handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId), {
               branch: thread.branch,

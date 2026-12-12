@@ -8,6 +8,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 import { type MessageResolver } from "../../i18n/messages";
 
 import {
+  buildKeybindingCommandOptions,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
@@ -20,6 +21,14 @@ import {
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
+  it("excludes the previous worktree command even with a saved binding", () => {
+    const bindings = compileResolvedKeybindingsConfig([
+      { command: "composer.previousWorktree", key: "mod+shift+l" },
+    ]);
+    expect(buildKeybindingRows(bindings, "Linux")).toEqual([]);
+    expect(buildKeybindingCommandOptions(bindings)).not.toContain("composer.previousWorktree");
+  });
+
   it("finds a shortcut by the label its row shows", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([

@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -60,9 +61,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
-  const newWorktreesOff = targets.some(
-    (candidate) => candidate.settings.delegation?.agentWorktrees === false,
-  );
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
@@ -222,7 +220,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       }
     />
   );
-  const workspaceRow = (
+  const workspaceRow = newWorktreesOff ? null : (
     <SettingsRow
       serverScoped
       settingKeys={["defaultThreadEnvMode"]}

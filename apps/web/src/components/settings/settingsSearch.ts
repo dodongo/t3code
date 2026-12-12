@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -197,7 +198,9 @@ export function settingsNavGroups(
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
+    paths: group.paths.filter(
+      (path) => !hidden.has(path) && (!newWorktreesOff || path !== "/settings/worktrees"),
+    ),
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
@@ -271,7 +274,7 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
-const SETTINGS_SEARCH_ITEMS = [
+const ALL_SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -426,7 +429,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+        "customize layout sidebar thread row card line branch environment machine project pull request issues terminals agents hide move",
       ),
     ],
   },
@@ -978,7 +981,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local worktree")],
+    searchTerms: [msg("default workspace mode draft local")],
   },
   {
     id: "worktree-submodules",
@@ -1470,7 +1473,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
+    searchTerms: [msg("commands scripts setup run dev server checkout t3.json import")],
   },
   {
     id: "project-repositories",
@@ -1644,6 +1647,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("restore reopen deleted history projects")],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
+
+const SETTINGS_SEARCH_ITEMS = ALL_SETTINGS_SEARCH_ITEMS.filter(
+  (item) =>
+    !newWorktreesOff ||
+    (item.to !== "/settings/worktrees" &&
+      item.id !== "worktree-fast-checkout" &&
+      item.id !== "storage-delete-now" &&
+      item.id !== "keybinding-composer.previousWorktree"),
+);
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 

@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
@@ -905,7 +906,7 @@ export function BranchToolbarBranchSelector({
       statusText={branchStatusText}
       isLoadingRefs={branchRefState.isLoadingFirstPage}
       notice={
-        refs.some((refName) => isWorktreeChangeBlockedForRef(refName))
+        !newWorktreesOff && refs.some((refName) => isWorktreeChangeBlockedForRef(refName))
           ? messages(WORKTREE_CHANGE_BLOCKED_MESSAGE)
           : null
       }

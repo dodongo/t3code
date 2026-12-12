@@ -113,7 +113,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it.each([false, undefined, true])(
-  "launches a worktree-mode draft in the project checkout only when new worktrees are off (%s)",
+  "launches a worktree-mode draft in the project checkout regardless of server settings (%s)",
   async (agentWorktrees) => {
     using _environment = installFakeEnvironment([], {
       settings: {
@@ -155,9 +155,7 @@ it.each([false, undefined, true])(
     await userEvent.keyboard("{Enter}");
     try {
       await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-      expect(launch.calls[0]?.workspaceStrategy.type).toBe(
-        agentWorktrees === false ? "root" : "worktree",
-      );
+      expect(launch.calls[0]?.workspaceStrategy.type).toBe("root");
     } finally {
       launch.release();
     }

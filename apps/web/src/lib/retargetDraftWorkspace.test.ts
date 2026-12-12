@@ -9,7 +9,7 @@ vi.mock("../state/environments", () => ({
     serverConfig: {
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
-        delegation: { ...DEFAULT_SERVER_SETTINGS.delegation, agentWorktrees: false },
+        delegation: { ...DEFAULT_SERVER_SETTINGS.delegation, agentWorktrees: true },
       },
     },
   }),
@@ -18,7 +18,7 @@ vi.mock("../state/environments", () => ({
 const projectRef = scopeProjectRef(EnvironmentId.make("environment-off"), ProjectId.make("p"));
 
 describe("retargetDraftWorkspace", () => {
-  it("moves an explicit worktree choice to local where T3 worktrees are off", async () => {
+  it("moves an explicit worktree choice to local even with a stale opt-in", async () => {
     const workspace = await retargetDraftWorkspace(
       { workspaceExplicit: true, worktreePath: null },
       projectRef,

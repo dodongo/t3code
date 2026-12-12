@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
@@ -403,7 +404,7 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
   return {
     ...draft,
     threadId: "",
-    ...(draft.workspaceMode === "root"
+    ...(!newWorktreesOff && draft.workspaceMode === "root"
       ? { workspaceMode: "worktree" as const, startFromOrigin: true }
       : {}),
   };
