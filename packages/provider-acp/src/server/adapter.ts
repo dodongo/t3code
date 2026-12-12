@@ -834,6 +834,7 @@ export interface AcpAdapterV2Flavor {
    * tool ends. With `deferFinalizeForBackgroundWork`, the turn stays open until then.
    */
   readonly toolOutlivesPrompt?: (toolCall: AcpToolCallState) => boolean;
+  readonly detachedToolWakeLabel?: (toolCall: AcpToolCallState) => string | undefined;
   /**
    * Finalize a settled turn held only by running commands once the session has been silent for
    * `timeout`, so a command that never reports back cannot leave the thread in Working forever.
@@ -2196,7 +2197,7 @@ interface ActiveAcpTurn {
   /** `replyEndsWithUsageUpdate`: a reply is expected or in progress and its closing `usage_update` has not arrived. */
   replyOpen: boolean;
   /** A detached unawaited tool completed while this turn was open; offer a wake when it settles. */
-  pendingDetachedToolWake: boolean;
+  pendingDetachedToolWake: Array<BackgroundWorkReport> | undefined;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -7166,7 +7167,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           });
 
-        const offerContinuationRun = Effect.fnUntraced(function* (_sessionId: string) {
+        const offerContinuationRun = Effect.fnUntraced(function* (
+          _sessionId: string,
+          detachedReports: ReadonlyArray<BackgroundWorkReport> = [],
+        ) {
           if (continuationRequests === undefined) {
             return false;
           }
@@ -7191,7 +7195,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           if (Option.isNone(pending)) return false;
           const { route, generation, reports } = pending.value;
-          const notification = backgroundWorkNotification([...reports.values()]);
+          const notification = backgroundWorkNotification([
+            ...reports.values(),
+            ...detachedReports,
+          ]);
           yield* Effect.logInfo("orchestration-v2.acp-wake-turn-detected", {
             driver,
             providerSessionId: input.providerSessionId,
@@ -7344,11 +7351,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const update = notification.update;
           if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
-            return false;
+            return undefined;
           }
-          if (active?.finalized === false && active.tools.has(update.toolCallId)) return false;
-          if (yield* Ref.get(stoppedRunQuarantine)) return false;
-          if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return false;
+          if (active?.finalized === false && active.tools.has(update.toolCallId)) return undefined;
+          if (yield* Ref.get(stoppedRunQuarantine)) return undefined;
+          if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return undefined;
           const owner =
             (active?.finalized === true &&
             active.finalizedStatus === "completed" &&
@@ -7356,11 +7363,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             active.tools.has(update.toolCallId)
               ? active
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
-          if (owner === undefined) return false;
+          if (owner === undefined) return undefined;
+          const previous = owner.tools.get(update.toolCallId);
+          const label =
+            previous === undefined ? undefined : flavor.detachedToolWakeLabel?.(previous);
+          if (
+            label !== undefined &&
+            (previous?.status === "completed" || previous?.status === "failed")
+          ) {
+            return { replay: true, reports: [] };
+          }
           for (const event of parseSessionUpdateEvent(notification).events) {
             if (event._tag === "ToolCallUpdated") yield* emitTool(owner, event.toolCall);
           }
-          return true;
+          const outcome = owner.tools.get(update.toolCallId)?.status;
+          const reports: Array<BackgroundWorkReport> = [];
+          if (label !== undefined && (outcome === "completed" || outcome === "failed")) {
+            reports.push({ kind: "background_task", label, outcome });
+          }
+          return { replay: false, reports };
         });
 
         const bufferPostSettleWake = Effect.fnUntraced(function* (
@@ -7388,15 +7409,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               stopProcessing: false,
             };
           }
-          const projectedDetachedUnawaitedTool = yield* projectDetachedUnawaitedTool(
-            notification,
-            null,
-          );
-          if (!acpPostSettleWakeEvidence(notification, flavor)) {
+          const detached = yield* projectDetachedUnawaitedTool(notification, null);
+          if (detached?.replay || !acpPostSettleWakeEvidence(notification, flavor)) {
             return {
               buffered: false,
               offerContinuation: false,
-              stopProcessing: projectedDetachedUnawaitedTool,
+              stopProcessing: detached !== undefined,
             };
           }
           const update = notification.update;
@@ -7440,7 +7458,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           let buffered = false;
           if (
             !alreadyHandledToolUpdate &&
-            !projectedDetachedUnawaitedTool &&
+            detached === undefined &&
             !isInTurnHandledAgentChatter &&
             acpPostSettleWakeShouldBuffer(notification, backgroundWorkRunning)
           ) {
@@ -7483,6 +7501,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             buffered,
             offerContinuation: true,
             stopProcessing: true,
+            detachedReports: detached?.reports,
           };
         });
 
@@ -7768,8 +7787,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* projectExtractedContextUsage(notification, true);
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
           if (yield* projectDetachedBackgroundCommand(notification, context)) return;
-          if (context !== null && (yield* projectDetachedUnawaitedTool(notification, context))) {
+          const detached =
+            context !== null && (yield* projectDetachedUnawaitedTool(notification, context));
+          if (context !== null && detached) {
             if (
+              !detached.replay &&
               postSettleContinuationEnabled &&
               acpPostSettleContinuationOfferEvidence(notification, flavor)
             ) {
@@ -7778,10 +7800,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.finalizedStatus === "completed" &&
                   (yield* Ref.get(runningBackgroundTaskIds)).size === 0
                 ) {
-                  yield* offerContinuationRun(notification.sessionId);
+                  yield* offerContinuationRun(notification.sessionId, detached.reports);
                 }
               } else if (!context.interrupted) {
-                context.pendingDetachedToolWake = true;
+                (context.pendingDetachedToolWake ??= []).push(...detached.reports);
                 if (
                   context.promptSettled &&
                   !hasDeferredBackgroundWork(context) &&
@@ -8012,7 +8034,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             }
             const continuationOffered = bufferOutcome.offerContinuation
-              ? yield* offerContinuationRun(notification.sessionId)
+              ? yield* offerContinuationRun(notification.sessionId, bufferOutcome.detachedReports)
               : false;
             const wakeOutcome = { ...bufferOutcome, continuationOffered };
             if (carryoverTerminalized && !wakeOutcome.buffered) {
@@ -8046,7 +8068,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (context.finalizedStatus === "completed") {
               const bufferOutcome = yield* bufferPostSettleWake(notification);
               if (bufferOutcome.offerContinuation) {
-                yield* offerContinuationRun(notification.sessionId);
+                yield* offerContinuationRun(notification.sessionId, bufferOutcome.detachedReports);
               }
             }
             return;
@@ -8077,7 +8099,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (context.finalizedStatus === "completed") {
               const bufferOutcome = yield* bufferPostSettleWake(notification);
               if (bufferOutcome.offerContinuation) {
-                yield* offerContinuationRun(notification.sessionId);
+                yield* offerContinuationRun(notification.sessionId, bufferOutcome.detachedReports);
               }
             }
             return;
@@ -8094,7 +8116,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
             const wake = yield* bufferPostSettleWake(notification);
             if (wake.offerContinuation) {
-              yield* offerContinuationRun(notification.sessionId);
+              yield* offerContinuationRun(notification.sessionId, wake.detachedReports);
             }
             return;
           }
@@ -11009,7 +11031,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             const sessionId = yield* Ref.get(activeSessionId);
             if (sessionId !== null) {
-              yield* offerContinuationRun(sessionId);
+              yield* offerContinuationRun(sessionId, context.pendingDetachedToolWake);
             }
           }
           if (settledStatus !== "completed") {
@@ -11975,7 +11997,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
               replyOpen: false,
-              pendingDetachedToolWake: false,
+              pendingDetachedToolWake: undefined,
               nativePromptId: undefined,
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
