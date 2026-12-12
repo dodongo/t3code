@@ -1242,16 +1242,19 @@ const make = Effect.gen(function* () {
     forkParked(
       Effect.gen(function* () {
         const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
-        // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
+        const unfinished = Option.isSome(snapshot)
+          ? snapshot.value.threads.filter(
+              (shell) => shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
+            )
+          : [];
+        if (
+          Option.isSome(snapshot) &&
+          unfinished.length === 0 &&
+          (yield* worktreeRefusal) !== undefined
+        )
+          return;
         yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
+          unfinished,
           (shell) => settle(shell.id).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );

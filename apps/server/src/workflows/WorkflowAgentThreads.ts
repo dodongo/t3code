@@ -174,7 +174,19 @@ const make = Effect.gen(function* () {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
-      if (environment !== undefined) return yield* linked.start(input, environment, id, here);
+      if (environment !== undefined) {
+        const remote =
+          input.thread === undefined
+            ? {
+                ...input,
+                launch: {
+                  ...input.launch,
+                  workspace: yield* resolveWorkspace(input.launch?.workspace),
+                },
+              }
+            : input;
+        return yield* linked.start(remote, environment, id, here);
+      }
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
       const outputSchema =

@@ -83,11 +83,6 @@ export function carryFanoutSelections(
   );
 }
 
-// A send waits on this; a read stuck on a reconnecting machine falls back to no project file.
-function readDestinationWorkspace(draft: DraftSessionState, projectRef: ScopedProjectRef) {
-  return retargetDraftWorkspace(draft, projectRef, AbortSignal.timeout(5_000));
-}
-
 // The base a new worktree starts from follows the draft to another machine when it exists there.
 function worktreeBase(draft: DraftSessionState) {
   return !newWorktreesOff && draft.envMode === "worktree" && draft.worktreePath === null
@@ -282,7 +277,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       }
       const projectRef = scopeProjectRef(target.environmentId, target.projectId);
       const moved = changesProject(originalDraft, projectRef);
-      const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
+      const workspace = moved ? await retargetDraftWorkspace(originalDraft) : {};
       const isWorktree =
         !newWorktreesOff && (workspace.envMode ?? originalDraft.envMode) === "worktree";
       const branch =
@@ -349,7 +344,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     });
     if (changesProject(draft, projectRef)) {
       const current = { envMode: draft.envMode, startFromOrigin: draft.startFromOrigin };
-      const workspace = readDestinationWorkspace(draft, projectRef);
+      const workspace = retargetDraftWorkspace(draft);
       trackPendingWorkspaceDefault(
         draftId,
         projectRef,
@@ -508,13 +503,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         if (findDestination(projects)?.workspaceRoot !== workspaceRoot) controller.abort();
       });
       const workspaceRead =
-        workspaceRoot === undefined
-          ? Promise.resolve({})
-          : retargetDraftWorkspace(
-              draft,
-              projectRef,
-              AbortSignal.any([request.controller.signal, controller.signal]),
-            );
+        workspaceRoot === undefined ? Promise.resolve({}) : retargetDraftWorkspace(draft);
       const base = worktreeBase(draft);
       const [defaultWorkspace, resolvedBase] = await Promise.all([
         workspaceRead.finally(unsubscribe),

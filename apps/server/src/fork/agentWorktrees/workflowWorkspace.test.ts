@@ -30,7 +30,7 @@ it.effect("passes through worktree requests with noop hooks", () =>
   }),
 );
 
-it.effect("checks worktree policy before launching a local workflow agent", () =>
+it.effect("checks worktree policy before launching a local or linked workflow agent", () =>
   Effect.gen(function* () {
     const hooks = Layer.effect(
       ForkHooks,
@@ -43,7 +43,10 @@ it.effect("checks worktree policy before launching a local workflow agent", () =
     const turnId = RunId.make("turn");
     yield* Effect.gen(function* () {
       const agents = yield* WorkflowAgents;
-      const start = (workspace: ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | undefined) =>
+      const start = (
+        workspace: ThreadLaunch.ThreadLaunchInput["workspaceStrategy"] | undefined,
+        environment?: string,
+      ) =>
         agents.start({
           key: "run/write/0",
           origin: { runId: "run", workflow: "fix", step: "write" },
@@ -51,7 +54,7 @@ it.effect("checks worktree policy before launching a local workflow agent", () =
           prompt: "Write the fix.",
           project: "project",
           model: { instanceId: "codex", model: "gpt-5" },
-          environment: undefined,
+          environment,
           thread: undefined,
           outputSchema: undefined,
           launch: { workspace },
@@ -59,11 +62,15 @@ it.effect("checks worktree policy before launching a local workflow agent", () =
       const refusal = yield* Effect.flip(agentWorkspace({ request: "explicit" }));
       expect((yield* Effect.flip(start(worktree))).reason).toBe(refusal.message);
       expect((yield* Effect.flip(start(existing))).reason).toBe(refusal.message);
+      for (const strategy of [worktree, existing]) {
+        expect((yield* Effect.flip(start(strategy, "linked"))).reason).toBe(refusal.message);
+      }
       expect(launches).toEqual([]);
       for (const workspace of [root, undefined]) {
         expect((yield* start(workspace)).turnId).toBe(turnId);
       }
-      expect(launches).toEqual([root, { type: "root" }]);
+      yield* start(undefined, "linked");
+      expect(launches).toEqual([root, { type: "root" }, { type: "root" }]);
     }).pipe(
       Effect.provide(
         WorkflowAgentThreads.layer.pipe(
@@ -87,8 +94,18 @@ it.effect("checks worktree policy before launching a local workflow agent", () =
               Layer.mock(ThreadManagement.ThreadManagementService)({}),
               Layer.mock(ThreadIssue.ThreadIssueService)({}),
               Layer.mock(Provider.ProviderRegistry)({}),
-              Layer.mock(PeerLinks.PeerLinks)({}),
-              Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+              Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(true) }),
+              Layer.mock(PeerMcpClient.PeerMcpClient)({
+                call: (input) =>
+                  Effect.sync(() => {
+                    expect(input.tool).toBe("t3_thread_launch");
+                    launches.push(
+                      input.arguments
+                        .workspaceStrategy as ThreadLaunch.ThreadLaunchInput["workspaceStrategy"],
+                    );
+                    return { threadId: "linked-thread", runId: turnId } as never;
+                  }),
+              }),
               Layer.mock(WorkflowForge)({ issues: {} as never, pullRequests: {} as never }),
               Layer.mock(ServerEnvironment.ServerEnvironment)({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),

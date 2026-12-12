@@ -39,17 +39,12 @@ it.effect.each(["enabled", "refused"] as const)(
       archivedThreads: [thread("archived", "t3/bfc349ae", "/worktree")],
     };
     return Effect.gen(function* () {
-      if (policy === "refused") {
-        yield* Layer.build(WorktreeBranchSync.layer).pipe(
-          Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")),
-        );
-        yield* TestClock.adjust(0);
-        assert.deepEqual(commands, []);
-        assert.isFalse(yield* Deferred.isDone(reconciled));
-        return;
-      }
-      yield* Layer.build(WorktreeBranchSync.layer);
-      yield* Deferred.await(reconciled);
+      const sync = Layer.build(WorktreeBranchSync.layer);
+      yield* policy === "refused"
+        ? sync.pipe(Effect.provideService(WorktreeCreationRefusal, Effect.succeed("worktrees off")))
+        : sync;
+      yield* TestClock.adjust(0);
+      assert.isTrue(yield* Deferred.isDone(reconciled));
       assert.deepEqual(
         commands.map((command) => {
           assert.equal(command.type, "thread.metadata.update");

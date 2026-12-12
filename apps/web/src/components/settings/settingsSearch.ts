@@ -1652,6 +1652,7 @@ const SETTINGS_SEARCH_ITEMS = ALL_SETTINGS_SEARCH_ITEMS.filter(
   (item) =>
     !newWorktreesOff ||
     (item.to !== "/settings/worktrees" &&
+      item.id !== "new-threads" &&
       item.id !== "worktree-fast-checkout" &&
       item.id !== "storage-delete-now" &&
       item.id !== "keybinding-composer.previousWorktree"),
@@ -1856,8 +1857,7 @@ export function searchSettings(
   translate: (message: string | Msg) => string = mFallback,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
-  if (normalizedQuery.length === 0 || (newWorktreesOff && normalizedQuery.includes("worktree")))
-    return [];
+  if (normalizedQuery.length === 0) return [];
   const queryTokens = normalizedQuery.split(" ");
 
   return settingsForThisPlatform(items)

@@ -2669,15 +2669,20 @@ export default function ChatView(props: ChatViewProps) {
       ? (pendingServerThreadStartFromOriginByThreadId[activeThread?.id ?? ""] ??
         activeProjectSettings.settings.newWorktreesStartFromOrigin)
       : false;
-  const worktreeRepositoryChoices = useWorktreeRepositoryChoices(activeProject, {
-    revalidateOnReturn: isLocalDraftThread || canOverrideServerThreadEnvMode,
-  });
+  const worktreeRepositoryChoices = useWorktreeRepositoryChoices(
+    newWorktreesOff ? null : activeProject,
+    {
+      revalidateOnReturn: isLocalDraftThread || canOverrideServerThreadEnvMode,
+    },
+  );
   const workspaceModesOffered = offersWorkspaceModes({
     isScratchProject: activeProjectIsScratch,
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
-  const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
+  const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(
+    newWorktreesOff ? null : (activeProject ?? null),
+  );
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
     isGitRepo,

@@ -185,7 +185,11 @@ describe("searchSettings", () => {
     expect(settingsNavGroups(true, true).flatMap((group) => group.paths)).not.toContain(
       "/settings/worktrees",
     );
-    expect(searchSettings("worktree")).toEqual([]);
+    expect(searchSettings("workspace").map((item) => item.id)).not.toContain("new-threads");
+    expect(searchSettings("worktree").some((item) => item.to === "/settings/worktrees")).toBe(
+      false,
+    );
+    expect(searchSettings("sidebar worktree").length).toBeGreaterThan(0);
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {

@@ -18,7 +18,8 @@ export async function runCliCommand() {
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
-    throw new Error("T3 worktree removal is disabled. Use git-repo.");
+    const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
+    await removeWorktreeContents(process.argv[3]!);
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
