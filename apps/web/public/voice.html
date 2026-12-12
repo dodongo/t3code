@@ -59,6 +59,7 @@
       }
       #thread,
       #privacy,
+      #screen,
       #notice {
         color: var(--muted);
         font-size: 0.9375rem;
@@ -100,6 +101,7 @@
       #notice {
         color: var(--danger);
       }
+      #screen:empty,
       #notice:empty {
         display: none;
       }
@@ -123,7 +125,8 @@
         <p id="thread"></p>
       </header>
       <p id="state" role="status">Connecting…</p>
-      <button id="mic" aria-describedby="privacy" disabled>Start realtime voice</button>
+      <button id="mic" aria-describedby="privacy screen" disabled>Start realtime voice</button>
+      <p id="screen" role="status"></p>
       <p id="notice" role="alert"></p>
       <p id="privacy">
         T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra
@@ -176,10 +179,14 @@
         const notice = element("notice");
         const mic = element("mic");
         const encoder = new TextEncoder();
-        const decoder = new TextDecoder("utf-8", { fatal: true });
+        const hint = element("screen");
+        const autoLock = "Auto-Lock may pause the call. Keep this tab visible.";
+        const validToken = (value) => typeof value === "string" && /^[\w-]{43}$/.test(value);
         const playing = new Set();
         let playAt = 0;
         let socket;
+        let resumeToken;
+        let wakeLock;
         let context;
         let stream;
         let capture;
@@ -209,6 +216,14 @@
         }
 
         function stopAudio() {
+          hint.textContent = "";
+          if (wakeLock) {
+            wakeLock.onrelease = null;
+            wakeLock.release().catch(() => {
+              if (!wakeLock) hint.textContent = "Close this tab to let your screen sleep.";
+            });
+            wakeLock = undefined;
+          }
           for (const track of stream?.getTracks() ?? []) {
             track.onended = null;
             track.stop();
@@ -221,7 +236,10 @@
             capture = undefined;
           }
           stopSpeech();
-          context?.close().catch(() => finish("Could not close audio. Close this tab."));
+          const owner = socket;
+          context?.close().catch(() => {
+            if (socket === owner && !context) finish("Could not close audio. Close this tab.");
+          });
           context = undefined;
         }
 
@@ -229,7 +247,27 @@
           if (phase === "ended") return;
           show("ended", "Ended", reason);
           stopAudio();
+          resumeToken = undefined;
           socket?.close();
+          socket = undefined;
+        }
+
+        function pause() {
+          if (phase === "ended" || phase === "paused") return;
+          if (!resumeToken || phase === "stopping") return finish();
+          show("paused", "Paused");
+          stopAudio();
+          const previous = socket;
+          socket = undefined;
+          previous.close();
+        }
+
+        function visibility() {
+          if (document.hidden) {
+            if (phase !== "connecting") pause();
+          } else if (phase === "paused") {
+            connect(resumeToken);
+          }
         }
 
         const local =
@@ -239,32 +277,16 @@
           finish("Open your voice link over HTTPS or on this device’s loopback address.");
           return;
         }
-        if (!/^[\w-]{43}$/.test(token)) {
+        if (!validToken(token)) {
           finish("This voice link is incomplete. Open a new link from T3.");
           return;
         }
-        try {
-          socket = new WebSocket(new URL("/api/voice", location.href).href.replace(/^http/, "ws"), [
-            "voice-v1",
-            token,
-          ]);
-        } catch {
-          finish();
-          return;
-        }
-        timeout = setTimeout(
-          () => finish("Connection timed out. Open a new voice link from T3."),
-          30000,
-        );
-        socket.binaryType = "arraybuffer";
-        socket.onclose = socket.onerror = () => finish();
-        window.addEventListener("pagehide", () => finish());
-        document.addEventListener("visibilitychange", () => {
-          if (document.hidden) finish();
-        });
+        window.addEventListener("pagehide", (event) => (event.persisted ? pause() : finish()));
+        window.addEventListener("pageshow", visibility);
+        document.addEventListener("visibilitychange", visibility);
 
         function write(message) {
-          if (phase === "ended") return false;
+          if (!socket || phase === "ended") return false;
           if (socket.bufferedAmount > 32 * 1024) stalledAt ??= performance.now();
           else stalledAt = undefined;
           if (
@@ -298,7 +320,8 @@
             }
             return;
           }
-          if (phase !== "ready") return;
+          if (phase !== "ready" || document.hidden) return;
+          hint.textContent = "";
           show("starting", "Starting…");
           let audio;
           try {
@@ -314,8 +337,11 @@
                     return;
                   }
                   stream = granted;
-                  stream.getAudioTracks()[0].onended = () =>
-                    finish("Microphone disconnected. Open a new link to restart.");
+                  stream.getAudioTracks()[0].onended = () => {
+                    if (context !== audio) return;
+                    if (document.hidden) pause();
+                    else finish("Microphone disconnected. Open a new link to restart.");
+                  };
                 }),
             ]);
             if (context !== audio) return;
@@ -332,10 +358,12 @@
               channelCountMode: "explicit",
             });
             capture = node;
-            node.onprocessorerror = () =>
-              finish("Microphone processing failed. Open a new link to restart.");
+            node.onprocessorerror = () => {
+              if (capture === node)
+                finish("Microphone processing failed. Open a new link to restart.");
+            };
             node.port.onmessage = ({ data }) => {
-              if (capture !== node || phase !== "live") return;
+              if (capture !== node || phase !== "live" || document.hidden) return;
               node.port.postMessage(null);
               write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
             };
@@ -344,7 +372,27 @@
             lowpass.Q.value = -3;
             audio.createMediaStreamSource(stream).connect(lowpass).connect(node);
             node.connect(audio.destination);
-            if (write({ type: "start-realtime" })) show("live", "Listening");
+            if (document.hidden) return pause();
+            if (!write({ type: "start-realtime" })) return;
+            show("live", "Listening");
+            try {
+              const lock = await navigator.wakeLock.request("screen");
+              if (context !== audio || document.hidden) {
+                await lock.release();
+                return;
+              }
+              wakeLock = lock;
+              hint.textContent = lock.released
+                ? autoLock
+                : "Screen stays on while this tab is visible.";
+              lock.onrelease = () => {
+                if (wakeLock !== lock) return;
+                wakeLock = undefined;
+                hint.textContent = autoLock;
+              };
+            } catch {
+              if (context === audio) hint.textContent = autoLock;
+            }
           } catch (error) {
             if (phase !== "starting" || context !== audio) return;
             stopAudio();
@@ -358,7 +406,7 @@
           }
         };
 
-        function receive(message) {
+        function receive(message, credential, resuming) {
           const { type, text } = message;
           if (type === "replaced") {
             finish("A new voice session opened in T3.");
@@ -373,8 +421,15 @@
               finish("Update the voice service on your Mac and open a new link.");
               return;
             }
+            if (message.resumeToken !== undefined) {
+              if (!validToken(message.resumeToken) || message.resumeToken === credential)
+                throw new Error("Invalid resume token");
+              resumeToken = message.resumeToken;
+            }
             element("thread").textContent = message.title;
             show("ready", "Ready");
+            if (resuming) hint.textContent = "Microphone off. Tap Start to resume.";
+            if (document.hidden && resumeToken) pause();
           } else if (type === "stopped" && phase === "stopping") {
             show("ready", "Ready");
           } else if (type === "interrupt") {
@@ -382,7 +437,7 @@
           } else if (type === "notice" && typeof text === "string") {
             if (phase === "live") notice.textContent = text;
           } else if (type === "pcm" && typeof message.audio === "string") {
-            if (phase !== "live") return;
+            if (phase !== "live" || document.hidden) return;
             const bytes = Uint8Array.from(atob(message.audio), (byte) => byte.charCodeAt(0));
             if (!bytes.length || bytes.length % 2) throw new Error("Invalid PCM");
             playAt = Math.max(playAt, context.currentTime);
@@ -407,23 +462,52 @@
           }
         }
 
-        let pending = "";
-        socket.onmessage = ({ data }) => {
-          if (phase === "ended") return;
+        function connect(credential) {
+          const resuming = phase === "paused";
+          resumeToken = undefined;
+          stalledAt = undefined;
+          show("connecting", resuming ? "Reconnecting…" : "Connecting…");
           try {
-            const parts = decoder.decode(data, { stream: true }).split("\n");
-            for (let i = 0; i < parts.length && phase !== "ended"; i++) {
-              pending += parts[i];
-              if (pending.length > 128 * 1024) throw new Error("Voice message too large");
-              if (i < parts.length - 1) {
-                if (pending) receive(JSON.parse(pending));
-                pending = "";
-              }
-            }
+            socket = new WebSocket(
+              new URL("/api/voice", location.href).href.replace(/^http/, "ws"),
+              ["voice-v1", credential],
+            );
           } catch {
-            finish("Could not read the voice stream. Open a new voice link to try again.");
+            finish();
+            return;
           }
-        };
+          const current = socket;
+          timeout = setTimeout(
+            () => finish("Connection timed out. Open a new voice link from T3."),
+            30000,
+          );
+          current.binaryType = "arraybuffer";
+          current.onclose = current.onerror = () => {
+            if (socket !== current) return;
+            if (phase !== "live" && !document.hidden) return finish();
+            pause();
+            visibility();
+          };
+          const decoder = new TextDecoder("utf-8", { fatal: true });
+          let pending = "";
+          current.onmessage = ({ data }) => {
+            if (socket !== current) return;
+            try {
+              const parts = decoder.decode(data, { stream: true }).split("\n");
+              for (let i = 0; i < parts.length && socket === current; i++) {
+                pending += parts[i];
+                if (pending.length > 128 * 1024) throw new Error("Voice message too large");
+                if (i < parts.length - 1) {
+                  if (pending) receive(JSON.parse(pending), credential, resuming);
+                  pending = "";
+                }
+              }
+            } catch {
+              finish("Could not read the voice stream. Open a new voice link to try again.");
+            }
+          };
+        }
+        connect(token);
       }
     </script>
   </body>
