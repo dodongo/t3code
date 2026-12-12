@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import type {
   StorageCleanupReport,
   StorageCleanupSettings,
@@ -981,7 +982,7 @@ export function StorageCleanupSections() {
           />
         </AnimatedHeight>
       </SettingsSection>
-      <CleanupSection />
+      {!newWorktreesOff ? <CleanupSection /> : null}
       {databaseStorageNotice}
     </>
   );

@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -82,7 +82,6 @@ export function PullRequestThreadDialog({
   onPrepared,
 }: PullRequestThreadDialogProps) {
   const gt = useGT();
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);

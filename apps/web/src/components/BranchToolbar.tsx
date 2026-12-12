@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -218,7 +218,6 @@ const RunContextSelector = memo(function RunContextSelector({
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const [menuOpen, setMenuOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -722,7 +721,6 @@ export const BranchToolbar = memo(function BranchToolbar({
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const forceNewWorktree = !newWorktreesOff && requestedForceNewWorktree;
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree
@@ -732,7 +730,8 @@ export const BranchToolbar = memo(function BranchToolbar({
       : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
-  const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
+  const canUsePreviousWorktree =
+    !newWorktreesOff && !isServerThread && !envModeLocked && !forceNewWorktree;
   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
   const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
   const previousWorktreeSeed = canUsePreviousWorktree
@@ -808,7 +807,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             displayMode="panel"
             workspaceRoot={activeProject.workspaceRoot}
             forceNewWorktree={forceNewWorktree}
-            offersWorkspaceModes={showGitControls}
+            offersWorkspaceModes={showGitControls && !newWorktreesOff}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}
             envLocked={envLocked}
@@ -860,7 +859,7 @@ export const BranchToolbar = memo(function BranchToolbar({
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector
             forceNewWorktree={forceNewWorktree}
-            offersWorkspaceModes={showGitControls}
+            offersWorkspaceModes={showGitControls && !newWorktreesOff}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}
             envLocked={envLocked}

@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
@@ -18,7 +19,9 @@ const COMPOSER_SHORTCUT_KEYS = [
 ] as const satisfies readonly KeybindingCommand[];
 
 export const COMPOSER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set(
-  COMPOSER_SHORTCUT_KEYS,
+  COMPOSER_SHORTCUT_KEYS.filter(
+    (command) => !newWorktreesOff || command !== "composer.previousWorktree",
+  ),
 );
 
 const openControl =
@@ -52,7 +55,7 @@ export function composerShortcutCommands(
       if (!event.repeat) branchToolbarRef.current?.openBranchPicker();
     },
     "composer.previousWorktree": ({ event }) => {
-      if (!event.repeat) branchToolbarRef.current?.usePreviousWorktree();
+      if (!newWorktreesOff && !event.repeat) branchToolbarRef.current?.usePreviousWorktree();
     },
   } satisfies Record<(typeof COMPOSER_SHORTCUT_KEYS)[number], ChatShortcutHandler>;
 }

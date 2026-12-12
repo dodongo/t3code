@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import {
   GitCommandError,
   type EnvironmentId,
@@ -396,7 +397,8 @@ export function isWorktreeChangeBlocked(input: {
 }): boolean {
   return (
     input.nextWorktreePath !== input.currentWorktreePath &&
-    deriveCanInterruptRunningThread(true, input.runtime)
+    ((newWorktreesOff && input.nextWorktreePath !== null) ||
+      deriveCanInterruptRunningThread(true, input.runtime))
   );
 }
 

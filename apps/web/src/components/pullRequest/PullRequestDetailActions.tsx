@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import type {
   EnvironmentId,
   PullRequestAction,
@@ -98,7 +98,6 @@ export function PullRequestCheckoutMenu({
   term: ChangeRequestTermKind;
 }) {
   const gt = useGT();
-  const newWorktreesOff = useNewWorktreesOff(actingEnvironmentId);
   return (
     <Menu>
       <SharedTooltipTrigger

@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -455,7 +455,6 @@ export function usePullRequestHandoffs({
   detail: PullRequestHandoffDetail | null;
 }) {
   const newThread = useNewThreadHandler();
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId,
     cwd: detail?.workspaceRoot ?? null,

@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
@@ -68,21 +69,24 @@ export function useWorktreeSetup(input: {
   const started = startedSetup !== null && startedSetup.ownerKey === ownerKey;
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
-  const retryableRunIdsKey = [
-    ...workspacePreparationRetryRunIds(
-      serverProjection?.runs ?? [],
-      serverProjection?.turnItems ?? [],
-    ),
-  ].join("\n");
+  const retryableRunIdsKey = newWorktreesOff
+    ? ""
+    : [
+        ...workspacePreparationRetryRunIds(
+          serverProjection?.runs ?? [],
+          serverProjection?.turnItems ?? [],
+        ),
+      ].join("\n");
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
-    started ||
-      (heldSnapshot?.threadId === target.threadId && heldSnapshot.phase === "running") ||
-      (activeThread?.id === routeThreadRef.threadId &&
-        (localPreparing ||
-          runPreparing ||
-          activeThread.worktreePath !== null ||
-          retryableRunIdsKey !== ""))
+    !newWorktreesOff &&
+      (started ||
+        (heldSnapshot?.threadId === target.threadId && heldSnapshot.phase === "running") ||
+        (activeThread?.id === routeThreadRef.threadId &&
+          (localPreparing ||
+            runPreparing ||
+            activeThread.worktreePath !== null ||
+            retryableRunIdsKey !== "")))
       ? vcsEnvironment.worktreeSetup({
           environmentId: target.environmentId,
           input: { threadId: target.threadId },
@@ -148,7 +152,7 @@ export function useWorktreeSetup(input: {
     return result._tag === "Success" && result.value.cancelled;
   });
   const retryPreparation = useStableCallback((runId: RunId) => {
-    if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
+    if (newWorktreesOff || !threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,

@@ -338,7 +338,7 @@ function Panel({
   );
 }
 
-it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
+it("keeps an existing checkout when a stale forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
   const draftId = DraftId.make("multi-model-draft");
   using fixture = setup({
@@ -349,7 +349,7 @@ it("updates the draft base branch instead of checking out a previous worktree wh
       currentBranch: "t3/previous",
       refs: [
         { name: "t3/previous", current: true, isDefault: false, worktreePath },
-        { name: "feature", current: false, isDefault: false, worktreePath: null },
+        { name: "feature", current: false, isDefault: false, worktreePath: "/work/other" },
         { name: "main", current: false, isDefault: true, worktreePath: "/work/repo" },
       ],
     },
@@ -379,14 +379,16 @@ it("updates the draft base branch instead of checking out a previous worktree wh
   );
 
   const branchTrigger = page.getByRole("combobox", { name: /^Branch:/ });
-  await expect.element(branchTrigger).toHaveAccessibleName("Branch: From t3/previous");
+  await expect.element(branchTrigger).toHaveAccessibleName("Branch: t3/previous");
   await branchTrigger.click();
-  await page.getByRole("option", { name: "feature", exact: true }).click();
+  await expect
+    .element(page.getByRole("option", { name: /^feature/ }))
+    .toHaveAttribute("aria-disabled", "true");
 
-  await expect.element(branchTrigger).toHaveAccessibleName("Branch: From feature");
+  await expect.element(branchTrigger).toHaveAccessibleName("Branch: t3/previous");
   expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-    branch: "feature",
-    worktreePath: null,
+    branch: "t3/previous",
+    worktreePath,
     envMode: "worktree",
   });
 });

@@ -202,6 +202,8 @@ describe("isWorktreeChangeBlocked", () => {
     ["running", "/repo/wt-a", "/repo/wt-b", true],
     ["running", "/repo/wt-a", "/repo/wt-a", false],
     ["completed", "/repo/wt-a", null, false],
+    ["completed", null, "/repo/wt-b", true],
+    ["completed", "/repo/wt-a", "/repo/wt-b", true],
   ] as const)(
     "a %s turn moving %s -> %s is blocked: %s",
     (status, currentWorktreePath, nextWorktreePath, blocked) => {

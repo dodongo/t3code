@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -127,7 +128,6 @@ export function createNewThreadHandler(router: AnyRouter) {
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const targetServerSettings =
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
-    const newWorktreesOff = targetServerSettings.delegation?.agentWorktrees === false;
     const options =
       newWorktreesOff && requestedOptions?.envMode === "worktree" && !requestedOptions.worktreePath
         ? { ...requestedOptions, envMode: "local" as const, startFromOrigin: false }

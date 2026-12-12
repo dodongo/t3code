@@ -15,7 +15,7 @@ import { environmentSession } from "../../state/session";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 
 it.each([false, undefined, true])(
-  "offers to add task-folder worktrees only when allowed (%s)",
+  "does not offer to add task-folder worktrees (%s)",
   async (agentWorktrees) => {
     const environmentId = EnvironmentId.make("repository-sections");
     const projectId = ProjectId.make("repository-sections");
@@ -64,7 +64,6 @@ it.each([false, undefined, true])(
       .element(screen.getByText("This thread has no repository worktrees yet."))
       .toBeVisible();
     const add = screen.getByRole("button", { name: "Other repositories..." });
-    if (agentWorktrees === false) await expect.element(add).not.toBeInTheDocument();
-    else await expect.element(add).toBeVisible();
+    await expect.element(add).not.toBeInTheDocument();
   },
 );

@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
@@ -50,7 +51,7 @@ export function LabsSettingsPanel() {
         <PromptSuggestionsRow />
         <McpGatewayRow />
         <SimlockHostsRow />
-        <FastWorktreeCheckoutRow />
+        {!newWorktreesOff ? <FastWorktreeCheckoutRow /> : null}
         <AgentFeedbackRow />
       </SettingsSection>
     </SettingsPageContainer>

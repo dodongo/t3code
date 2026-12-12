@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   parseScopedThreadKey,
@@ -590,7 +591,9 @@ export function useThreadActions() {
         ? worktreePath
         : null;
     };
-    const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);
+    const orphanedWorktreePath = newWorktreesOff
+      ? null
+      : await findOrphanedWorktreePath(survivingThreads);
     const displayWorktreePath = orphanedWorktreePath
       ? formatWorktreePathForDisplay(orphanedWorktreePath)
       : null;

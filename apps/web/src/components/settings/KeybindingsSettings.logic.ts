@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
@@ -325,6 +326,8 @@ export function buildKeybindingRows(
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
     sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
+  if (newWorktreesOff)
+    keybindings = keybindings.filter((binding) => binding.command !== "composer.previousWorktree");
   const previewLabels = keybindings.map(() => new Set<string>());
   for (const composerRequiresModifier of modifierModes) {
     const laterBindings = new Set<string>();
@@ -481,6 +484,7 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
+  if (newWorktreesOff) commands.delete("composer.previousWorktree");
   return [...commands].toSorted((left, right) =>
     compareCommands(left, right, (command) => commandLabel(command, resolve)),
   );

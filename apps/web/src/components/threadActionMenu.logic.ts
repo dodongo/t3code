@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import type { ContextMenuItem, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
@@ -114,6 +115,7 @@ export interface ThreadActionMenuState {
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
+  readonly worktreePath?: string | null;
   readonly projectFilter: {
     readonly label: string;
     readonly isActive: boolean;
@@ -251,7 +253,7 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.branch
+    ...(state.branch && !(newWorktreesOff && state.worktreePath)
       ? [
           {
             id: "new-thread-on-branch" as const,

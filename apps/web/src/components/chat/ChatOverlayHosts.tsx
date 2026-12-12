@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import type {
   EnvironmentId,
   MessageId,
@@ -230,7 +231,7 @@ export function RevertConfirmHost(props: {
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
   // Only a missing snapshot depends on the task folder: its repositories may still restore.
   const taskFolderQuery = useEnvironmentQuery(
-    checkpoint?.status === "missing" && props.taskFolderPath !== null
+    !newWorktreesOff && checkpoint?.status === "missing" && props.taskFolderPath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
           input: { worktreePath: props.taskFolderPath },
@@ -239,7 +240,7 @@ export function RevertConfirmHost(props: {
   );
   const fileRestore =
     // The server refuses file restore outside an isolated worktree.
-    props.projection === null || props.worktreePath === null
+    newWorktreesOff || props.projection === null || props.worktreePath === null
       ? null
       : rewindFileRestore({
           projection: props.projection,
@@ -282,17 +283,19 @@ export function RevertConfirmHost(props: {
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button
-            variant="destructive-outline"
-            disabled={fileRestore === null}
-            onClick={() => confirm(true)}
-          >
-            {fileRestore === "repositories" ? (
-              <T>Revert repositories too</T>
-            ) : (
-              <T>Revert files too</T>
-            )}
-          </Button>
+          {!newWorktreesOff ? (
+            <Button
+              variant="destructive-outline"
+              disabled={fileRestore === null}
+              onClick={() => confirm(true)}
+            >
+              {fileRestore === "repositories" ? (
+                <T>Revert repositories too</T>
+              ) : (
+                <T>Revert files too</T>
+              )}
+            </Button>
+          ) : null}
           <Button onClick={() => confirm(false)}>
             <T>Revert and keep changes</T>
           </Button>

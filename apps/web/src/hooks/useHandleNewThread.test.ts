@@ -297,7 +297,7 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
-  it("opens the draft before the project file is read, then applies its workspace default", async () => {
+  it("keeps drafts local even if the project file requests worktrees", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     const opened = await useNewThreadHandler()({
       environmentId: "environment-ssh",
@@ -315,16 +315,13 @@ describe.each([
 
     testState.discoverBranch("main");
     const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
-    expect(pendingDefault).not.toBeNull();
+    expect(pendingDefault).toBeNull();
     testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
     await pendingDefault;
 
     expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
 
-    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
-      envMode: "worktree",
-      startFromOrigin: false,
-    });
+    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
   });
 });
 

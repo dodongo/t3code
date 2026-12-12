@@ -442,23 +442,13 @@ describe("thread action permissions", () => {
     }
   }
 
-  async function expectWorktreeDelete(expected: "removed" | "kept") {
+  async function expectWorktreeDelete() {
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    if (expected === "removed") {
-      expect(state.confirm).toHaveBeenCalledOnce();
-      expect(state.requests.map((request) => request.action)).toEqual([
-        "stopSession",
-        "delete",
-        "removeWorktree",
-        "refreshStatus",
-      ]);
-      return;
-    }
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   }
 
-  it("offers to delete the worktree that only its side chats and subagents share", async () => {
+  it("keeps the worktree that only its side chats and subagents share", async () => {
     const sideChatId = ThreadId.make("side-chat");
     const subagentId = ThreadId.make("subagent");
     seedWorktreeThread([
@@ -474,11 +464,11 @@ describe("thread action permissions", () => {
     ]);
     const sideChatRef = scopeThreadRef(secondary, sideChatId);
     setThreadDetailsExpanded(sideChatRef, "issues", true);
-    await expectWorktreeDelete("removed");
+    await expectWorktreeDelete();
     expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
   });
 
-  it("offers to delete the worktree when idle subagents are omitted from the shell, and keeps it if family lookup fails", async () => {
+  it("keeps the worktree when idle subagents are omitted from the shell, and keeps it if family lookup fails", async () => {
     state.serverConfig.shellThreadFamilies = true;
     seedWorktreeThread();
     const subagentId = ThreadId.make("idle-subagent");
@@ -494,16 +484,16 @@ describe("thread action permissions", () => {
         lineage: { parentThreadId: subagentId, relationshipToParent: "subagent" },
       },
     ];
-    await expectWorktreeDelete("removed");
+    await expectWorktreeDelete();
 
     state.familyLookupFails = true;
     state.confirm.mockClear();
     state.requests = [];
-    await expectWorktreeDelete("kept");
+    await expectWorktreeDelete();
   });
 
   it("keeps the worktree when a regular fork child shares it", async () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);
-    await expectWorktreeDelete("kept");
+    await expectWorktreeDelete();
   });
 });

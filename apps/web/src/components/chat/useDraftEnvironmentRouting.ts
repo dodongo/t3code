@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -89,7 +90,9 @@ function readDestinationWorkspace(draft: DraftSessionState, projectRef: ScopedPr
 
 // The base a new worktree starts from follows the draft to another machine when it exists there.
 function worktreeBase(draft: DraftSessionState) {
-  return draft.envMode === "worktree" && draft.worktreePath === null ? draft.branch : null;
+  return !newWorktreesOff && draft.envMode === "worktree" && draft.worktreePath === null
+    ? draft.branch
+    : null;
 }
 
 function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) {
@@ -280,7 +283,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const projectRef = scopeProjectRef(target.environmentId, target.projectId);
       const moved = changesProject(originalDraft, projectRef);
       const workspace = moved ? await readDestinationWorkspace(originalDraft, projectRef) : {};
-      const isWorktree = (workspace.envMode ?? originalDraft.envMode) === "worktree";
+      const isWorktree =
+        !newWorktreesOff && (workspace.envMode ?? originalDraft.envMode) === "worktree";
       const branch =
         isWorktree && (moved || originalDraft.branch === null)
           ? await readWorktreeBase(projectRef, originalDraft.branch)
@@ -533,7 +537,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return retarget(destination, triagePrompt);
       }
       const workspace: Partial<Pick<DraftSessionState, "envMode" | "startFromOrigin">> =
-        currentDraft.workspaceExplicit || currentDraft.worktreePath !== null
+        (!newWorktreesOff && currentDraft.workspaceExplicit) || currentDraft.worktreePath !== null
           ? {}
           : defaultWorkspace;
       if (triagePrompt !== undefined) {

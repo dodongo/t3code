@@ -1,3 +1,4 @@
+import { newWorktreesOff } from "../../fork/useNewWorktreesOff";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -197,7 +198,9 @@ export function settingsNavGroups(
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
+    paths: group.paths.filter(
+      (path) => !hidden.has(path) && (!newWorktreesOff || path !== "/settings/worktrees"),
+    ),
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
@@ -271,7 +274,7 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
-const SETTINGS_SEARCH_ITEMS = [
+const ALL_SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -1645,6 +1648,15 @@ const SETTINGS_SEARCH_ITEMS = [
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
+const SETTINGS_SEARCH_ITEMS = ALL_SETTINGS_SEARCH_ITEMS.filter(
+  (item) =>
+    !newWorktreesOff ||
+    (item.to !== "/settings/worktrees" &&
+      item.id !== "worktree-fast-checkout" &&
+      item.id !== "storage-delete-now" &&
+      item.id !== "keybinding-composer.previousWorktree"),
+);
+
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
@@ -1844,7 +1856,8 @@ export function searchSettings(
   translate: (message: string | Msg) => string = mFallback,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
-  if (normalizedQuery.length === 0) return [];
+  if (normalizedQuery.length === 0 || (newWorktreesOff && normalizedQuery.includes("worktree")))
+    return [];
   const queryTokens = normalizedQuery.split(" ");
 
   return settingsForThisPlatform(items)

@@ -1,4 +1,4 @@
-import { useNewWorktreesOff } from "../fork/useNewWorktreesOff";
+import { newWorktreesOff } from "../fork/useNewWorktreesOff";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -595,7 +595,6 @@ export default function ChatView(props: ChatViewProps) {
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
   } = props;
-  const newWorktreesOff = useNewWorktreesOff(environmentId);
   const embedded = parentPanel !== undefined;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
