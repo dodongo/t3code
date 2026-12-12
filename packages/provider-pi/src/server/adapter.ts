@@ -49,6 +49,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
+import {
+  backgroundWorkNotification,
+  type BackgroundWorkReport,
+} from "@t3tools/provider-core/server/notification";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   parsePiCompactCommand,
@@ -810,6 +814,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
+      const codemodeTasks = new Map<
+        string,
+        {
+          readonly id: string;
+          acceptance?: PiRpcRecord;
+          outcome?: "completed" | "failed" | "cancelled";
+        }
+      >();
+      const codemodeReports: BackgroundWorkReport[] = [];
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
         for (const toolTurn of openTools.values()) {
@@ -1623,7 +1636,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // Pi tags every phase of a call made through ctx.executeTool, such as from a codemode script.
         const parentToolCallId = recordString(event, "parentToolCallId");
         if (toolCallId === undefined) return;
-        if (phase === "end") {
+        const task = codemodeTasks.get(toolCallId);
+        const details = recordField(event["result"], "details");
+        const handoff =
+          phase === "end" &&
+          task !== undefined &&
+          toolName === "mcp__codemode__codemode" &&
+          event["isError"] !== true &&
+          recordField(details, "background") === true &&
+          recordString(details, "execId") === task.id;
+        if (handoff && task.outcome === undefined) {
+          task.acceptance = event;
+        } else if (phase === "end") {
+          codemodeTasks.delete(toolCallId);
           openTools.delete(toolCallId);
         } else if (!openTools.has(toolCallId)) {
           openTools.set(toolCallId, turn);
@@ -1639,17 +1664,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
         turn.toolStartedAt.set(toolCallId, startedAt);
-        const completed = phase === "end";
+        const completed = phase === "end" && (!handoff || task.outcome !== undefined);
         const isError = event["isError"] === true;
-        const resultRecord = completed ? event["result"] : event["partialResult"];
+        const resultRecord = phase === "end" ? event["result"] : event["partialResult"];
         const outputText = contentText(recordField(resultRecord, "content"));
-        const status = completed
-          ? isError
-            ? turn.interrupted
-              ? "interrupted"
-              : "failed"
-            : "completed"
-          : "running";
+        const status = handoff
+          ? (task.outcome ?? "running")
+          : completed
+            ? isError
+              ? turn.interrupted
+                ? "interrupted"
+                : "failed"
+              : "completed"
+            : "running";
         const base = baseItemFields(turn, toolCallId, startedAt, emittedAt, parentToolCallId);
         yield* emitItemNode(
           turn,
@@ -2525,10 +2552,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           ["select", "confirm", "input", "editor"].includes(String(event["method"]));
         // Updates/completions for an already-open tool call belong to its originating turn even
         // after that turn settled or while a later native wake is buffered.
-        const openToolCallId =
-          event["type"] === "tool_execution_update" || event["type"] === "tool_execution_end"
-            ? recordString(event, "toolCallId")
+        const widget =
+          event["type"] === "extension_ui_request" &&
+          event["method"] === "setWidget" &&
+          event["widgetKey"] === "t3-codemode" &&
+          Array.isArray(event["widgetLines"])
+            ? event["widgetLines"]
             : undefined;
+        const openToolCallId =
+          widget && typeof widget[0] === "string"
+            ? widget[0]
+            : event["type"] === "tool_execution_update" || event["type"] === "tool_execution_end"
+              ? recordString(event, "toolCallId")
+              : undefined;
         const openToolTurn =
           openToolCallId === undefined ? undefined : openTools.get(openToolCallId);
         if (
@@ -2546,8 +2582,43 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         const state = threadState;
         const turn = state?.activeTurn ?? null;
+        if (widget) {
+          const [, id, status, delivery] = widget;
+          if (
+            openToolCallId === undefined ||
+            openToolTurn === undefined ||
+            typeof id !== "string" ||
+            !/^ex[0-9]+$/u.test(id) ||
+            (delivery !== "wake" && delivery !== "inline")
+          )
+            return;
+          const task = codemodeTasks.get(openToolCallId);
+          if (status === "running" && task === undefined) {
+            codemodeTasks.set(openToolCallId, { id });
+            return;
+          }
+          if (
+            task?.id !== id ||
+            task.outcome !== undefined ||
+            (status !== "succeeded" && status !== "failed" && status !== "cancelled")
+          )
+            return;
+          task.outcome = status === "succeeded" ? "completed" : status;
+          if (task.acceptance !== undefined) {
+            yield* emitToolItem(openToolTurn, task.acceptance, "end");
+            if (delivery === "wake" && turn === null && pendingWake === null) {
+              codemodeReports.push({
+                kind: "background_task",
+                label: `codemode ${id}`,
+                outcome: task.outcome,
+              });
+            }
+          }
+          return;
+        }
         switch (event["type"]) {
           case "agent_start": {
+            const notification = backgroundWorkNotification(codemodeReports.splice(0));
             if (
               turn === null &&
               state?.providerThread.appThreadId != null &&
@@ -2567,7 +2638,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   threadId: state.providerThread.appThreadId,
                   providerThreadId: state.providerThread.id,
                   driver: PI_PROVIDER,
-                  detail: null,
+                  detail: notification?.summary ?? null,
+                  ...(notification === null ? {} : { notification }),
                   delivery: "adapter_buffered",
                   dispatchIfCurrent: (dispatch) =>
                     sessionEventPermit.withPermits(1)(
@@ -3174,6 +3246,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 pendingPromptResponsesDrained === null;
               closed = true;
               openTools.clear();
+              codemodeTasks.clear();
               if (pendingPromptResponsesDrained !== null)
                 yield* Deferred.fail(
                   pendingPromptResponsesDrained,

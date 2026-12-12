@@ -2838,6 +2838,103 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { status: "succeeded", outcome: "completed" },
+    { status: "failed", outcome: "failed" },
+    { status: "cancelled", outcome: "cancelled" },
+    { status: "inline", outcome: "failed" },
+    { status: "legacy", outcome: "completed" },
+  ])("tracks codemode handoff and reports $status only for its own wake", ({ status, outcome }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const offers =
+        yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        {
+          offer: (request) => Queue.offer(offers, request).pipe(Effect.asVoid),
+        },
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const takeToolItem = (toolCallId: string) =>
+        takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === toolCallId,
+        ).pipe(
+          Effect.flatMap((event) =>
+            event.type === "turn_item.updated"
+              ? Effect.succeed(event.turnItem)
+              : Effect.die("Expected turn_item.updated"),
+          ),
+        );
+
+      yield* startTurn(runtime, providerThread, "default", [], "first", undefined, 1);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      const toolCallId = "call_code";
+      const toolName = "mcp__codemode__codemode";
+      const report = (state: string, delivery: string, id = "ex7") =>
+        fake.emit({
+          type: "extension_ui_request",
+          method: "setWidget",
+          widgetKey: "t3-codemode",
+          widgetLines: [toolCallId, id, state, delivery],
+        });
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId,
+        toolName,
+        args: { code: "private()" },
+      });
+      const original = yield* takeToolItem(toolCallId);
+      if (status !== "legacy") yield* report("running", "inline");
+      if (status === "inline") yield* report("failed", "inline");
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId,
+        toolName,
+        isError: false,
+        result: {
+          details: { background: true, execId: "ex7" },
+          content: [{ type: "text", text: "accepted" }],
+        },
+      });
+      const accepted = yield* takeToolItem(toolCallId);
+      const live = status !== "legacy" && status !== "inline";
+      assert.equal(accepted.status, live ? "running" : outcome);
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.equal(yield* runtime.hasPendingBackgroundWorkForThread!(providerThread), live);
+      if (live) {
+        yield* report("failed", "wake", "ex8");
+        yield* report(status, "wake");
+        const final = yield* takeToolItem(toolCallId);
+        assert.equal(final.status, outcome);
+        assert.equal(final.id, original.id);
+        assert.equal(final.runId, original.runId);
+        assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+      }
+      yield* report("failed", "wake");
+      yield* fake.emit({ type: "agent_start" });
+      const offer = yield* Queue.take(offers);
+      assert.equal(offer.notification?.outcome, live ? outcome : undefined);
+      if (live) {
+        assert.include(offer.notification!.summary, "codemode ex7");
+        assert.notInclude(offer.notification!.summary, "private");
+        assert.equal(offer.detail, offer.notification!.summary);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect(
     "routes late tool_execution_end to its originating turn during a buffered wake or newer turn",
     () =>
