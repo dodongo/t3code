@@ -113,6 +113,7 @@ export interface PiRpcSpawnOptions {
   readonly args: ReadonlyArray<string>;
   readonly cwd: string | undefined;
   readonly env: NodeJS.ProcessEnv;
+  readonly mcpApps?: boolean;
 }
 
 export interface PiRpcConnection {
@@ -171,11 +172,11 @@ function makeJsonlFramer() {
 }
 
 // Report the observed length before LF arrives; an unterminated response can time out first.
-const logDroppedPiRecords = (droppedLengths: ReadonlyArray<number>) =>
+const logDroppedPiRecords = (droppedLengths: ReadonlyArray<number>, channel: "stdout" | "fd4") =>
   Effect.forEach(
     droppedLengths,
     (recordLength) =>
-      Effect.logWarning("Dropping oversized pi stdout record.", {
+      Effect.logWarning(`Dropping oversized pi ${channel} record.`, {
         recordLength,
         maxRecordLength: MAX_PI_RECORD_CHARS,
       }),
@@ -233,6 +234,37 @@ const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
   kill("SIGKILL");
 });
 
+const makeTransport = Effect.gen(function* () {
+  const pendingRequests = new Map<string, PendingPiRequest>();
+  const outgoing = yield* Queue.unbounded<Uint8Array, PiRpcError>();
+  const down = yield* Deferred.make<never, PiRpcError>();
+  const fail = Effect.fn("PiRpc.failTransport")(function* (error: PiRpcError) {
+    const claimed = yield* Deferred.fail(down, error);
+    if (!claimed) return false;
+    for (const [key, pending] of pendingRequests) {
+      pendingRequests.delete(key);
+      yield* Deferred.fail(pending.deferred, error);
+    }
+    yield* Queue.fail(outgoing, error);
+    yield* Queue.shutdown(outgoing);
+    return true;
+  });
+
+  const send =
+    /* Protocol records and writes include streaming deltas; avoid a span per record. */
+    Effect.fnUntraced(function* (record: PiRpcRecord): Effect.fn.Return<void, PiRpcError> {
+      const accepted = yield* Queue.offer(
+        outgoing,
+        new TextEncoder().encode(`${encodeJsonLine(record)}\n`),
+      );
+      if (!accepted) {
+        return yield* Deferred.await(down);
+      }
+    });
+
+  return { pendingRequests, outgoing, down, send, fail };
+});
+
 export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSpawnOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
@@ -245,8 +277,11 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-        env: options.env,
+        env: { ...options.env, T3_PI_MCP_APPS: options.mcpApps ? "1" : undefined },
         extendEnv: false,
+        additionalFds: options.mcpApps
+          ? { fd3: { type: "input" }, fd4: { type: "output" } }
+          : undefined,
         shell: spawnCommand.shell,
         detached: platform !== "win32",
         // On stdin EOF Pi quits without its SIGTERM handler, so the later SIGTERM kills it mid-cleanup.
@@ -314,32 +349,26 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   // Register teardown immediately after spawn so interrupted setup cannot leak a detached process.
   yield* Scope.addFinalizer(scope, terminateProcess.pipe(Effect.ignore, Effect.uninterruptible));
 
-  const pendingRequests = new Map<string, PendingPiRequest>();
   const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
-  const outgoing = yield* Queue.unbounded<Uint8Array, PiRpcError>();
-  const transportDown = yield* Deferred.make<never, PiRpcError>();
+  const pi = yield* makeTransport;
+  const apps = options.mcpApps ? yield* makeTransport : undefined;
   const exitDeferred = yield* Deferred.make<number, PiRpcError>();
   let nextRequestId = 0;
   let sessionCwd: string | undefined;
 
-  const failTransport = Effect.fn("PiRpc.failTransport")(function* (error: PiRpcError) {
-    const claimed = yield* Deferred.fail(transportDown, error);
-    if (!claimed) return;
-    for (const [key, pending] of pendingRequests) {
-      pendingRequests.delete(key);
-      yield* Deferred.fail(pending.deferred, error);
-    }
-    yield* Queue.fail(outgoing, error);
+  const failConnection = Effect.fn("PiRpc.failConnection")(function* (error: PiRpcError) {
+    if (!(yield* pi.fail(error))) return;
+    if (apps) yield* apps.fail(error);
     yield* Queue.fail(events, error);
   });
 
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
-    Effect.fnUntraced(function* (record: PiRpcRecord) {
+    Effect.fnUntraced(function* (transport: typeof pi, record: PiRpcRecord) {
       if (record["type"] === "response" && typeof record["id"] === "string") {
-        const pending = pendingRequests.get(record["id"]);
+        const pending = transport.pendingRequests.get(record["id"]);
         if (pending !== undefined) {
-          pendingRequests.delete(record["id"]);
+          transport.pendingRequests.delete(record["id"]);
           if (record["success"] === true) {
             yield* Deferred.succeed(pending.deferred, record["data"]);
           } else {
@@ -355,6 +384,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
           return;
         }
       }
+      if (transport !== pi) return;
       if (
         record["type"] === "extension_ui_request" &&
         record["method"] === "setStatus" &&
@@ -380,36 +410,42 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     Effect.forkIn(scope),
   );
 
-  yield* Effect.gen(function* () {
+  const read = Effect.fn("PiRpc.read")(function* (
+    source: typeof child.stdout,
+    transport: typeof pi,
+  ) {
+    const channel = transport === pi ? "stdout" : "fd4";
     const frame = makeJsonlFramer();
-    yield* child.stdout.pipe(
+    yield* source.pipe(
       Stream.decodeText(),
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
           const { lines, droppedLengths } = frame(chunk);
-          yield* logDroppedPiRecords(droppedLengths);
+          yield* logDroppedPiRecords(droppedLengths, channel);
           for (const line of lines) {
             const record = parsePiRecord(line);
             if (record === undefined) {
-              yield* Effect.logDebug("Dropping non-JSON pi stdout line.", {
+              yield* Effect.logDebug(`Dropping non-JSON pi ${channel} line.`, {
                 lineLength: line.length,
               });
               continue;
             }
-            yield* routeRecord(record);
+            yield* routeRecord(transport, record);
           }
         }),
       ),
     );
     const flushed = frame("\n");
-    yield* logDroppedPiRecords(flushed.droppedLengths);
+    yield* logDroppedPiRecords(flushed.droppedLengths, channel);
     for (const line of flushed.lines) {
       const trailing = parsePiRecord(line);
-      if (trailing !== undefined) yield* routeRecord(trailing);
+      if (trailing !== undefined) yield* routeRecord(transport, trailing);
     }
-  }).pipe(
+  });
+
+  yield* read(child.stdout, pi).pipe(
     Effect.matchCauseEffect({
-      onFailure: (cause) => failTransport(new PiRpcError({ operation: "read", cause })),
+      onFailure: (cause) => failConnection(new PiRpcError({ operation: "read", cause })),
       // The enclosing operation owns the span for this inline handler.
       onSuccess: Effect.fnUntraced(function* () {
         // Claim stdout-close diagnosis before waiting so broken stdin cannot replace the exit error.
@@ -426,7 +462,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
               Effect.orElseSucceed(() => Option.none<number>()),
             );
-        return yield* failTransport(
+        return yield* failConnection(
           new PiRpcError({
             operation: "read",
             detail: describePiStdoutClosure(
@@ -452,27 +488,30 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   );
 
   // Start the reader first so stdout-close diagnosis can win over broken-pipe stdin.
-  yield* Stream.fromQueue(outgoing).pipe(
+  yield* Stream.fromQueue(pi.outgoing).pipe(
     Stream.run(child.stdin),
     Effect.catchCause((cause) =>
       diagnosingStdoutClose
         ? Effect.void
-        : failTransport(new PiRpcError({ operation: "write", cause })),
+        : failConnection(new PiRpcError({ operation: "write", cause })),
     ),
     Effect.forkIn(scope),
   );
 
-  const send =
-    /* Protocol records and writes include streaming deltas; avoid a span per record. */
-    Effect.fnUntraced(function* (record: PiRpcRecord): Effect.fn.Return<void, PiRpcError> {
-      const accepted = yield* Queue.offer(
-        outgoing,
-        new TextEncoder().encode(`${encodeJsonLine(record)}\n`),
-      );
-      if (!accepted) {
-        return yield* Deferred.await(transportDown);
-      }
-    });
+  if (apps) {
+    yield* Effect.raceFirst(
+      read(child.getOutputFd(4), apps),
+      Stream.run(Stream.fromQueue(apps.outgoing), child.getInputFd(3)),
+    ).pipe(
+      Effect.matchCauseEffect({
+        onFailure: (cause) =>
+          apps.fail(new PiRpcError({ operation: "t3_mcp_app", detail: "app pipe failed", cause })),
+        onSuccess: () =>
+          apps.fail(new PiRpcError({ operation: "t3_mcp_app", detail: "app pipe closed" })),
+      }),
+      Effect.forkIn(scope),
+    );
+  }
 
   const request = Effect.fn("PiRpc.request")(function* (
     record: PiRpcRecord,
@@ -480,13 +519,17 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
     if (record["type"] === "new_session" || record["type"] === "switch_session")
       sessionCwd = undefined;
+    const transport = record["type"] === "t3_mcp_app" ? apps : pi;
+    if (!transport) {
+      return yield* new PiRpcError({ operation: "t3_mcp_app", detail: "app pipe disabled" });
+    }
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
-    pendingRequests.set(id, { deferred });
-    yield* send({ ...record, id }).pipe(
-      Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),
-    );
-    return yield* Effect.raceFirst(Deferred.await(deferred), Deferred.await(transportDown)).pipe(
+    transport.pendingRequests.set(id, { deferred });
+    const response = Effect.raceFirst(
+      Deferred.await(deferred),
+      Deferred.await(transport.down),
+    ).pipe(
       Effect.timeoutOrElse({
         duration: Duration.millis(timeoutMs),
         orElse: () =>
@@ -497,20 +540,27 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
             }),
           ),
       }),
-      Effect.onInterrupt(() => Effect.sync(() => pendingRequests.delete(id))),
-      Effect.onError(() => Effect.sync(() => pendingRequests.delete(id))),
+    );
+    return yield* transport.send({ ...record, id }).pipe(
+      Effect.andThen(response),
+      Effect.onError(() => Effect.sync(() => transport.pendingRequests.delete(id))),
     );
   });
 
   return {
-    send,
+    send: (record: PiRpcRecord) =>
+      record["type"] === "t3_mcp_app"
+        ? Effect.fail(
+            new PiRpcError({ operation: "t3_mcp_app", detail: "app calls require request()" }),
+          )
+        : pi.send(record),
     request,
     get sessionCwd() {
       return sessionCwd;
     },
     events,
     exited: Deferred.await(exitDeferred),
-    terminate: failTransport(
+    terminate: failConnection(
       new PiRpcError({ operation: "terminate", detail: "pi process was stopped" }),
     ).pipe(Effect.andThen(terminateProcess), Effect.ignore, Effect.uninterruptible),
   } satisfies PiRpcConnection;
