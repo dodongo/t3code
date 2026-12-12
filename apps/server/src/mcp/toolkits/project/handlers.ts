@@ -13,7 +13,7 @@ import {
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
 import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
-import { checkLaunchWorkspace } from "../../../fork/mcp/agentToolGuards.ts";
+import { checkImportWorkspace, checkLaunchWorkspace } from "../../../fork/mcp/agentToolGuards.ts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -335,6 +335,14 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      yield* checkLaunchWorkspace({
+        workspaceStrategy: input.workspaceStrategy,
+        replaying,
+        hasMessage: input.message !== undefined || attachments.length > 0,
+        messageId,
+        loadRuns: () =>
+          context.threads.getThreadRecords(threadId, ["runs"]).pipe(Effect.mapError(unavailable)),
+      });
       const workspaceStrategy =
         project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
           ? {
@@ -345,14 +353,6 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             }
           : input.workspaceStrategy;
-      yield* checkLaunchWorkspace({
-        workspaceStrategy,
-        replaying,
-        hasMessage: input.message !== undefined || attachments.length > 0,
-        messageId,
-        loadRuns: () =>
-          context.threads.getThreadRecords(threadId, ["runs"]).pipe(Effect.mapError(unavailable)),
-      });
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
@@ -650,6 +650,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "A bundle lands in a new worktree; omit worktreePath.",
           });
+        yield* checkImportWorkspace(input);
         const worktreePath =
           input.worktreePath === undefined
             ? undefined

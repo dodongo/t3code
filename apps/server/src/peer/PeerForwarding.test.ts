@@ -5,6 +5,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   managedPolicyDeniedMessage,
+  OrchestratorMcpFailure,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestratorMcpThreadImportInput,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type SourceControlCloneRepositoryInput,
@@ -44,6 +47,10 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { clientScope } from "../mcp/toolkits/core.test-support.ts";
+import { rootOnly } from "../fork/mcp/workspace.test-support.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
@@ -416,7 +423,12 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    call,
+    callAsClient,
+    tools: server.tools,
+  };
 });
 
 const failureOf = (result: McpSchema.CallToolResult) => {
@@ -611,6 +623,109 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       expect(first).not.toContain("same-key");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("describes only supported checkout choices to an agent with root-only hooks", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { tools } = yield* makeLaptop.pipe(Effect.provide(rootOnly));
+      for (const name of ["delegate_task", "create_threads", "t3_thread_launch"]) {
+        const tool = tools.find((entry) => entry.tool.name === name)?.tool;
+        expect(tool).toBeDefined();
+        expect
+          .soft(JSON.stringify([tool?.description, tool?.inputSchema]))
+          .not.toContain("worktree");
+      }
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("pins forwarded launches to root before an older peer can choose a worktree", () =>
+  Effect.gen(function* () {
+    const sent: unknown[] = [];
+    const makeForwarding = PeerForwarding.PeerForwarding.pipe(
+      Effect.provide(
+        PeerForwarding.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeCrypto.layer,
+              Layer.mock(ThreadManagement.ThreadManagementService)({}),
+              Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(true) }),
+              Layer.mock(PeerMcpClient.PeerMcpClient)({
+                call: (input) => {
+                  sent.push(input.arguments);
+                  return Effect.fail(
+                    new OrchestratorMcpFailure({ code: "orchestration_error", message: "Offline" }),
+                  );
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const forwarding = yield* makeForwarding;
+    const background = yield* makeForwarding.pipe(Effect.provide(rootOnly));
+    const launch = (
+      workspaceStrategy?: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+      scratch = false,
+    ) =>
+      forwarding
+        .call(
+          clientScope("full-access"),
+          ProjectToolkit.tools.t3_thread_launch,
+          box.environmentId,
+          {
+            title: "Review",
+            ...(scratch ? { scratch } : { projectId: boxProject }),
+            ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+          },
+        )
+        .pipe(Effect.flip);
+    yield* launch();
+    yield* launch().pipe(Effect.provide(rootOnly));
+    yield* launch(undefined, true).pipe(Effect.provide(rootOnly));
+    expect.soft(sent).toEqual([
+      { title: "Review", projectId: boxProject },
+      { title: "Review", projectId: boxProject, workspaceStrategy: { type: "root" } },
+      { title: "Review", scratch: true },
+    ]);
+    for (const strategy of [
+      { type: "worktree", baseRef: "main" },
+      { type: "existing_worktree", worktreePath: "/repo.worktrees/1" },
+    ] as const) {
+      const refused = yield* launch(strategy).pipe(Effect.provide(rootOnly));
+      expect.soft(refused.code).toBe("invalid_request");
+    }
+    const move = (workspace: Pick<OrchestratorMcpThreadImportInput, "worktreePath" | "bundle">) =>
+      background
+        .call(
+          clientScope("full-access"),
+          ProjectToolkit.tools.t3_thread_import,
+          box.environmentId,
+          {
+            source: {
+              environmentId: laptop.environmentId,
+              threadId: usersThread,
+              handoffId: "handoff",
+            },
+            projectId: boxProject,
+            title: "Moved",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            messages: [],
+            ...workspace,
+          },
+        )
+        .pipe(Effect.flip);
+    for (const workspace of [
+      { worktreePath: "/repo.worktrees/1" },
+      { bundle: { attachmentId: "upload", branch: null, tip: "tip", snapshot: "snapshot" } },
+    ]) {
+      expect.soft((yield* move(workspace)).code).toBe("invalid_request");
+    }
+    expect((yield* move({})).message).toBe("Offline");
+    expect(sent).toHaveLength(4);
+  }),
 );
 
 it.effect("launches in a linked environment with the caller's modes, retry-safe", () =>

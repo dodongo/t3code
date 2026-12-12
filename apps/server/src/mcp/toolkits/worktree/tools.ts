@@ -14,10 +14,6 @@ import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
-import {
-  hiddenFromOutsideClientsWhileAgentWorktreesOff,
-  hiddenWhileAgentWorktreesOff,
-} from "../../../fork/agentWorktrees/visibility.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 
@@ -43,7 +39,7 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsWhileAgentWorktreesOff);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   description:
@@ -62,7 +58,7 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClientsWhileAgentWorktreesOff);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorktreeListTool = Tool.make("t3_worktree_list", {
   description:
@@ -87,8 +83,7 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
   ],
 })
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, hiddenWhileAgentWorktreesOff);
+  .annotate(Tool.Destructive, false);
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,

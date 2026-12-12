@@ -20,8 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
-import { ForkHooks } from "../../../fork/ForkHooks.ts";
-import { makeAgentWorkspace } from "../../../fork/agentWorktrees/policy.ts";
+import { rootOnly } from "../../../fork/mcp/workspace.test-support.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -268,26 +267,12 @@ it.live("agent worktree policy refuses handoff before creating a checkout", () =
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, worktreeList, setupScriptRuns }) =>
       Effect.gen(function* () {
-        const { getSettings } = yield* ServerSettings.ServerSettingsService;
         const before = yield* worktreeList;
-        const result = yield* handoff.pipe(
-          Effect.provideService(ForkHooks, {
-            agentWorkspace: makeAgentWorkspace(getSettings),
-            beforeAgentRun: ForkHooks.allowAgentRun,
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-          }),
-        );
+        const result = yield* handoff.pipe(Effect.provide(rootOnly));
         assert.include(result.message, "git-repo");
         assert.deepEqual(yield* worktreeList, before);
         assert.deepEqual(setupScriptRuns, []);
-      }).pipe(
-        Effect.provide(
-          ServerSettings.layerTest({
-            delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
-          }),
-        ),
-      ),
+      }),
   ),
 );
 

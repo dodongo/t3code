@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import { ForkHooks } from "../ForkHooks.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
@@ -49,6 +51,35 @@ export const guardAgentThreadRun = Effect.fnUntraced(function* (
   });
 });
 
+export const checkImportWorkspace = (input: {
+  readonly worktreePath?: unknown;
+  readonly bundle?: unknown;
+}) =>
+  input.worktreePath !== undefined || input.bundle !== undefined
+    ? checkAgentWorkspace({ request: "explicit" }).pipe(Effect.asVoid)
+    : Effect.void;
+
+export const forwardedWorkspace = Effect.gen(function* () {
+  const hooks = yield* Effect.serviceOption(ForkHooks);
+  return (tool: string, args: Record<string, unknown>) => {
+    if (tool !== "t3_thread_launch" && tool !== "t3_thread_import") return Effect.void;
+    const check = Effect.gen(function* () {
+      if (tool === "t3_thread_import") return yield* checkImportWorkspace(args);
+      const strategy = args.workspaceStrategy;
+      if (Predicate.hasProperty(strategy, "type") && strategy.type !== "root") {
+        yield* checkAgentWorkspace({ request: "explicit" });
+      } else if (
+        strategy === undefined &&
+        args.scratch !== true &&
+        (yield* checkAgentWorkspace({ request: "default" })) === "root"
+      ) {
+        args.workspaceStrategy = { type: "root" };
+      }
+    });
+    return Option.isSome(hooks) ? Effect.provideService(check, ForkHooks, hooks.value) : check;
+  };
+});
+
 export const checkLaunchWorkspace = Effect.fnUntraced(function* <E>(input: {
   readonly workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
   readonly replaying: boolean;
@@ -60,6 +91,8 @@ export const checkLaunchWorkspace = Effect.fnUntraced(function* <E>(input: {
   >;
 }) {
   const { workspaceStrategy, replaying, hasMessage, messageId } = input;
+  if (workspaceStrategy?.type === "existing_worktree")
+    yield* checkAgentWorkspace({ request: "explicit" });
   if (workspaceStrategy?.type === "worktree" && (!replaying || hasMessage))
     yield* checkAgentWorkspace({ request: "explicit" }).pipe(
       Effect.catch((refusal) =>
