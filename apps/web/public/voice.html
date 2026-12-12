@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <script>
+      (() => {
+        const token = location.hash.slice(1);
+        history.replaceState(null, "", location.href.split("#")[0]);
+        document.addEventListener("DOMContentLoaded", () => connectVoice(token), { once: true });
+      })();
+    </script>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>T3 Voice</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          100%/1.45 system-ui,
+          sans-serif;
+        --ink: light-dark(#18181b, #f4f4f5);
+        --muted: light-dark(#52525b, #b4b4bf);
+        --panel: light-dark(#f4f4f6, #202024);
+        --line: light-dark(#d4d4d8, #484851);
+        --accent: light-dark(#4338ca, #b5baff);
+        --tint: light-dark(#eef0ff, #272744);
+        --danger: light-dark(#b42318, #ffaaa4);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      p {
+        margin: 0;
+      }
+      body {
+        background: light-dark(white, #0e0e11);
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+        height: 100dvh;
+        max-width: 42rem;
+        margin: auto;
+        padding: max(0.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+          max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+      }
+      .row,
+      button,
+      strong {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .row {
+        flex-wrap: wrap;
+      }
+      .row > :last-child {
+        margin-left: auto;
+      }
+      button,
+      textarea {
+        color: inherit;
+        font: inherit;
+        border-radius: 0.85rem;
+      }
+      button {
+        justify-content: center;
+        min-height: 2.875rem;
+        padding: 0.65rem 0.9rem;
+        border: 0;
+        background: var(--panel);
+        cursor: pointer;
+        font-weight: 600;
+        touch-action: manipulation;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.52;
+      }
+      button:enabled:active {
+        filter: brightness(0.88);
+      }
+      :focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      strong,
+      .row label {
+        font-weight: 650;
+      }
+      strong svg {
+        color: var(--accent);
+      }
+      #end {
+        color: var(--danger);
+        min-width: 4rem;
+      }
+      #state,
+      #model,
+      #privacy,
+      #notice,
+      #task,
+      #count,
+      small {
+        font-size: 0.875rem;
+        color: var(--muted);
+      }
+      #state {
+        margin-left: 0.25rem;
+      }
+      #state.live {
+        color: light-dark(#087048, #67e8bb);
+      }
+      #state.live::before {
+        content: "● ";
+      }
+      h1 {
+        font-size: 1.35rem;
+        line-height: 1.25;
+        margin: 0.35rem 0 0.15rem;
+      }
+      #privacy {
+        margin-top: 0.55rem;
+      }
+      #conversation {
+        flex: 1 0 9rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border-block: 1px solid var(--line);
+        padding: 0.35rem 0.25rem;
+      }
+      #hint {
+        color: var(--muted);
+        padding: 1.2rem 0;
+      }
+      #messages > *,
+      #partial {
+        display: block;
+        max-width: 92%;
+        margin-block: 0.6rem;
+        padding: 0.65rem 0.9rem;
+        border-radius: 1rem;
+        white-space: pre-wrap;
+        text-align: left;
+        font-weight: 400;
+        background: var(--panel);
+      }
+      small {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 0.15rem;
+      }
+      #messages button,
+      #partial {
+        margin-left: auto;
+        background: var(--tint);
+      }
+      #messages button small {
+        color: var(--accent);
+      }
+      [aria-pressed="true"] {
+        box-shadow: inset 0 0 0 2px var(--accent);
+      }
+      #partial {
+        color: var(--muted);
+        width: fit-content;
+      }
+      #partial:empty,
+      #notice:empty {
+        display: none;
+      }
+      #notice {
+        max-height: 5rem;
+        overflow: auto;
+      }
+      #notice.error,
+      #count.error {
+        color: var(--danger);
+      }
+      #controls button {
+        flex: 1 0 auto;
+      }
+      #mic,
+      #send {
+        color: white;
+        background: #4f46d9;
+      }
+      #mic.active {
+        color: var(--accent);
+        background: var(--tint);
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        margin-block: 0.4rem 0.6rem;
+        padding: 0.7rem;
+        resize: vertical;
+        background: transparent;
+        border: 1px solid var(--line);
+      }
+      textarea::placeholder {
+        color: var(--muted);
+        opacity: 1;
+      }
+      @media (max-height: 700px), (max-width: 360px) {
+        main {
+          gap: 0.5rem;
+        }
+        button {
+          padding-inline: 0.625rem;
+        }
+        #controls,
+        #send {
+          font-size: 0.9375rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="row">
+          <strong>
+            <svg
+              aria-hidden="true"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2.5"
+              stroke-linecap="round"
+            >
+              <path d="M2 10v4M7 6v12M12 2v20M17 8v8M22 10v4" />
+            </svg>
+            T3 Voice
+          </strong>
+          <span id="state" role="status">Connecting…</span>
+          <button id="end">End</button>
+        </div>
+        <h1 id="thread">Voice conversation</h1>
+        <p id="model"></p>
+        <p id="privacy">
+          Audio goes through T3 Connect to your Mac. Only reviewed messages go to Astra.
+        </p>
+      </header>
+      <section id="conversation" aria-label="Conversation" tabindex="0">
+        <p id="hint">Start the microphone to talk. Tap your words to review them before sending.</p>
+        <div id="messages" role="log" aria-label="Messages"></div>
+        <p id="partial"></p>
+      </section>
+      <p id="notice" role="status"></p>
+      <div id="controls" class="row">
+        <button id="mic" disabled>Start microphone</button>
+        <button id="interrupt" disabled>Stop speech</button>
+      </div>
+      <section id="review">
+        <div class="row">
+          <label for="draft">Review message</label>
+          <span id="task" role="status"></span>
+        </div>
+        <textarea
+          id="draft"
+          maxlength="2000"
+          rows="3"
+          autocomplete="off"
+          aria-describedby="count"
+          placeholder="Tap a transcript to edit it here."
+          disabled
+        ></textarea>
+        <div class="row">
+          <span id="count"></span>
+          <button id="send" disabled>Send to Astra</button>
+        </div>
+      </section>
+    </main>
+    <script type="text/plain" id="capture">
+      class VoiceCapture extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.phase = 0;
+          this.sum = 0;
+          this.offset = 0;
+          this.frame = new DataView(new ArrayBuffer(1280 * 2));
+          this.pending = 0;
+          this.port.onmessage = () => this.pending--;
+        }
+
+        process(inputs) {
+          const mono = inputs[0][0];
+          if (!mono) return true;
+          for (const sample of mono) {
+            this.phase += 16000;
+            this.sum += sample * 16000;
+            while (this.phase >= sampleRate) {
+              this.phase -= sampleRate;
+              const remainder = this.phase * sample;
+              const value = Math.round(((this.sum - remainder) / sampleRate) * 32768);
+              this.sum = remainder;
+              this.frame.setInt16(this.offset, Math.max(-32768, Math.min(32767, value)), true);
+              this.offset += 2;
+              if (this.offset === this.frame.byteLength) {
+                if (this.pending < 4) {
+                  this.port.postMessage(this.frame.buffer);
+                  this.pending++;
+                }
+                this.offset = 0;
+              }
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor("voice-capture", VoiceCapture);
+    </script>
+    <script>
+      function connectVoice(token) {
+        const element = (id) => document.getElementById(id);
+        const state = element("state");
+        const notice = element("notice");
+        const end = element("end");
+        const mic = element("mic");
+        const interrupt = element("interrupt");
+        const conversation = element("conversation");
+        const messages = element("messages");
+        const partial = element("partial");
+        const draft = element("draft");
+        const send = element("send");
+        const count = element("count");
+        const task = element("task");
+        const encoder = new TextEncoder();
+        const decoder = new TextDecoder("utf-8", { fatal: true });
+        const playing = new Set();
+        let playAt = 0;
+        let socket;
+        let context;
+        let stream;
+        let capture;
+        let selected;
+        let ended = false;
+        let ready = false;
+        let busy = false;
+        let sending = false;
+
+        function updateReview() {
+          const length = draft.value.length;
+          count.textContent = selected ? `${length} / ${draft.maxLength}` : "";
+          count.classList.toggle("error", length > draft.maxLength);
+          task.textContent = busy ? "Astra is busy" : sending ? "Sending…" : "";
+          send.disabled =
+            ended ||
+            !ready ||
+            !selected ||
+            busy ||
+            sending ||
+            !draft.value.trim() ||
+            length > draft.maxLength;
+        }
+
+        function following() {
+          return (
+            conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40
+          );
+        }
+
+        function showNotice(text, error = false) {
+          const follow = following();
+          notice.textContent = text;
+          notice.classList.toggle("error", error);
+          if (follow) conversation.scrollTop = conversation.scrollHeight;
+        }
+
+        function stopSpeech() {
+          for (const source of playing) {
+            source.stop();
+            source.disconnect();
+          }
+          playing.clear();
+          playAt = 0;
+        }
+
+        function stopAudio() {
+          for (const track of stream?.getTracks() ?? []) track.stop();
+          stream = undefined;
+          capture?.port.close();
+          capture?.disconnect();
+          capture = undefined;
+          stopSpeech();
+          context?.close().catch(() => showNotice("Could not close audio. Close this tab.", true));
+          context = undefined;
+          state.classList.remove("live");
+          mic.classList.remove("active");
+          mic.textContent = "Start microphone";
+        }
+
+        function finish(reason) {
+          if (ended) return;
+          ended = true;
+          stopAudio();
+          socket?.close();
+          end.disabled = mic.disabled = interrupt.disabled = true;
+          state.textContent = "Ended";
+          partial.textContent = "";
+          element("hint").hidden = true;
+          busy = sending = false;
+          updateReview();
+          showNotice(
+            reason ?? "Session ended. Open a new voice link to talk again.",
+            Boolean(reason),
+          );
+        }
+
+        const local =
+          ["localhost", "[::1]"].includes(location.hostname) ||
+          /^127(?:\.\d+){3}$/.test(location.hostname);
+        if (location.protocol !== "https:" && !(location.protocol === "http:" && local)) {
+          finish("Open your voice link over HTTPS or on this device’s loopback address.");
+          return;
+        }
+        if (!/^[\w-]{43}$/.test(token)) {
+          finish("This voice link is incomplete. Open a new link from your Mac.");
+          return;
+        }
+        try {
+          socket = new WebSocket(new URL("/api/voice", location.href).href.replace(/^http/, "ws"), [
+            "voice-v1",
+            token,
+          ]);
+        } catch {
+          finish("Could not start voice. Open a new link from your Mac.");
+          return;
+        }
+        socket.binaryType = "arraybuffer";
+        socket.onclose = socket.onerror = () => {
+          const reason = notice.classList.contains("error") ? notice.textContent + " " : "";
+          finish(reason + "Disconnected. Open a new voice link to talk again.");
+        };
+        end.onclick = () => finish();
+        window.addEventListener("pagehide", () => finish());
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) finish();
+        });
+
+        function write(message) {
+          if (ended) return false;
+          if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 32 * 1024) {
+            finish("Voice connection stalled. Open a new link and try again.");
+            return false;
+          }
+          socket.send(encoder.encode(JSON.stringify(message) + "\n"));
+          return true;
+        }
+
+        mic.onclick = async () => {
+          if (stream) {
+            const track = stream.getAudioTracks()[0];
+            track.enabled = !track.enabled;
+            state.textContent = track.enabled ? "Listening" : "Muted";
+            mic.textContent = track.enabled ? "Mute microphone" : "Unmute microphone";
+            state.classList.toggle("live", track.enabled);
+            return;
+          }
+          mic.disabled = true;
+          state.textContent = "Starting…";
+          showNotice("");
+          try {
+            const audio = new AudioContext();
+            context = audio;
+            await Promise.all([
+              audio.resume(),
+              navigator.mediaDevices
+                .getUserMedia({ audio: { echoCancellation: true, channelCount: 1 } })
+                .then((granted) => {
+                  if (context !== audio) {
+                    for (const track of granted.getTracks()) track.stop();
+                    return;
+                  }
+                  stream = granted;
+                  stream.getAudioTracks()[0].onended = () =>
+                    finish("Microphone disconnected. Open a new link to restart.");
+                }),
+            ]);
+            if (context !== audio) return;
+            const module = new Blob([element("capture").textContent], { type: "text/javascript" });
+            const url = URL.createObjectURL(module);
+            try {
+              await audio.audioWorklet.addModule(url);
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+            if (context !== audio) return;
+            const node = new AudioWorkletNode(audio, "voice-capture", {
+              channelCount: 1,
+              channelCountMode: "explicit",
+            });
+            capture = node;
+            node.onprocessorerror = () =>
+              finish("Microphone processing failed. Open a new link to restart.");
+            node.port.onmessage = ({ data }) => {
+              if (capture !== node) return;
+              node.port.postMessage(null);
+              if (stream.getAudioTracks()[0].enabled) {
+                write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
+              }
+            };
+            const lowpass = audio.createBiquadFilter();
+            lowpass.frequency.value = Math.min(7200, audio.sampleRate / 2);
+            lowpass.Q.value = -3;
+            audio.createMediaStreamSource(stream).connect(lowpass).connect(node);
+            node.connect(audio.destination);
+            state.textContent = "Listening";
+            state.classList.add("live");
+            mic.classList.add("active");
+            mic.textContent = "Mute microphone";
+            mic.disabled = false;
+            element("hint").textContent =
+              "Speak now. Tap a transcript to review it before sending.";
+          } catch (error) {
+            if (ended) return;
+            stopAudio();
+            state.textContent = "Ready";
+            mic.disabled = false;
+            showNotice(
+              error.name === "NotAllowedError"
+                ? "Allow microphone access, then tap Start microphone again."
+                : "Could not start audio. Check your microphone and try again.",
+              true,
+            );
+          }
+        };
+
+        interrupt.onclick = () => {
+          stopSpeech();
+          write({ type: "interrupt" });
+        };
+
+        draft.oninput = () => {
+          selected.value = draft.value;
+          updateReview();
+        };
+        send.onclick = () => {
+          if (send.disabled || !write({ type: "send", text: draft.value.trim() })) return;
+          selected.setAttribute("aria-pressed", "false");
+          selected = undefined;
+          draft.value = "";
+          draft.disabled = true;
+          sending = true;
+          updateReview();
+        };
+
+        function receive(message) {
+          const { type, text } = message;
+          if (
+            type === "ready" &&
+            !ready &&
+            typeof message.title === "string" &&
+            typeof message.model === "string"
+          ) {
+            element("thread").textContent = message.title;
+            element("model").textContent = message.model;
+            ready = true;
+            state.textContent = "Ready";
+            mic.disabled = interrupt.disabled = false;
+            updateReview();
+          } else if (type === "task" && typeof message.busy === "boolean") {
+            busy = message.busy;
+            sending = false;
+            updateReview();
+          } else if (type === "interrupt") {
+            stopSpeech();
+          } else if (type === "pcm" && typeof message.audio === "string") {
+            if (!context) return;
+            const bytes = Uint8Array.from(atob(message.audio), (byte) => byte.charCodeAt(0));
+            if (!bytes.length || bytes.length % 2) throw new Error("Invalid PCM");
+            playAt = Math.max(playAt, context.currentTime);
+            if (playAt + bytes.length / 48000 > context.currentTime + 30 || playing.size >= 1024) {
+              stopSpeech();
+              write({ type: "interrupt" });
+              showNotice("Playback fell behind. Speech stopped.", true);
+              return;
+            }
+            const buffer = context.createBuffer(1, bytes.length / 2, 24000);
+            const samples = buffer.getChannelData(0);
+            const pcm = new DataView(bytes.buffer);
+            for (let i = 0; i < samples.length; i++) samples[i] = pcm.getInt16(i * 2, true) / 32768;
+            const source = context.createBufferSource();
+            source.buffer = buffer;
+            source.connect(context.destination);
+            source.onended = () => playing.delete(source);
+            playing.add(source);
+            source.start(playAt);
+            playAt += buffer.duration;
+          } else if (typeof text !== "string") {
+            throw new Error("Invalid voice event");
+          } else if (type === "status" || type === "progress" || type === "error") {
+            if (type === "error") {
+              sending = false;
+              updateReview();
+            }
+            showNotice(text, type === "error");
+          } else if (type === "partial" || type === "transcript" || type === "reply") {
+            const follow = following();
+            element("hint").hidden = true;
+            if (type === "partial") {
+              partial.textContent = text;
+            } else {
+              const spoken = type === "transcript";
+              const item = document.createElement(spoken ? "button" : "p");
+              const label = document.createElement("small");
+              label.textContent = spoken ? "You · Tap to review" : "Voice";
+              item.append(label, text);
+              if (spoken) {
+                partial.textContent = "";
+                item.value = text;
+                item.setAttribute("aria-controls", "draft");
+                item.setAttribute("aria-pressed", "false");
+                item.onclick = (event) => {
+                  selected?.setAttribute("aria-pressed", "false");
+                  selected = item;
+                  item.setAttribute("aria-pressed", "true");
+                  draft.disabled = false;
+                  draft.value = item.value;
+                  updateReview();
+                  if (event.detail === 0) draft.focus();
+                  else element("review").scrollIntoView({ block: "nearest" });
+                };
+              }
+              messages.append(item);
+            }
+            if (follow) conversation.scrollTop = conversation.scrollHeight;
+          } else {
+            throw new Error("Unknown voice event");
+          }
+        }
+
+        let pending = "";
+        socket.onmessage = ({ data }) => {
+          if (ended) return;
+          try {
+            const parts = decoder.decode(data, { stream: true }).split("\n");
+            for (let i = 0; i < parts.length; i++) {
+              pending += parts[i];
+              if (pending.length > 2 * 1024 * 1024) throw new Error("Voice message too large");
+              if (i < parts.length - 1) {
+                if (pending) receive(JSON.parse(pending));
+                pending = "";
+              }
+            }
+          } catch {
+            finish("Could not read the voice stream. Open a new voice link to try again.");
+          }
+        };
+      }
+    </script>
+  </body>
+</html>
