@@ -429,7 +429,7 @@ const ALL_SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "customize layout sidebar thread row card line branch environment machine project pull request issues terminals agents hide move",
+        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),
     ],
   },
@@ -981,7 +981,7 @@ const ALL_SETTINGS_SEARCH_ITEMS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local")],
+    searchTerms: [msg("default workspace mode draft local worktree")],
   },
   {
     id: "worktree-submodules",
@@ -1473,7 +1473,7 @@ const ALL_SETTINGS_SEARCH_ITEMS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout t3.json import")],
+    searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
   },
   {
     id: "project-repositories",
@@ -1856,7 +1856,8 @@ export function searchSettings(
   translate: (message: string | Msg) => string = mFallback,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
-  if (normalizedQuery.length === 0) return [];
+  if (normalizedQuery.length === 0 || (newWorktreesOff && normalizedQuery.includes("worktree")))
+    return [];
   const queryTokens = normalizedQuery.split(" ");
 
   return settingsForThisPlatform(items)

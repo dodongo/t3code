@@ -349,7 +349,7 @@ it("keeps an existing checkout when a stale forceNewWorktree is set", async () =
       currentBranch: "t3/previous",
       refs: [
         { name: "t3/previous", current: true, isDefault: false, worktreePath },
-        { name: "feature", current: false, isDefault: false, worktreePath: null },
+        { name: "feature", current: false, isDefault: false, worktreePath: "/work/other" },
         { name: "main", current: false, isDefault: true, worktreePath: "/work/repo" },
       ],
     },
@@ -381,11 +381,13 @@ it("keeps an existing checkout when a stale forceNewWorktree is set", async () =
   const branchTrigger = page.getByRole("combobox", { name: /^Branch:/ });
   await expect.element(branchTrigger).toHaveAccessibleName("Branch: t3/previous");
   await branchTrigger.click();
-  await page.getByRole("option", { name: "feature", exact: true }).click();
+  await expect
+    .element(page.getByRole("option", { name: "feature", exact: true }))
+    .toHaveAttribute("aria-disabled", "true");
 
-  await expect.element(branchTrigger).toHaveAccessibleName("Branch: feature");
+  await expect.element(branchTrigger).toHaveAccessibleName("Branch: t3/previous");
   expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-    branch: "feature",
+    branch: "t3/previous",
     worktreePath,
     envMode: "worktree",
   });
