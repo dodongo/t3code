@@ -172,6 +172,8 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       assert.equal(probe.options.env?.PI_CODING_AGENT_DIR, "/isolated-pi");
       assert.isTrue(probe.options.cwd?.endsWith("/pi-status-probe"));
       assert.includeMembers([...probe.args], ["--offline", "--no-tools", "--no-session"]);
+      yield* instance.snapshot.refresh;
+      assert.lengthOf(probes(), 1);
       assert.equal(
         (yield* instance.snapshot.getSnapshot).usageLimits?.checkedAt,
         "2026-12-12T00:00:00.000Z",

@@ -104,6 +104,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly initialSnapshot: (settings: Settings) => Effect.Effect<ServerProvider>;
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
+  readonly usageOnlyOnDemand?: boolean;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
   readonly invalidateUsageCache?: Effect.Effect<void>;
@@ -356,7 +357,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== usageBeforeProbe
+                (state.snapshot.usageLimits !== usageBeforeProbe ||
+                  (input.usageOnlyOnDemand &&
+                    probedSnapshot.enabled &&
+                    probedSnapshot.installed &&
+                    probedSnapshot.auth.status === "authenticated"))
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,

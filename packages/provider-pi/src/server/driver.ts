@@ -171,6 +171,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       checkProvider,
       ...(usage._tag === "Some"
         ? {
+            usageOnlyOnDemand: true,
             checkUsageLimits: usage.value((env, key) =>
               fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
                 Effect.andThen(
