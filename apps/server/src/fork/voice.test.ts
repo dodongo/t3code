@@ -185,6 +185,7 @@ function openVoicePage(voiceHtml: string) {
   const connect = vi.fn();
   const disconnect = vi.fn();
   const worklets: TestWorklet[] = [];
+  const constructWorklet = vi.fn();
   class TestWorklet {
     readonly connect = connect;
     readonly disconnect = disconnect;
@@ -194,6 +195,7 @@ function openVoicePage(voiceHtml: string) {
       postMessage: vi.fn(),
     };
     constructor() {
+      constructWorklet();
       worklets.push(this);
     }
   }
@@ -261,7 +263,7 @@ function openVoicePage(voiceHtml: string) {
   );
   NodeVM.runInNewContext(scripts.join("\n"), sandbox, { filename: "voice.html" });
   document.dispatchEvent(new Event("DOMContentLoaded"));
-  return { element, sockets, document, tracks, worklets, sources };
+  return { element, sockets, document, tracks, worklets, sources, constructWorklet };
 }
 
 it.effect(
@@ -339,6 +341,57 @@ it.effect(
         }
       });
     }),
+);
+
+it.effect("keeps a failed capture setup local and allows Start to retry", () =>
+  Effect.gen(function* () {
+    const voiceHtml = yield* readVoiceHtml;
+    yield* Effect.promise(async () => {
+      vi.useFakeTimers();
+      try {
+        const { element, sockets, tracks, constructWorklet } = openVoicePage(voiceHtml);
+        const socket = sockets[0]!;
+        socket.ready("b".repeat(43));
+        constructWorklet.mockImplementationOnce(() => {
+          throw new Error("Capture unavailable");
+        });
+        await element("mic").onclick?.();
+        expect(tracks[0]?.stop).toHaveBeenCalledOnce();
+        expect(socket.sent.map(({ type }) => type)).toEqual(["ping"]);
+        await element("mic").onclick?.();
+        expect(socket.sent.map(({ type }) => type)).toEqual(["ping", "start-realtime"]);
+        expect(tracks[1]?.enabled).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }),
+);
+
+it.effect("flushes a partial utterance then slows one-way silence until unmuted", () =>
+  Effect.gen(function* () {
+    const voiceHtml = yield* readVoiceHtml;
+    yield* Effect.promise(async () => {
+      vi.useFakeTimers();
+      try {
+        const { element, sockets } = openVoicePage(voiceHtml);
+        const socket = sockets[0]!;
+        socket.ready("b".repeat(43));
+        await element("mic").onclick?.();
+        await element("voice-mode").onclick?.();
+        await vi.advanceTimersByTimeAsync(800);
+        expect(socket.pcm()).toHaveLength(10);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(socket.pcm()).toHaveLength(12);
+        expect(new Set(socket.pcm())).toEqual(new Set([Buffer.alloc(2560).toString("base64")]));
+        await element("voice-mode").onclick?.();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(socket.pcm()).toHaveLength(12);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }),
 );
 
 it.effect("preserves one-way through foreground retry and a background pause", () =>

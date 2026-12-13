@@ -493,7 +493,8 @@
         let oscillator;
         let gain;
         const encoder = new TextEncoder();
-        const quietPcm = btoa("\0".repeat(2560));
+        const quietPcm = { type: "pcm", audio: btoa("\0".repeat(2560)) };
+        const quietFrame = encoder.encode(JSON.stringify(quietPcm) + "\n");
         const hint = element("screen");
         const autoLock = "Auto-Lock may pause the call. Keep this tab visible.";
         const validToken = (value) => typeof value === "string" && /^[\w-]{43}$/.test(value);
@@ -606,7 +607,7 @@
         }
 
         function stopInput() {
-          clearInterval(quietTimer);
+          clearTimeout(quietTimer);
           quietTimer = undefined;
           for (const track of stream?.getAudioTracks() ?? []) track.enabled = false;
           if (!capture) return;
@@ -758,7 +759,9 @@
           }
           if (stalledAt !== undefined && message.type === "pcm") return false;
           try {
-            socket.send(encoder.encode(JSON.stringify(message) + "\n"));
+            socket.send(
+              message === quietPcm ? quietFrame : encoder.encode(JSON.stringify(message) + "\n"),
+            );
             return true;
           } catch {
             retry();
@@ -821,10 +824,13 @@
 
         function startInput() {
           if (oneWay) {
-            quietTimer = setInterval(() => {
-              if (phase === "live" && oneWay && !document.hidden)
-                write({ type: "pcm", audio: quietPcm });
-            }, 80);
+            let remaining = 10;
+            const sendSilence = () => {
+              if (phase !== "live" || !oneWay || document.hidden) return;
+              if (write(quietPcm) && remaining > 0) remaining--;
+              if (phase === "live") quietTimer = setTimeout(sendSilence, remaining ? 80 : 500);
+            };
+            quietTimer = setTimeout(sendSilence, 80);
             return;
           }
           const node = new AudioWorkletNode(context, "voice-capture", {
@@ -848,8 +854,11 @@
 
         function listen() {
           if (document.hidden) return pause();
-          if (!write({ type: "start-realtime", threadVoice, routing })) return;
           startInput();
+          if (!write({ type: "start-realtime", threadVoice, routing })) {
+            stopInput();
+            return;
+          }
           show("live", oneWay ? "Receiving replies" : "Listening");
           synth.hidden = !routing;
           if (heartbeat === true) heartbeatTimer = setTimeout(ping, 3000);
