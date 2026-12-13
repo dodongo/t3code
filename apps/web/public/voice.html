@@ -74,7 +74,7 @@
       #state.live {
         color: var(--live);
       }
-      button {
+      #mic {
         position: relative;
         width: min(100%, 19rem, max(12rem, 47dvh));
         aspect-ratio: 1;
@@ -96,8 +96,8 @@
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
       }
-      button::before,
-      button::after {
+      #mic::before,
+      #mic::after {
         content: "";
         position: absolute;
         border-radius: inherit;
@@ -105,26 +105,26 @@
         inset: -6px;
         border: 2px solid light-dark(#b9ccdf, #35455d);
       }
-      button:focus-visible {
+      #mic:focus-visible {
         outline: 3px solid var(--live);
         outline-offset: 12px;
       }
-      button:disabled {
+      #mic:disabled {
         opacity: 0.6;
         cursor: default;
       }
-      button:active:enabled {
+      #mic:active:enabled {
         filter: brightness(1.2);
       }
-      button[aria-pressed="true"] {
+      #mic[aria-pressed="true"] {
         background: linear-gradient(#134344, #112039 50%, #352e60);
       }
-      button[aria-pressed="true"]::before,
-      button[aria-pressed="true"]::after {
+      #mic[aria-pressed="true"]::before,
+      #mic[aria-pressed="true"]::after {
         border-color: var(--you) #88c9ee var(--astra);
       }
       @media (prefers-reduced-motion: no-preference) {
-        button[aria-pressed="true"]::after {
+        #mic[aria-pressed="true"]::after {
           animation: breathe 2.8s ease-in-out infinite;
         }
         @keyframes breathe {
@@ -174,13 +174,66 @@
         stroke-width: 3;
         stroke-linecap: round;
       }
-      button[aria-pressed="true"] #start,
-      button[aria-pressed="false"] :is(#stop, .wave) {
+      #mic[aria-pressed="true"] #start,
+      #mic[aria-pressed="false"] :is(#stop, .wave) {
         display: none;
       }
       footer {
         color: var(--muted);
         font-size: 0.875rem;
+      }
+      #synth {
+        margin: 0.5rem auto 0;
+        width: min(21rem, 100%);
+        font-size: 1rem;
+        color: var(--live);
+      }
+      summary {
+        font-weight: 600;
+        line-height: 2.75rem;
+        cursor: pointer;
+      }
+      fieldset {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0.5rem 1rem;
+        margin: 0.75rem 0 0;
+        padding: 0.75rem;
+        border-radius: 1rem;
+        border: 1px solid light-dark(#b9ccdf, #35455d);
+        min-width: 0;
+        color: var(--muted);
+        text-align: left;
+        font-size: 0.875rem;
+      }
+      legend {
+        padding-inline: 0.35em;
+        font-weight: 600;
+      }
+      fieldset label:first-of-type,
+      #tone {
+        grid-column: 1 / -1;
+      }
+      select,
+      input,
+      #tone {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        margin: 0;
+        font-size: 1rem;
+        accent-color: var(--live);
+      }
+      #tone {
+        color: light-dark(#fff, #142538);
+        background: var(--live);
+        font-weight: 600;
+        border: 0;
+        border-radius: 0.75rem;
+        cursor: pointer;
+      }
+      #tone[aria-pressed="true"] {
+        background: light-dark(#a82c2f, #ffaaa8);
       }
       #notice {
         color: light-dark(#a82c2f, #ffaaa8);
@@ -189,8 +242,8 @@
       #notice:not(:empty) {
         margin-bottom: 0.5rem;
       }
-      button[aria-pressed="true"] + footer #privacy,
-      button[aria-pressed="false"] + footer #work {
+      #mic[aria-pressed="true"] + footer #privacy,
+      #mic[aria-pressed="false"] + footer #work {
         display: none;
       }
       @media (min-width: 34rem) and (max-height: 30rem) and (orientation: landscape) {
@@ -203,7 +256,7 @@
           justify-items: center;
           gap: 0.75rem 2rem;
         }
-        button {
+        #mic {
           grid-area: 1 / 1 / 3;
           width: min(100%, 70dvh);
         }
@@ -250,7 +303,8 @@
         ></span>
         <span id="stop">Stop</span>
         <span class="wave" aria-hidden="true"
-          ><svg viewBox="0 -18 146 36"><path id="output" /></svg>Astra</span
+          ><svg viewBox="0 -18 146 36"><path id="output" /></svg
+          ><span id="responder">Astra</span></span
         >
       </button>
       <footer>
@@ -258,6 +312,51 @@
         <p id="screen" role="status"></p>
         <p id="work" hidden>Stop ends audio. Work continues in T3.</p>
         <p id="privacy"><span id="routing"></span></p>
+        <details id="synth" hidden>
+          <summary>Voice and synthesizer</summary>
+          <fieldset id="delivery">
+            <legend>Spoken replies</legend>
+            <label>Voice<select id="speaker"></select></label>
+            <label
+              >Pitch<select id="pitch">
+                <option value="low">Low</option>
+                <option value="normal" selected>Normal</option>
+                <option value="high">High</option>
+              </select></label
+            >
+            <label
+              >Pace<select id="pace">
+                <option value="slow">Slow</option>
+                <option value="normal" selected>Normal</option>
+                <option value="brisk">Brisk</option>
+              </select></label
+            >
+          </fieldset>
+          <fieldset id="instrument">
+            <legend>Local tone</legend>
+            <label
+              >Frequency (Hz)<input
+                id="frequency"
+                type="number"
+                min="40"
+                max="4000"
+                step="any"
+                required
+                inputmode="decimal"
+                value="400"
+            /></label>
+            <label
+              >Waveform<select id="shape">
+                <option value="sine">Sine</option>
+                <option value="triangle">Triangle</option>
+                <option value="square">Square</option>
+                <option value="sawtooth">Sawtooth</option>
+              </select></label
+            >
+            <label>Level<input id="level" type="range" min="0" max="100" value="20" /></label>
+            <button id="tone" type="button" aria-pressed="false">Play tone</button>
+          </fieldset>
+        </details>
       </footer>
     </main>
     <script type="text/plain" id="capture">
@@ -305,6 +404,15 @@
         const state = element("state");
         const notice = element("notice");
         const mic = element("mic");
+        const synth = element("synth");
+        const frequency = element("frequency");
+        const tone = element("tone");
+        const speaker = element("speaker");
+        const pitch = element("pitch");
+        const pace = element("pace");
+        let routing;
+        let oscillator;
+        let gain;
         const encoder = new TextEncoder();
         const hint = element("screen");
         const autoLock = "Auto-Lock may pause the call. Keep this tab visible.";
@@ -375,7 +483,20 @@
           playAt = 0;
         }
 
+        function silence() {
+          if (!oscillator) return;
+          oscillator.stop();
+          oscillator.disconnect();
+          gain.disconnect();
+          oscillator = gain = undefined;
+          tone.textContent = "Play tone";
+          tone.setAttribute("aria-pressed", "false");
+        }
+
         function stopAudio() {
+          silence();
+          synth.open = false;
+          synth.hidden = true;
           cancelAnimationFrame(frame);
           motion.onchange = null;
           output = undefined;
@@ -472,6 +593,51 @@
           }
         }
 
+        synth.ontoggle = () => {
+          if (!synth.open) silence();
+        };
+        element("delivery").onchange = () => {
+          if (routing && phase === "live" && synth.open)
+            write({ type: "delivery", voice: speaker.value, pitch: pitch.value, pace: pace.value });
+        };
+        function tune() {
+          if (!oscillator) return;
+          if (!frequency.validity.valid) return silence();
+          oscillator.type = element("shape").value;
+          oscillator.frequency.value = frequency.valueAsNumber;
+          gain.gain.setTargetAtTime(
+            element("level").valueAsNumber * 0.0012,
+            context.currentTime,
+            0.01,
+          );
+        }
+        element("instrument").oninput = tune;
+        tone.onclick = () => {
+          if (oscillator) return silence();
+          if (
+            !routing ||
+            phase !== "live" ||
+            !synth.open ||
+            document.hidden ||
+            !frequency.reportValidity()
+          )
+            return;
+          try {
+            const source = context.createOscillator();
+            gain = context.createGain();
+            gain.gain.value = 0;
+            source.connect(gain).connect(context.destination);
+            source.start();
+            oscillator = source;
+            tune();
+            tone.textContent = "Stop tone";
+            tone.setAttribute("aria-pressed", "true");
+          } catch {
+            silence();
+            notice.textContent = "Could not start the local tone.";
+          }
+        };
+
         mic.onclick = async () => {
           if (phase === "starting" || phase === "live") {
             stopAudio();
@@ -542,8 +708,9 @@
             output = audio.createAnalyser();
             output.connect(audio.destination);
             if (document.hidden) return pause();
-            if (!write({ type: "start-realtime", threadVoice })) return;
+            if (!write({ type: "start-realtime", threadVoice, routing })) return;
             show("live", "Listening");
+            synth.hidden = !routing;
             const you = waveform(input, element("input"));
             const astra = waveform(output, element("output"));
             let last = -Infinity;
@@ -609,10 +776,21 @@
             typeof message.title === "string"
           ) {
             if (
-              message.astraVoice !== true ||
               message.realtime !== true ||
               (message.threadVoice !== undefined && message.threadVoice !== true) ||
-              (resuming && message.threadVoice !== threadVoice)
+              (message.voiceControls === undefined
+                ? message.routing !== undefined || message.astraVoice !== true
+                : message.astraVoice !== undefined ||
+                  message.voiceControls !== true ||
+                  message.threadVoice !== true ||
+                  message.routing !== "Astra and Claude" ||
+                  !Array.isArray(message.voices) ||
+                  message.voices.length > 64 ||
+                  !message.voices.includes("af_heart") ||
+                  !message.voices.every(
+                    (name) => typeof name === "string" && /^[ab][fm]_[a-z]{1,30}$/.test(name),
+                  )) ||
+              (resuming && (message.threadVoice !== threadVoice || message.routing !== routing))
             ) {
               finish("Update the voice service on your Mac and open a new link.");
               return;
@@ -623,9 +801,21 @@
               resumeToken = message.resumeToken;
             }
             threadVoice = message.threadVoice;
-            element("routing").textContent = threadVoice
-              ? "Start automatically sends speech, including nearby voices, to Astra on Bedrock in this pinned thread. Astra can use tools. Your Mac receives T3 Connect audio and saves a transcript and timing, not audio. Stop ends audio, not work."
-              : "T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
+            routing = message.routing;
+            if (routing) {
+              speaker.replaceChildren(
+                ...message.voices.map(
+                  (name) => new Option(name[3].toUpperCase() + name.slice(4), name),
+                ),
+              );
+              speaker.value = "af_heart";
+              element("responder").textContent = "Opus";
+            }
+            element("routing").textContent = routing
+              ? "Start automatically sends mic audio, including nearby voices, through T3 Connect to your Mac. It saves text and timing, not audio. Claude Opus receives the text in CC-Voice. Tasks go to Astra on Bedrock in CC-Main. Both can use tools. Stop ends audio, not work."
+              : threadVoice
+                ? "Start automatically sends speech, including nearby voices, to Astra on Bedrock in this pinned thread. Astra can use tools. Your Mac receives T3 Connect audio and saves a transcript and timing, not audio. Stop ends audio, not work."
+                : "T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
             element("work").hidden = !threadVoice;
             element("thread").textContent = message.title;
             show("ready", "Ready");
@@ -635,6 +825,13 @@
             show("ready", "Ready");
           } else if (type === "interrupt") {
             stopSpeech();
+          } else if (type === "delivery" && routing) {
+            if (phase !== "live") return;
+            speaker.value = message.voice;
+            pitch.value = message.pitch;
+            pace.value = message.pace;
+            if (!speaker.value || !pitch.value || !pace.value)
+              throw new Error("Invalid voice settings");
           } else if (type === "notice" && typeof text === "string") {
             if (phase === "live") notice.textContent = text;
           } else if (type === "pcm" && typeof message.audio === "string") {
