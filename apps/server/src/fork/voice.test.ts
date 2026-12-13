@@ -233,7 +233,7 @@ function openVoicePage(voiceHtml: string) {
       return { connect, disconnect };
     }
     createAnalyser() {
-      return { connect };
+      return { connect, getFloatTimeDomainData: vi.fn() };
     }
     createBuffer(_channels: number, length: number, sampleRate: number) {
       const samples = new Float32Array(length);
@@ -246,6 +246,8 @@ function openVoicePage(voiceHtml: string) {
     }
   }
   const location = new URL(`https://localhost/#${"a".repeat(43)}`);
+  const requestAnimationFrame = vi.fn((_callback: (time: number) => void) => 1);
+  const motion = { matches: true };
   const sandbox = {
     document,
     window,
@@ -264,7 +266,8 @@ function openVoicePage(voiceHtml: string) {
     setTimeout,
     clearTimeout,
     performance,
-    matchMedia: () => ({ matches: true }),
+    matchMedia: () => motion,
+    requestAnimationFrame,
     cancelAnimationFrame: vi.fn(),
   };
   const scripts = Array.from(
@@ -273,7 +276,18 @@ function openVoicePage(voiceHtml: string) {
   );
   NodeVM.runInNewContext(scripts.join("\n"), sandbox, { filename: "voice.html" });
   document.dispatchEvent(new Event("DOMContentLoaded"));
-  return { element, sockets, document, tracks, worklets, sources, constructWorklet, getUserMedia };
+  return {
+    element,
+    sockets,
+    document,
+    tracks,
+    worklets,
+    sources,
+    constructWorklet,
+    getUserMedia,
+    motion,
+    requestAnimationFrame,
+  };
 }
 
 const speech = Buffer.alloc(2560, 42).toString("base64");
@@ -299,6 +313,24 @@ function voicePageTest(
     }),
   );
 }
+
+voicePageTest(
+  "sleeps between typed replies and resumes for playback and capture",
+  async ({ element, sockets, requestAnimationFrame, motion }) => {
+    motion.matches = false;
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43));
+    await element("voice-one-way").onclick?.();
+    expect(requestAnimationFrame).not.toHaveBeenCalled();
+    socket.receive({ type: "pcm", audio: speech });
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    socket.receive({ type: "interrupt" });
+    requestAnimationFrame.mock.calls[0]![0](100);
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    await element("voice-two-way").onclick?.();
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(2);
+  },
+);
 
 voicePageTest(
   "starts Ready and Off, then sends typed voice without permission or PCM",

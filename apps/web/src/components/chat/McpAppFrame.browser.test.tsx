@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -73,15 +74,17 @@ import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
   it.each([
-    ["voice", "voice_open", "voice_conversation", {}, true, true],
-    ["voice", "voice_open", "voice_conversation", {}, false, false],
-    ["other", "voice_open", "voice_conversation", {}, true, false],
-    ["voice", "other", "voice_conversation", {}, true, false],
-    ["voice", "voice_open", "voice_conversation", { extra: true }, true, false],
-    ["voice", "voice_open", "voice_speak", {}, true, false],
+    ["voice", "voice_open", "voice_conversation", {}, true, true, "normal"],
+    ["voice", "voice_open", "voice_conversation", {}, true, true, "popout"],
+    ["voice", "voice_open", "voice_conversation", {}, true, true, "slow"],
+    ["voice", "voice_open", "voice_conversation", {}, false, false, "normal"],
+    ["other", "voice_open", "voice_conversation", {}, true, false, "normal"],
+    ["voice", "other", "voice_conversation", {}, true, false, "normal"],
+    ["voice", "voice_open", "voice_conversation", { extra: true }, true, false, "normal"],
+    ["voice", "voice_open", "voice_speak", {}, true, false, "normal"],
   ] as const)(
-    "launch approval: %s %s %s %j activated=%s",
-    async (server, tool, name, args, active, direct) => {
+    "launch approval: %s %s %s %j activated=%s direct=%s %s",
+    async (server, tool, name, args, active, direct, scenario) => {
       setup(
         injectMcpAppDocumentBootstrap(
           `<script>
@@ -95,7 +98,7 @@ describe("McpAppFrame", () => {
           DOCUMENT_PROOF,
         ),
       );
-      await using screen = await render(
+      const element = (
         <McpAppFrame
           environmentId={EnvironmentId.make("environment")}
           threadId={ThreadId.make("thread")}
@@ -109,26 +112,50 @@ describe("McpAppFrame", () => {
             resourceUri: "ui://voice/ui%3A%2F%2Fvoice%2Fplayer",
           }}
           onSendMessage={undefined}
-        />,
+        />
       );
-      const frame = screen.getByTitle(`${server} app`).element() as HTMLIFrameElement;
-      const row = frame.parentElement!.parentElement!;
-      await expect.element(row).toHaveStyle({ height: "200px" });
-      frame.focus();
-      commands.readOnly = false;
-      confirmTool.mockClear();
-      Object.defineProperty(navigator, "userActivation", {
-        configurable: true,
-        value: { isActive: active },
-      });
+      const popout =
+        scenario === "popout"
+          ? document.body.appendChild(document.createElement("iframe"))
+          : undefined;
+      const view = popout?.contentWindow ?? window;
       try {
-        frame.contentWindow!.postMessage("tap", "*");
-        await expect.element(row).toHaveStyle({ height: "201px" });
-        expect(confirmTool).toHaveBeenCalledTimes(direct ? 0 : 1);
-        expect(commands.labels.includes("environment-command:mcp-apps:call-tool")).toBe(direct);
+        await using _screen = await render(
+          popout ? createPortal(element, view.document.body) : element,
+        );
+        const frame = view.document.querySelector<HTMLIFrameElement>(
+          `iframe[title="${server} app"]`,
+        )!;
+        const row = frame.parentElement!.parentElement!;
+        await expect.poll(() => row.style.height).toBe("200px");
+        if (popout) frame.parentElement!.style.display = "block";
+        frame.focus();
+        expect(view.document.activeElement).toBe(frame);
+        commands.readOnly = false;
+        confirmTool.mockClear();
+        Object.defineProperty(view.navigator, "userActivation", {
+          configurable: true,
+          value: {
+            get isActive() {
+              return (
+                active &&
+                (scenario !== "slow" ||
+                  !commands.labels.includes("environment-command:mcp-apps:tool-info"))
+              );
+            },
+          },
+        });
+        try {
+          frame.contentWindow!.postMessage("tap", "*");
+          await expect.poll(() => row.style.height).toBe("201px");
+          expect(confirmTool).toHaveBeenCalledTimes(direct ? 0 : 1);
+          expect(commands.labels.includes("environment-command:mcp-apps:call-tool")).toBe(direct);
+        } finally {
+          commands.readOnly = true;
+          Reflect.deleteProperty(view.navigator, "userActivation");
+        }
       } finally {
-        commands.readOnly = true;
-        Reflect.deleteProperty(navigator, "userActivation");
+        popout?.remove();
       }
     },
   );

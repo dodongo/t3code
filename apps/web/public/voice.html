@@ -570,6 +570,7 @@
         let timeout;
         let output;
         let frame;
+        let animate;
         const motion = matchMedia("(prefers-reduced-motion: reduce)");
 
         function waveform(analyser, path) {
@@ -577,7 +578,10 @@
           const samples = new Float32Array(analyser.fftSize);
           const heights = new Float32Array(25);
           let previous;
+          let flat = false;
           return (active) => {
+            if (!active && flat) return;
+            flat = !active;
             if (active) analyser.getFloatTimeDomainData(samples);
             let trace = "";
             for (let i = 0; i < heights.length; i++) {
@@ -683,6 +687,7 @@
           synth.hidden = true;
           cancelAnimationFrame(frame);
           motion.onchange = null;
+          animate = frame = undefined;
           input = output = undefined;
           workletModule = undefined;
           element("input").removeAttribute("d");
@@ -909,6 +914,7 @@
             write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
           };
           lowpass.connect(node);
+          if (frame === undefined) animate?.();
           node.connect(context.destination);
           for (const track of stream.getAudioTracks()) track.enabled = true;
         }
@@ -1028,15 +1034,17 @@
             let last = -Infinity;
             function draw(now) {
               if (context !== audio || motion.matches) return;
-              if (now - last >= 32) {
+              const idle = !capture && !playing.size;
+              if (idle || now - last >= 32) {
                 you(!!capture);
                 astra(playing.size > 0);
                 last = now;
               }
-              frame = requestAnimationFrame(draw);
+              frame = idle ? undefined : requestAnimationFrame(draw);
             }
-            const animate = () => {
+            animate = () => {
               cancelAnimationFrame(frame);
+              frame = undefined;
               if (context !== audio) return;
               if (motion.matches) {
                 you(false);
@@ -1207,6 +1215,7 @@
             source.connect(output);
             source.onended = () => playing.delete(source);
             playing.add(source);
+            if (frame === undefined) animate?.();
             source.start(playAt);
             playAt += buffer.duration;
           } else {
