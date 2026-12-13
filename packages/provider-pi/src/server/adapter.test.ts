@@ -665,7 +665,12 @@ const openRuntime = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterV2Options["continuationRequests"],
   initialNativeThreadId?: string,
-  backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
+  session: Partial<
+    Pick<
+      ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+      "runtimePolicy" | "backgroundCompaction"
+    >
+  > = {},
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
   const runtime = yield* adapter.openSession({
@@ -673,7 +678,7 @@ const openRuntime = Effect.fnUntraced(function* (
     providerSessionId,
     modelSelection: modelSelection(model),
     runtimePolicy,
-    backgroundCompaction,
+    ...session,
     ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
   });
   const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -835,6 +840,8 @@ describe("PiAdapterV2", () => {
         targetThreadId: ThreadId.make("restricted-fork"),
         runtimePolicy: policy,
       });
+      assert.equal(forkFake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
+      assert.equal(forkFake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
       assert.include(forkFake.lastSpawn().args, "--no-skills");
       assert.include(forkFake.lastSpawn().args, allowed);
       assert.notInclude(forkFake.lastSpawn().args, denied);
@@ -6232,6 +6239,10 @@ describe("PiAdapterV2", () => {
         );
         const { runtime: plain } = yield* openRuntime(yield* makeFakePi);
         const enabled = yield* Ref.make(true);
+        const policy = {
+          ...runtimePolicy,
+          environment: { OPENAI_API_KEY: "profile-only", T3CODE_THREAD_ID: "spoofed" },
+        };
         const { runtime, takeEvent } = yield* openRuntime(
           fake,
           "default",
@@ -6240,14 +6251,15 @@ describe("PiAdapterV2", () => {
           forkFake,
           undefined,
           undefined,
-          Ref.get(enabled),
+          { backgroundCompaction: Ref.get(enabled), runtimePolicy: policy },
         );
+        assert.equal(fake.lastSpawn().env.OPENAI_API_KEY, "profile-only");
         const model = { provider: "openai", id: "model-a", contextWindow: 200_000 };
         fake.queueState({ sessionFile, model });
         const providerThread = yield* runtime.ensureThread({
           threadId: THREAD_ID,
           modelSelection: modelSelection("default"),
-          runtimePolicy,
+          runtimePolicy: policy,
         });
         fake.queueState({ sessionFile, model, thinkingLevel: "medium" });
         fake.queueState({ sessionFile, model });
@@ -6268,6 +6280,8 @@ describe("PiAdapterV2", () => {
           cutPoint: "a1",
           afterTokenCount: 30_000,
         });
+        assert.equal(forkFake.lastSpawn().env.OPENAI_API_KEY, "profile-only");
+        assert.equal(forkFake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
         const copyArgs = forkFake.lastSpawn().args;
         assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
         assert.isTrue(copyArgs.includes("--session-dir") && copyArgs.includes("--no-extensions"));

@@ -574,7 +574,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const deniedNames = new Set(input.runtimePolicy.deniedSkills);
-      const sessionEnvironment = { ...options.environment, ...input.runtimePolicy.environment };
+      const sessionEnvironment = {
+        ...options.environment,
+        ...input.runtimePolicy.environment,
+        T3CODE_THREAD_ID: input.threadId,
+      };
       const resolvedLaunchArgs = resolvePiLaunchArgs(
         options.settings.launchArgs,
         deniedNames.size > 0,
@@ -728,8 +732,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return yield* Effect.gen(function* () {
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
-            // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...sessionEnvironment, T3CODE_THREAD_ID: input.threadId },
+            environment: sessionEnvironment,
             mcpSession,
             extensionPath,
             sessionPath,
@@ -3647,16 +3650,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
-      // CLI --fork uses Pi's own session format and sets the destination cwd. RPC
-      // switch_session/clone alone would retain the source cwd.
-      const forkSessionIntoCwd = Effect.fnUntraced(function* (
-        sourceFile: string,
-        boundary: PiForkBoundary,
-        providerThreadCreatedAt: DateTime.Utc,
-      ) {
-        const forkLaunch = buildPiRpcLaunch({
+      const buildHelperLaunch = () =>
+        buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
-          environment: options.environment,
+          environment: sessionEnvironment,
           mcpSession: undefined,
           extensionPath: undefined,
           shortLived: true,
@@ -3664,6 +3661,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           disableTools: true,
           skillPolicy,
         });
+
+      // CLI --fork uses Pi's own session format and sets the destination cwd. RPC
+      // switch_session/clone alone would retain the source cwd.
+      const forkSessionIntoCwd = Effect.fnUntraced(function* (
+        sourceFile: string,
+        boundary: PiForkBoundary,
+        providerThreadCreatedAt: DateTime.Utc,
+      ) {
+        const forkLaunch = buildHelperLaunch();
         return yield* Effect.scoped(
           Effect.gen(function* () {
             const forkConnection = yield* makePiRpcConnection({
@@ -3795,15 +3801,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const snapshot = path.join(dir, "snapshot.jsonl");
             yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
-            const launch = buildPiRpcLaunch({
-              launchArgs: resolvedLaunchArgs.args,
-              environment: options.environment,
-              mcpSession: undefined,
-              extensionPath: undefined,
-              shortLived: true,
-              disableExtensions: true,
-              disableTools: true,
-            });
+            const launch = buildHelperLaunch();
             const copy = yield* makePiRpcConnection({
               command: options.settings.binaryPath || "pi",
               args: [...launch.args, "--session-dir", dir, "--fork", snapshot],
