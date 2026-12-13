@@ -128,7 +128,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
 );
 
 const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
+  RuntimeLayer.layerWithManualContinuations,
   RuntimeLayer.layerEventSink,
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
@@ -993,34 +993,22 @@ it.effect.each([
     let currentTaskId = followupTaskId;
     if (scenario !== "single") {
       const messageId = MessageId.make(`message:followup-grandchild-newer-${scenario}`);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "agent",
-        creationSource: "mcp",
-        commandId: CommandId.make(`command:followup-grandchild-newer-${scenario}`),
-        threadId: child.childThreadId,
-        senderThreadId: scenario === "legacy" ? child.childThreadId : parentThreadId,
-        messageId,
-        text: "Consolidate the work.",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-      });
-      let newer = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
-        (run) => run.userMessageId === messageId,
-      )!;
+      let newer: OrchestrationV2Run;
       if (scenario === "legacy") {
         const legacyTaskId = NodeId.make("node:legacy-followup-newer");
-        newer = { ...newer, delegatedTaskId: legacyTaskId };
+        const legacyRun = runEvent({
+          threadId: child.childThreadId,
+          runId: RunId.make("run:legacy-followup-newer"),
+          ordinal: followupRun.ordinal + 4,
+          status: "running",
+          userMessageId: messageId,
+          now,
+        });
+        newer = { ...legacyRun.payload, delegatedTaskId: legacyTaskId };
         yield* eventSink.write({
+          commandId: reconcileCommandId("legacy-followups-before-recovery"),
           events: [
-            {
-              id: EventId.make("event:legacy-followup-run"),
-              type: "run.updated",
-              threadId: child.childThreadId,
-              runId: newer.id,
-              occurredAt: now,
-              payload: newer,
-            },
+            { ...legacyRun, payload: newer },
             {
               id: EventId.make("event:legacy-followup-task"),
               type: "subagent.updated",
@@ -1032,9 +1020,28 @@ it.effect.each([
           ],
         });
         const legacy = yield* orchestrator.getThreadProjection(parentThreadId);
-        assert.equal(legacy.subagents.filter((task) => task.result === null).length, 2);
+        assert.sameMembers(
+          legacy.subagents.filter((task) => task.result === null).map((task) => task.id),
+          [followupTaskId, legacyTaskId],
+        );
         yield* orchestrator.recoverDelegatedTasks;
         yield* orchestrator.recoverDelegatedTasks;
+      } else {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`command:followup-grandchild-newer-${scenario}`),
+          threadId: child.childThreadId,
+          senderThreadId: parentThreadId,
+          messageId,
+          text: "Consolidate the work.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        newer = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        )!;
       }
       currentTaskId = newer.delegatedTaskId!;
       if (preHandoffWake) assert.isAbove(newer.ordinal, wakeRun("running").payload.ordinal);
@@ -1393,7 +1400,7 @@ it.effect.each([
       wakeMessage?.text,
       `Delegated task${title} in child thread ${child.childThreadId} [completed]:\n${expectedReport}`,
     );
-  }).pipe(Effect.provide(Layer.merge(layerTest, ProviderContinuationRequests.layer))),
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([
@@ -1767,7 +1774,7 @@ it.effect.each([
       final.runs.find((run) => run.id === parentRunId)?.delegatedCompletion?.delivery?.taskIds,
       [taskB],
     );
-  }).pipe(Effect.provide(Layer.merge(layerTest, ProviderContinuationRequests.layer))),
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["untagged", "settled", "open"] as const)(
@@ -1943,7 +1950,7 @@ it.effect.each(["untagged", "settled", "open"] as const)(
             transfer.type === "subagent_result" && transfer.sourcePoint.runId === resumed.id,
         ),
       );
-    }).pipe(Effect.provide(Layer.merge(layerTest, ProviderContinuationRequests.layer))),
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.layer(layerTest)("fork review completion", (it) => {
