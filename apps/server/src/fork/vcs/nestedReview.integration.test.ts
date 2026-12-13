@@ -56,6 +56,36 @@ const initRepoWithCommit = (cwd: string) =>
     yield* git(cwd, ["commit", "-m", "initial commit"]);
   });
 
+it.layer(layerTest)((it) => {
+  it.effect(
+    "counts nested edits but not gitlink moves when the parent has no untracked files",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nested = path.join(cwd, "app");
+        yield* initRepoWithCommit(cwd);
+        yield* fs.makeDirectory(nested);
+        yield* initRepoWithCommit(nested);
+        yield* git(cwd, ["add", "app"]);
+        yield* git(cwd, ["commit", "-m", "track app"]);
+        yield* writeTextFile(nested, "README.md", "one\ntwo\nthree\n");
+        const edited = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        yield* git(nested, ["commit", "-am", "advance app"]);
+        const moved = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(
+          [edited.branchChanges, moved.branchChanges],
+          [
+            { baseRef: null, insertions: 3, deletions: 1 },
+            { baseRef: null, insertions: 0, deletions: 0 },
+          ],
+        );
+      }),
+  );
+});
+
 class NestedReviewFixture extends Context.Service<NestedReviewFixture, { readonly cwd: string }>()(
   "t3/fork/vcs/nestedReview.integration.test/NestedReviewFixture",
 ) {}

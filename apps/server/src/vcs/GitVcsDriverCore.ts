@@ -6224,9 +6224,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       branch === null || (yield* branchExists(cwd, branch))
         ? resolved
         : { baseRef: null, mergeBase: "HEAD" };
-    // Untracked files need a temporary index. Otherwise the same base gives the same totals.
+    const trackedNestedRepos = nestedReview ? yield* nestedReview.listTrackedGitlinkPaths(cwd) : [];
     if (
       options?.workingTreeTotals &&
+      trackedNestedRepos.length === 0 &&
       options.untrackedRoots.length === 0 &&
       (mergeBase === "HEAD" || mergeBase === options.headOid)
     ) {
@@ -6268,7 +6269,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: remembered.detail,
       });
     }
-    const trackedNestedRepos = nestedReview ? yield* nestedReview.listTrackedGitlinkPaths(cwd) : [];
     const trackedExcludePathspecs = nestedReview?.excludePathspecs(trackedNestedRepos) ?? [];
     // Status always lists untracked files, so no roots means there are none to scan.
     const untracked =
