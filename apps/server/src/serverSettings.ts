@@ -98,7 +98,11 @@ export {
 } from "@t3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
+const encodeServerSettingsJson = Schema.encodeUnknownEffect(
+  fromJsonStringPretty(
+    ServerSettings.mapFields(({ linkedEnvironmentsEnabled: _derived, ...fields }) => fields),
+  ),
+);
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
@@ -391,6 +395,28 @@ export class ServerSettingsService extends Context.Service<
   ) => layerTest(overrides, managedPolicy);
 }
 
+function withLegacyLinkSetting(
+  settingsPath: string,
+  managedPolicy: ManagedPolicySummary | undefined,
+  getSettings: ServerSettingsService["Service"]["getSettings"],
+  update: ServerSettingsService["Service"]["updateSettings"],
+): ServerSettingsService["Service"]["updateSettings"] {
+  return ({ linkedEnvironmentsEnabled, ...patch }) => {
+    if (linkedEnvironmentsEnabled === undefined || Object.keys(patch).length > 0)
+      return update(patch);
+    const allowed = managedPolicy?.limits?.linkedEnvironments !== false;
+    if (linkedEnvironmentsEnabled === allowed) return getSettings;
+    return Effect.fail(
+      new ServerSettingsError({
+        operation: "write-managed-setting",
+        settingsPath,
+        managedSetting: "linkedEnvironmentsEnabled",
+        managedBy: allowed ? "this version of T3 Code" : managedPolicy?.organization,
+      }),
+    );
+  };
+}
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -400,6 +426,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const merged = deepMerge(DEFAULT_SERVER_SETTINGS, overridesForMerge);
   const initialSettings = yield* normalizeServerSettings({
     ...merged,
+    linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
     ...(automaticGitFetchInterval !== undefined
       ? { automaticGitFetchInterval: automaticGitFetchInterval as Duration.Duration }
       : {}),
@@ -431,11 +458,15 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getSettingsSnapshot: getSettings.pipe(
       Effect.map((settings) => ({ settings, problem: Option.none() })),
     ),
-    updateSettings: (patch) =>
+    updateSettings: withLegacyLinkSetting("test settings", managedPolicy, getSettings, (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    ),
+    updateProviderInstance: (
+      mutation,
+      { linkedEnvironmentsEnabled: _legacy, ...patch }: ServerSettingsPatch = {},
+    ) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {
           yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
@@ -775,7 +806,10 @@ const make = Effect.gen(function* () {
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
-      managedProviders.applyLimits(managed.applyLocks(settings)),
+      {
+        ...managedProviders.applyLimits(managed.applyLocks(settings)),
+        linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
+      },
       managedProviders.isDriverAllowed,
     );
   const writeSemaphore = yield* Semaphore.make(1);
@@ -1438,13 +1472,21 @@ const make = Effect.gen(function* () {
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
     getSettingsSnapshot: writeSemaphore.withPermits(1)(settingsReload.snapshot),
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
+    updateSettings: withLegacyLinkSetting(
+      settingsPath,
+      managedPolicy,
+      getMaterializedSettings,
+      (patch) =>
+        updateAndPersistSettings(patch, (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
         ),
-      ),
-    updateProviderInstance: (mutation, patch = {}) =>
+    ),
+    updateProviderInstance: (
+      mutation,
+      { linkedEnvironmentsEnabled: _legacy, ...patch }: ServerSettingsPatch = {},
+    ) =>
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);

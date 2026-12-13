@@ -97,6 +97,64 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect.each([true, false])(
+    "reports linked environment availability (%s) to legacy clients",
+    (allowed) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({ linkedEnvironmentsEnabled: !allowed }),
+          );
+
+          assert.equal((yield* service.getSettings).linkedEnvironmentsEnabled, allowed);
+          assert.equal(
+            (yield* service.getSettingsSnapshot).settings.linkedEnvironmentsEnabled,
+            allowed,
+          );
+          const rejected = yield* service
+            .updateSettings({ linkedEnvironmentsEnabled: !allowed })
+            .pipe(Effect.flip);
+          assert.equal(rejected.operation, "write-managed-setting");
+          assert.equal(rejected.managedSetting, "linkedEnvironmentsEnabled");
+          const same = yield* service.updateSettings({ linkedEnvironmentsEnabled: allowed });
+          assert.equal(same.linkedEnvironmentsEnabled, allowed);
+          assert.deepEqual(JSON.parse(yield* fs.readFileString(settingsPath)), {
+            linkedEnvironmentsEnabled: !allowed,
+          });
+          for (const defaultAutoPull of [true, false]) {
+            const changes = yield* service.subscribeChanges;
+            const patch = yield* decodeServerSettingsPatch({
+              linkedEnvironmentsEnabled: !allowed,
+              defaultAutoPull,
+            });
+            const updated = yield* service.updateSettings(patch);
+            const received = Option.getOrThrow(yield* Stream.runHead(changes));
+            for (const value of [updated, received]) {
+              assert.equal(value.linkedEnvironmentsEnabled, allowed);
+              assert.equal(value.defaultAutoPull, defaultAutoPull);
+            }
+          }
+          assert.notInclude(yield* fs.readFileString(settingsPath), "linkedEnvironmentsEnabled");
+        }),
+      ).pipe(
+        Effect.provide(
+          layerServerSettings(
+            allowed
+              ? undefined
+              : {
+                  schemaVersion: 1,
+                  organization: "Example Corp",
+                  settings: { linkedEnvironmentsEnabled: { value: false, locked: true } },
+                },
+          ),
+        ),
+      ),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
