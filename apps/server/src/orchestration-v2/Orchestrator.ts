@@ -19678,7 +19678,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             candidate.origin === "app_owned" &&
             candidate.childThreadId === command.threadId,
         );
-        if (task !== undefined && task.result !== null) return;
+        if (task !== undefined && task.result !== null) {
+          if (task.status !== "failed") return;
+          return yield* threadDispatch.withLock(
+            command.threadId,
+            Effect.gen(function* () {
+              const child = yield* projectionStore
+                .getThreadRecords(
+                  command.threadId,
+                  ["runs", "messages", "turnItems", "runtimeRequests"],
+                  {
+                    messageRoles: ["user"],
+                    turnItemTypes: ["error"],
+                    runtimeRequestStatuses: ["pending"],
+                  },
+                )
+                .pipe(mapDispatchError(command));
+              const run = usageLimitBlockedRun(child.runs, child.turnItems, null);
+              const initialRun =
+                child.thread.forkedFrom?.type === "node" &&
+                child.thread.forkedFrom.nodeId === task.id
+                  ? child.runs[0]
+                  : undefined;
+              if (
+                run === null ||
+                (run.id !== initialRun?.id &&
+                  !delegatedTaskRuns(child, task.id).some((owned) => owned.id === run.id)) ||
+                child.thread.deletedAt !== null ||
+                child.thread.archivedAt !== null ||
+                child.thread.settledOverride === "settled" ||
+                child.runtimeRequests.length > 0
+              )
+                return;
+              const resetAt = latestRootProviderFailure(run, child.turnItems)?.resetAt;
+              const resetMs = resetAt == null ? NaN : Date.parse(resetAt);
+              const recovery = child.thread.limitRecovery;
+              if (
+                resetAt == null ||
+                !Number.isFinite(resetMs) ||
+                resetMs <= DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) ||
+                (recovery?.runId === run.id &&
+                  recovery.resetAt === resetAt &&
+                  !recovery.autoResume &&
+                  !recovery.snooze)
+              )
+                return;
+              yield* dispatchWithReceiptEffect({
+                type: "thread.metadata.update",
+                commandId: CommandId.make(`${command.commandId}:disarm-limit:${run.id}`),
+                threadId: command.threadId,
+                limitRecovery: { runId: run.id, resetAt, autoResume: false, snooze: false },
+              });
+            }),
+          );
+        }
         const readChild = () =>
           projectionStore
             .getThreadRecords(

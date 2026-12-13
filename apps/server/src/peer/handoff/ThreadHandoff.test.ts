@@ -743,16 +743,28 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         branch: "sub/bisect",
         worktreePath: own,
       });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
-        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
-      )).subagents;
-      // Nothing here delivers the stop note to the thread, which is what clears the task.
+      const waking = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.id !== asked.id && run.status === "running"),
+      );
+      expect(waking.subagents[0]?.status).toBe("interrupted");
+      expect(
+        waking.messages.find((message) =>
+          message.delegatedCompletion?.taskIds.includes(waking.subagents[0]!.id),
+        )?.text,
+      ).toContain("[interrupted]");
+      const wakeRefused = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(wakeRefused.message).toBe("The thread is running a turn. Stop it, then move it.");
+      yield* Queue.offerAll(releases, [undefined, undefined]);
+      yield* idle(a.orchestrator, threadId);
       yield* a.orchestrator.dispatch({
         type: "delegated_task.completion-delivery.dispose",
         commandId: CommandId.make("command:delegate:laptop-login:dispose"),
         parentThreadId: threadId,
-        taskId: stopped!.id,
+        taskId: waking.subagents[0]!.id,
       });
+      const [stopped] = (yield* a.orchestrator.getThreadProjection(threadId)).subagents;
       // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
       const newest = "結果".repeat(3900) + " NEWEST_RESULT";
       yield* a.sink.write({

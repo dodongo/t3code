@@ -202,6 +202,9 @@ const makeLayer = (
 // Once its parent cancels the task, nothing is waiting for that continuation.
 it.effect.each([
   { cancel: "after its limit", cancelStatus: "failed", resumed: false },
+  { cancel: "before the sweep arms recovery", cancelStatus: "failed", resumed: false },
+  { cancel: "after its report delivery was disposed", cancelStatus: "failed", resumed: false },
+  { cancel: "after unrelated child work fails", cancelStatus: "failed", resumed: true },
   { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "never", cancelStatus: null, resumed: true },
 ] as const)(
@@ -301,10 +304,10 @@ it.effect.each([
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
-        const cancelTask = Effect.gen(function* () {
+        const cancelTask = Effect.fnUntraced(function* (clientRequestId = "cancel-task") {
           const result = yield* service.cancelTask(scope, {
             taskId: task.id,
-            clientRequestId: "cancel-task",
+            clientRequestId,
           });
           yield* worker.drain();
           return result.status;
@@ -317,47 +320,108 @@ it.effect.each([
             event.payload.id === child.turn.runId &&
             event.payload.status === "failed",
         );
-        const hitLimit = Effect.forEach(
-          [
-            {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: { ...childTurn, status: "failed", completedAt: now },
-            },
-            {
-              type: "turn.terminal",
-              driver,
-              providerThreadId: childTurn.providerThreadId,
-              providerTurnId: childTurn.id,
-              runOrdinal: child.turn.runOrdinal,
-              failureItemOrdinal: 1,
-              status: "failed",
-              failure: {
-                class: "usage_limit",
-                message: "Claude usage limit reached.",
-                code: null,
-                retryable: null,
-                resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+        const hitLimit = (started: StartedTurn, providerTurn: typeof childTurn) =>
+          Effect.forEach(
+            [
+              {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: { ...providerTurn, status: "failed", completedAt: now },
               },
-              threadDisposition: "reusable",
-            },
-          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
-          (event) => Queue.offer(child.events, event),
-          { discard: true },
-        );
+              {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: providerTurn.providerThreadId,
+                providerTurnId: providerTurn.id,
+                runOrdinal: started.turn.runOrdinal,
+                failureItemOrdinal: 1,
+                status: "failed",
+                failure: {
+                  class: "usage_limit",
+                  message: "Claude usage limit reached.",
+                  code: null,
+                  retryable: null,
+                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                },
+                threadDisposition: "reusable",
+              },
+            ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+            (event) => Queue.offer(started.events, event),
+            { discard: true },
+          );
         let cancelled: string | null = null;
         if (cancel === "as its limit lands") {
-          limitInFlight = hitLimit;
-          cancelled = yield* cancelTask;
+          limitInFlight = hitLimit(child, childTurn);
+          cancelled = yield* cancelTask();
         } else {
-          yield* hitLimit;
+          yield* hitLimit(child, childTurn);
         }
         yield* Fiber.join(childFailed);
         yield* worker.drain();
 
-        // The sweep runs every few seconds, so it arms the child before a parent reacts.
+        if (cancel === "after unrelated child work fails") {
+          const unrelatedRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-unrelated"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:start-unrelated"),
+            text: "Check a separate change",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(unrelatedRunning);
+          const unrelated = turns.filter((entry) => entry.turn.threadId === childThreadId).at(-1)!;
+          const { providerTurns } = yield* orchestrator.getThreadProjection(childThreadId);
+          const unrelatedTurn = providerTurns.find(
+            (turn) => turn.runAttemptId === unrelated.turn.attemptId,
+          )!;
+          const unrelatedFailed = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === unrelated.turn.runId &&
+              event.payload.status === "failed",
+          );
+          yield* hitLimit(unrelated, unrelatedTurn);
+          yield* Fiber.join(unrelatedFailed);
+          yield* worker.drain();
+        }
+
+        if (cancel !== "never" && cancel !== "as its limit lands") {
+          if (cancel !== "before the sweep arms recovery") yield* sweep;
+          if (cancel === "after its report delivery was disposed") {
+            yield* orchestrator.dispatch({
+              type: "delegated_task.completion-delivery.dispose",
+              commandId: CommandId.make("dispose-report-delivery"),
+              parentThreadId,
+              taskId: task.id,
+            });
+          }
+          const parentBefore = yield* orchestrator.getThreadProjection(parentThreadId);
+          const reported = parentBefore.subagents.find((candidate) => candidate.id === task.id)!;
+          assert.equal(reported.status, "failed");
+          assert.isNotNull(reported.result);
+
+          cancelled = yield* cancelTask();
+          const { thread: stopped } = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(stopped.limitRecovery?.autoResume, resumed);
+          assert.equal(yield* cancelTask(), cancelStatus);
+          assert.equal(yield* cancelTask("cancel-task-again"), cancelStatus);
+          const { thread: retried } = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.deepEqual(retried.limitRecovery, stopped.limitRecovery);
+          const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.deepEqual(
+            parentAfter.subagents.find((candidate) => candidate.id === task.id),
+            {
+              ...reported,
+              completionDelivery: { state: "disposed", observedByRunId: null },
+            },
+          );
+        }
         yield* sweep;
-        if (cancel === "after its limit") cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
 
         yield* TestClock.adjust("1 minute");
@@ -365,7 +429,11 @@ it.effect.each([
         const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
         assert.deepEqual(
           childAfter.messages.flatMap((message) => (message.role === "user" ? [message.text] : [])),
-          resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
+          [
+            "Review the change",
+            ...(cancel === "after unrelated child work fails" ? ["Check a separate change"] : []),
+            ...(resumed ? ["Continue where you left off."] : []),
+          ],
         );
       }).pipe(Effect.provide(layerTest));
     }),
