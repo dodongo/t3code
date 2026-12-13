@@ -1,4 +1,4 @@
-agent-device 0.22.0+dg.g9a96c8ed7cf5 prints this help. Regenerate with the installed Mise binary:
+agent-device 0.22.0+dg.g847e98ed7f70 prints this help. Regenerate with the installed Mise binary:
 agent-device help [commands|record|screenshot|open|settings|fill]
 
 $ agent-device help
@@ -57,7 +57,7 @@ Guides (agent-device help <topic>):
   foldable    iPhone Duo panels, the fold command, and why refs die on a pose change
 
 $ agent-device help commands
-agent-device 0.22.0+dg.g9a96c8ed7cf5 — commands
+agent-device 0.22.0+dg.g847e98ed7f70 — commands
 
 Full command catalog. Use agent-device help <command> for exact flags and behavior.
 
