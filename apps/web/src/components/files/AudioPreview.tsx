@@ -153,7 +153,7 @@ function AudioChip(props: AudioPreviewProps) {
         style={{ width: `${duration > 0 ? Math.min(100, (elapsed / duration) * 100) : 0}%` }}
       />
       <ContextChipAction
-        className="ml-0 [&_svg]:size-[1em]"
+        className="z-10 ml-0 [&_svg]:size-[1em]"
         aria-label={actionLabel}
         disabled={loading}
         onClick={() => {
@@ -177,7 +177,7 @@ function AudioChip(props: AudioPreviewProps) {
         {open ? (
           <button
             type="button"
-            className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
+            className="block max-w-full cursor-pointer truncate rounded-sm text-left after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-foreground"
             onClick={open}
             aria-label={
               props.failed && !props.onOpen
