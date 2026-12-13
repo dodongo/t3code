@@ -342,13 +342,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
   const platform = yield* HostProcess.Platform;
-  const concurrency = Option.getOrElse(
-    yield* override("concurrency", input.concurrency, "CHECK_CHANGED_CONCURRENCY"),
-    () =>
-      defaultConcurrency(
-        NodeOS.availableParallelism(),
-        platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
-      ),
+  const workerBudget = yield* override(
+    "concurrency",
+    input.concurrency,
+    "CHECK_CHANGED_CONCURRENCY",
+  );
+  const concurrency = Option.getOrElse(workerBudget, () =>
+    defaultConcurrency(
+      NodeOS.availableParallelism(),
+      platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
+    ),
   );
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
@@ -667,8 +670,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "test",
               "run",
               "--passWithNoTests",
+              ...(Option.isSome(workerBudget)
+                ? ["--fileParallelism", `--maxWorkers=${concurrency}`]
+                : []),
               ...vitestTests,
             ]),
+            weight: Option.getOrElse(workerBudget, () => 1),
             serial: true,
           },
         ]
@@ -759,7 +766,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory. An explicit budget also sets the worker count for changed test files.",
       ),
       Flag.optional,
     ),

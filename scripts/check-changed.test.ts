@@ -290,6 +290,22 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
+it("uses the requested worker budget for changed tests and propagates failures", () => {
+  using project = launcherFixture();
+  const file = "packages/example/feature.test.ts";
+  project.write(file, "export {};\n");
+  const result = project.run("test", ["--concurrency", "3"]);
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(project.calls().find(({ args }) => args[0] === "test")?.args).toEqual([
+    "test",
+    "run",
+    "--passWithNoTests",
+    "--fileParallelism",
+    "--maxWorkers=3",
+    file,
+  ]);
+});
+
 it.each(["exec"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
