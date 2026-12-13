@@ -25,6 +25,7 @@
         background: light-dark(#f5f8fc, #090e18);
         --muted: light-dark(#485c72, #a8b8cd);
         --live: light-dark(#00695d, #69e7d0);
+        --warning: light-dark(#915200, #ffd088);
         --you: #6ff5d5;
         --astra: #bdb3ff;
       }
@@ -63,13 +64,15 @@
       h1 {
         max-height: 3em;
         overflow: auto;
-        font-size: 1.4rem;
-        font-weight: 650;
-        letter-spacing: -0.025em;
+        color: var(--muted);
+        font-size: 0.9375rem;
+        font-weight: 550;
       }
       #state {
-        color: var(--muted);
-        font-weight: 550;
+        margin-top: 0.25rem;
+        font-weight: 700;
+        font-size: 1.75rem;
+        letter-spacing: -0.03em;
       }
       #state.live {
         color: var(--live);
@@ -137,6 +140,31 @@
             opacity: 0.65;
           }
         }
+      }
+      .reconnecting #state,
+      .reconnecting #notice {
+        color: var(--warning);
+      }
+      .reconnecting #mic {
+        background: radial-gradient(ellipse at 50% 0%, #554030, #211e27 75%);
+      }
+      .reconnecting #mic::before {
+        border-color: #e5a459;
+        border-style: dashed;
+      }
+      .reconnecting #mic::after,
+      .reconnecting .wave,
+      #muted {
+        display: none;
+      }
+      .reconnecting #mic[aria-pressed="true"] #muted {
+        display: grid;
+        justify-items: center;
+        gap: 0.3rem;
+        position: absolute;
+        bottom: 62%;
+        font-size: 0.9375rem;
+        color: #ffd088;
       }
       #start,
       #stop {
@@ -301,6 +329,23 @@
         <span class="wave" aria-hidden="true"
           >You<svg viewBox="0 -18 146 36"><path id="input" /></svg
         ></span>
+        <span id="muted">
+          <svg
+            aria-hidden="true"
+            width="32"
+            height="32"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          >
+            <path
+              d="M3 3l18 18M9 5a3 3 0 016 0v5M9 9v2a3 3 0 004.5 2.6M5 11a7 7 0 0011.8 5.1M19 11a7 7 0 01-.4 2.4M12 18v4M9 22h6"
+            />
+          </svg>
+          Mic muted
+        </span>
         <span id="stop">Stop</span>
         <span class="wave" aria-hidden="true"
           ><svg viewBox="0 -18 146 36"><path id="output" /></svg
@@ -468,16 +513,25 @@
           clearTimeout(timeout);
           const canStop =
             next === "starting" || (next !== "ended" && next !== "paused" && !!lowpass);
+          const reconnecting = next === "retrying" || (next === "connecting" && !!resumeToken);
+          mic.parentElement.classList.toggle("reconnecting", reconnecting);
           mic.setAttribute("aria-label", canStop ? "Stop realtime voice" : "Start realtime voice");
           mic.setAttribute("aria-pressed", String(canStop));
           mic.setAttribute(
             "aria-describedby",
-            canStop ? (threadVoice ? "screen work" : "screen") : "privacy screen",
+            reconnecting && canStop
+              ? "state muted notice"
+              : canStop
+                ? threadVoice
+                  ? "screen work"
+                  : "screen"
+                : "privacy screen",
           );
           mic.disabled = !canStop && next !== "ready";
           state.classList.toggle("live", next === "live");
-          state.textContent = label;
-          notice.textContent = message;
+          if (reconnecting && canStop) message = "Listening will resume automatically.";
+          if (state.textContent !== label) state.textContent = label;
+          if (notice.textContent !== message) notice.textContent = message;
         }
 
         function stopSpeech() {
@@ -559,9 +613,34 @@
         function pause() {
           if (phase === "ended" || phase === "paused") return;
           if (!resumeToken || phase === "stopping") return finish();
+          retryUntil = undefined;
+          retryDelay = 250;
           show("paused", "Paused");
           stopAudio();
           disconnect();
+        }
+
+        function connectionSound(restored) {
+          if (context?.state !== "running") return;
+          try {
+            const buffer = context.createBuffer(1, restored ? 1440 : 2880, 16000);
+            const samples = buffer.getChannelData(0);
+            const blend = restored ? 0.6 : 0.22;
+            const level = restored ? 0.09 : 0.15;
+            let noise = 0;
+            for (let i = 0; i < samples.length; i++) {
+              const progress = i / (samples.length - 1);
+              noise += blend * (Math.random() * 2 - 1 - noise);
+              const fade = Math.min(i / 160, 1) * (1 - progress);
+              samples[i] = noise * fade * level;
+            }
+            const sound = context.createBufferSource();
+            sound.buffer = buffer;
+            sound.connect(context.destination);
+            sound.start();
+          } catch {
+            hint.textContent = "Connection sounds unavailable. Watch the call status.";
+          }
         }
 
         function retry() {
@@ -571,14 +650,11 @@
           disconnect();
           if (phase === "starting") stopAudio();
           else mute();
+          if (phase === "live") connectionSound(false);
           retryUntil ??= performance.now() + 75000;
           const remaining = retryUntil - performance.now();
           if (remaining <= 0) return finish("Could not reconnect. Open a new voice link from T3.");
-          show(
-            "retrying",
-            "Reconnecting…",
-            lowpass ? "Mic muted. Listening will resume automatically." : "",
-          );
+          show("retrying", "Reconnecting…");
           timeout = setTimeout(connect, Math.min(remaining, retryDelay));
           retryDelay = Math.min(5000, retryDelay * 2);
         }
@@ -633,7 +709,11 @@
         }
 
         function ping() {
-          if (write({ type: "ping" })) heartbeatTimer = setTimeout(retry, 9000);
+          if (write({ type: "ping" }))
+            heartbeatTimer = setTimeout(
+              retry,
+              retryUntil === undefined ? 9000 : Math.min(9000, retryUntil - performance.now()),
+            );
         }
 
         synth.ontoggle = () => {
@@ -879,6 +959,7 @@
             element("thread").textContent = message.title;
             if (document.hidden && resumeToken) return pause();
             if (heartbeat === true) {
+              clearTimeout(timeout);
               phase = "confirming";
               ping();
             } else connected();
@@ -929,7 +1010,10 @@
           retryUntil = undefined;
           retryDelay = 250;
           if (document.hidden) return pause();
-          if (lowpass && context.state === "running") return listen();
+          if (lowpass && context.state === "running") {
+            if (listen()) connectionSound(true);
+            return;
+          }
           if (lowpass) stopAudio();
           show("ready", "Ready");
           if (resumeToken) hint.textContent = "Microphone off. Tap Start to talk.";
@@ -945,11 +1029,7 @@
               return finish("Could not reconnect. Open a new voice link from T3.");
           }
           stalledAt = undefined;
-          show(
-            "connecting",
-            resuming ? "Reconnecting…" : "Connecting…",
-            lowpass ? "Mic muted. Listening will resume automatically." : "",
-          );
+          show("connecting", resuming ? "Reconnecting…" : "Connecting…");
           try {
             socket = new WebSocket(
               new URL("/api/voice", location.href).href.replace(/^http/, "ws"),
