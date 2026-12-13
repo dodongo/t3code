@@ -1156,11 +1156,11 @@ export const layer: Layer.Layer<
       },
     );
 
+    const shouldCaptureBaseline = (input: RunBaselineInput) =>
+      automaticCheckpoints && input.appThread.lineage.sideChat !== true;
     const captureRunBaseline = Effect.fn("RunExecutionService.captureBaseline")(function* (
       input: RunBaselineInput,
     ) {
-      // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      if (!automaticCheckpoints || input.appThread.lineage.sideChat === true) return;
       yield* checkpointService
         .captureBaseline({
           scope: input.checkpointScope,
@@ -1182,10 +1182,12 @@ export const layer: Layer.Layer<
 
     return RunExecutionServiceV2.of({
       forkBaseline: (input) =>
-        captureRunBaseline(input).pipe(
-          Effect.forkChild({ startImmediately: true }),
-          Effect.map(Fiber.join),
-        ),
+        shouldCaptureBaseline(input)
+          ? captureRunBaseline(input).pipe(
+              Effect.forkChild({ startImmediately: true }),
+              Effect.map(Fiber.join),
+            )
+          : Effect.succeed(Effect.void),
       startRootRun: Effect.fn("RunExecutionService.startRootRun")(function* (input) {
         const rootTurnOrigin: ProviderUsageAnalytics.ProviderTurnOrigin = {
           createdBy: input.message.createdBy,
@@ -1233,7 +1235,8 @@ export const layer: Layer.Layer<
                   .responseStreamingMode,
             ),
           );
-          yield* input.baseline ?? captureRunBaseline(input);
+          if (input.baseline !== undefined) yield* input.baseline;
+          else if (shouldCaptureBaseline(input)) yield* captureRunBaseline(input);
           if (
             input.shouldStartProviderTurn !== undefined &&
             !(yield* input.shouldStartProviderTurn())

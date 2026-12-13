@@ -78,6 +78,7 @@ export const layer: Layer.Layer<
     }) {
       const context = yield* projections.getCheckpointCaptureContext(input.threadId, input, {
         preservedCheckpoints: "baselines",
+        preserveMissingBaselines: !automaticCheckpoints,
       });
       const { run, rootNode, scope, providerThread, preservedCheckpointOrdinals, sideChat } =
         context;
@@ -145,7 +146,7 @@ export const layer: Layer.Layer<
       // Each scope is checked on its own, so a retried capture fills only what is missing.
       const captureRoot = Effect.gen(function* () {
         // Materializing a baseline waits on the folder's lock before the capture does.
-        const capturesBeforeLock = yield* checkpoints.capturesSoFar(scope.cwd);
+        const capturesBeforeLock = forceMissing ? 0 : yield* checkpoints.capturesSoFar(scope.cwd);
         const threadStartCheckpoint =
           baselineOrdinalWithinScope === 0 || isPreserved(0) ? null : yield* materializeBaseline(0);
         const baselineCheckpoint = isPreserved(baselineOrdinalWithinScope)

@@ -79,15 +79,18 @@ it.live.each(["live", "noop"] as const)("settles queued turns with %s checkpoint
         });
       }
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
-      yield* orchestrator.streamDomainEventsFrom(0).pipe(
-        Stream.filter(
+      const markers = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+        Stream.takeWhile(
           (event) =>
-            event.type === "run.updated" &&
-            event.payload.ordinal === 2 &&
-            event.payload.checkpointId !== null,
+            event.type !== "run.updated" ||
+            event.payload.ordinal !== 2 ||
+            event.payload.checkpointId === null,
         ),
-        Stream.runHead,
+        Stream.filter((event) => event.type === "checkpoint.captured"),
+        Stream.map((event) => event.payload.ordinalWithinScope),
+        Stream.runCollect,
       );
+      assert.deepEqual(markers, [0, 1, 2]);
       const { runs, checkpoints } = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(
         runs.map((run) => run.status),

@@ -405,13 +405,19 @@ export const layer: Layer.Layer<
         lastCaptures.set(cwd, { count: (lastCaptures.get(cwd)?.count ?? 0) + 1, timedOut });
       });
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
-    const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
-      cwd: string,
-      capturesBeforeLock: number | undefined,
+    const withCaptureLock = <A, E, R>(
+      input: Pick<
+        Parameters<CheckpointServiceV2Shape["capture"]>[0],
+        "scope" | "forceMissing" | "capturesBeforeLock"
+      >,
       effect: (capturesBeforeLock: number) => Effect.Effect<A, E, R>,
-    ) {
-      return yield* withWorkspaceLock(cwd, effect(capturesBeforeLock ?? capturesSoFar(cwd)));
-    });
+    ) => {
+      if (input.forceMissing === true) return effect(0);
+      const { cwd } = input.scope;
+      return Effect.suspend(() =>
+        withWorkspaceLock(cwd, effect(input.capturesBeforeLock ?? capturesSoFar(cwd))),
+      ).pipe(Effect.withSpan("CheckpointService.withCaptureLock"));
+    };
     // Both callers hold the workspace lock; post-turn captures always probe for recovery.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
@@ -604,8 +610,7 @@ export const layer: Layer.Layer<
 
     const materializeBaselineCheckpoint: CheckpointServiceV2Shape["materializeBaselineCheckpoint"] =
       (input) =>
-        withWorkspaceLock(
-          input.scope.cwd,
+        withCaptureLock(input, () =>
           Effect.gen(function* () {
             const checkpointRef = yield* checkpointRefFor({
               scopeId: input.scope.id,
@@ -665,7 +670,7 @@ export const layer: Layer.Layer<
         readonly cleanHead?: string;
       },
     ) =>
-      withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
+      withCaptureLock(input, (capturesBeforeLock) =>
         Effect.gen(function* () {
           const checkpointId = yield* checkpointIdForScopeOrdinal(idAllocator, {
             scopeId: input.scope.id,
@@ -682,11 +687,6 @@ export const layer: Layer.Layer<
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
           });
-          const previousCheckpointRef = yield* checkpointRefFor({
-            scopeId: input.scope.id,
-            ordinalWithinScope: Math.max(0, input.ordinalWithinScope - 1),
-          });
-
           const repository =
             input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
           if (repository !== "repository") {
@@ -708,6 +708,10 @@ export const layer: Layer.Layer<
             };
           }
 
+          const previousCheckpointRef = yield* checkpointRefFor({
+            scopeId: input.scope.id,
+            ordinalWithinScope: Math.max(0, input.ordinalWithinScope - 1),
+          });
           // Threads sharing a folder queue on its lock. One that waited out another's timeout
           // would only time out again while its own queued messages wait behind it.
           const lastCapture = lastCaptures.get(input.scope.cwd);
