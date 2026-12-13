@@ -47,7 +47,7 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: clamp(1.5rem, 5dvh, 3rem);
+        gap: clamp(0.75rem, 3dvh, 2rem);
         overflow-wrap: anywhere;
         text-align: center;
       }
@@ -79,7 +79,7 @@
       }
       #mic {
         position: relative;
-        width: min(100%, 19rem, max(12rem, 47dvh));
+        width: min(100%, 17rem, max(8rem, 32dvh));
         aspect-ratio: 1;
         display: grid;
         place-items: center;
@@ -154,10 +154,11 @@
       }
       .reconnecting #mic::after,
       .reconnecting .wave,
+      .no-capture #input-wave,
       #muted {
         display: none;
       }
-      .reconnecting #mic[aria-pressed="true"] #muted {
+      .reconnecting.duplex #mic[aria-pressed="true"] #muted {
         display: grid;
         justify-items: center;
         gap: 0.3rem;
@@ -263,26 +264,65 @@
       #tone[aria-pressed="true"] {
         background: light-dark(#a82c2f, #ffaaa8);
       }
-      #voice-mode {
+      #voice-modes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+      }
+      #voice-modes button,
+      #voice-send {
         min-height: 44px;
         touch-action: manipulation;
-        margin-bottom: 0.75rem;
-        padding: 0.5rem 1rem;
+        padding: 0.5rem;
         border: 1px solid var(--muted);
         border-radius: 0.75rem;
         color: inherit;
         background: transparent;
         font: inherit;
+      }
+      #voice-modes button:enabled,
+      #voice-send:enabled {
         cursor: pointer;
       }
-      #voice-mode:focus-visible {
-        outline: 2px solid var(--live);
-        outline-offset: 3px;
+      #voice-modes button:disabled,
+      #voice-send:disabled {
+        opacity: 0.6;
       }
-      #voice-mode-state {
+      #voice-modes button[aria-pressed="true"] {
+        border-color: var(--live);
+        box-shadow: inset 0 0 0 1px var(--live);
+        color: var(--live);
+      }
+      #voice-modes button:focus-visible,
+      #voice-send:focus-visible,
+      #voice-text:focus-visible {
+        outline: 2px solid var(--live);
+        outline-offset: 2px;
+      }
+      #voice-modes span {
         display: block;
         color: var(--muted);
-        font-size: 0.875rem;
+        font-size: 0.75rem;
+      }
+      #voice-composer:not([hidden]) {
+        display: grid;
+        gap: 0.375rem;
+        text-align: left;
+        margin-bottom: 0.75rem;
+      }
+      #voice-text {
+        width: 100%;
+        min-height: 44px;
+        padding: 0.375rem 0.5rem;
+        font:
+          1rem/1.4 system-ui,
+          sans-serif;
+        resize: vertical;
+      }
+      #voice-send {
+        justify-self: end;
+        padding-inline: 1rem;
       }
       #notice {
         color: light-dark(#a82c2f, #ffaaa8);
@@ -326,7 +366,7 @@
       </header>
       <button
         id="mic"
-        aria-label="Start realtime voice"
+        aria-label="Voice off"
         aria-pressed="false"
         aria-describedby="privacy screen"
         disabled
@@ -345,9 +385,9 @@
             <rect x="8.5" y="2" width="7" height="13" rx="3.5" />
             <path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6" />
           </svg>
-          Start
+          Voice off
         </span>
-        <span class="wave" aria-hidden="true"
+        <span id="input-wave" class="wave" aria-hidden="true"
           >You<svg viewBox="0 -18 146 36"><path id="input" /></svg
         ></span>
         <span id="muted">
@@ -374,17 +414,21 @@
         >
       </button>
       <footer>
-        <button
-          id="voice-mode"
-          type="button"
-          aria-label="One-way / Two-way voice (pressed for Two-way)"
-          aria-pressed="true"
-          aria-describedby="voice-mode-state"
-          hidden
-        >
-          One-way / Two-way
-          <span id="voice-mode-state">Two-way · Mic off</span>
-        </button>
+        <div id="voice-modes" role="group" aria-label="Voice mode">
+          <button id="voice-off" type="button" aria-pressed="true">Off</button>
+          <button id="voice-one-way" type="button" aria-pressed="false" disabled>
+            One-way <span>Type, hear replies</span>
+          </button>
+          <button id="voice-two-way" type="button" aria-pressed="false" disabled>
+            Two-way <span>Talk and listen</span>
+          </button>
+        </div>
+        <form id="voice-composer" hidden>
+          <label for="voice-text">Message</label>
+          <textarea id="voice-text" rows="2" aria-describedby="voice-text-privacy"></textarea>
+          <p id="voice-text-privacy">Your message is sent to voice and saved as text.</p>
+          <button id="voice-send" type="submit">Send</button>
+        </form>
         <p id="notice" role="alert"></p>
         <p id="screen" role="status"></p>
         <p id="work" hidden>Stop ends audio. Work continues in T3.</p>
@@ -481,8 +525,12 @@
         const state = element("state");
         const notice = element("notice");
         const mic = element("mic");
-        const mode = element("voice-mode");
-        const modeState = element("voice-mode-state");
+        const off = element("voice-off");
+        const oneWay = element("voice-one-way");
+        const twoWay = element("voice-two-way");
+        const composer = element("voice-composer");
+        const textInput = element("voice-text");
+        const send = element("voice-send");
         const synth = element("synth");
         const frequency = element("frequency");
         const tone = element("tone");
@@ -493,8 +541,6 @@
         let oscillator;
         let gain;
         const encoder = new TextEncoder();
-        const quietPcm = { type: "pcm", audio: btoa("\0".repeat(2560)) };
-        const quietFrame = encoder.encode(JSON.stringify(quietPcm) + "\n");
         const hint = element("screen");
         const autoLock = "Auto-Lock may pause the call. Keep this tab visible.";
         const validToken = (value) => typeof value === "string" && /^[\w-]{43}$/.test(value);
@@ -507,11 +553,16 @@
         let context;
         let stream;
         let capture;
-        let oneWay = false;
-        let quietTimer;
+        let mode = "off";
+        let micRequest;
+        let typedVoice;
+        let input;
+        let inputSource;
+        let workletModule;
         let lowpass;
         let heartbeat;
         let heartbeatTimer;
+        let heartbeatWaiting = false;
         let retryUntil;
         let retryDelay = 250;
         let phase = "connecting";
@@ -546,45 +597,33 @@
           };
         }
 
-        function showMode(reconnecting) {
-          mode.setAttribute("aria-pressed", String(!oneWay));
-          const status = `${oneWay ? "One-way" : "Two-way"} · Mic ${capture ? "on" : "off"}`;
-          if (modeState.textContent !== status) modeState.textContent = status;
-          if (reconnecting) {
-            const message = oneWay
-              ? "Replies will resume. Your microphone will stay off."
-              : "Listening will resume automatically.";
-            if (notice.textContent !== message) notice.textContent = message;
-          }
-        }
-
         function show(next, label, message = "") {
+          if (phase !== next) clearTimeout(timeout);
           phase = next;
-          clearTimeout(timeout);
-          const canStop =
-            next === "starting" || (next !== "ended" && next !== "paused" && !!lowpass);
-          const reconnecting = next === "retrying" || (next === "connecting" && !!resumeToken);
+          const selected = micRequest ? "two-way" : mode;
+          const canChoose = next === "ready" || next === "starting" || next === "live";
+          const canStop = selected !== "off";
+          const reconnecting =
+            next === "retrying" ||
+            ((next === "connecting" || next === "confirming") && !!resumeToken);
           mic.parentElement.classList.toggle("reconnecting", reconnecting);
-          mic.setAttribute("aria-label", canStop ? "Stop realtime voice" : "Start realtime voice");
+          mic.parentElement.classList.toggle("duplex", selected === "two-way");
+          mic.parentElement.classList.toggle("no-capture", !capture);
+          mic.setAttribute("aria-label", canStop ? "Stop realtime voice" : "Voice off");
           mic.setAttribute("aria-pressed", String(canStop));
-          mic.setAttribute(
-            "aria-describedby",
-            reconnecting && canStop
-              ? "state muted notice"
-              : canStop
-                ? threadVoice
-                  ? "screen work"
-                  : "screen"
-                : "privacy screen",
-          );
-          mic.disabled = !canStop && next !== "ready";
+          mic.setAttribute("aria-describedby", canStop ? "state screen notice" : "privacy");
+          mic.disabled = !canStop;
           state.classList.toggle("live", next === "live");
-          mode.hidden = !canStop;
+          off.setAttribute("aria-pressed", String(selected === "off"));
+          oneWay.setAttribute("aria-pressed", String(selected === "one-way"));
+          twoWay.setAttribute("aria-pressed", String(selected === "two-way"));
+          oneWay.disabled = !canChoose || typedVoice !== true;
+          twoWay.disabled = !canChoose;
+          composer.hidden = mode !== "one-way";
+          send.disabled = next !== "live" || mode !== "one-way";
           if (state.textContent !== label) state.textContent = label;
-          if (!reconnecting || !canStop) {
-            if (notice.textContent !== message) notice.textContent = message;
-          }
-          showMode(reconnecting && canStop);
+          if (notice.textContent !== message) notice.textContent = message;
+          if (canChoose || next === "stopping") schedulePing();
         }
 
         function stopSpeech() {
@@ -607,11 +646,10 @@
         }
 
         function stopInput() {
-          clearTimeout(quietTimer);
-          quietTimer = undefined;
           for (const track of stream?.getAudioTracks() ?? []) track.enabled = false;
           if (!capture) return;
           capture.onprocessorerror = null;
+          capture.port.onmessage = null;
           capture.port.close();
           lowpass.disconnect(capture);
           capture.disconnect();
@@ -624,14 +662,29 @@
           stopSpeech();
         }
 
+        function releaseMic() {
+          micRequest = undefined;
+          stopInput();
+          inputSource?.disconnect();
+          lowpass?.disconnect();
+          inputSource = lowpass = undefined;
+          for (const track of stream?.getTracks() ?? []) {
+            track.onended = null;
+            track.stop();
+          }
+          stream = undefined;
+        }
+
         function stopAudio() {
-          pauseAudio();
-          lowpass = undefined;
+          releaseMic();
+          silence();
+          stopSpeech();
           synth.open = false;
           synth.hidden = true;
           cancelAnimationFrame(frame);
           motion.onchange = null;
-          output = undefined;
+          input = output = undefined;
+          workletModule = undefined;
           element("input").removeAttribute("d");
           element("output").removeAttribute("d");
           hint.textContent = "";
@@ -642,20 +695,18 @@
             });
             wakeLock = undefined;
           }
-          for (const track of stream?.getTracks() ?? []) {
-            track.onended = null;
-            track.stop();
-          }
-          stream = undefined;
+          const audio = context;
           const owner = socket;
-          context?.close().catch(() => {
-            if (socket === owner && !context) finish("Could not close audio. Close this tab.");
-          });
           context = undefined;
+          audio?.close().catch(() => {
+            if (socket === owner && !context && phase !== "ended")
+              notice.textContent = "Could not close the audio device. Close this tab.";
+          });
         }
 
         function disconnect() {
           clearTimeout(heartbeatTimer);
+          heartbeatWaiting = false;
           const previous = socket;
           socket = undefined;
           previous?.close();
@@ -663,19 +714,21 @@
 
         function finish(reason = "Open a new voice link from T3 to talk again.") {
           if (phase === "ended") return;
-          show("ended", "Ended", reason);
+          mode = "off";
           stopAudio();
+          show("ended", "Ended", reason);
           resumeToken = undefined;
           disconnect();
         }
 
         function pause() {
           if (phase === "ended" || phase === "paused") return;
-          if (!resumeToken || phase === "stopping") return finish();
+          if (!resumeToken) return finish();
           retryUntil = undefined;
           retryDelay = 250;
-          show("paused", "Paused");
+          mode = "off";
           stopAudio();
+          show("paused", "Paused");
           disconnect();
         }
 
@@ -696,7 +749,9 @@
             const sound = context.createBufferSource();
             sound.buffer = buffer;
             sound.connect(context.destination);
+            sound.onended = () => playing.delete(sound);
             sound.start();
+            playing.add(sound);
           } catch {
             hint.textContent = "Connection sounds unavailable. Watch the call status.";
           }
@@ -704,16 +759,27 @@
 
         function retry() {
           if (phase === "ended" || phase === "paused") return;
-          if (!resumeToken || phase === "stopping") return finish();
+          if (!resumeToken) return finish();
           if (document.hidden) return pause();
           disconnect();
-          if (phase === "starting") stopAudio();
-          else pauseAudio();
+          if (micRequest) releaseMic();
+          if (phase === "starting") {
+            mode = "off";
+            stopAudio();
+          } else pauseAudio();
           if (phase === "live") connectionSound(false);
           retryUntil ??= performance.now() + 75000;
           const remaining = retryUntil - performance.now();
           if (remaining <= 0) return finish("Could not reconnect. Open a new voice link from T3.");
-          show("retrying", "Reconnecting…");
+          show(
+            "retrying",
+            "Reconnecting…",
+            mode === "one-way"
+              ? "Replies will resume. Your microphone will stay off."
+              : mode === "two-way"
+                ? "Listening will resume automatically."
+                : "",
+          );
           timeout = setTimeout(connect, Math.min(remaining, retryDelay));
           retryDelay = Math.min(5000, retryDelay * 2);
         }
@@ -759,9 +825,7 @@
           }
           if (stalledAt !== undefined && message.type === "pcm") return false;
           try {
-            socket.send(
-              message === quietPcm ? quietFrame : encoder.encode(JSON.stringify(message) + "\n"),
-            );
+            socket.send(encoder.encode(JSON.stringify(message) + "\n"));
             return true;
           } catch {
             retry();
@@ -770,11 +834,18 @@
         }
 
         function ping() {
-          if (write({ type: "ping" }))
-            heartbeatTimer = setTimeout(
-              retry,
-              retryUntil === undefined ? 9000 : Math.min(9000, retryUntil - performance.now()),
-            );
+          if (!write({ type: "ping" })) return;
+          heartbeatWaiting = true;
+          heartbeatTimer = setTimeout(
+            retry,
+            retryUntil === undefined ? 9000 : Math.min(9000, retryUntil - performance.now()),
+          );
+        }
+
+        function schedulePing() {
+          if (heartbeat !== true || !socket || heartbeatWaiting) return;
+          clearTimeout(heartbeatTimer);
+          heartbeatTimer = setTimeout(ping, phase === "live" ? 3000 : 30000);
         }
 
         synth.ontoggle = () => {
@@ -823,27 +894,17 @@
         };
 
         function startInput() {
-          if (oneWay) {
-            let remaining = 10;
-            const sendSilence = () => {
-              if (phase !== "live" || !oneWay || document.hidden) return;
-              if (write(quietPcm) && remaining > 0) remaining--;
-              if (phase === "live") quietTimer = setTimeout(sendSilence, remaining ? 80 : 500);
-            };
-            quietTimer = setTimeout(sendSilence, 80);
-            return;
-          }
           const node = new AudioWorkletNode(context, "voice-capture", {
             channelCount: 1,
             channelCountMode: "explicit",
           });
           capture = node;
           node.onprocessorerror = () => {
-            if (capture === node)
-              finish("Microphone processing failed. Open a new link to restart.");
+            if (capture === node) turnOff("Microphone processing failed. Choose a mode to retry.");
           };
           node.port.onmessage = ({ data }) => {
-            if (capture !== node || phase !== "live" || oneWay || document.hidden) return;
+            if (capture !== node || phase !== "live" || mode !== "two-way" || document.hidden)
+              return;
             node.port.postMessage(null);
             write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
           };
@@ -854,90 +915,113 @@
 
         function listen() {
           if (document.hidden) return pause();
-          startInput();
-          if (!write({ type: "start-realtime", threadVoice, routing })) {
-            stopInput();
-            return;
-          }
-          show("live", oneWay ? "Receiving replies" : "Listening");
+          if (!write({ type: "start-realtime", threadVoice, routing })) return false;
+          if (mode === "one-way" && !write({ type: "mode", mode })) return false;
+          show("live", mode === "one-way" ? "Type and listen" : "Talk and listen");
           synth.hidden = !routing;
-          if (heartbeat === true) heartbeatTimer = setTimeout(ping, 3000);
           return true;
         }
 
-        mode.onclick = () => {
-          if (mode.hidden || document.hidden) return;
-          oneWay = !oneWay;
+        function turnOff(message = "") {
+          if (mode === "off" && !micRequest && phase !== "starting") return;
+          mode = "off";
+          stopAudio();
           if (phase === "live") {
-            stopInput();
-            try {
-              startInput();
-            } catch {
-              finish("Could not change microphone mode. Open a new link to restart.");
-              return;
-            }
-            state.textContent = oneWay ? "Receiving replies" : "Listening";
+            show("stopping", "Stopping…", message);
+            if (write({ type: "stop" })) timeout = setTimeout(retry, 8000);
+          } else if (phase === "starting") {
+            show("ready", "Ready", message);
+          } else {
+            show(phase, state.textContent, message);
           }
-          showMode(phase !== "starting" && phase !== "live");
-        };
+        }
 
-        mic.onclick = async () => {
-          if (phase === "starting" || phase === "live") {
-            clearTimeout(heartbeatTimer);
-            stopAudio();
-            if (phase === "starting") return show("ready", "Ready");
-            show("stopping", "Stopping…");
-            if (write({ type: "stop" })) {
-              timeout = setTimeout(
-                () => finish("No response. Open a new voice link from T3."),
-                8000,
-              );
-            }
+        async function choose(next) {
+          if (document.hidden || (next === "one-way" ? oneWay.disabled : twoWay.disabled)) return;
+          if (next === "two-way" && micRequest) return;
+          if (phase === "starting") {
+            if (mode === next) return;
+            turnOff();
+          }
+          const live = phase === "live";
+          if (live && next === "one-way") {
+            releaseMic();
+            const switched = mode !== next;
+            mode = next;
+            if (!switched || write({ type: "mode", mode })) show("live", "Type and listen");
             return;
           }
-          if (lowpass) return finish();
-          if (phase !== "ready" || document.hidden) return;
-          hint.textContent = "";
-          show("starting", "Starting…");
-          let audio;
+          if (live && mode === next) return;
+
+          let audio = context;
+          const request = next === "two-way" ? {} : undefined;
+          let permission;
           try {
-            audio = new AudioContext();
-            context = audio;
-            await Promise.all([
-              audio.resume(),
-              navigator.mediaDevices
+            if (!live) {
+              mode = next;
+              show("starting", "Starting…");
+              context = audio = new AudioContext();
+            }
+            if (request) {
+              micRequest = request;
+              show(phase, "Waiting for microphone…");
+              permission = navigator.mediaDevices
                 .getUserMedia({ audio: { echoCancellation: true, channelCount: 1 } })
                 .then((granted) => {
-                  if (context !== audio) {
+                  if (micRequest !== request) {
                     for (const track of granted.getTracks()) track.stop();
                     return;
                   }
                   stream = granted;
-                  for (const track of stream.getAudioTracks()) track.enabled = false;
-                  stream.getAudioTracks()[0].onended = () => {
-                    if (context !== audio) return;
-                    if (document.hidden) pause();
-                    else finish("Microphone disconnected. Open a new link to restart.");
-                  };
-                }),
-            ]);
-            if (context !== audio) return;
-            const module = new Blob([element("capture").textContent], { type: "text/javascript" });
-            const url = URL.createObjectURL(module);
-            try {
-              await audio.audioWorklet.addModule(url);
-            } finally {
-              URL.revokeObjectURL(url);
+                  for (const track of granted.getAudioTracks()) track.enabled = false;
+                });
             }
-            if (context !== audio) return;
-            lowpass = audio.createBiquadFilter();
-            lowpass.frequency.value = Math.min(7200, audio.sampleRate / 2);
-            lowpass.Q.value = -3;
-            audio.createMediaStreamSource(stream).connect(lowpass);
-            const input = audio.createAnalyser();
-            lowpass.connect(input);
-            output = audio.createAnalyser();
-            output.connect(audio.destination);
+            await Promise.all([permission, live ? undefined : audio.resume()]);
+            if (context !== audio || (request && micRequest !== request)) return;
+            if (!live) {
+              input = audio.createAnalyser();
+              output = audio.createAnalyser();
+              output.connect(audio.destination);
+            }
+            if (request) {
+              workletModule ??= (async () => {
+                const module = new Blob([element("capture").textContent], {
+                  type: "text/javascript",
+                });
+                const url = URL.createObjectURL(module);
+                try {
+                  await audio.audioWorklet.addModule(url);
+                } finally {
+                  URL.revokeObjectURL(url);
+                }
+              })();
+              try {
+                await workletModule;
+              } catch (error) {
+                if (context === audio) workletModule = undefined;
+                throw error;
+              }
+              if (micRequest !== request) return;
+              lowpass = audio.createBiquadFilter();
+              lowpass.frequency.value = Math.min(7200, audio.sampleRate / 2);
+              lowpass.Q.value = -3;
+              inputSource = audio.createMediaStreamSource(stream);
+              inputSource.connect(lowpass);
+              lowpass.connect(input);
+              for (const track of stream.getAudioTracks()) {
+                track.onended = () => {
+                  if (context === audio && track.onended)
+                    turnOff("Microphone disconnected. Choose a mode to retry.");
+                };
+              }
+              startInput();
+            }
+            micRequest = undefined;
+            mode = next;
+            if (live) {
+              if (write({ type: "mode", mode })) show("live", "Talk and listen");
+              return;
+            }
             if (!listen()) return;
             const you = waveform(input, element("input"));
             const astra = waveform(output, element("output"));
@@ -980,16 +1064,41 @@
               if (context === audio) hint.textContent = autoLock;
             }
           } catch (error) {
-            if (phase !== "starting" || context !== audio) return;
-            stopAudio();
-            show(
-              "ready",
-              "Ready",
+            if (context !== audio || (request && micRequest !== request)) return;
+            const message =
               error.name === "NotAllowedError"
-                ? "Allow microphone access, then tap Start realtime voice again."
-                : "Could not start audio. Check your microphone and try again.",
-            );
+                ? "Allow microphone access, then choose Two-way again."
+                : "Could not start audio. Choose a mode to retry.";
+            if (live) {
+              releaseMic();
+              show("live", "Type and listen", message);
+            } else {
+              turnOff(message);
+            }
           }
+        }
+
+        off.onclick = mic.onclick = () => turnOff();
+        oneWay.onclick = () => choose("one-way");
+        twoWay.onclick = () => choose("two-way");
+
+        composer.onsubmit = (event) => {
+          event.preventDefault();
+          if (phase !== "live" || mode !== "one-way" || !typedVoice || document.hidden) return;
+          const text = textInput.value.trim();
+          if (!text || text.length > 2000) {
+            notice.textContent = "Enter a message of 1 to 2,000 characters.";
+            return;
+          }
+          if (write({ type: "text", text })) {
+            textInput.value = "";
+            notice.textContent = "";
+          }
+        };
+        textInput.onkeydown = (event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229)
+            return;
+          composer.onsubmit(event);
         };
 
         function receive(message, credential, resuming) {
@@ -1006,6 +1115,7 @@
             if (
               message.realtime !== true ||
               (message.heartbeat !== undefined && message.heartbeat !== true) ||
+              (message.typedVoice !== undefined && message.typedVoice !== true) ||
               (message.threadVoice !== undefined && message.threadVoice !== true) ||
               (message.voiceControls === undefined
                 ? message.routing !== undefined || message.astraVoice !== true
@@ -1023,6 +1133,7 @@
                 (message.threadVoice !== threadVoice ||
                   message.routing !== routing ||
                   message.heartbeat !== heartbeat ||
+                  message.typedVoice !== typedVoice ||
                   message.resumeToken === undefined))
             ) {
               finish("Update the voice service on your Mac and open a new link.");
@@ -1034,6 +1145,7 @@
               resumeToken = message.resumeToken;
             }
             heartbeat = message.heartbeat;
+            typedVoice = message.typedVoice;
             threadVoice = message.threadVoice;
             routing = message.routing;
             if (routing) {
@@ -1046,10 +1158,10 @@
               element("responder").textContent = "Opus";
             }
             element("routing").textContent = routing
-              ? "Start automatically sends mic audio, including nearby voices, through T3 Connect to your Mac. It saves text and timing, not audio. Claude Opus receives the text in CC-Voice. Tasks go to Astra on Bedrock in CC-Main. Both can use tools. Stop ends audio, not work."
+              ? "Two-way sends mic audio, including nearby voices, through T3 Connect to your Mac. It saves text and timing, not audio. Claude Opus receives the text in CC-Voice. Tasks go to Astra on Bedrock in CC-Main. Both can use tools. Stop ends audio, not work."
               : threadVoice
-                ? "Start automatically sends speech, including nearby voices, to Astra on Bedrock in this pinned thread. Astra can use tools. Your Mac receives T3 Connect audio and saves a transcript and timing, not audio. Stop ends audio, not work."
-                : "T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
+                ? "Two-way sends speech, including nearby voices, to Astra on Bedrock in this pinned thread. Astra can use tools. Your Mac receives T3 Connect audio and saves a transcript and timing, not audio. Stop ends audio, not work."
+                : "In Two-way, T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
             element("work").hidden = !threadVoice;
             element("thread").textContent = message.title;
             if (document.hidden && resumeToken) return pause();
@@ -1059,11 +1171,12 @@
               ping();
             } else connected();
           } else if (type === "pong" && heartbeat === true) {
+            heartbeatWaiting = false;
             clearTimeout(heartbeatTimer);
             if (phase === "confirming") connected();
-            else if (phase === "live") heartbeatTimer = setTimeout(ping, 3000);
+            else schedulePing();
           } else if (type === "stopped" && phase === "stopping") {
-            show("ready", "Ready");
+            show("ready", "Ready", notice.textContent);
           } else if (type === "interrupt") {
             stopSpeech();
           } else if (type === "delivery" && routing) {
@@ -1105,16 +1218,23 @@
           retryUntil = undefined;
           retryDelay = 250;
           if (document.hidden) return pause();
-          if (lowpass && context.state === "running") {
+          if (mode !== "off" && context?.state === "running") {
+            try {
+              if (mode === "two-way") startInput();
+            } catch {
+              mode = "off";
+              stopAudio();
+              show("ready", "Ready", "Could not resume the microphone. Choose a mode to retry.");
+              return;
+            }
             if (listen()) connectionSound(true);
             return;
           }
-          if (lowpass) stopAudio();
+          if (context) {
+            mode = "off";
+            stopAudio();
+          }
           show("ready", "Ready");
-          if (resumeToken)
-            hint.textContent = oneWay
-              ? "Microphone off. Tap Start to receive replies."
-              : "Microphone off. Tap Start to talk.";
         }
 
         function connect() {
