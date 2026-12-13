@@ -426,6 +426,11 @@
         let context;
         let stream;
         let capture;
+        let lowpass;
+        let heartbeat;
+        let heartbeatTimer;
+        let retryUntil;
+        let retryDelay = 250;
         let phase = "connecting";
         let stalledAt;
         let timeout;
@@ -461,7 +466,8 @@
         function show(next, label, message = "") {
           phase = next;
           clearTimeout(timeout);
-          const canStop = next === "live" || next === "starting";
+          const canStop =
+            next === "starting" || (next !== "ended" && next !== "paused" && !!lowpass);
           mic.setAttribute("aria-label", canStop ? "Stop realtime voice" : "Start realtime voice");
           mic.setAttribute("aria-pressed", String(canStop));
           mic.setAttribute(
@@ -493,8 +499,21 @@
           tone.setAttribute("aria-pressed", "false");
         }
 
-        function stopAudio() {
+        function mute() {
           silence();
+          stopSpeech();
+          for (const track of stream?.getAudioTracks() ?? []) track.enabled = false;
+          if (!capture) return;
+          capture.onprocessorerror = null;
+          capture.port.close();
+          lowpass.disconnect(capture);
+          capture.disconnect();
+          capture = undefined;
+        }
+
+        function stopAudio() {
+          mute();
+          lowpass = undefined;
           synth.open = false;
           synth.hidden = true;
           cancelAnimationFrame(frame);
@@ -515,13 +534,6 @@
             track.stop();
           }
           stream = undefined;
-          if (capture) {
-            capture.onprocessorerror = null;
-            capture.port.close();
-            capture.disconnect();
-            capture = undefined;
-          }
-          stopSpeech();
           const owner = socket;
           context?.close().catch(() => {
             if (socket === owner && !context) finish("Could not close audio. Close this tab.");
@@ -529,13 +541,19 @@
           context = undefined;
         }
 
+        function disconnect() {
+          clearTimeout(heartbeatTimer);
+          const previous = socket;
+          socket = undefined;
+          previous?.close();
+        }
+
         function finish(reason = "Open a new voice link from T3 to talk again.") {
           if (phase === "ended") return;
           show("ended", "Ended", reason);
           stopAudio();
           resumeToken = undefined;
-          socket?.close();
-          socket = undefined;
+          disconnect();
         }
 
         function pause() {
@@ -543,16 +561,33 @@
           if (!resumeToken || phase === "stopping") return finish();
           show("paused", "Paused");
           stopAudio();
-          const previous = socket;
-          socket = undefined;
-          previous.close();
+          disconnect();
+        }
+
+        function retry() {
+          if (phase === "ended" || phase === "paused") return;
+          if (!resumeToken || phase === "stopping") return finish();
+          if (document.hidden) return pause();
+          disconnect();
+          if (phase === "starting") stopAudio();
+          else mute();
+          retryUntil ??= performance.now() + 75000;
+          const remaining = retryUntil - performance.now();
+          if (remaining <= 0) return finish("Could not reconnect. Open a new voice link from T3.");
+          show(
+            "retrying",
+            "Reconnecting…",
+            lowpass ? "Mic muted. Listening will resume automatically." : "",
+          );
+          timeout = setTimeout(connect, Math.min(remaining, retryDelay));
+          retryDelay = Math.min(5000, retryDelay * 2);
         }
 
         function visibility() {
           if (document.hidden) {
-            if (phase !== "connecting") pause();
-          } else if (phase === "paused") {
-            connect(resumeToken);
+            if (phase !== "connecting" || resumeToken) pause();
+          } else if (phase === "paused" || phase === "retrying") {
+            connect();
           }
         }
 
@@ -569,6 +604,10 @@
         }
         window.addEventListener("pagehide", (event) => (event.persisted ? pause() : finish()));
         window.addEventListener("pageshow", visibility);
+        window.addEventListener("online", visibility);
+        window.addEventListener("offline", () => {
+          if (resumeToken && socket) retry();
+        });
         document.addEventListener("visibilitychange", visibility);
 
         function write(message) {
@@ -578,9 +617,9 @@
           if (
             socket.readyState !== WebSocket.OPEN ||
             socket.bufferedAmount > 256 * 1024 ||
-            (stalledAt !== undefined && performance.now() - stalledAt > 8000)
+            (stalledAt !== undefined && performance.now() - stalledAt > 3000)
           ) {
-            finish("Voice connection stalled. Open a new link and try again.");
+            retry();
             return false;
           }
           if (stalledAt !== undefined && message.type === "pcm") return false;
@@ -588,9 +627,13 @@
             socket.send(encoder.encode(JSON.stringify(message) + "\n"));
             return true;
           } catch {
-            finish();
+            retry();
             return false;
           }
+        }
+
+        function ping() {
+          if (write({ type: "ping" })) heartbeatTimer = setTimeout(retry, 9000);
         }
 
         synth.ontoggle = () => {
@@ -638,12 +681,39 @@
           }
         };
 
+        function listen() {
+          if (document.hidden) return pause();
+          const node = new AudioWorkletNode(context, "voice-capture", {
+            channelCount: 1,
+            channelCountMode: "explicit",
+          });
+          capture = node;
+          node.onprocessorerror = () => {
+            if (capture === node)
+              finish("Microphone processing failed. Open a new link to restart.");
+          };
+          node.port.onmessage = ({ data }) => {
+            if (capture !== node || phase !== "live" || document.hidden) return;
+            node.port.postMessage(null);
+            write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
+          };
+          lowpass.connect(node);
+          node.connect(context.destination);
+          if (!write({ type: "start-realtime", threadVoice, routing })) return;
+          for (const track of stream.getAudioTracks()) track.enabled = true;
+          show("live", "Listening");
+          synth.hidden = !routing;
+          if (heartbeat === true) heartbeatTimer = setTimeout(ping, 3000);
+          return true;
+        }
+
         mic.onclick = async () => {
           if (phase === "starting" || phase === "live") {
+            clearTimeout(heartbeatTimer);
             stopAudio();
-            if (phase === "starting") show("ready", "Ready");
-            else if (write({ type: "stop" })) {
-              show("stopping", "Stopping…");
+            if (phase === "starting") return show("ready", "Ready");
+            show("stopping", "Stopping…");
+            if (write({ type: "stop" })) {
               timeout = setTimeout(
                 () => finish("No response. Open a new voice link from T3."),
                 8000,
@@ -651,6 +721,7 @@
             }
             return;
           }
+          if (lowpass) return finish();
           if (phase !== "ready" || document.hidden) return;
           hint.textContent = "";
           show("starting", "Starting…");
@@ -684,33 +755,15 @@
               URL.revokeObjectURL(url);
             }
             if (context !== audio) return;
-            const node = new AudioWorkletNode(audio, "voice-capture", {
-              channelCount: 1,
-              channelCountMode: "explicit",
-            });
-            capture = node;
-            node.onprocessorerror = () => {
-              if (capture === node)
-                finish("Microphone processing failed. Open a new link to restart.");
-            };
-            node.port.onmessage = ({ data }) => {
-              if (capture !== node || phase !== "live" || document.hidden) return;
-              node.port.postMessage(null);
-              write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
-            };
-            const lowpass = audio.createBiquadFilter();
+            lowpass = audio.createBiquadFilter();
             lowpass.frequency.value = Math.min(7200, audio.sampleRate / 2);
             lowpass.Q.value = -3;
-            audio.createMediaStreamSource(stream).connect(lowpass).connect(node);
-            node.connect(audio.destination);
+            audio.createMediaStreamSource(stream).connect(lowpass);
             const input = audio.createAnalyser();
             lowpass.connect(input);
             output = audio.createAnalyser();
             output.connect(audio.destination);
-            if (document.hidden) return pause();
-            if (!write({ type: "start-realtime", threadVoice, routing })) return;
-            show("live", "Listening");
-            synth.hidden = !routing;
+            if (!listen()) return;
             const you = waveform(input, element("input"));
             const astra = waveform(output, element("output"));
             let last = -Infinity;
@@ -777,6 +830,7 @@
           ) {
             if (
               message.realtime !== true ||
+              (message.heartbeat !== undefined && message.heartbeat !== true) ||
               (message.threadVoice !== undefined && message.threadVoice !== true) ||
               (message.voiceControls === undefined
                 ? message.routing !== undefined || message.astraVoice !== true
@@ -790,7 +844,11 @@
                   !message.voices.every(
                     (name) => typeof name === "string" && /^[ab][fm]_[a-z]{1,30}$/.test(name),
                   )) ||
-              (resuming && (message.threadVoice !== threadVoice || message.routing !== routing))
+              (resuming &&
+                (message.threadVoice !== threadVoice ||
+                  message.routing !== routing ||
+                  message.heartbeat !== heartbeat ||
+                  message.resumeToken === undefined))
             ) {
               finish("Update the voice service on your Mac and open a new link.");
               return;
@@ -800,6 +858,7 @@
                 throw new Error("Invalid resume token");
               resumeToken = message.resumeToken;
             }
+            heartbeat = message.heartbeat;
             threadVoice = message.threadVoice;
             routing = message.routing;
             if (routing) {
@@ -818,9 +877,15 @@
                 : "T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
             element("work").hidden = !threadVoice;
             element("thread").textContent = message.title;
-            show("ready", "Ready");
-            if (resuming) hint.textContent = "Microphone off. Tap Start to resume.";
-            if (document.hidden && resumeToken) pause();
+            if (document.hidden && resumeToken) return pause();
+            if (heartbeat === true) {
+              phase = "confirming";
+              ping();
+            } else connected();
+          } else if (type === "pong" && heartbeat === true) {
+            clearTimeout(heartbeatTimer);
+            if (phase === "confirming") connected();
+            else if (phase === "live") heartbeatTimer = setTimeout(ping, 3000);
           } else if (type === "stopped" && phase === "stopping") {
             show("ready", "Ready");
           } else if (type === "interrupt") {
@@ -860,11 +925,31 @@
           }
         }
 
-        function connect(credential) {
-          const resuming = phase === "paused";
-          resumeToken = undefined;
+        function connected() {
+          retryUntil = undefined;
+          retryDelay = 250;
+          if (document.hidden) return pause();
+          if (lowpass && context.state === "running") return listen();
+          if (lowpass) stopAudio();
+          show("ready", "Ready");
+          if (resumeToken) hint.textContent = "Microphone off. Tap Start to talk.";
+        }
+
+        function connect() {
+          const resuming = !!resumeToken;
+          const credential = resumeToken ?? token;
+          if (resuming) {
+            if (document.hidden) return pause();
+            retryUntil ??= performance.now() + 75000;
+            if (performance.now() >= retryUntil)
+              return finish("Could not reconnect. Open a new voice link from T3.");
+          }
           stalledAt = undefined;
-          show("connecting", resuming ? "Reconnecting…" : "Connecting…");
+          show(
+            "connecting",
+            resuming ? "Reconnecting…" : "Connecting…",
+            lowpass ? "Mic muted. Listening will resume automatically." : "",
+          );
           try {
             socket = new WebSocket(
               new URL("/api/voice", location.href).href.replace(/^http/, "ws"),
@@ -876,15 +961,12 @@
           }
           const current = socket;
           timeout = setTimeout(
-            () => finish("Connection timed out. Open a new voice link from T3."),
-            30000,
+            retry,
+            resuming ? Math.min(12000, retryUntil - performance.now()) : 30000,
           );
           current.binaryType = "arraybuffer";
           current.onclose = current.onerror = () => {
-            if (socket !== current) return;
-            if (phase !== "live" && !document.hidden) return finish();
-            pause();
-            visibility();
+            if (socket === current) retry();
           };
           const decoder = new TextDecoder("utf-8", { fatal: true });
           let pending = "";
@@ -905,7 +987,7 @@
             }
           };
         }
-        connect(token);
+        connect();
       }
     </script>
   </body>
