@@ -6,6 +6,7 @@ import {
   CheckpointScopeId,
   NodeId,
   PlanId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
@@ -536,6 +537,17 @@ describe("V2 session presentation", () => {
       output: "Workspace preparation completed.",
       exitCode: 0,
     } satisfies OrchestrationV2TurnItem;
+    const mobileSignIn = {
+      ...base("mobile-sign-in", 8),
+      type: "system_notice" as const,
+      nativeItemRef: {
+        driver: ProviderDriverKind.make("codex"),
+        nativeId: "mcp-startup-failed:turn:example",
+        strength: "weak" as const,
+      },
+      message: "Sign in to example",
+      mcpSignIn: { server: "example" },
+    } satisfies OrchestrationV2TurnItem;
     const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
       userItem,
       requestItem,
@@ -545,6 +557,12 @@ describe("V2 session presentation", () => {
       errorItem,
       threadCreatedItem,
       workspacePreparationItem,
+      mobileSignIn,
+      {
+        ...mobileSignIn,
+        ...base("requested-sign-in", 9),
+        mcpSignIn: { server: "example", requested: true as const },
+      },
     ].map((item, position) => ({
       position,
       visibility: "local" as const,
@@ -566,6 +584,7 @@ describe("V2 session presentation", () => {
       ["work", todoItem.id],
       ["work", errorItem.id],
       ["work", threadCreatedItem.id],
+      ["work", "requested-sign-in"],
     ]);
     const commandEntry = entries[2];
     const userEntry = entries[0];

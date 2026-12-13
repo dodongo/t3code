@@ -1,5 +1,5 @@
 import { OrchestrationV2RunStatus } from "@t3tools/contracts";
-import { isTerminalRunStatus } from "../../orchestration-v2/ThreadManagementService.ts";
+import { isTerminalRunStatus } from "../../orchestration-v2/runStatus.ts";
 
 export const liveRunStatuses = () =>
   OrchestrationV2RunStatus.literals.filter((status) => !isTerminalRunStatus(status));

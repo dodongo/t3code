@@ -658,7 +658,7 @@ it.effect("pins forwarded launches to root before an older peer can choose a wor
             Layer.mergeAll(
               NodeCrypto.layer,
               Layer.mock(ThreadManagement.ThreadManagementService)({}),
-              Layer.mock(PeerLinks.PeerLinks)({}),
+              Layer.mock(PeerLinks.PeerLinks)({ disabled: undefined }),
               Layer.mock(PeerMcpClient.PeerMcpClient)({
                 call: (input) => {
                   sent.push(input.arguments);

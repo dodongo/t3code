@@ -3988,19 +3988,31 @@ describe("OrchestratorMcpService provider resolution", () => {
             status: "running",
             result: null,
           };
+          const accepted: Orchestrator.OrchestratorV2DispatchResult = {
+            sequence: 1,
+            storedEvents: [
+              {
+                event: { type: "subagent.updated", payload: task },
+              } as unknown as OrchestrationV2StoredEvent,
+            ],
+          };
           const dependencies = Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               ...mockDelegationTimeline(),
-              hasReceipt: () => Effect.succeed("retry" in testCase),
-              replayDelegatedTask: () => Effect.succeedNone,
+              replayDelegatedTask: () =>
+                Effect.succeed(
+                  "retry" in testCase
+                    ? Option.some({ ...accepted, replayed: true as const })
+                    : Option.none(),
+                ),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
                 Effect.succeed(
                   threadId === parentThreadId
                     ? parentProjection(
-                        commands.length > 0 ? [task] : [],
+                        "retry" in testCase || commands.length > 0 ? [task] : [],
                         "parent" in testCase ? testCase.parent : inherited,
                       )
                     : childProjection,
@@ -4008,10 +4020,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               dispatch: (command) =>
                 Effect.sync(() => {
                   commands.push(command);
-                  return {
-                    sequence: 1,
-                    storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
-                  } as never;
+                  return accepted;
                 }),
             }),
             ServerSettings.layerTest("settings" in testCase ? testCase.settings : {}),
@@ -4099,13 +4108,18 @@ describe("OrchestratorMcpService provider resolution", () => {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
             assert.deepEqual(capabilities.inheritedOptions, inherited.options);
-            yield* service.delegateTask(scope, {
+            const result = yield* service.delegateTask(scope, {
               task: "Review the change.",
               userWords: delegationUserWords,
               target: yield* decodeTarget(testCase.target),
               mode: "async",
               clientRequestId: testCase.name,
             });
+            if ("retry" in testCase) {
+              assert.equal(result.taskId, taskId, testCase.name);
+              assert.isEmpty(commands, testCase.name);
+              return;
+            }
             assert.deepEqual(
               (commands[0] as { modelSelection: unknown }).modelSelection,
               testCase.expected,

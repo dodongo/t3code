@@ -1,3 +1,4 @@
+import { isTerminalRunStatus, type ThreadManagementTerminalRunStatus } from "./runStatus.ts";
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -156,10 +157,7 @@ function existingThreadIdsForCommand(
   }
 }
 
-export type ThreadManagementTerminalRunStatus = Extract<
-  OrchestrationV2Run["status"],
-  "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back"
->;
+export { isTerminalRunStatus, type ThreadManagementTerminalRunStatus } from "./runStatus.ts";
 
 export interface ThreadManagementSendInput {
   readonly projectId: ProjectId;
@@ -609,18 +607,6 @@ export const ACTIVE_RUN_STATUSES = [
 
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (ACTIVE_RUN_STATUSES as ReadonlyArray<OrchestrationV2Run["status"]>).includes(run.status);
-}
-
-export function isTerminalRunStatus(
-  status: OrchestrationV2Run["status"],
-): status is ThreadManagementTerminalRunStatus {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted" ||
-    status === "rolled_back"
-  );
 }
 
 function latestRun(

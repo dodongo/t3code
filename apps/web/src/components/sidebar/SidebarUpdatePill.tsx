@@ -260,7 +260,7 @@ function SidebarUpdateControl() {
     isChecking: state?.status === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
-  const stableRelease = getDesktopStableReleaseToBuild(state);
+  const stableRelease = updatesDenial === undefined ? getDesktopStableReleaseToBuild(state) : null;
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
     action,
     showsEverything: runsEverything,
@@ -453,7 +453,8 @@ function SidebarUpdateControl() {
   const canShowIdleDesktopUpdate =
     isElectron &&
     state !== null &&
-    getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
+    (stableRelease !== null ||
+      getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null);
 
   let control: ReactNode = null;
   if (canShowIdleDesktopUpdate || showUpdateDetails || showCheckIcon) {

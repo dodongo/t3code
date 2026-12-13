@@ -10,7 +10,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { agentDeviceQuickStart } from "@dotfiles/device/handlers";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -201,7 +201,7 @@ it.effect("registers the device tools and returns the screenshot as image conten
         session: "thread-device",
       });
       expect(openedContent.quickStart).toContain(
-        `${openedContent.agentDevice.command} snapshot -i`,
+        `Drive it with ${openedContent.agentDevice.command} (bound to this device and session, no target flags)`,
       );
       // The launcher selects the device by agent-device's id for it, not T3's.
       expect(openedContent.agentDevice.command).toBe(
@@ -535,22 +535,24 @@ describe("device targeting across hosts", () => {
     );
   });
 
-  it.effect("writes a Windows launcher path as a PowerShell command", () =>
-    run(
+  it.effect("preserves a Windows launcher path for PowerShell", () => {
+    const command = "C:\\Users\\O'Neil\\T3 Code\\agent-device.cmd";
+    return run(
       [],
       ({ call }) =>
         Effect.gen(function* () {
           const result = yield* call("device_open", { platform: "android", hostId: "local" });
-          const { quickStart } = result.structuredContent as { quickStart: string };
-          expect(quickStart).toContain(
-            "  & 'C:\\Users\\O''Neil\\T3 Code\\agent-device.cmd' snapshot -i  #",
+          const { agentDevice } = result.structuredContent as { agentDevice: { command: string } };
+          expect(agentDevice.command).toBe(command);
+          expect(
+            agentDeviceQuickStart(localPixel, [], agentDevice.command, undefined, "win32"),
+          ).toContain(
+            "Drive it with & 'C:\\Users\\O''Neil\\T3 Code\\agent-device.cmd' (bound to this device",
           );
         }),
-      {
-        agentLauncher: () => Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\agent-device.cmd"),
-      },
-    ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
-  );
+      { agentLauncher: () => Effect.succeedSome(command) },
+    );
+  });
 
   it.effect("binds the launcher to the id the device booted with", () => {
     const targets: Array<string> = [];

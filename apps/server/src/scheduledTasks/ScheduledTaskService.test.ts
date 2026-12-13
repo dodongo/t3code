@@ -974,7 +974,7 @@ it.effect.each([
         Pick<ThreadLaunchService.ThreadLaunchInput, "workspaceStrategy" | "commandId">[]
       >([]);
       const sends = yield* Ref.make<{ threadId: ThreadId; commandId: CommandId }[]>([]);
-      const layer = layerScheduledTaskWithNoopHooks.pipe(
+      const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ForkHooks, {

@@ -1,5 +1,10 @@
 [
   {
+    "file": "apps/web/src/components/settings/settingsSearch.test.ts",
+    "test": "finds settings by the section heading they sit under",
+    "reason": "The fork hides the worktree creation page. Its section search test checks that hidden settings stay absent and confirmation settings remain searchable."
+  },
+  {
     "file": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.test.ts",
     "test": "keeps another process's cache from releasing a prompt that is ready",
     "reason": "Fork behavior: the fork's Antigravity adapter builds its system prompt from runtimePolicy.instructions, and this upstream test casts a partial runtime input without runtimePolicy. Real callers always pass it."
