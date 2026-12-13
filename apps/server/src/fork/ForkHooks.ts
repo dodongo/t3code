@@ -10,6 +10,7 @@ import type { PiUsageLimits } from "@t3tools/provider-pi/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -22,6 +23,7 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly automaticCheckpoints?: boolean;
   readonly piUsageLimits?: PiUsageLimits["Service"];
   readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
   readonly startReactors?: (
@@ -76,6 +78,11 @@ interface ForkHooksShape {
 }
 
 export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
+  static readonly automaticCheckpoints = Effect.map(
+    Effect.serviceOption(this),
+    (hooks) => Option.getOrUndefined(hooks)?.automaticCheckpoints ?? true,
+  );
+
   static readonly allowAgentRun = Effect.fn("ForkHooks.allowAgentRun")(() => Effect.void);
 
   static readonly keepAgentWorktree = () => Effect.succeed("worktree" as const);

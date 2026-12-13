@@ -26,6 +26,7 @@ export const layerWithReadModel = Layer.effect(
     const cooldown = yield* makeProfileCooldownHooks;
     const { getSettings } = yield* ServerSettingsService;
     return {
+      automaticCheckpoints: false,
       startReactors: (engine, projections) =>
         DeviceClient.pipe(
           Effect.flatMap((devices) =>
