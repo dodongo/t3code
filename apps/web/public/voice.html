@@ -130,7 +130,7 @@
       <p id="notice" role="alert"></p>
       <p id="privacy">
         T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra
-        on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.
+        on Amazon Bedrock receives the text. <span id="routing"></span>
       </p>
     </main>
     <script type="text/plain" id="capture">
@@ -186,6 +186,7 @@
         let playAt = 0;
         let socket;
         let resumeToken;
+        let threadVoice;
         let wakeLock;
         let context;
         let stream;
@@ -373,7 +374,7 @@
             audio.createMediaStreamSource(stream).connect(lowpass).connect(node);
             node.connect(audio.destination);
             if (document.hidden) return pause();
-            if (!write({ type: "start-realtime" })) return;
+            if (!write({ type: "start-realtime", threadVoice })) return;
             show("live", "Listening");
             try {
               const lock = await navigator.wakeLock.request("screen");
@@ -417,7 +418,12 @@
             phase === "connecting" &&
             typeof message.title === "string"
           ) {
-            if (message.astraVoice !== true || message.realtime !== true) {
+            if (
+              message.astraVoice !== true ||
+              message.realtime !== true ||
+              (message.threadVoice !== undefined && message.threadVoice !== true) ||
+              (resuming && message.threadVoice !== threadVoice)
+            ) {
               finish("Update the voice service on your Mac and open a new link.");
               return;
             }
@@ -426,6 +432,10 @@
                 throw new Error("Invalid resume token");
               resumeToken = message.resumeToken;
             }
+            threadVoice = message.threadVoice;
+            element("routing").textContent = threadVoice
+              ? "Start automatically sends speech, including nearby voices, to this pinned T3 thread. Astra can use tools just like in chat. Stop turns off audio but doesn't cancel work."
+              : "Calls stay separate from your T3 chat.";
             element("thread").textContent = message.title;
             show("ready", "Ready");
             if (resuming) hint.textContent = "Microphone off. Tap Start to resume.";
