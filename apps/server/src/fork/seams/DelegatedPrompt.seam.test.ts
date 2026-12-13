@@ -904,10 +904,9 @@ describe("orchestrator MCP toolkit", () => {
         const childText = child.messages.find((message) => message.role === "user")?.text;
         expect(childText?.startsWith(`${userWordsSection}Caller conversation`)).toBe(true);
         expect(childText).toContain(
-          "Compaction summary:\nLatest summary Quoted /api/hooks/trigger/[withheld]",
-        );
-        expect(childText).toContain(
-          "User: Visible user text [Image omitted] [Attachment omitted]\n[Attachment omitted]",
+          "Compaction summary:\nLatest summary Quoted /api/hooks/trigger/[withheld]\n" +
+            "Comment: Comment /api/hooks/trigger/[withheld]\n\n" +
+            "User: Visible user text [Image omitted] [Attachment omitted]\n[Attachment omitted]",
         );
         expect(childText?.match(/\[Image omitted\]/g)).toHaveLength(2);
         expect(childText).toContain(
