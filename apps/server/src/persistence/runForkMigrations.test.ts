@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
+import { checkMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const upstreamHead = migrationManifest.at(-1)![0];
 
@@ -23,7 +23,7 @@ const verifyUpgrade = (legacy: boolean) =>
       WHERE substr(tbl_name, 1, 5) <> 'fork_' ORDER BY type, name`;
     const baseline = yield* Effect.gen(function* () {
       yield* runMigrations({ toMigrationInclusive: upstreamHead });
-      assert.isTrue(yield* hasPendingMigrations());
+      assert.isTrue((yield* checkMigrations()).hasPending);
       const sql = yield* SqlClient.SqlClient;
       assert.lengthOf(
         yield* sql`SELECT name FROM sqlite_master WHERE substr(name, 1, 5) = 'fork_'`,
@@ -73,7 +73,7 @@ const verifyUpgrade = (legacy: boolean) =>
           ]
         : [],
     );
-    assert.isFalse(yield* hasPendingMigrations());
+    assert.isFalse((yield* checkMigrations()).hasPending);
     assert.deepEqual(yield* runMigrations(), []);
     assert.deepEqual(yield* sql`SELECT * FROM fork_sql_migrations`, ledger);
     yield* sql`PRAGMA foreign_keys = ON`;
