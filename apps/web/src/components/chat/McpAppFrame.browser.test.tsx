@@ -37,7 +37,12 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 
 const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({ labels: [] as Array<string>, readOnly: true }));
+const confirmTool = vi.hoisted(() => vi.fn(async () => false));
+vi.mock(import("~/confirmDialog"), async (original) => ({
+  ...(await original()),
+  requestConfirmDialog: confirmTool,
+}));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
@@ -49,7 +54,7 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: true, content: [], contents: [] },
+      value: { callable: true, readOnly: commands.readOnly, content: [], contents: [] },
     };
   }) as never,
 }));
@@ -67,6 +72,67 @@ import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
+  it.each([
+    ["voice", "voice_open", "voice_conversation", {}, true, true],
+    ["voice", "voice_open", "voice_conversation", {}, false, false],
+    ["other", "voice_open", "voice_conversation", {}, true, false],
+    ["voice", "other", "voice_conversation", {}, true, false],
+    ["voice", "voice_open", "voice_conversation", { extra: true }, true, false],
+    ["voice", "voice_open", "voice_speak", {}, true, false],
+  ] as const)(
+    "launch approval: %s %s %s %j activated=%s",
+    async (server, tool, name, args, active, direct) => {
+      setup(
+        injectMcpAppDocumentBootstrap(
+          `<script>
+      addEventListener("message", ({data}) => {
+        if (data === "tap") parent.postMessage({ jsonrpc: "2.0", id: "run", method: "tools/call", params: ${JSON.stringify({ name, arguments: args })} }, "*");
+        else if (data?.id === "init") ${sizeChanged(200)}
+        else if (data?.id === "run") ${sizeChanged(201)}
+      });
+      parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+    </script>`,
+          DOCUMENT_PROOF,
+        ),
+      );
+      await using screen = await render(
+        <McpAppFrame
+          environmentId={EnvironmentId.make("environment")}
+          threadId={ThreadId.make("thread")}
+          conversationThreadId={ThreadId.make("thread")}
+          itemId={TurnItemId.make("item")}
+          revision="1"
+          app={{
+            attachmentId: "attachment",
+            server,
+            tool,
+            resourceUri: "ui://voice/ui%3A%2F%2Fvoice%2Fplayer",
+          }}
+          onSendMessage={undefined}
+        />,
+      );
+      const frame = screen.getByTitle(`${server} app`).element() as HTMLIFrameElement;
+      const row = frame.parentElement!.parentElement!;
+      await expect.element(row).toHaveStyle({ height: "200px" });
+      frame.focus();
+      commands.readOnly = false;
+      confirmTool.mockClear();
+      Object.defineProperty(navigator, "userActivation", {
+        configurable: true,
+        value: { isActive: active },
+      });
+      try {
+        frame.contentWindow!.postMessage("tap", "*");
+        await expect.element(row).toHaveStyle({ height: "201px" });
+        expect(confirmTool).toHaveBeenCalledTimes(direct ? 0 : 1);
+        expect(commands.labels.includes("environment-command:mcp-apps:call-tool")).toBe(direct);
+      } finally {
+        commands.readOnly = true;
+        Reflect.deleteProperty(navigator, "userActivation");
+      }
+    },
+  );
+
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (

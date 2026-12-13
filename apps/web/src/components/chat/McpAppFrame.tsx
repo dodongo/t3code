@@ -287,7 +287,16 @@ export function McpAppFrame(props: {
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
+        const voiceLaunch =
+          app.server === "voice" &&
+          app.tool === "voice_open" &&
+          (app.resourceUri === "ui://voice/player" ||
+            app.resourceUri === "ui://voice/ui%3A%2F%2Fvoice%2Fplayer") &&
+          name === "voice_conversation" &&
+          Object.keys(args).length === 0 &&
+          document.activeElement === frameRef.current &&
+          navigator.userActivation?.isActive;
+        if (!info.value.readOnly && !voiceLaunch) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );
