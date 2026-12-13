@@ -89,6 +89,10 @@ export const cancelLocalTask = Effect.fnUntraced(function* ({
   const parentTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
     (task) => task.id === input.taskId && task.origin === "app_owned",
   );
+  const hasDisposedTerminalResult =
+    isTerminalTaskStatus(current.status) &&
+    parentTask?.completionDelivery?.state === "disposed" &&
+    parentTask.result !== null;
   const disposeCompletionDelivery =
     parentTask?.completionDelivery?.state === "disposed"
       ? Effect.void
@@ -192,6 +196,7 @@ export const cancelLocalTask = Effect.fnUntraced(function* ({
               ),
         ),
       );
+    if (hasDisposedTerminalResult) return;
     const stopped = yield* threadManagement
       .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
       .pipe(Effect.mapError(threadManagementFailure));
@@ -264,11 +269,8 @@ export const cancelLocalTask = Effect.fnUntraced(function* ({
     );
     return subagents.some((task) => task.id === input.taskId && task.status === "cancelled");
   }).pipe(Effect.mapError(threadManagementFailure));
-  if (
-    isTerminalTaskStatus(current.status) &&
-    parentTask?.completionDelivery?.state === "disposed" &&
-    parentTask.result !== null
-  ) {
+  if (hasDisposedTerminalResult) {
+    if (current.status === "failed") yield* stopWithinLimit;
     return {
       taskId: input.taskId,
       status: current.status,
