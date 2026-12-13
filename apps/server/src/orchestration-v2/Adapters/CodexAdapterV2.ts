@@ -2617,6 +2617,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const mcpSignInNotices = new Map<string, Map<string, "pending" | "shown">>();
+        const clearMcpSignInNotice = (nativeThreadId: string, name: string) => {
+          const notices = mcpSignInNotices.get(nativeThreadId);
+          if (notices?.delete(name) && notices.size === 0) mcpSignInNotices.delete(nativeThreadId);
+        };
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // By server name: the shared app-server signs a server in for every thread at once.
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
@@ -3082,19 +3086,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           context?: ActiveCodexTurnContext,
         ) {
           const failures = pendingMcpStartup.get(nativeThreadId);
-          const notices =
-            mcpSignInNotices.get(nativeThreadId) ?? new Map<string, "pending" | "shown">();
-          if (failures === undefined && notices.size === 0) return;
+          if (failures === undefined && !mcpSignInNotices.has(nativeThreadId)) return;
           const owner = context === undefined ? undefined : rootCodexTurn(context).owner;
           // Native children share their owning turn's MCP session and sign-in.
           const root = owner?.providerThread ?? rootProviderThreads.get(nativeThreadId);
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
-          mcpSignInNotices.set(nativeThreadId, notices);
           for (const [name, needsAuth] of failures ?? []) {
             if (needsAuth === null) {
-              notices.delete(name);
+              clearMcpSignInNotice(nativeThreadId, name);
               yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
               continue;
             }
@@ -3102,15 +3103,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const providerThreadId =
               root?.id ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
-            if (signIn && !notices.has(name)) notices.set(name, "pending");
-            if (!signIn && notices.get(name) === "pending") notices.delete(name);
+            const notices = mcpSignInNotices.get(nativeThreadId);
+            if (signIn && !notices?.has(name)) {
+              if (notices) notices.set(name, "pending");
+              else mcpSignInNotices.set(nativeThreadId, new Map([[name, "pending"]]));
+            }
+            if (!signIn && notices?.get(name) === "pending")
+              clearMcpSignInNotice(nativeThreadId, name);
             yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
               // Codex splits config override keys on every dot.
               canDisable: !name.includes("."),
               ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
             });
           }
-          if (owner === undefined) return;
+          const notices = mcpSignInNotices.get(nativeThreadId);
+          if (owner === undefined || notices === undefined) return;
           for (const [name, state] of notices) {
             if (state !== "pending") continue;
             if (yield* ServerSettings.mcpSignInNoticeDismissed(serverSettings, name)) continue;

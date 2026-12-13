@@ -6702,6 +6702,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const announcedMcpSignIns = new Map<ProviderThreadId, Set<string>>();
+  const clearMcpSignInNotice = (threadId: ProviderThreadId, name: string) => {
+    const announced = announcedMcpSignIns.get(threadId);
+    if (announced?.delete(name) && announced.size === 0) announcedMcpSignIns.delete(threadId);
+  };
   const mcpAppServerAllowed = yield* mcpAppServerPolicy;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
@@ -10351,7 +10355,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             for (const status of statuses) {
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
               if (status.status === "connected") {
-                announcedMcpSignIns.get(providerThread.id)?.delete(status.name);
+                clearMcpSignInNotice(providerThread.id, status.name);
                 yield* mcpSessions.reportStartup(
                   threadId,
                   adapterOptions.instanceId,
@@ -15735,7 +15739,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   if (message.type === "system" && message.subtype === "init") {
                     for (const server of message.mcp_servers ?? []) {
                       if (server.status === "connected") {
-                        announcedMcpSignIns.get(turnInput.providerThread.id)?.delete(server.name);
+                        clearMcpSignInNotice(turnInput.providerThread.id, server.name);
                         yield* mcpSessions.reportStartup(
                           turnInput.threadId,
                           adapterOptions.instanceId,
