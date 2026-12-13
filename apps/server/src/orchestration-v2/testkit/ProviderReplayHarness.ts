@@ -60,6 +60,11 @@ import {
   type ProviderReplayGate,
 } from "@t3tools/provider-testing/replayGate";
 
+export const emptyWorkspace = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({ prefix: "t3-replay-" });
+}).pipe(Effect.provide(NodeServices.layer));
+
 export function makeReplayServerConfig(
   scenario: string,
 ): Effect.Effect<

@@ -27,7 +27,6 @@ import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter"
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
 import { ProjectId } from "@t3tools/contracts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
@@ -577,7 +576,7 @@ const unverifiedReplacementHarness = <A, E, R>(
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace(name);
+      const cwd = yield* ProviderReplayHarness.emptyWorkspace;
       return yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -637,6 +636,7 @@ const unverifiedReplacementHarness = <A, E, R>(
               },
             },
             ProviderAdapterRegistry.layerFromAdapters(adapters),
+            { workspace: cwd },
           ),
         ),
       );
