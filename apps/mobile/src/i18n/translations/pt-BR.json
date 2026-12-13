@@ -4921,9 +4921,6 @@
     ["number"],
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
-  "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
-  "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
-  "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
@@ -13574,7 +13571,14 @@
   "3399ff8d8652ca56": "As threads continuam nas listas atuais.",
   "4ae50f4e814f3569": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Toque e segure uma thread para adicioná-la a um grupo, ou o título de um grupo para renomeá-lo ou desagrupá-lo.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14146,5 +14150,8 @@
   ],
   "c868b348e6b2f4b0": "Remover da fila",
   "a8edc9a3b31cf829": "Remover da fila?",
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "92f06c06ebe0ab04": "Digitado diretamente no campo desta página, sem ser salvo. O agente vê apenas o que a página exibe e as senhas aparecem como pontos.",
+  "c65d4bfdeebf01ee": "Não aparece no chat nem é salvo. O próximo comando deste agente que fizer a leitura receberá o valor uma única vez.",
+  "2e1f051eb87f58e8": "Mantido na memória até o uso e nunca mostrado ao agente"
 }

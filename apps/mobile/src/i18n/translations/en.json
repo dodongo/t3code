@@ -4833,9 +4833,6 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
-  "56bee13ecd65205d": "Stored securely, never shown to the agent",
-  "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
-  "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a5d0450a81e31cfa": "Paste the secret",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
@@ -13367,7 +13364,14 @@
   "3399ff8d8652ca56": "Threads stay in their current lists.",
   "4ae50f4e814f3569": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -13939,5 +13943,8 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "92f06c06ebe0ab04": "Typed straight into this page's field, never stored. The agent sees only what the page shows, and passwords show as dots",
+  "c65d4bfdeebf01ee": "Kept out of chat and never stored. The next command this agent runs that reads it gets it once",
+  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent"
 }

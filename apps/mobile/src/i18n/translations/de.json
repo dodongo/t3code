@@ -4909,9 +4909,6 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
-  "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
-  "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
-  "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
@@ -13623,7 +13620,14 @@
   "3399ff8d8652ca56": "Die Threads bleiben in ihren aktuellen Listen.",
   "4ae50f4e814f3569": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Drücke lange auf einen Thread, um ihn einer Gruppe hinzuzufügen, oder auf die Überschrift einer Gruppe, um sie umzubenennen oder aufzulösen.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " Thread"], "other": [["shown"], " Threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread"],
+        "other": [["shown"], " Threads"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14203,5 +14207,8 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "92f06c06ebe0ab04": "Direkt in das Feld auf dieser Seite eingegeben und nie gespeichert. Der Agent sieht nur, was die Seite anzeigt. Passwörter erscheinen als Punkte.",
+  "c65d4bfdeebf01ee": "Bleibt außerhalb des Chats und wird nie gespeichert. Nur der nächste Befehl dieses Agenten, der darauf zugreift, erhält den Wert einmal.",
+  "2e1f051eb87f58e8": "Bis zur Verwendung im Arbeitsspeicher gehalten und dem Agenten nie angezeigt"
 }

@@ -4880,9 +4880,6 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
-  "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
-  "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
-  "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
@@ -13459,7 +13456,14 @@
   "3399ff8d8652ca56": "Trådarna stannar i sina nuvarande listor.",
   "4ae50f4e814f3569": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Tryck länge på en tråd för att lägga till den i en grupp, eller på en grupps rubrik för att byta namn på den eller dela upp den.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " tråd"], "other": [["shown"], " trådar"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " tråd"],
+        "other": [["shown"], " trådar"]
+      }
+    ]
   ],
   "079c938b15263152": [
     [
@@ -14023,5 +14027,8 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "92f06c06ebe0ab04": "Skrivs direkt i fältet på den här sidan och sparas aldrig. Agenten ser bara det som sidan visar och lösenord visas som punkter.",
+  "c65d4bfdeebf01ee": "Visas inte i chatten och sparas aldrig. Nästa kommando som den här agenten kör och som läser värdet får det en enda gång.",
+  "2e1f051eb87f58e8": "Behålls i minnet tills det används och visas aldrig för agenten"
 }

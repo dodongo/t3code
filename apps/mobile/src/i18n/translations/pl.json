@@ -5074,9 +5074,6 @@
     ["number"],
     " wymaga ścieżki pod body, headers lub query oraz wartości."
   ],
-  "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
-  "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
-  "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
@@ -15268,5 +15265,8 @@
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "92f06c06ebe0ab04": "Wpisywane bezpośrednio w pole na tej stronie i nigdy niezapisywane. Agent widzi tylko to, co wyświetla strona, a hasła są widoczne jako kropki.",
+  "c65d4bfdeebf01ee": "Nie trafia na czat i nie jest zapisywane. Następne polecenie tego agenta, które je odczyta, otrzyma je tylko raz.",
+  "2e1f051eb87f58e8": "Przechowywane w pamięci do chwili użycia i nigdy niepokazywane agentowi"
 }
