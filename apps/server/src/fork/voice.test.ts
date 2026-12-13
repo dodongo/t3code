@@ -119,6 +119,17 @@ function openVoicePage(voiceHtml: string) {
       id,
       {
         onclick: undefined as (() => void | Promise<void>) | undefined,
+        onsubmit: undefined as ((event: { preventDefault(): void }) => void) | undefined,
+        onkeydown: undefined as
+          | ((event: {
+              key: string;
+              isComposing: boolean;
+              shiftKey: boolean;
+              preventDefault(): void;
+            }) => void)
+          | undefined,
+        value: "",
+        disabled: false,
         attributes: new Map<string, string>(),
         setAttribute(name: string, value: string) {
           this.attributes.set(name, value);
@@ -159,9 +170,9 @@ function openVoicePage(voiceHtml: string) {
       this.protocols = protocols;
       sockets.push(this);
     }
-    send(bytes: Uint8Array) {
+    readonly send = vi.fn((bytes: Uint8Array) => {
       this.sent.push(JSON.parse(new TextDecoder().decode(bytes)));
-    }
+    });
     receive(message: Record<string, unknown>) {
       this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(message) + "\n") });
     }
@@ -174,6 +185,7 @@ function openVoicePage(voiceHtml: string) {
         threadVoice: true,
         heartbeat: true,
         resumeToken,
+        typedVoice: true,
       });
       expect(this.sent.at(-1)).toEqual({ type: "ping" });
       this.receive({ type: "pong" });
@@ -218,7 +230,7 @@ function openVoicePage(voiceHtml: string) {
       return { frequency: { value: 0 }, Q: { value: 0 }, connect, disconnect };
     }
     createMediaStreamSource() {
-      return { connect };
+      return { connect, disconnect };
     }
     createAnalyser() {
       return { connect };
@@ -251,8 +263,6 @@ function openVoicePage(voiceHtml: string) {
     atob,
     setTimeout,
     clearTimeout,
-    setInterval,
-    clearInterval,
     performance,
     matchMedia: () => ({ matches: true }),
     cancelAnimationFrame: vi.fn(),
@@ -263,187 +273,299 @@ function openVoicePage(voiceHtml: string) {
   );
   NodeVM.runInNewContext(scripts.join("\n"), sandbox, { filename: "voice.html" });
   document.dispatchEvent(new Event("DOMContentLoaded"));
-  return { element, sockets, document, tracks, worklets, sources, constructWorklet };
+  return { element, sockets, document, tracks, worklets, sources, constructWorklet, getUserMedia };
 }
 
-it.effect(
-  "switches microphone input without stopping replies or work, and discards queued capture",
-  () =>
+const speech = Buffer.alloc(2560, 42).toString("base64");
+const captured = new Uint8Array(2560).fill(42).buffer;
+const submit = { preventDefault: vi.fn() };
+const enter = { ...submit, key: "Enter", shiftKey: false, isComposing: false };
+
+function voicePageTest(
+  name: string,
+  test: (page: ReturnType<typeof openVoicePage>) => Promise<void>,
+) {
+  it.effect(name, () =>
     Effect.gen(function* () {
-      const voiceHtml = yield* readVoiceHtml;
+      const html = yield* readVoiceHtml;
       yield* Effect.promise(async () => {
         vi.useFakeTimers();
         try {
-          const { element, sockets, tracks, sources, worklets } = openVoicePage(voiceHtml);
-          const socket = sockets[0]!;
-          socket.ready("b".repeat(43));
-          await element("mic").onclick?.();
-
-          const mode = element("voice-mode");
-          expect(mode.hidden).toBe(false);
-          expect(mode.attributes.get("aria-pressed")).toBe("true");
-          const track = tracks[0]!;
-          const initialCapture = worklets[0]!;
-          const pcm = new Uint8Array(2560).fill(42);
-          const speech = Buffer.from(pcm).toString("base64");
-          const silence = Buffer.alloc(2560).toString("base64");
-          const deliverCapture = initialCapture.port.onmessage;
-          expect(deliverCapture).toBeTypeOf("function");
-          const lateCapture = () => deliverCapture?.({ data: pcm.buffer });
-          expect(track.enabled).toBe(true);
-          lateCapture();
-          expect(socket.pcm()).toEqual([speech]);
-
-          socket.receive({ type: "pcm", audio: speech });
-          const activeReply = sources.at(-1)!;
-          expect(activeReply.start).toHaveBeenCalledOnce();
-
-          await mode.onclick?.();
-          expect(mode.attributes.get("aria-pressed")).toBe("false");
-          expect(element("voice-mode-state").textContent).toContain("One-way");
-          expect(track.enabled).toBe(false);
-          expect(initialCapture.port.close).toHaveBeenCalledOnce();
-          lateCapture();
-          await vi.advanceTimersByTimeAsync(160);
-          expect(socket.pcm()).toEqual([speech, silence, silence]);
-          expect(activeReply.stop).not.toHaveBeenCalled();
-
-          socket.receive({ type: "notice", text: "The task is complete." });
-          expect(element("notice").textContent).toBe("The task is complete.");
-          socket.receive({ type: "pcm", audio: speech });
-          expect(sources).toHaveLength(2);
-          expect(sources.at(-1)?.start).toHaveBeenCalledOnce();
-
-          await mode.onclick?.();
-          expect(element("voice-mode-state").textContent).toContain("Two-way");
-          expect(mode.attributes.get("aria-pressed")).toBe("true");
-          expect(track.enabled).toBe(true);
-          lateCapture();
-          await vi.advanceTimersByTimeAsync(160);
-          expect(socket.pcm()).toEqual([speech, silence, silence]);
-          worklets[1]?.port.onmessage?.({ data: pcm.buffer });
-          expect(socket.pcm()).toEqual([speech, silence, silence, speech]);
-          expect(socket.sent.filter(({ type }) => type !== "pcm")).toEqual([
-            { type: "ping" },
-            { type: "start-realtime", threadVoice: true },
-          ]);
-
-          await mode.onclick?.();
-          await element("mic").onclick?.();
-          const sentAfterStop = socket.sent.length;
-          expect(socket.sent.at(-1)).toEqual({ type: "stop" });
-          expect(track.stop).toHaveBeenCalledOnce();
-          expect(mode.hidden).toBe(true);
-          await vi.advanceTimersByTimeAsync(160);
-          expect(socket.sent).toHaveLength(sentAfterStop);
+          await test(openVoicePage(html));
         } finally {
           vi.useRealTimers();
         }
       });
     }),
+  );
+}
+
+voicePageTest(
+  "starts Ready and Off, then sends typed voice without permission or PCM",
+  async ({ element, sockets, getUserMedia, sources }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43));
+    expect(element("voice-off").attributes.get("aria-pressed")).toBe("true");
+    expect(element("voice-two-way").disabled).toBe(false);
+    expect(element("voice-one-way").disabled).toBe(false);
+    await element("voice-one-way").onclick?.();
+    expect(element("voice-off").attributes.get("aria-pressed")).toBe("false");
+    expect(element("voice-one-way").attributes.get("aria-pressed")).toBe("true");
+    expect(element("voice-composer").hidden).toBe(false);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.sent).toEqual([
+      { type: "ping" },
+      { type: "start-realtime", threadVoice: true },
+      { type: "mode", mode: "one-way" },
+      { type: "ping" },
+    ]);
+    socket.receive({ type: "pong" });
+    const text = element("voice-text");
+    for (const invalid of ["  ", "🦊".repeat(1001)]) {
+      text.value = invalid;
+      element("voice-composer").onsubmit?.(submit);
+      expect(text.value).toBe(invalid);
+    }
+    expect(socket.sent).toHaveLength(4);
+    text.value = "  Tell me more  ";
+    text.onkeydown?.({ ...enter, isComposing: true });
+    text.onkeydown?.({ ...enter, shiftKey: true });
+    expect(socket.sent).toHaveLength(4);
+    text.onkeydown?.(enter);
+    expect(socket.sent.at(-1)).toEqual({ type: "text", text: "Tell me more" });
+    expect(text.value).toBe("");
+    text.value = "🦊".repeat(1000);
+    element("voice-composer").onsubmit?.(submit);
+    expect(socket.sent.at(-1)).toEqual({ type: "text", text: "🦊".repeat(1000) });
+    socket.receive({ type: "pcm", audio: speech });
+    expect(sources[0]?.start).toHaveBeenCalledOnce();
+  },
 );
 
-it.effect("keeps a failed capture setup local and allows Start to retry", () =>
-  Effect.gen(function* () {
-    const voiceHtml = yield* readVoiceHtml;
-    yield* Effect.promise(async () => {
-      vi.useFakeTimers();
-      try {
-        const { element, sockets, tracks, constructWorklet } = openVoicePage(voiceHtml);
-        const socket = sockets[0]!;
-        socket.ready("b".repeat(43));
-        constructWorklet.mockImplementationOnce(() => {
-          throw new Error("Capture unavailable");
-        });
-        await element("mic").onclick?.();
-        expect(tracks[0]?.stop).toHaveBeenCalledOnce();
-        expect(socket.sent.map(({ type }) => type)).toEqual(["ping"]);
-        await element("mic").onclick?.();
-        expect(socket.sent.map(({ type }) => type)).toEqual(["ping", "start-realtime"]);
-        expect(tracks[1]?.enabled).toBe(true);
-      } finally {
-        vi.useRealTimers();
-      }
+voicePageTest(
+  "switches live without dropping playback, captures during replies, interrupts and restarts",
+  async ({ element, sockets, getUserMedia, tracks, sources, worklets }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43));
+    await element("voice-one-way").onclick?.();
+    socket.receive({ type: "pcm", audio: speech });
+    const reply = sources[0]!;
+    await element("voice-two-way").onclick?.();
+    expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+      audio: { echoCancellation: true, channelCount: 1 },
     });
-  }),
+    expect(reply.stop).not.toHaveBeenCalled();
+    expect(tracks[0]?.enabled).toBe(true);
+    const stale = worklets[0]?.port.onmessage;
+    stale?.({ data: captured });
+    expect(socket.pcm()).toEqual([speech]);
+    element("voice-text").value = "not in two-way";
+    element("voice-composer").onsubmit?.(submit);
+    expect(socket.sent.some(({ type }) => type === "text")).toBe(false);
+    await element("voice-one-way").onclick?.();
+    expect(reply.stop).not.toHaveBeenCalled();
+    expect(tracks[0]?.stop).toHaveBeenCalledOnce();
+    expect(worklets[0]?.port.close).toHaveBeenCalledOnce();
+    stale?.({ data: captured });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(socket.pcm()).toEqual([speech]);
+    expect(socket.sent.filter(({ type }) => type !== "pcm")).toEqual([
+      { type: "ping" },
+      { type: "start-realtime", threadVoice: true },
+      { type: "mode", mode: "one-way" },
+      { type: "mode", mode: "two-way" },
+      { type: "mode", mode: "one-way" },
+    ]);
+    socket.receive({ type: "interrupt" });
+    expect(reply.stop).toHaveBeenCalledOnce();
+    socket.receive({ type: "pcm", audio: speech });
+    await element("voice-off").onclick?.();
+    expect(sources[1]?.stop).toHaveBeenCalledOnce();
+    expect(socket.sent.at(-1)).toEqual({ type: "stop" });
+    expect(element("voice-off").attributes.get("aria-pressed")).toBe("true");
+    socket.receive({ type: "stopped" });
+    await element("voice-two-way").onclick?.();
+    expect(socket.sent.at(-1)).toEqual({ type: "start-realtime", threadVoice: true });
+    expect(tracks[1]?.enabled).toBe(true);
+    await element("mic").onclick?.();
+    expect(tracks[1]?.stop).toHaveBeenCalledOnce();
+    socket.receive({ type: "stopped" });
+    await element("voice-one-way").onclick?.();
+    expect(socket.sent.at(-1)).toEqual({ type: "mode", mode: "one-way" });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+  },
 );
 
-it.effect("flushes a partial utterance then slows one-way silence until unmuted", () =>
-  Effect.gen(function* () {
-    const voiceHtml = yield* readVoiceHtml;
-    yield* Effect.promise(async () => {
-      vi.useFakeTimers();
-      try {
-        const { element, sockets } = openVoicePage(voiceHtml);
-        const socket = sockets[0]!;
-        socket.ready("b".repeat(43));
-        await element("mic").onclick?.();
-        await element("voice-mode").onclick?.();
-        await vi.advanceTimersByTimeAsync(800);
-        expect(socket.pcm()).toHaveLength(10);
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(socket.pcm()).toHaveLength(12);
-        expect(new Set(socket.pcm())).toEqual(new Set([Buffer.alloc(2560).toString("base64")]));
-        await element("voice-mode").onclick?.();
-        await vi.advanceTimersByTimeAsync(500);
-        expect(socket.pcm()).toHaveLength(12);
-      } finally {
-        vi.useRealTimers();
-      }
+voicePageTest(
+  "retries foreground one-way without resending text and requires explicit background restart",
+  async ({ element, sockets, getUserMedia, document }) => {
+    const initial = sockets[0]!;
+    initial.ready("b".repeat(43));
+    await element("voice-one-way").onclick?.();
+    initial.send.mockImplementationOnce(() => {
+      throw new Error("Network lost");
     });
-  }),
+    const text = element("voice-text");
+    text.value = "Keep this draft";
+    element("voice-composer").onsubmit?.(submit);
+    expect(text.value).toBe("Keep this draft");
+    await vi.advanceTimersByTimeAsync(250);
+    const resumed = sockets[1]!;
+    expect(resumed.protocols).toEqual(["voice-v1", "b".repeat(43)]);
+    resumed.ready("c".repeat(43));
+    expect(resumed.sent).toEqual([
+      { type: "ping" },
+      { type: "start-realtime", threadVoice: true },
+      { type: "mode", mode: "one-way" },
+    ]);
+    expect(text.value).toBe("Keep this draft");
+    document.hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    const foreground = sockets[2]!;
+    foreground.ready("d".repeat(43));
+    expect(foreground.sent).toEqual([{ type: "ping" }]);
+    await element("voice-one-way").onclick?.();
+    expect(foreground.sent.at(-1)).toEqual({ type: "mode", mode: "one-way" });
+    foreground.onclose?.();
+    await element("voice-off").onclick?.();
+    await vi.advanceTimersByTimeAsync(250);
+    const afterOff = sockets[3]!;
+    afterOff.ready("e".repeat(43));
+    expect(afterOff.sent).toEqual([{ type: "ping" }]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  },
 );
 
-it.effect("preserves one-way through foreground retry and a background pause", () =>
-  Effect.gen(function* () {
-    const voiceHtml = yield* readVoiceHtml;
-    yield* Effect.promise(async () => {
-      vi.useFakeTimers();
-      try {
-        const { element, sockets, tracks, document, worklets } = openVoicePage(voiceHtml);
-        const initial = sockets[0]!;
-        initial.ready("b".repeat(43));
-        await element("mic").onclick?.();
-        initial.onclose?.();
-        const mode = element("voice-mode");
-        await mode.onclick?.();
-        expect(element("notice").textContent).toContain("Your microphone will stay off");
-        await vi.advanceTimersByTimeAsync(250);
-        const resumed = sockets[1]!;
-        expect(resumed.protocols).toEqual(["voice-v1", "b".repeat(43)]);
-        resumed.onclose?.();
-        await vi.advanceTimersByTimeAsync(500);
-        const retried = sockets[2]!;
-        retried.ready("c".repeat(43));
-        expect(tracks[0]?.enabled).toBe(false);
-        expect(worklets).toHaveLength(1);
-        expect(mode.attributes.get("aria-pressed")).toBe("false");
-        await vi.advanceTimersByTimeAsync(80);
-        expect(retried.pcm()).toEqual([Buffer.alloc(2560).toString("base64")]);
+voicePageTest(
+  "invalidates late permission on Off or another mode and recovers from denial",
+  async ({ element, sockets, getUserMedia, sources, tracks, constructWorklet }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43));
+    const start = element("voice-two-way");
+    const oneWay = element("voice-one-way");
+    const off = element("voice-off");
+    const lateTrack = { enabled: true, stop: vi.fn() };
+    let grant!: () => void;
+    getUserMedia.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          grant = () =>
+            resolve({ getTracks: () => [lateTrack], getAudioTracks: () => [lateTrack] });
+        }),
+    );
+    const pending = start.onclick?.();
+    await off.onclick?.();
+    await oneWay.onclick?.();
+    grant();
+    await pending;
+    expect(lateTrack.stop).toHaveBeenCalledOnce();
+    expect(socket.sent.at(-1)).toEqual({ type: "mode", mode: "one-way" });
 
-        document.hidden = true;
-        document.dispatchEvent(new Event("visibilitychange"));
-        expect(tracks[0]?.stop).toHaveBeenCalledOnce();
-        expect(mode.hidden).toBe(true);
-        await vi.advanceTimersByTimeAsync(160);
-        expect(retried.pcm()).toHaveLength(1);
-        document.hidden = false;
-        document.dispatchEvent(new Event("visibilitychange"));
-        const foreground = sockets[3]!;
-        expect(foreground.protocols).toEqual(["voice-v1", "c".repeat(43)]);
-        foreground.ready("d".repeat(43));
-        expect(tracks).toHaveLength(1);
-        await element("mic").onclick?.();
-        expect(mode.attributes.get("aria-pressed")).toBe("false");
-        expect(tracks[1]?.enabled).toBe(false);
-        expect(worklets).toHaveLength(1);
-        await vi.advanceTimersByTimeAsync(80);
-        expect(foreground.pcm()).toEqual([Buffer.alloc(2560).toString("base64")]);
-        await mode.onclick?.();
-        expect(tracks[1]?.enabled).toBe(true);
-      } finally {
-        vi.useRealTimers();
-      }
+    socket.receive({ type: "pcm", audio: speech });
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error(), { name: "NotAllowedError" }));
+    await start.onclick?.();
+    expect(oneWay.attributes.get("aria-pressed")).toBe("true");
+    expect(element("notice").textContent).toContain("microphone access");
+    expect(sources[0]?.stop).not.toHaveBeenCalled();
+
+    constructWorklet.mockImplementationOnce(() => {
+      throw new Error("Capture unavailable");
     });
-  }),
+    await start.onclick?.();
+    expect(tracks[0]?.stop).toHaveBeenCalledOnce();
+    expect(socket.sent.at(-1)).toEqual({ type: "mode", mode: "one-way" });
+    await start.onclick?.();
+    expect(socket.sent.at(-1)).toEqual({ type: "mode", mode: "two-way" });
+    expect(tracks[1]?.enabled).toBe(true);
+  },
+);
+
+voicePageTest(
+  "does not send unsupported messages to a service without typed voice",
+  async ({ element, sockets, getUserMedia }) => {
+    const socket = sockets[0]!;
+    socket.receive({
+      type: "ready",
+      title: "Legacy voice",
+      realtime: true,
+      astraVoice: true,
+      threadVoice: true,
+    });
+    expect(element("voice-one-way").disabled).toBe(true);
+    await element("voice-one-way").onclick?.();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await element("voice-two-way").onclick?.();
+    expect(socket.sent).toEqual([{ type: "start-realtime", threadVoice: true }]);
+  },
+);
+
+voicePageTest(
+  "keeps the link alive while Off at the idle heartbeat interval",
+  async ({ element, sockets }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43));
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(socket.sent).toEqual([{ type: "ping" }]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.sent).toEqual([{ type: "ping" }, { type: "ping" }]);
+    socket.receive({ type: "pong" });
+    await element("voice-one-way").onclick?.();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.sent.at(-1)).toEqual({ type: "ping" });
+    socket.receive({ type: "pong" });
+    await element("voice-off").onclick?.();
+    socket.receive({ type: "interrupt" });
+    socket.receive({ type: "stopped" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.sent.at(-1)).toEqual({ type: "stop" });
+    await vi.advanceTimersByTimeAsync(27000);
+    expect(socket.sent.at(-1)).toEqual({ type: "ping" });
+  },
+);
+
+voicePageTest(
+  "reconnects duplex without a new mic request and releases it if turned Off while reconnecting",
+  async ({ element, sockets, tracks, getUserMedia, worklets }) => {
+    const first = sockets[0]!;
+    first.ready("b".repeat(43));
+    await element("voice-two-way").onclick?.();
+    const stale = worklets[0]?.port.onmessage;
+    first.onclose?.();
+    expect(tracks[0]?.enabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+    const retry = sockets[1]!;
+    retry.ready("c".repeat(43));
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(tracks[0]?.enabled).toBe(true);
+    stale?.({ data: captured });
+    expect(retry.pcm()).toEqual([]);
+    worklets[1]?.port.onmessage?.({ data: captured });
+    expect(retry.pcm()).toEqual([speech]);
+    retry.onclose?.();
+    await vi.advanceTimersByTimeAsync(250);
+    await element("voice-off").onclick?.();
+    expect(tracks[0]?.stop).toHaveBeenCalledOnce();
+    const off = sockets[2]!;
+    off.ready("d".repeat(43));
+    expect(off.sent).toEqual([{ type: "ping" }]);
+  },
+);
+
+voicePageTest(
+  "recovers from permission denial directly from Ready",
+  async ({ element, sockets, getUserMedia, tracks }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43));
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error(), { name: "NotAllowedError" }));
+    await element("voice-two-way").onclick?.();
+    expect(element("voice-off").attributes.get("aria-pressed")).toBe("true");
+    expect(element("notice").textContent).toContain("microphone access");
+    expect(socket.sent).toEqual([{ type: "ping" }]);
+    await element("voice-two-way").onclick?.();
+    expect(tracks[0]?.enabled).toBe(true);
+    expect(socket.sent.at(-1)).toEqual({ type: "start-realtime", threadVoice: true });
+  },
 );
