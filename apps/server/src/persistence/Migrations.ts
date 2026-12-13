@@ -1,5 +1,5 @@
 import {
-  hasPendingForkMigrations,
+  pendingForkMigrations,
   reconcileLegacyForkMigration,
   runForkMigrations,
 } from "./runForkMigrations.ts";
@@ -365,6 +365,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
+  const pendingFork = yield* pendingForkMigrations();
   if (tables.length === 0)
     return {
       latest: 0,
@@ -393,7 +394,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
     preview ||
     legacyFork ||
     latest < (throughId ?? BUILD_MIGRATION_HEAD) ||
-    (throughId === undefined && (yield* hasPendingForkMigrations()));
+    (throughId === undefined && pendingFork.length > 0);
   return { latest, preview, legacyFork, hasPending };
 });
 

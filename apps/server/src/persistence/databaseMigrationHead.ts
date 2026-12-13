@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as Migrator from "effect/sql/Migrator";
 
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
+import { unsupportedForkMigration } from "./runForkMigrations.ts";
 
 // Creating a new database can discard committed pages in a previous database's WAL.
 export function missingDatabaseError(databasePath: string) {
@@ -46,12 +47,21 @@ export function recordedMigrations(
       : [];
   }
   try {
-    const hasTable = db
+    const tables = db
       .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('effect_sql_migrations', 'fork_sql_migrations')",
       )
-      .get();
-    if (hasTable === undefined) return [];
+      .all()
+      .map((row) => row.name);
+    if (tables.includes("fork_sql_migrations")) {
+      const names = db
+        .prepare("SELECT name FROM fork_sql_migrations")
+        .all()
+        .map((row) => String(row.name));
+      const error = unsupportedForkMigration(names);
+      if (error) return error;
+    }
+    if (!tables.includes("effect_sql_migrations")) return [];
     return db
       .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
       .all()

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const followupOwnership = "DelegatedFollowupOwnership";
@@ -27,17 +28,27 @@ const createLedger = Effect.gen(function* () {
   ) WITHOUT ROWID`;
 });
 
-const pendingForkMigrations = Effect.fn("pendingForkMigrations")(function* () {
+export function unsupportedForkMigration(names: ReadonlyArray<string>) {
+  const unknown = names.find((name) => !migrations.some(([known]) => known === name));
+  if (unknown !== undefined) {
+    return new Migrator.MigrationError({
+      kind: "BadState",
+      message: `This T3 Code build does not support fork migration ${unknown}. Start the build that wrote this database or a newer one.`,
+    });
+  }
+}
+
+export const pendingForkMigrations = Effect.fn("pendingForkMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const ledger =
     yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fork_sql_migrations'`;
   if (ledger.length === 0) return migrations;
   const rows = yield* sql<{ readonly name: string }>`SELECT name FROM fork_sql_migrations`;
-  return migrations.filter(([name]) => !rows.some((row) => row.name === name));
+  const names = rows.map((row) => row.name);
+  const error = unsupportedForkMigration(names);
+  if (error) return yield* error;
+  return migrations.filter(([name]) => !names.includes(name));
 });
-
-export const hasPendingForkMigrations = () =>
-  pendingForkMigrations().pipe(Effect.map((pending) => pending.length > 0));
 
 export const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;

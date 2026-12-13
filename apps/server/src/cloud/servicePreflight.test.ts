@@ -92,6 +92,15 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       previewDb.close();
       expect(preflight(preview).status).toBe("ready");
 
+      db.exec("CREATE TABLE fork_sql_migrations (name TEXT PRIMARY KEY)");
+      db.exec("INSERT INTO fork_sql_migrations VALUES ('DelegatedFollowupOwnership')");
+      expect(preflight().status).toBe("ready");
+      db.exec("INSERT INTO fork_sql_migrations VALUES ('FutureFork')");
+      const fork = preflight();
+      expect(fork.status).toBe("blocked");
+      expect(fork.status === "blocked" ? fork.reason : "").toContain("FutureFork");
+      db.exec("DELETE FROM fork_sql_migrations WHERE name = 'FutureFork'");
+
       const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");
       db.close();

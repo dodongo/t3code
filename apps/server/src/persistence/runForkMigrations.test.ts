@@ -3,7 +3,7 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
-import { sweepForkReportSequences } from "./runForkMigrations.ts";
+import { runForkMigrations, sweepForkReportSequences } from "./runForkMigrations.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -108,6 +108,22 @@ const verifyUpgrade = (legacy: boolean) =>
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("runMigrations", () => {
+  it.effect.each([upstreamHead - 1, upstreamHead])(
+    "refuses unknown fork migrations before writing at upstream migration %i",
+    (head) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: head });
+        yield* runForkMigrations();
+        yield* sql`INSERT INTO fork_sql_migrations VALUES ('FutureFork', CURRENT_TIMESTAMP)`;
+        const failure = yield* Effect.flip(runMigrations());
+        assert.equal(failure._tag, "MigrationError");
+        assert.include(failure.message, "FutureFork");
+        assert.deepEqual(yield* sql`SELECT MAX(migration_id) AS head FROM effect_sql_migrations`, [
+          { head },
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect.each(["fork-only", "upstream-only", "both", "cleanup-only"] as const)(
     "brackets %s work with desktop migration markers",
     (scenario) =>
