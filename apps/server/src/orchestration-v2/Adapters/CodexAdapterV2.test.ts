@@ -5600,7 +5600,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             title: "Renamed",
           });
         }
-        yield* TestClock.adjust(retryDelayMs);
+        yield* TestClock.adjust(retryDelayMs - 1);
+        assert.lengthOf(starts, attempt);
+        yield* TestClock.adjust(1);
         if (outcome === "stop-starting") {
           yield* Deferred.await(retryStarted);
           const stopping = yield* harness.runtime

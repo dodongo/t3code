@@ -386,13 +386,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
   ),
 );
 
-/**
- * The orchestration graph over the services it reads and drives but does not own: provider
- * adapters and their continuation queue, runtime policy, projections, command output, text
- * generation, and worktree restore.
- * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
- */
-export const layerCore = Layer.mergeAll(
+const layerCoreServices = Layer.mergeAll(
   BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
@@ -404,9 +398,16 @@ export const layerCore = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
-  layerProviderContinuationWorkerProvided,
   layerThreadTitleRegenerationProvided,
 );
+
+/**
+ * The orchestration graph over the services it reads and drives but does not own: provider
+ * adapters and their continuation queue, runtime policy, projections, command output, text
+ * generation, and worktree restore.
+ * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
+ */
+export const layerCore = Layer.merge(layerCoreServices, layerProviderContinuationWorkerProvided);
 
 const layerLeaves = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
@@ -421,6 +422,9 @@ const layerLeaves = Layer.mergeAll(
 );
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
+
+/** Assemble orchestration for tests that drive the continuation queue themselves. */
+export const layerWithManualContinuations = layerCoreServices.pipe(Layer.provideMerge(layerLeaves));
 
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
