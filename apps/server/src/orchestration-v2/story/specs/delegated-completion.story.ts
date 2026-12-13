@@ -64,9 +64,15 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.projection(parent, (p) => {
           const queuedWake = p.runs.find((r) => r.status === "queued");
           const wakeMessage = p.messages.find((m) => m.id === queuedWake?.userMessageId);
-          const firstTaskId = p.subagents[0]?.id;
-          assert.isDefined(firstTaskId);
-          assert.include(wakeMessage?.text ?? "", `Delegated task ${firstTaskId} [completed]:`);
+          assert.isDefined(wakeMessage);
+          for (const result of ["RESULT_ONE", "RESULT_TWO"]) {
+            const child = p.subagents.find((task) => task.result === result);
+            assert.isDefined(child);
+            assert.include(
+              wakeMessage.text,
+              `Delegated task in child thread ${child.childThreadId} [completed]:\n${result}`,
+            );
+          }
         }),
 
         // Acknowledging the first child rewrites the queued wake to contain only the second child.
