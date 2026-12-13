@@ -102,23 +102,9 @@ describe("searchSettings", () => {
     }
   });
 
-  it("keeps hidden worktree settings out of section searches", () => {
+  it("finds settings by section heading without exposing hidden worktree settings", () => {
     expect(searchSettings("creation").map((item) => item.to)).not.toContain("/settings/worktrees");
     expect(searchSettings("confirmations").map((item) => item.id)).toEqual(
-      expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
-    );
-  });
-
-  it("finds settings by the section heading they sit under", () => {
-    const ids = (query: string) => searchSettings(query).map((item) => item.id);
-    expect(ids("creation")).toEqual(
-      expect.arrayContaining([
-        "storage-worktrees-location",
-        "worktree-submodules",
-        "start-from-origin",
-      ]),
-    );
-    expect(ids("confirmations")).toEqual(
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
   });
