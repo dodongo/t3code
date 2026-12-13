@@ -825,7 +825,8 @@
             show("ready", "Ready");
           } else if (type === "interrupt") {
             stopSpeech();
-          } else if (type === "delivery" && routing && phase === "live") {
+          } else if (type === "delivery" && routing) {
+            if (phase !== "live") return;
             speaker.value = message.voice;
             pitch.value = message.pitch;
             pace.value = message.pace;
