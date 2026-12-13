@@ -400,6 +400,12 @@ describe("PiProvider", () => {
             ],
           },
           { provider: "acme", id: "acme-sonnet-4", reasoning: true },
+          {
+            provider: "anthropic",
+            api: "anthropic-messages",
+            id: "claude-opus-5-5",
+            reasoning: true,
+          },
         ],
       });
       const snapshot = yield* checkPiProviderStatus(settings).pipe(
@@ -426,6 +432,7 @@ describe("PiProvider", () => {
         descriptors("acme/acme-sonnet-4").map((descriptor) => descriptor.id),
         ["thinking"],
       );
+      assert.isFalse(snapshot.models.some((model) => model.slug === "anthropic/claude-opus-5-5"));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
