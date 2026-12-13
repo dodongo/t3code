@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - loads the package in plain Node the way the dev server and evals do.
+// oxlint-disable effecttsgo/node-builtin-import -- loads the package in plain Node the way the dev server and evals do.
 import * as NodeChildProcess from "node:child_process";
 
 import { expect, it } from "@effect/vitest";

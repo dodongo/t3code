@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Detached children inherit append-only file descriptors.
+// oxlint-disable effecttsgo/node-builtin-import -- Detached children inherit append-only file descriptors.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as Schema from "effect/Schema";

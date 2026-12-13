@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -222,7 +223,7 @@ it.live("Pi 1.9.1 projects, expands, and reads only allowed skills in a delegate
         IdAllocator.layer,
         McpProviderSessions.layer,
         TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-      ),
+      ).pipe(Layer.provideMerge(NodeCrypto.layer)),
     ),
   ),
 );

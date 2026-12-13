@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the fixture starts Node with proxy settings and captures its network requests.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture starts Node with proxy settings and captures its network requests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- The CLI runs test processes under Node and measures their runtime.
 // Runs the fork's own tests: test files added or renamed since the upstream release tag, within
 // the pre-push budget. After a sync, --sync also runs upstream's tests for the files the fork
 // changes, minus the ones in fork-sync-skips.json. It refuses a Node major other than

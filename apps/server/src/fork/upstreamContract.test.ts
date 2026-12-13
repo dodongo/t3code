@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads upstream T3 Code sources from Git history.
+// oxlint-disable effecttsgo/node-builtin-import -- reads upstream T3 Code sources from Git history.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

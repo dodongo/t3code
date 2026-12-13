@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- The pipe uses native Node streams and deadlines outside the Effect runtime.
 // Owner-only named pipes between the server and the agent's shell commands. A one-read pipe hands
 // a command a secret; a show pipe takes values a command writes for the user. Values stay in this
 // process's memory and are never written to disk.

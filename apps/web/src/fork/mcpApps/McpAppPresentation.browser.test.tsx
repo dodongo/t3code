@@ -5,13 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { McpAppFrame } from "~/components/chat/McpAppFrame";
-import {
-  readConfirmDialogState,
-  requestConfirmDialog,
-  respondToConfirmDialog,
-  completeConfirmDialogClose,
-  subscribeConfirmDialogHost,
-} from "~/confirmDialog";
+import { confirmDialogsFor, requestConfirmDialog } from "~/confirmDialog";
 import { render } from "../../../test/render";
 
 const proof = "pip-document-proof";
@@ -143,13 +137,14 @@ it("admits app-requested PiP only from focused app activation", async () => {
     request("awaiting-user");
     await vi.waitFor(() => expect(response("awaiting-user")).toEqual({ mode: "inline" }));
     await screen.rerender(ui());
-    const unsubscribe = subscribeConfirmDialogHost(vi.fn());
+    const dialogs = confirmDialogsFor(window);
+    const unsubscribe = dialogs.subscribe(vi.fn());
     try {
       const confirmation = requestConfirmDialog("Test confirmation");
       request("confirmation-open");
       await vi.waitFor(() => expect(response("confirmation-open")).toEqual({ mode: "inline" }));
-      respondToConfirmDialog(false);
-      completeConfirmDialogClose();
+      dialogs.respond(dialogs.read(), false);
+      dialogs.completeClose(dialogs.read());
       await confirmation;
     } finally {
       unsubscribe();
@@ -337,18 +332,19 @@ it("keeps inline sizing and returns inline before approvals or teardown", async 
     frame.contentWindow!.postMessage({ drive, params, requestId }, "*");
   await screen.getByRole("button", { name: "Pop out" }).click();
   send("ui/notifications/size-changed", { height: 777 });
-  const unsubscribe = subscribeConfirmDialogHost(vi.fn());
+  const dialogs = confirmDialogsFor(window);
+  const unsubscribe = dialogs.subscribe(vi.fn());
   try {
     send(
       "ui/download-file",
       { contents: [{ type: "resource_link", uri: "ui://demo/file", name: "file" }] },
       "download",
     );
-    await vi.waitFor(() => expect(readConfirmDialogState().status).toBe("confirming"));
+    await vi.waitFor(() => expect(dialogs.read().status).toBe("confirming"));
     expect(frame.parentElement?.matches(":popover-open")).toBe(false);
     await expect.element(frame).toHaveStyle({ height: "321px" });
-    respondToConfirmDialog(false);
-    completeConfirmDialogClose();
+    dialogs.respond(dialogs.read(), false);
+    dialogs.completeClose(dialogs.read());
     await vi.waitFor(() =>
       expect(app.messagesFor(frame).find(({ id }) => id === "download")?.result).toEqual({
         isError: true,

@@ -106,18 +106,14 @@ export function settingsReloadEffects<Key, E>(
       }
     }),
     snapshot: Cache.get(settingsCache, cacheKey).pipe(
-      Effect.flatMap(({ parseFailure }) =>
-        getMaterializedSettings.pipe(
-          Effect.map((settings) => ({
-            settings,
-            problem: Option.map(parseFailure, ({ path, issues, runningOn }) => ({
-              path,
-              issues,
-              runningOn,
-            })),
-          })),
-        ),
-      ),
+      Effect.zipWith(getMaterializedSettings, ({ parseFailure }, settings) => ({
+        settings,
+        problem: Option.map(parseFailure, ({ path, issues, runningOn }) => ({
+          path,
+          issues,
+          runningOn,
+        })),
+      })),
     ),
   };
 }

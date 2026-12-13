@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -66,31 +67,30 @@ const spawn = (executable: boolean, stateDirName: "dev" | "userdata") =>
     return { args: hooks.spawned[0]!, stateDir: paths.stateDir };
   });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "DeviceServerProcess",
-  (it) => {
-    it.effect.each(["dev", "userdata"] as const)(
-      "starts a device server in the %s state directory of a single-executable T3 Code",
-      (stateDirName) =>
-        Effect.gen(function* () {
-          const { args, stateDir } = yield* spawn(true, stateDirName);
-          assert.deepEqual(args.slice(0, 2), ["device", "serve"]);
-          hooks.served.length = 0;
-          yield* Command.runWith(cli, { version: "0.0.0" })(args);
-          assert.deepEqual(hooks.served, [stateDir]);
-        }),
-    );
-
-    it.effect("runs the T3 Code script under Node when T3 Code is not a single executable", () =>
+it.layer(
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+)("DeviceServerProcess", (it) => {
+  it.effect.each(["dev", "userdata"] as const)(
+    "starts a device server in the %s state directory of a single-executable T3 Code",
+    (stateDirName) =>
       Effect.gen(function* () {
-        const { args } = yield* spawn(false, "userdata");
-        assert.deepEqual(args.slice(0, process.execArgv.length + 3), [
-          ...process.execArgv,
-          process.argv[1],
-          "device",
-          "serve",
-        ]);
+        const { args, stateDir } = yield* spawn(true, stateDirName);
+        assert.deepEqual(args.slice(0, 2), ["device", "serve"]);
+        hooks.served.length = 0;
+        yield* Command.runWith(cli, { version: "0.0.0" })(args);
+        assert.deepEqual(hooks.served, [stateDir]);
       }),
-    );
-  },
-);
+  );
+
+  it.effect("runs the T3 Code script under Node when T3 Code is not a single executable", () =>
+    Effect.gen(function* () {
+      const { args } = yield* spawn(false, "userdata");
+      assert.deepEqual(args.slice(0, process.execArgv.length + 3), [
+        ...process.execArgv,
+        process.argv[1],
+        "device",
+        "serve",
+      ]);
+    }),
+  );
+});

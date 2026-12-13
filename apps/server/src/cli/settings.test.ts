@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
@@ -42,7 +43,9 @@ const runCheck = (raw?: string, settings?: ManagedPolicyDocument["settings"]) =>
     return { result, file, lines: yield* TestConsole.logLines };
   }).pipe(Effect.provide(Layer.fresh(TestConsole.layer)));
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))((it) => {
+it.layer(
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+)((it) => {
   it.effect("settings check: accepts lenient JSON and prints one confirmation", () =>
     Effect.gen(function* () {
       const { result, file, lines } = yield* runCheck('{ /* user settings */ "theme": "dark", }');

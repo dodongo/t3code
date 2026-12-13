@@ -18,6 +18,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Digest from "effect/crypto/Digest";
@@ -117,7 +118,7 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
         }),
     }),
   );
-  return Orchestrator.layer.pipe(Layer.provideMerge(dependencies));
+  return Orchestrator.layer.pipe(Layer.provideMerge(dependencies), Layer.provide(NodeCrypto.layer));
 };
 
 const createThread = (orchestrator: Orchestrator.OrchestratorV2["Service"], threadId: ThreadId) =>
@@ -372,7 +373,11 @@ it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallbac
       notice?.type === "system_notice" && notice.message,
       `The provider did not accept message ${message.id} to thread ${source.threadId}. ${refusal}`,
     );
-  }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(orchestratorLayer(hooks)))));
+  }).pipe(
+    Effect.provide(
+      layer.pipe(Layer.provideMerge(orchestratorLayer(hooks)), Layer.provide(NodeCrypto.layer)),
+    ),
+  );
 });
 
 const senderRun = {

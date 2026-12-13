@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - source runs hash their own device sources once at load.
+// oxlint-disable effecttsgo/node-builtin-import -- source runs hash their own device sources once at load.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 

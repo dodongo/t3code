@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Spawning the local Cua Driver CLI requires Node child_process.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Spawning the local Cua Driver CLI requires Node child_process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
