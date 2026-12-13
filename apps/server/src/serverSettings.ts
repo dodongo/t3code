@@ -45,6 +45,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import {
   decodeSettingsFile,
@@ -63,6 +64,7 @@ import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  setProjectMcpServer,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
@@ -96,7 +98,11 @@ export {
 } from "@t3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
+const encodeServerSettingsJson = Schema.encodeUnknownEffect(
+  fromJsonStringPretty(
+    ServerSettings.mapFields(({ linkedEnvironmentsEnabled: _derived, ...fields }) => fields),
+  ),
+);
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
@@ -286,27 +292,6 @@ export function applyProviderInstanceMutation(
   return { ...settings, providerInstances, projectSettingsOverrides };
 }
 
-/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
-function setProjectMcpServer(
-  settings: ServerSettings,
-  projectId: ProjectId,
-  name: McpServerName,
-  server: McpServerProjectOverride | null,
-): ServerSettings {
-  const entry = settings.projectSettingsOverrides[projectId];
-  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
-  return {
-    ...settings,
-    projectSettingsOverrides: {
-      ...settings.projectSettingsOverrides,
-      [projectId]: {
-        ...entry,
-        mcpServers: server === null ? others : { ...others, [name]: server },
-      },
-    },
-  };
-}
-
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
     definition.kind as string,
@@ -419,6 +404,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const merged = deepMerge(DEFAULT_SERVER_SETTINGS, overridesForMerge);
   const initialSettings = yield* normalizeServerSettings({
     ...merged,
+    linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
     ...(automaticGitFetchInterval !== undefined
       ? { automaticGitFetchInterval: automaticGitFetchInterval as Duration.Duration }
       : {}),
@@ -794,7 +780,10 @@ const make = Effect.gen(function* () {
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
-      managedProviders.applyLimits(managed.applyLocks(settings)),
+      {
+        ...managedProviders.applyLimits(managed.applyLocks(settings)),
+        linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
+      },
       managedProviders.isDriverAllowed,
     );
   const writeSemaphore = yield* Semaphore.make(1);
@@ -1490,7 +1479,10 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ServerSettingsService, make);
 
-/** Whether the user turned off `server`'s MCP sign-in notice on this environment. */
+/**
+ * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
+ * agent's own server of that name off.
+ */
 export const mcpSignInNoticeDismissed = (
   settings: Option.Option<ServerSettingsService["Service"]>,
   server: string,
@@ -1498,6 +1490,9 @@ export const mcpSignInNoticeDismissed = (
   Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
-        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.map(
+          (current) =>
+            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
+        ),
         Effect.orElseSucceed(() => false),
       );

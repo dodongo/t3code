@@ -25,16 +25,18 @@ const forwardCompatibleKeybindingCommands = [
   "voice.cycle",
   "voice.off",
   "composer.sendAndNextThread",
+  "thread.popout",
+  "chat.citeSelection",
 ];
 const elevenLabsOnly = ["elevenlabs"];
-const sessionKeyBindingErrors = ["session_key_required"];
+const httpOnlyInvalidRequestReasons = ["session_key_required", "project_not_empty"];
 
 const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
   "index.CloudSpeechProvider": elevenLabsOnly,
   "index.CloudSpeechError.provider": elevenLabsOnly,
   "index.VoiceTranscriptionDestination[1].provider": elevenLabsOnly,
-  "index.EnvironmentHttpCommonError[0].reason": sessionKeyBindingErrors,
-  "index.EnvironmentRequestInvalidError.reason": sessionKeyBindingErrors,
+  "index.EnvironmentHttpCommonError[0].reason": httpOnlyInvalidRequestReasons,
+  "index.EnvironmentRequestInvalidError.reason": httpOnlyInvalidRequestReasons,
   "index.OrchestrationV2DomainEvent[18].payload[21].delivery": ["browser"],
   "index.ServerConfig.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
   "index.OrchestrationV2ProjectedTurnItem.item[21].delivery": ["browser"],
@@ -95,6 +97,11 @@ const knownAddedUnionTags: Readonly<Record<string, readonly string[]>> = {
   "index.OrchestrationV2Command": commandsOlderClientsNeverSend,
   "orchestration.dispatchCommand request": commandsOlderClientsNeverSend,
 };
+
+const conditionalTextGeneratorUpdatePaths = new Set([
+  "index.ServerSettingsPatch.textGenerators[1]",
+  "server.updateSettings request.patch.textGenerators[1]",
+]);
 
 const responsesGatedByRequestFlags: Readonly<
   Record<string, { readonly requestFlag: string; readonly memberField: string }>
@@ -198,6 +205,15 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
         if (before.kind !== "Union") return true;
         const node = nodeAt(newNodes, id);
         if (node.kind === "Literal:string") return !known.includes(node.value ?? "");
+        if (conditionalTextGeneratorUpdatePaths.has(path) && node.kind === "Objects") {
+          const update = node.fields?.update;
+          if (update !== undefined && Object.keys(node.fields ?? {}).length === 1) {
+            const legacy = oldChildren.find((child) => nodeAt(oldNodes, child).kind === "Objects");
+            if (legacy === undefined) throw new Error(`Missing legacy generator at ${path}`);
+            compare(legacy, update, `${path}.update`, jsonCodec);
+            return false;
+          }
+        }
         const tag = node.fields?.type ?? node.fields?.kind ?? node.fields?._tag;
         return tag === undefined || !addedTags.includes(nodeAt(newNodes, tag).value ?? "");
       });
@@ -285,6 +301,96 @@ it("encodes full updated settings unless sparse settings are selected", () => {
   ).toThrow();
 });
 
+it.each([true, false])(
+  "keeps linked-environment availability (%s) in full settings replies",
+  (enabled) => {
+    const full = { ...settings.DEFAULT_SERVER_SETTINGS, linkedEnvironmentsEnabled: enabled };
+    const decodeLegacyLinks = Schema.decodeUnknownSync(
+      Schema.Struct({ linkedEnvironmentsEnabled: Schema.Boolean }),
+    );
+    const expected = { linkedEnvironmentsEnabled: enabled };
+    const encodeUpdate = Schema.encodeUnknownSync(
+      Schema.toCodecJson(settings.ServerSettingsUpdateResult),
+    );
+    const encodeEvent = Schema.encodeUnknownSync(
+      Schema.toCodecJson(contracts.ServerConfigStreamEvent),
+    );
+    const config = contracts.ServerConfig.make({
+      environment: {
+        environmentId: contracts.EnvironmentId.make("env"),
+        label: "Env",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/tmp",
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      settings: full,
+    });
+
+    const encodeConfig = Schema.encodeSync(Schema.toCodecJson(contracts.ServerConfig));
+    expect(encodeConfig(config)).toMatchObject({ settings: expected });
+    expect(encodeEvent({ version: 1, type: "snapshot", config })).toMatchObject({
+      config: { settings: expected },
+    });
+    expect(decodeLegacyLinks(encodeFullSettings(full))).toEqual(expected);
+    expect(decodeLegacyLinks(encodeUpdate(full))).toEqual(expected);
+    const event = encodeEvent({ version: 1, type: "settingsUpdated", payload: { settings: full } });
+    expect(event).toMatchObject({ payload: { settings: expected } });
+    expect(settings.decodeSparseServerSettings(settings.encodeSparseServerSettings(full))).toEqual(
+      full,
+    );
+  },
+);
+
+it("accepts the retired mobile toggle without dropping the rest of the patch", () => {
+  const request = contracts.WsRpcGroup.requests.get(contracts.WS_METHODS.serverUpdateSettings);
+  if (!request) throw new Error("Missing server.updateSettings");
+  const decode = Schema.decodeUnknownSync(Schema.toCodecJson(request.payloadSchema));
+  for (const linkedEnvironmentsEnabled of [true, false]) {
+    expect(decode({ patch: { linkedEnvironmentsEnabled } })).toEqual({ patch: {} });
+    expect(decode({ patch: { linkedEnvironmentsEnabled, defaultAutoPull: true } })).toEqual({
+      patch: { defaultAutoPull: true },
+    });
+  }
+  expect(() => decode({ patch: { linkedEnvironmentsEnabled: "true" } })).toThrow();
+});
+
+it("still accepts pinned text generator writes and removals alongside conditional updates", () => {
+  const generator = {
+    kind: "openaiCompatible",
+    label: "Example",
+    apiKey: "",
+    baseUrl: "https://example.com/v1",
+    enabled: true,
+  };
+  const patch = {
+    textGenerators: { legacy: generator, removed: null, conditional: { update: generator } },
+  };
+  const decode = Schema.decodeUnknownSync(Schema.toCodecJson(settings.ClientServerSettingsPatch));
+  expect(decode(patch)).toEqual(patch);
+  expect(() =>
+    decode({ textGenerators: { conditional: { update: { kind: "openaiCompatible" } } } }),
+  ).toThrow();
+});
+
 it("accepts the optional agent worktree preference without changing existing settings", () => {
   const decode = Schema.decodeUnknownSync(settings.DelegationSettings);
   const stable = { providerByVendor: {}, profiles: {} };
@@ -308,10 +414,12 @@ it("lets stable mobile drop unknown keybinding commands without rejecting config
     { command: "voice.cycle", shortcut },
     { command: "voice.off", shortcut },
     { command: "composer.sendAndNextThread", shortcut },
+    { command: "thread.popout", shortcut },
+    { command: "chat.citeSelection", shortcut },
     { command: "composer.sendAlternate", shortcut },
   ] as const;
   const encoded = encodeKeybindings(rules);
-  expect(decodePinnedKeybindings(encoded)).toEqual([rules[3]]);
+  expect(decodePinnedKeybindings(encoded)).toEqual([rules[5]]);
 });
 
 it("accepts a stable mobile secret request answer", () => {
