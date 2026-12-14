@@ -43,8 +43,12 @@ export const mcpAppRouting = Effect.serviceOption(ForkHooks).pipe(
           return Effect.succeed(false);
         }
       },
-      find(app: McpAppReference, tools: readonly ProviderAdapterV2McpTool[], name: string) {
-        if (!proxied(app)) return tools.find((tool) => tool.name === name);
+      find(
+        app: McpAppReference,
+        tools: readonly ProviderAdapterV2McpTool[],
+        name: string | undefined,
+      ) {
+        if (!proxied(app)) return tools.find((tool) => tool.name === (name ?? app.tool));
         const opener = tools.find((tool) => tool.name === app.tool);
         const names = toolNames(opener);
         if (
@@ -54,7 +58,7 @@ export const mcpAppRouting = Effect.serviceOption(ForkHooks).pipe(
           !Object.values(names).includes(app.tool)
         )
           return undefined;
-        if (name === app.tool) return opener;
+        if (name === undefined) return opener;
         if (!Object.hasOwn(names, name)) return undefined;
         const target = tools.find((tool) => tool.name === names[name]);
         const aliases = toolNames(target);
