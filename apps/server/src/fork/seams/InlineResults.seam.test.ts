@@ -19,7 +19,7 @@ import {
   liveThreadShell,
   liveThreadsLayer,
 } from "../../mcp/McpToolAccess.testkit.ts";
-import { client, scope, threadId } from "../../mcp/toolkits/core.test-support.ts";
+import { client, declaredFailure, scope, threadId } from "../../mcp/toolkits/core.test-support.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -77,13 +77,6 @@ it.effect("publishes direct and nested results once even when the caller discard
           Effect.provideService(McpInvocationContext, scope),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    const before = yield* fs.readDirectory(config.attachmentsDir);
-    expect((yield* call("html_render", page)).isError).toBe(true);
-    expect((yield* call("send_to_user", message)).isError).toBe(true);
-    expect(yield* sessions.takeToolResult(threadId, "send_to_user", message)).toEqual({
-      isError: true,
-    });
-    expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(before);
     yield* sink.write({
       events: [
         {
@@ -93,6 +86,21 @@ it.effect("publishes direct and nested results once even when the caller discard
           type: "thread.created",
           payload: thread,
         },
+      ],
+    });
+    const before = yield* fs.readDirectory(config.attachmentsDir);
+    expect(declaredFailure(yield* call("html_render", page))).toMatchObject({
+      code: "parent_not_active",
+    });
+    expect(declaredFailure(yield* call("send_to_user", message))).toMatchObject({
+      code: "parent_not_active",
+    });
+    expect(yield* sessions.takeToolResult(threadId, "send_to_user", message)).toEqual({
+      isError: true,
+    });
+    expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(before);
+    yield* sink.write({
+      events: [
         {
           id: EventId.make("started"),
           threadId,

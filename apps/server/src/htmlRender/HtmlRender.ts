@@ -249,6 +249,7 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderFileTooLargeError
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
+      | OrchestratorMcpFailure
     >;
     readonly preview: (
       input: HtmlRenderSource & {
@@ -781,7 +782,6 @@ const make = Effect.gen(function* () {
         };
         if (input.deliver) {
           return input.deliver(reference).pipe(
-            Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
             Effect.map(() => {
               delivered = true;
               return reference;

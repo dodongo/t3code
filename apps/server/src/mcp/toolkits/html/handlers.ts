@@ -96,7 +96,11 @@ const handlers = {
           height: input.height,
           ...(publish ? { deliver: (htmlRender) => publish({ htmlRender }) } : {}),
         })
-        .pipe(Effect.mapError(toFailure));
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorMcpFailure" ? error : toFailure(error),
+          ),
+        );
       return {
         ...(publish ? {} : { htmlRender: reference }),
         message:
