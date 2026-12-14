@@ -3,7 +3,7 @@
     container: mcp-column / inline-size;
   }
 
-  [data-chat-column] > :has(> [data-chat-canvas] [data-mcp-app-pip]:popover-open) {
+  [data-mcp-dock-host]:has([data-mcp-app-pip]:popover-open) {
     &::before {
       content: "";
       anchor-name: --mcp-dock;
@@ -24,7 +24,7 @@
 
       &::before {
         order: 0;
-        flex-basis: min(44%, 340px);
+        flex-basis: clamp(0px, min(44%, 340px), 100% - var(--composer-reserved-height));
       }
     }
   }

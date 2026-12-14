@@ -121,7 +121,10 @@ export function McpAppFrame(props: {
     setWidth(box.clientWidth);
     const stopResize = observeResize(box, ([entry]) => {
       // Top-layer modes report their own size, so keep the inline width for the return.
-      if (mcpAppPopoverSupported && box.matches(":popover-open")) {
+      if (
+        box.hasAttribute("data-mcp-app-pip") ||
+        (mcpAppPopoverSupported && box.matches(":popover-open"))
+      ) {
         hostRef.current?.updateHostContext();
       } else if (entry) {
         setWidth(Math.round(entry.contentRect.width));
@@ -206,7 +209,9 @@ export function McpAppFrame(props: {
     setStepAsideFor(props.awaitingUser);
     if (props.awaitingUser === true && displayMode === "fullscreen") setDisplayMode("inline");
   }
-  const { attachChrome, boxProps } = useMcpAppPresentation({
+  const { attachChrome, boxProps, showInPanel } = useMcpAppPresentation({
+    documentId,
+    server: app.server,
     mode: displayMode,
     setMode: setDisplayMode,
     onFullscreenChange: props.onFullscreenChange,
@@ -246,9 +251,9 @@ export function McpAppFrame(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
-    // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
-      flushSync(() => setDisplayMode("inline"));
+      if (mcpAppPopoverSupported && boxRef.current?.matches(":popover-open"))
+        flushSync(() => setDisplayMode("inline"));
       const approved = await requestConfirmDialog(message);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
@@ -500,9 +505,15 @@ export function McpAppFrame(props: {
         }
         style={{ height }}
       >
+        {showInPanel && (
+          <div className="flex size-full items-center justify-center">
+            <Button size="sm" variant="outline" onClick={showInPanel}>
+              <T>Show in side panel</T>
+            </Button>
+          </div>
+        )}
         <div
           ref={attachBox}
-          // Preserve the frame's parent to avoid reloads; the top layer escapes timeline containment.
           {...boxProps}
           style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
         >

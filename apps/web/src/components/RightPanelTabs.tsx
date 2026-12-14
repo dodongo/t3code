@@ -59,6 +59,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  Grid2X2,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -692,6 +693,7 @@ function surfaceTitle(
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
+    case "mcp-app":
     case "workflow-run":
       return surface.title;
     case "linked-thread":
@@ -807,6 +809,8 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
+    case "mcp-app":
+      return <Grid2X2 className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
     case "device":

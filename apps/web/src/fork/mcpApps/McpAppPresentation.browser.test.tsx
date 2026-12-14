@@ -1,12 +1,16 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
+import type { CSSProperties } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { McpAppFrame } from "~/components/chat/McpAppFrame";
 import { confirmDialogsFor, requestConfirmDialog } from "~/confirmDialog";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { render } from "../../../test/render";
+import { McpAppPanel, McpAppPanelThread } from "./McpAppPresentation";
 
 const proof = "pip-document-proof";
 const html = injectMcpAppDocumentBootstrap(
@@ -178,21 +182,164 @@ it("admits app-requested PiP only from focused app activation", async () => {
   }
 });
 
+const panelThread = scopeThreadRef(EnvironmentId.make("test"), ThreadId.make("panel"));
+
+function TestWorkspace({ width, narrow = false }: { width: number; narrow?: boolean }) {
+  const surface = useRightPanelStore((state) =>
+    selectActiveRightPanelSurface(state.byThreadKey, panelThread),
+  );
+  const open = useRightPanelStore((state) => state.open);
+  const closeSurface = useRightPanelStore((state) => state.closeSurface);
+  return (
+    <div className="fixed inset-0 flex">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <McpAppPanelThread value={narrow ? null : panelThread}>
+          {appFrame("Music")}
+        </McpAppPanelThread>
+        <textarea aria-label="Composer" />
+        <button type="button" onClick={() => open(panelThread, "files")}>
+          Files
+        </button>
+      </div>
+      <aside className="flex flex-col" style={{ width }}>
+        {surface?.kind === "mcp-app" && (
+          <>
+            <button type="button" onClick={() => closeSurface(panelThread, surface.id)}>
+              Close {surface.title}
+            </button>
+            <McpAppPanel id={surface.id} />
+          </>
+        )}
+        {surface?.kind === "files" && <span>File tree</span>}
+      </aside>
+    </div>
+  );
+}
+
+it("moves the live frame into the full side tab, keeps the composer usable, and returns it intact", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(1240, 760);
+  using app = observeApp();
+  await using screen = await render(<TestWorkspace width={570} />);
+  const frame = screen.getByTitle("Music app").element() as HTMLIFrameElement;
+  const inline = frame.parentElement!.parentElement!;
+  const panel = screen.getByRole("complementary").element();
+  await expect.element(frame).toHaveStyle({ height: "321px" });
+  const original = frame.contentWindow;
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await button("Files").click();
+  frame.focus();
+  using clock = vi.spyOn(performance, "now").mockReturnValue(1_000_000_000);
+  frame.contentWindow!.postMessage(
+    { drive: "ui/request-display-mode", params: { mode: "pip" }, requestId: "pin" },
+    "*",
+  );
+  await vi.waitFor(() =>
+    expect(app.messagesFor(frame).find(({ id }) => id === "pin")?.result).toEqual({ mode: "pip" }),
+  );
+  clock.mockRestore();
+  const checkPanel = async (width: number) => {
+    await vi.waitFor(() => {
+      expect(panel.contains(frame)).toBe(true);
+      expect(frame.contentWindow).toBe(original);
+      expect(frame.getBoundingClientRect().width).toBe(width);
+      expect(frame.getBoundingClientRect().height).toBeGreaterThan(640);
+      expect(frame.parentElement!.matches(":popover-open")).toBe(false);
+    });
+  };
+  await checkPanel(570);
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await composer.click();
+  await userEvent.keyboard("Change the intro");
+  await expect.element(composer).toHaveValue("Change the intro");
+  await screen.rerender(<TestWorkspace width={420} />);
+  await checkPanel(420);
+  const dialogs = confirmDialogsFor(window);
+  const unsubscribe = dialogs.subscribe(vi.fn());
+  try {
+    frame.contentWindow!.postMessage(
+      {
+        drive: "ui/download-file",
+        params: { contents: [{ type: "resource_link", uri: "ui://demo/file", name: "file" }] },
+        requestId: "approve",
+      },
+      "*",
+    );
+    await vi.waitFor(() => expect(dialogs.read().status).toBe("confirming"));
+    expect(panel.contains(frame)).toBe(true);
+  } finally {
+    dialogs.respond(dialogs.read(), false);
+    dialogs.completeClose(dialogs.read());
+    unsubscribe();
+  }
+  await button("Files").click();
+  await expect.element(screen.getByText("File tree")).toBeVisible();
+  expect(panel.contains(frame)).toBe(false);
+  expect(frame.contentWindow).toBe(original);
+  await button("Show in side panel").click();
+  await checkPanel(420);
+  await button("Close Music").click();
+  await expect.element(screen.getByText("File tree")).toBeVisible();
+  await expect.element(frame).toHaveStyle({ height: "321px" });
+  expect(inline.contains(frame)).toBe(true);
+  expect(frame.contentWindow).toBe(original);
+  await button("Pin to side panel").click();
+  await checkPanel(420);
+  await button("Back to chat").click();
+  await expect.element(screen.getByText("File tree")).toBeVisible();
+  expect(inline.contains(frame)).toBe(true);
+  expect(frame.contentWindow).toBe(original);
+  expect(app.messagesFor(frame).filter(({ id }) => id === "init")).toHaveLength(1);
+});
+
+it("preserves the frame through narrow layout changes and clears the app tab on unmount", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(1240, 760);
+  await using screen = await render(<TestWorkspace width={420} />);
+  const frame = screen.getByTitle("Music app").element() as HTMLIFrameElement;
+  const original = frame.contentWindow;
+  const current = () =>
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelThread);
+  await screen.getByRole("button", { name: "Pin to side panel" }).click();
+  await vi.waitFor(() => expect(current()?.kind).toBe("mcp-app"));
+  await screen.rerender(<TestWorkspace width={420} narrow />);
+  expect(current()?.kind).not.toBe("mcp-app");
+  expect(frame.parentElement!.matches(":popover-open")).toBe(true);
+  expect(frame.contentWindow).toBe(original);
+  await screen.rerender(<TestWorkspace width={420} />);
+  await vi.waitFor(() => expect(current()?.kind).toBe("mcp-app"));
+  expect(frame.contentWindow).toBe(original);
+  await screen.rerender(<div />);
+  expect(current()?.kind).not.toBe("mcp-app");
+});
+
 it("keeps the app beside the conversation and the composer usable as the chat column resizes", async () => {
   const { innerWidth, innerHeight } = window;
   await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
   await page.viewport(1280, 800);
   const submit = vi.fn();
-  const view = (width: number) => (
+  const view = (width: number, composerHeight = 90) => (
     <div data-chat-column className="fixed top-0 left-0 flex h-dvh flex-col" style={{ width }}>
       <div className="h-10 shrink-0" />
-      <div className="relative flex min-h-0 min-w-0 flex-1">
+      <div
+        className="relative flex min-h-0 min-w-0 flex-1"
+        data-mcp-dock-host
+        style={{ "--composer-reserved-height": `${composerHeight}px` } as CSSProperties}
+      >
         <div data-chat-canvas className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-auto">{appFrame()}</div>
-          <input aria-label="Prompt" />
-          <button type="button" className="self-end" onClick={submit}>
-            Submit
-          </button>
+          <div
+            data-chat-composer-overlay="true"
+            className="absolute inset-x-0 bottom-0 flex flex-col"
+            style={{ height: composerHeight }}
+          >
+            <textarea aria-label="Prompt" className="flex-1" />
+            <button type="button" className="self-end" onClick={submit}>
+              Submit
+            </button>
+          </div>
         </div>
       </div>
       <div className="h-16 shrink-0" />
@@ -226,6 +373,14 @@ it("keeps the app beside the conversation and the composer usable as the chat co
     space.getBoundingClientRect().left,
   );
   expect(box.getBoundingClientRect().width).toBeGreaterThan(300);
+  await page.viewport(800, 500);
+  await screen.rerender(view(780, 305));
+  await vi.waitFor(() => {
+    expect(box.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      input.element().getBoundingClientRect().top,
+    );
+  });
+  expect(box.getBoundingClientRect().height).toBeGreaterThan(50);
   await input.click();
   await userEvent.keyboard("another prompt");
   await send.click();
