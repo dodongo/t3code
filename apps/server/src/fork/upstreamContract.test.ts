@@ -43,13 +43,15 @@ const exportSource = (exports: unknown, subpath: string) => {
   }
   return `${devicePackage}/${types.slice(2)}`;
 };
-/** Why the installed device package is not the dotfiles commit `spec` pins, if it is not. */
 const installedPinError = (spec: unknown, installedPath: string) => {
-  const commit = typeof spec === "string" ? /#([0-9a-f]{40})(?:&|$)/.exec(spec)?.[1] : undefined;
+  const commit =
+    typeof spec === "string"
+      ? /^github:dodongo\/agent-device-mcp#([0-9a-f]{40})$/.exec(spec)?.[1]
+      : undefined;
   if (commit === undefined) {
-    return `${devicePackage} must be pinned to a dotfiles commit, got ${JSON.stringify(spec)}`;
+    return `${devicePackage} must be pinned to an agent-device-mcp commit, got ${JSON.stringify(spec)}`;
   }
-  return installedPath.includes(`+${commit.slice(0, 12)}`)
+  return installedPath.includes(`+dodongo+agent-device-mcp+tar.gz+${commit.slice(0, 10)}`)
     ? undefined
     : `${devicePackage} at ${installedPath} is not the pinned commit ${commit}; run pnpm install --frozen-lockfile`;
 };
@@ -752,16 +754,23 @@ it("reads the device package's tools from the source its runtime is built from",
   }
   expect(() => exportSource(undefined, "./tools")).toThrow();
   const commit = "e0d303a337f03d92c79419b095f7be3e4db87388";
-  const spec = `github:dodongo/dotfiles#${commit}&path:/capabilities/mcp-servers/device`;
+  const spec = `github:dodongo/agent-device-mcp#${commit}`;
   const store =
-    "/repo/node_modules/.pnpm/@dotfiles+device@git+https+++github.com+dodongo+dotfiles.git+";
-  expect(installedPinError(spec, `${store}${commit.slice(0, 26)}_1/node_modules`)).toBeUndefined();
-  expect(installedPinError(spec, `${store}6fa0215f5eeabbf11929649415_1/node_modules`)).toMatch(
+    "/repo/node_modules/.pnpm/@dotfiles+device@https+++codeload.github.com+dodongo+agent-device-mcp+tar.gz+";
+  expect(installedPinError(spec, `${store}${commit.slice(0, 10)}_1/node_modules`)).toBeUndefined();
+  expect(installedPinError(spec, `${store}6fa0215f5e_1/node_modules`)).toMatch(
     "run pnpm install --frozen-lockfile",
   );
-  expect(installedPinError("file:../dotfiles/device", store)).toMatch(
-    "must be pinned to a dotfiles commit",
-  );
+  for (const invalid of [
+    "file:../device",
+    `github:dodongo/other#${commit}`,
+    spec.slice(0, -1),
+    `${spec}&path:/other`,
+  ]) {
+    expect(installedPinError(invalid, store)).toMatch(
+      "must be pinned to an agent-device-mcp commit",
+    );
+  }
 });
 
 it("records every upstream prompt the fork replaces, with the text it replaces", () => {

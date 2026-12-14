@@ -1,4 +1,4 @@
-agent-device 0.22.0+dg.g847e98ed7f70 prints this help. Regenerate with the installed Mise binary:
+agent-device 0.22.0+dg.g81a5a7d4f4c8 prints this help. Regenerate with the installed Mise binary:
 agent-device help [commands|record|screenshot|open|settings|fill]
 
 $ agent-device help
@@ -57,7 +57,7 @@ Guides (agent-device help <topic>):
   foldable    iPhone Duo panels, the fold command, and why refs die on a pose change
 
 $ agent-device help commands
-agent-device 0.22.0+dg.g847e98ed7f70 — commands
+agent-device 0.22.0+dg.g81a5a7d4f4c8 — commands
 
 Full command catalog. Use agent-device help <command> for exact flags and behavior.
 
@@ -138,7 +138,7 @@ Commands:
   type <text>                 Append text to the focused input
   uninstall <app>             Remove an installed app
   viewport <width> <height>   Resize the active web viewport for the current session
-  wait <durationOrSelector> [timeoutMs]  Wait for a duration, text, selector, strict absence, or stable UI
+  wait <durationOrSelector> [timeoutMs]  Wait for a duration, text, selectors, strict absence, or stable UI
   web setup|doctor            Manage web automation backend
 
 Device Selection (shared by device commands; help <command> lists each command's flags):
