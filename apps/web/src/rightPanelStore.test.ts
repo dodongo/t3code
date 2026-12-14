@@ -42,6 +42,129 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("opens and reactivates an MCP app as a non-maximized user action", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "files");
+    store.setMaximized(refA, true);
+    const revision = store.getUserActionRevision(refA);
+
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+
+    const opened = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(opened.isOpen).toBe(true);
+    expect(opened.maximized).toBeUndefined();
+    expect(opened.activeSurfaceId).toBe("mcp-app:document-1");
+    expect(opened.surfaces).toEqual([
+      { id: "files", kind: "files" },
+      { id: "mcp-app:document-1", kind: "mcp-app", title: "Voice" },
+    ]);
+    expect(store.getUserActionRevision(refA)).toBe(revision + 1);
+
+    store.open(refA, "files");
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
+      opened,
+    );
+  });
+
+  it("returns to another tab or hides the final pane without recording an MCP app close", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "files");
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+    store.closeSurface(refA, "mcp-app:document-1");
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "files",
+      surfaces: [{ id: "files", kind: "files" }],
+    });
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+    store.closeAllSurfaces(refA);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: false,
+      activeSurfaceId: null,
+      surfaces: [],
+    });
+    expect(
+      useClosedViewStore
+        .getState()
+        .entries.map((entry) => (entry.kind === "panel-tab" ? entry.surface.id : null)),
+    ).toEqual(["files"]);
+
+    store.openMcpApp(refA, "mcp-app:document-2", "Voice");
+    store.closeSurface(refA, "mcp-app:document-2");
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: false,
+      activeSurfaceId: null,
+      surfaces: [],
+    });
+    expect(useClosedViewStore.getState().entries).toHaveLength(1);
+  });
+
+  it("persists a durable selection instead of the active MCP app and closes app-only panes", async () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "src/app.ts");
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+    store.openMcpApp(refB, "mcp-app:document-2", "Music");
+    store.setMaximized(refB, true);
+
+    const { storage, name } = useRightPanelStore.persist.getOptions();
+    const saved = await storage!.getItem(name!);
+    expect(JSON.stringify(saved)).not.toContain("mcp-app:");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("mcp-app");
+
+    await reloadRightPanelStore();
+
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectThreadRightPanelState(byThreadKey, refA)).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:src/app.ts",
+      surfaces: [{ id: "file:src/app.ts", kind: "file" }],
+    });
+    expect(selectThreadRightPanelState(byThreadKey, refB)).toEqual({
+      isOpen: false,
+      activeSurfaceId: null,
+      surfaces: [],
+    });
+  });
+
+  it("preserves the selected durable tab and hidden pane when an inactive MCP app is omitted", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "diff");
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+    store.open(refA, "files");
+    store.close(refA);
+
+    await reloadRightPanelStore();
+
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: false,
+      activeSurfaceId: "files",
+      surfaces: [
+        { id: "diff", kind: "diff" },
+        { id: "files", kind: "files" },
+      ],
+    });
+  });
+
+  it("preserves the MCP app when file and terminal reconciliation remove stale tabs", () => {
+    const store = useRightPanelStore.getState();
+    store.openMcpApp(refA, "mcp-app:document-1", "Voice");
+    store.openFile(refA, "src/app.ts");
+    store.reconcileFileSurfaces(refA, false);
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("mcp-app");
+
+    store.openTerminal(refA, "term-1");
+    store.reconcileTerminalSurfaces(refA, ["term-1"], "snapshot-1");
+    store.reconcileTerminalSurfaces(refA, [], "snapshot-1");
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "mcp-app:document-1",
+      surfaces: [{ id: "mcp-app:document-1", kind: "mcp-app", title: "Voice" }],
+    });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
