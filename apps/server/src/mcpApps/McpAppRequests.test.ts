@@ -36,7 +36,7 @@ const deepParent = (id: ThreadId): ThreadId | null => {
   return depth === 1 ? threadId : deepForkId(depth - 1);
 };
 
-const appItem = (output: unknown): OrchestrationV2TurnItem => ({
+const appItem = (output: unknown, toolName = "weather.get_weather"): OrchestrationV2TurnItem => ({
   id: itemId,
   threadId,
   runId: null,
@@ -52,7 +52,7 @@ const appItem = (output: unknown): OrchestrationV2TurnItem => ({
   completedAt: null,
   updatedAt: DateTime.makeUnsafe(0),
   type: "dynamic_tool",
-  toolName: "weather.get_weather",
+  toolName,
   input: {},
   output,
 });
@@ -209,6 +209,77 @@ describe("McpAppRequests", () => {
       );
     },
   );
+
+  it.effect("resolves CodeMode app calls within the originating mount", () => {
+    const resourceUri = "ui://voice/ui%3A%2F%2Fvoice%2Fplayer";
+    const names = {
+      voice_open: "voice__voice_open",
+      voice_conversation: "mounted_call",
+      secret: "model_only",
+    };
+    const gateway = { ...app, server: "codemode", tool: names.voice_open, resourceUri };
+    const metadata = { "codemode/appToolNames": names };
+    const tools = [
+      { name: "voice_conversation", inputSchema: {} },
+      { name: names.voice_open, inputSchema: {}, _meta: { ...metadata, ui: { resourceUri } } },
+      {
+        name: names.voice_conversation,
+        inputSchema: {},
+        _meta: { ...metadata, ui: { visibility: ["app"] } },
+      },
+      {
+        name: names.secret,
+        inputSchema: {},
+        _meta: { ...metadata, ui: { visibility: ["model"] } },
+      },
+    ];
+    return Effect.gen(function* () {
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const settings = yield* ServerSettingsService;
+      const target = { threadId, itemId };
+      const launch = requests.callTool({ ...target, name: "voice_conversation", arguments: {} });
+      assert.deepEqual(
+        (yield* requests.toolInfo({ ...target, name: gateway.tool })).tool,
+        tools[1],
+      );
+      assert.deepEqual(
+        (yield* requests.toolInfo({ ...target, name: "voice_conversation" })).tool,
+        tools[2],
+      );
+      yield* launch;
+      assert.deepEqual(calls.at(-1), { server: "codemode", tool: "mounted_call" });
+      const count = calls.length;
+      assert.equal(
+        yield* reason(requests.readResource({ ...target, uri: "ui://other/player" })),
+        "not-an-app",
+      );
+      for (const name of ["mounted_call", "secret", "constructor"]) {
+        assert.equal(
+          yield* reason(requests.callTool({ ...target, name, arguments: {} })),
+          "tool-not-callable",
+        );
+      }
+      yield* settings.updateSettings({ mcpAppAllowedServers: ["codemode"] });
+      assert.equal(yield* reason(launch), "not-an-app");
+      yield* settings.updateSettings({ mcpAppAllowedServers: ["codemode", "voice"] });
+      names.voice_conversation = "voice_conversation";
+      assert.equal(yield* reason(launch), "tool-not-callable");
+      names.voice_conversation = "mounted_call";
+      tools.splice(1, 1);
+      assert.equal(yield* reason(launch), "tool-not-callable");
+      assert.equal(calls.length, count);
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          item: appItem({ t3McpApp: gateway }, `codemode.${gateway.tool}`),
+          mcpApps: { ...mcpApps, listTools: () => Effect.succeed(tools) },
+        }).pipe(
+          Layer.provide(layerMcpAppServerPolicy),
+          Layer.provideMerge(ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+  });
 
   it.effect("refuses tools hidden from apps or missing from the server", () =>
     Effect.gen(function* () {

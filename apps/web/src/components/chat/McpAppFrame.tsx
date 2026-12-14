@@ -285,13 +285,18 @@ export function McpAppFrame(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-        const voiceLaunch = isActivatedVoiceLaunch(frame, app, name, args);
+        const activated =
+          frame.ownerDocument.activeElement === frame &&
+          frame.ownerDocument.defaultView?.navigator.userActivation?.isActive === true;
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly && !voiceLaunch) {
+        if (
+          !info.value.readOnly &&
+          !isActivatedVoiceLaunch(activated, info.value.tool, app, name, args)
+        ) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );

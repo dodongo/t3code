@@ -38,7 +38,11 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 
 const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string>, readOnly: true }));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  readOnly: true,
+  tool: undefined as unknown,
+}));
 const confirmTool = vi.hoisted(() => vi.fn(async () => false));
 vi.mock(import("~/confirmDialog"), async (original) => ({
   ...(await original()),
@@ -48,6 +52,7 @@ const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
+  commands.tool = undefined;
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -55,7 +60,13 @@ vi.mock(import("~/state/use-atom-command"), () => ({
     commands.labels.push(command.label);
     return {
       _tag: "Success",
-      value: { callable: true, readOnly: commands.readOnly, content: [], contents: [] },
+      value: {
+        callable: true,
+        readOnly: commands.readOnly,
+        tool: commands.tool,
+        content: [],
+        contents: [],
+      },
     };
   }) as never,
 }));
@@ -79,6 +90,10 @@ describe("McpAppFrame", () => {
     ["voice", "voice_open", "voice_conversation", {}, true, true, "slow"],
     ["voice", "voice_open", "voice_conversation", {}, false, false, "normal"],
     ["other", "voice_open", "voice_conversation", {}, true, false, "normal"],
+    ["codemode", "mounted_open", "voice_conversation", {}, true, true, "mapped"],
+    ["codemode", "mounted_open", "voice_conversation", {}, false, false, "mapped"],
+    ["codemode", "other", "voice_conversation", {}, true, false, "mapped"],
+    ["codemode", "voice_open", "voice_conversation", {}, true, false, "normal"],
     ["voice", "other", "voice_conversation", {}, true, false, "normal"],
     ["voice", "voice_open", "voice_conversation", { extra: true }, true, false, "normal"],
     ["voice", "voice_open", "voice_speak", {}, true, false, "normal"],
@@ -131,6 +146,16 @@ describe("McpAppFrame", () => {
         if (popout) frame.parentElement!.style.display = "block";
         frame.focus();
         expect(view.document.activeElement).toBe(frame);
+        if (scenario === "mapped")
+          commands.tool = {
+            name: "mounted_call",
+            _meta: {
+              "codemode/appToolNames": {
+                voice_open: "mounted_open",
+                voice_conversation: "mounted_call",
+              },
+            },
+          };
         commands.readOnly = false;
         confirmTool.mockClear();
         Object.defineProperty(view.navigator, "userActivation", {

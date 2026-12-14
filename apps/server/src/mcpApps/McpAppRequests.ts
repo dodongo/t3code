@@ -20,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { mcpAppServerPolicy } from "../fork/mcp/mcpAppServerPolicy.ts";
+import { mcpAppRouting } from "../fork/mcp/mcpAppServerPolicy.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -62,7 +62,7 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
-  const mcpAppServerAllowed = yield* mcpAppServerPolicy;
+  const routing = yield* mcpAppRouting;
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
@@ -86,7 +86,7 @@ const make = Effect.gen(function* () {
       item === null ||
       app === undefined ||
       item.providerThreadId === null ||
-      !(yield* mcpAppServerAllowed(app.server))
+      !(yield* routing.allowed(app))
     ) {
       return yield* fail(input.threadId, "not-an-app");
     }
@@ -126,7 +126,7 @@ const make = Effect.gen(function* () {
     const tools = yield* resolved.mcpApps
       .listTools({ providerThread: resolved.providerThread, server: resolved.app.server })
       .pipe(Effect.mapError(adapterFailure(threadId)));
-    return tools.find((tool) => tool.name === name);
+    return routing.find(resolved.app, tools, name);
   });
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
@@ -152,7 +152,7 @@ const make = Effect.gen(function* () {
       .callTool({
         providerThread: resolved.providerThread,
         server: resolved.app.server,
-        tool: input.name,
+        tool: tool.name,
         arguments: input.arguments,
       })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
@@ -162,6 +162,8 @@ const make = Effect.gen(function* () {
     input: McpAppReadResourceInput,
   ) {
     const resolved = yield* resolve(input);
+    if (!(yield* routing.allowed(resolved.app, input.uri)))
+      return yield* fail(input.threadId, "not-an-app");
     return yield* resolved.mcpApps
       .readResource({
         providerThread: resolved.providerThread,
