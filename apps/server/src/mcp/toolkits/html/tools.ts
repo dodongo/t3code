@@ -91,12 +91,14 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
     ),
   }),
   success: Schema.Struct({
-    htmlRender: Schema.Struct({
-      attachmentId: Schema.String,
-      title: Schema.String,
-      height: Schema.Number,
-      heights: Schema.optional(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
-    }),
+    htmlRender: Schema.optional(
+      Schema.Struct({
+        attachmentId: Schema.String,
+        title: Schema.String,
+        height: Schema.Number,
+        heights: Schema.optional(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
+      }),
+    ),
     message: Schema.String,
   }),
   failure: OrchestratorMcpFailure,

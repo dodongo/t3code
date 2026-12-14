@@ -1,6 +1,7 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { ForkHooks } from "../../../fork/ForkHooks.ts";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -80,17 +81,24 @@ const handlers = {
       };
     }),
   ),
-  html_render: McpToolAccess.actsAsCaller((input) =>
+  html_render: McpToolAccess.actsAsCaller((input, caller) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
+      const publish = yield* ForkHooks.inlinePublisher(caller);
       const reference = yield* htmlRender
-        .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
+        .publish({
+          ...source,
+          threadId: thread.threadId,
+          title: input.title,
+          height: input.height,
+          ...(publish ? { deliver: (htmlRender) => publish({ htmlRender }) } : {}),
+        })
         .pipe(Effect.mapError(toFailure));
       return {
-        htmlRender: reference,
+        ...(publish ? {} : { htmlRender: reference }),
         message:
           "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.",
       };

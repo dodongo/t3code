@@ -18,7 +18,7 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
     ).annotate({ description: "Markdown, shown verbatim." }),
   }),
   success: Schema.Struct({
-    sentMessage: Schema.String,
+    sentMessage: Schema.optional(Schema.String),
     message: Schema.String,
   }),
   failure: OrchestratorMcpFailure,

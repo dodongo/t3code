@@ -1,4 +1,8 @@
-import type { EnvironmentTheme as EnvironmentThemeContract, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentTheme as EnvironmentThemeContract,
+  OrchestratorMcpFailure,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
@@ -219,6 +223,16 @@ export interface HtmlPreview {
   readonly missingImages?: ReadonlyArray<string>;
 }
 
+type PublishInput = HtmlRenderSource & {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly height?: number | undefined;
+  readonly localImages: boolean;
+  readonly deliver?: (
+    reference: HtmlRenderReference,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
+};
+
 export class HtmlRender extends Context.Service<
   HtmlRender,
   {
@@ -228,12 +242,7 @@ export class HtmlRender extends Context.Service<
       localImages: boolean,
     ) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
-      input: HtmlRenderSource & {
-        readonly threadId: ThreadId;
-        readonly title: string;
-        readonly height?: number | undefined;
-        readonly localImages: boolean;
-      },
+      input: PublishInput,
     ) => Effect.Effect<
       HtmlRenderReference,
       | HtmlRenderFileError
@@ -731,14 +740,7 @@ const make = Effect.gen(function* () {
     return inlined.html;
   });
 
-  const publish = Effect.fn("HtmlRender.publish")(function* (
-    input: HtmlRenderSource & {
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly height?: number | undefined;
-      readonly localImages: boolean;
-    },
-  ) {
+  const publish = Effect.fn("HtmlRender.publish")(function* (input: PublishInput) {
     const source = yield* readSource(input);
     const html = yield* prepare(source, input.localImages);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
@@ -760,6 +762,7 @@ const make = Effect.gen(function* () {
       title,
       height: fallbackHeight,
     };
+    let delivered = false;
     return yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
@@ -776,6 +779,16 @@ const make = Effect.gen(function* () {
           height,
           ...(heights === undefined ? {} : { heights }),
         };
+        if (input.deliver) {
+          return input.deliver(reference).pipe(
+            Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
+            Effect.map(() => {
+              delivered = true;
+              return reference;
+            }),
+            Effect.uninterruptible,
+          );
+        }
         return mcpSessions
           .recordHtmlRender(
             input.threadId,
@@ -789,15 +802,18 @@ const make = Effect.gen(function* () {
           )
           .pipe(Effect.as(reference));
       }),
-      // An interrupted publish must leave neither an attachment nor a recoverable reference.
       Effect.onError(() =>
-        Effect.all(
-          [
-            fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
-            mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
-          ],
-          { discard: true },
-        ),
+        delivered
+          ? Effect.void
+          : Effect.all(
+              [
+                fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+                mcpSessions
+                  .takeHtmlRender(input.threadId, input, baseReference)
+                  .pipe(Effect.ignore),
+              ],
+              { discard: true },
+            ),
       ),
     );
   });
