@@ -180,6 +180,7 @@ function openVoicePage(voiceHtml: string) {
       this.receive({
         type: "ready",
         title: "Voice test",
+        destinations: "CC-Voice: quick-model. CC-Main: work-model.",
         realtime: true,
         astraVoice: true,
         threadVoice: true,
@@ -339,6 +340,9 @@ voicePageTest(
     socket.ready("b".repeat(43));
     expect(element("voice-off").attributes.get("aria-pressed")).toBe("true");
     expect(element("voice-two-way").disabled).toBe(false);
+    expect(element("responder").textContent).toBe("Voice");
+    expect(element("routing").textContent).toContain("CC-Voice: quick-model. CC-Main: work-model.");
+    expect(element("routing").textContent).not.toMatch(/Astra|Bedrock|Opus/);
     expect(element("voice-one-way").disabled).toBe(false);
     await element("voice-one-way").onclick?.();
     expect(element("voice-off").attributes.get("aria-pressed")).toBe("false");

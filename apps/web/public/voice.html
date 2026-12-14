@@ -410,7 +410,7 @@
         <span id="stop">Stop</span>
         <span class="wave" aria-hidden="true"
           ><svg viewBox="0 -18 146 36"><path id="output" /></svg
-          ><span id="responder">Astra</span></span
+          ><span id="responder">Voice</span></span
         >
       </button>
       <footer>
@@ -549,6 +549,7 @@
         let socket;
         let resumeToken;
         let threadVoice;
+        let destinations;
         let wakeLock;
         let context;
         let stream;
@@ -1125,6 +1126,11 @@
               (message.heartbeat !== undefined && message.heartbeat !== true) ||
               (message.typedVoice !== undefined && message.typedVoice !== true) ||
               (message.threadVoice !== undefined && message.threadVoice !== true) ||
+              (message.destinations !== undefined &&
+                (message.threadVoice !== true ||
+                  typeof message.destinations !== "string" ||
+                  !message.destinations.trim() ||
+                  message.routing !== undefined)) ||
               (message.voiceControls === undefined
                 ? message.routing !== undefined || message.astraVoice !== true
                 : message.astraVoice !== undefined ||
@@ -1139,6 +1145,7 @@
                   )) ||
               (resuming &&
                 (message.threadVoice !== threadVoice ||
+                  message.destinations !== destinations ||
                   message.routing !== routing ||
                   message.heartbeat !== heartbeat ||
                   message.typedVoice !== typedVoice ||
@@ -1155,6 +1162,8 @@
             heartbeat = message.heartbeat;
             typedVoice = message.typedVoice;
             threadVoice = message.threadVoice;
+            destinations = message.destinations;
+            element("responder").textContent = threadVoice ? "Voice" : "Astra";
             routing = message.routing;
             if (routing) {
               speaker.replaceChildren(
@@ -1168,7 +1177,8 @@
             element("routing").textContent = routing
               ? "Two-way sends mic audio, including nearby voices, through T3 Connect to your Mac. It saves text and timing, not audio. Claude Opus receives the text in CC-Voice. Tasks go to Astra on Bedrock in CC-Main. Both can use tools. Stop ends audio, not work."
               : threadVoice
-                ? "Two-way sends speech, including nearby voices, to Astra on Bedrock in this pinned thread. Astra can use tools. Your Mac receives T3 Connect audio and saves a transcript and timing, not audio. Stop ends audio, not work."
+                ? "Two-way sends mic audio, including nearby voices, through T3 Connect to your Mac. Your Mac saves text and timing, not audio. Typed and transcribed text can reach both pinned threads. Both can use tools. " +
+                  (destinations ?? "Check the models in T3 before starting.")
                 : "In Two-way, T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
             element("work").hidden = !threadVoice;
             element("thread").textContent = message.title;
