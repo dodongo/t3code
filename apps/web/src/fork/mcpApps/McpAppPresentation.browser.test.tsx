@@ -8,7 +8,11 @@ import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 import { McpAppFrame } from "~/components/chat/McpAppFrame";
 import { confirmDialogsFor, requestConfirmDialog } from "~/confirmDialog";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { render } from "../../../test/render";
 import { McpAppPanel, McpAppPanelThread } from "./McpAppPresentation";
 
@@ -184,27 +188,31 @@ it("admits app-requested PiP only from focused app activation", async () => {
 
 const panelThread = scopeThreadRef(EnvironmentId.make("test"), ThreadId.make("panel"));
 
-function TestWorkspace({ width, narrow = false }: { width: number; narrow?: boolean }) {
+function TestWorkspace({
+  width,
+  thread = panelThread,
+}: {
+  width: number;
+  thread?: typeof panelThread | null;
+}) {
   const surface = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, panelThread),
+    selectActiveRightPanelSurface(state.byThreadKey, thread),
   );
   const open = useRightPanelStore((state) => state.open);
   const closeSurface = useRightPanelStore((state) => state.closeSurface);
   return (
     <div className="fixed inset-0 flex">
       <div className="flex min-w-0 flex-1 flex-col">
-        <McpAppPanelThread value={narrow ? null : panelThread}>
-          {appFrame("Music")}
-        </McpAppPanelThread>
+        <McpAppPanelThread value={thread}>{appFrame("Music")}</McpAppPanelThread>
         <textarea aria-label="Composer" />
-        <button type="button" onClick={() => open(panelThread, "files")}>
+        <button type="button" onClick={() => thread && open(thread, "files")}>
           Files
         </button>
       </div>
       <aside className="flex flex-col" style={{ width }}>
         {surface?.kind === "mcp-app" && (
           <>
-            <button type="button" onClick={() => closeSurface(panelThread, surface.id)}>
+            <button type="button" onClick={() => thread && closeSurface(thread, surface.id)}>
               Close {surface.title}
             </button>
             <McpAppPanel id={surface.id} />
@@ -249,6 +257,7 @@ it("moves the live frame into the full side tab, keeps the composer usable, and 
     });
   };
   await checkPanel(570);
+  expect(inline.getBoundingClientRect().height).toBeLessThanOrEqual(44);
   const composer = screen.getByRole("textbox", { name: "Composer" });
   await composer.click();
   await userEvent.keyboard("Change the intro");
@@ -277,9 +286,21 @@ it("moves the live frame into the full side tab, keeps the composer usable, and 
   await expect.element(screen.getByText("File tree")).toBeVisible();
   expect(panel.contains(frame)).toBe(false);
   expect(frame.contentWindow).toBe(original);
+  await expect.element(frame).not.toBeVisible();
   await button("Show in side panel").click();
   await checkPanel(420);
   await button("Close Music").click();
+  await vi.waitFor(() =>
+    expect(app.messagesFor(frame).some(({ params }) => params?.displayMode === "inline")).toBe(
+      true,
+    ),
+  );
+  expect(
+    app.messagesFor(frame).map(({ params }) => params?.containerDimensions),
+  ).not.toContainEqual({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  });
   await expect.element(screen.getByText("File tree")).toBeVisible();
   await expect.element(frame).toHaveStyle({ height: "321px" });
   expect(inline.contains(frame)).toBe(true);
@@ -293,6 +314,30 @@ it("moves the live frame into the full side tab, keeps the composer usable, and 
   expect(app.messagesFor(frame).filter(({ id }) => id === "init")).toHaveLength(1);
 });
 
+it("leaves the next thread's panel untouched when a pinned row survives navigation", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(1240, 760);
+  const other = scopeThreadRef(EnvironmentId.make("test"), ThreadId.make("other"));
+  const store = useRightPanelStore.getState();
+  store.open(other, "files");
+  store.setMaximized(other, true);
+  store.close(other);
+  const state = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, other);
+  const before = state();
+  const revision = store.getUserActionRevision(other);
+  await using screen = await render(<TestWorkspace width={420} />);
+  await screen.getByRole("button", { name: "Pin to side panel" }).click();
+  await expect.element(screen.getByRole("button", { name: "Back to chat" })).toBeVisible();
+  await screen.rerender(<TestWorkspace width={420} thread={other} />);
+  expect(state()).toEqual(before);
+  expect(store.getUserActionRevision(other)).toBe(revision);
+  await expect.element(screen.getByRole("button", { name: "Pin to side panel" })).toBeVisible();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelThread)?.kind,
+  ).not.toBe("mcp-app");
+});
+
 it("preserves the frame through narrow layout changes and clears the app tab on unmount", async () => {
   const { innerWidth, innerHeight } = window;
   await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
@@ -304,7 +349,7 @@ it("preserves the frame through narrow layout changes and clears the app tab on 
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelThread);
   await screen.getByRole("button", { name: "Pin to side panel" }).click();
   await vi.waitFor(() => expect(current()?.kind).toBe("mcp-app"));
-  await screen.rerender(<TestWorkspace width={420} narrow />);
+  await screen.rerender(<TestWorkspace width={420} thread={null} />);
   expect(current()?.kind).not.toBe("mcp-app");
   expect(frame.parentElement!.matches(":popover-open")).toBe(true);
   expect(frame.contentWindow).toBe(original);

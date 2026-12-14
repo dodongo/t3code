@@ -1,8 +1,16 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { McpAppDisplayMode } from "@t3tools/client-runtime/mcp-apps";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { Maximize2Icon, Minimize2Icon, PanelRightIcon, PictureInPicture2Icon } from "lucide-react";
-import { createContext, use, type FocusEvent, type RefCallback, type ToggleEvent } from "react";
+import {
+  createContext,
+  use,
+  useState,
+  type FocusEvent,
+  type RefCallback,
+  type ToggleEvent,
+} from "react";
 
 import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -55,6 +63,12 @@ export function useMcpAppPresentation({
   readonly onPipChange: ((active: boolean) => void) | undefined;
 }) {
   const thread = use(McpAppPanelThread);
+  const threadKey = thread && scopedThreadKey(thread);
+  const [lastThreadKey, setLastThreadKey] = useState(threadKey);
+  if (threadKey !== null && threadKey !== lastThreadKey) {
+    setLastThreadKey(threadKey);
+    if (lastThreadKey !== null && mode === "pip") setMode("inline");
+  }
   const docked = thread !== null && supportsPanel && mode === "pip";
   const id = `mcp-app:${documentId}` as const;
   const readModeCallback = useStableCallback((mode: McpAppDisplayMode) =>

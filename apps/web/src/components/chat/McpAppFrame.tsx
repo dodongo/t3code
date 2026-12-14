@@ -125,7 +125,8 @@ export function McpAppFrame(props: {
         box.hasAttribute("data-mcp-app-pip") ||
         (mcpAppPopoverSupported && box.matches(":popover-open"))
       ) {
-        hostRef.current?.updateHostContext();
+        if (entry?.contentRect.width && entry.contentRect.height)
+          hostRef.current?.updateHostContext();
       } else if (entry) {
         setWidth(Math.round(entry.contentRect.width));
       }
@@ -436,6 +437,7 @@ export function McpAppFrame(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme, width, display mode and tool definition to the MCP app host in the iframe
   useEffect(() => {
+    if (displayMode === "pip" && !frameRef.current?.clientWidth) return;
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
   }, [theme, width, displayMode, toolDefinition]);
@@ -488,25 +490,24 @@ export function McpAppFrame(props: {
   const appRunning = !navigatedAway && appDocument !== null;
   return (
     <>
-      {appRunning && (
+      {appRunning && !showInPanel && (
         <McpAppModeBar
           mode={displayMode}
           setMode={setDisplayMode}
           canFullscreen={props.awaitingUser !== true}
         />
       )}
-      {/* Preserve inline row height in the top layer to prevent timeline jumps. */}
       <div
         // Content-box keeps the iframe at the height the app reported.
         className={
-          app.prefersBorder === true
+          !showInPanel && app.prefersBorder === true
             ? "box-content overflow-hidden rounded-lg border border-border"
             : undefined
         }
-        style={{ height }}
+        style={showInPanel ? undefined : { height }}
       >
         {showInPanel && (
-          <div className="flex size-full items-center justify-center">
+          <div className="flex h-10 items-center justify-center">
             <Button size="sm" variant="outline" onClick={showInPanel}>
               <T>Show in side panel</T>
             </Button>
