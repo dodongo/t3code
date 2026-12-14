@@ -210,6 +210,39 @@ describe("McpAppRequests", () => {
     },
   );
 
+  it.effect("keeps CodeMode calls within the mount without a policy hook", () => {
+    const gateway = { ...app, server: "codemode", tool: "mounted_weather" };
+    const tools = [
+      {
+        name: gateway.tool,
+        inputSchema: {},
+        _meta: {
+          ui: { resourceUri: app.resourceUri },
+          "codemode/appToolNames": { get_weather: gateway.tool },
+        },
+      },
+    ];
+    return Effect.gen(function* () {
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const target = { threadId, itemId };
+      assert.equal(
+        yield* reason(requests.readResource({ ...target, uri: "ui://other/dashboard" })),
+        "not-an-app",
+      );
+      assert.deepEqual(
+        (yield* requests.toolInfo({ ...target, name: "get_weather" })).tool,
+        tools[0],
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          item: appItem({ t3McpApp: gateway }, "codemode.mounted_weather"),
+          mcpApps: { ...mcpApps, listTools: () => Effect.succeed(tools) },
+        }),
+      ),
+    );
+  });
+
   it.effect("resolves CodeMode app calls within the originating mount", () => {
     const resourceUri = "ui://voice/ui%3A%2F%2Fvoice%2Fplayer";
     const names = {

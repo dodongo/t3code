@@ -6659,39 +6659,44 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
-    { server: "other", tool: "tool", renders: false },
-    { server: "codemode", tool: "x__show", renders: true },
-  ])("enforces the MCP App allowlist for Claude server $server", ({ server, tool, renders }) =>
-    Effect.gen(function* () {
-      const resourceUri = "ui://app/show";
-      const { item, mcpRequests } = yield* runClaudeMcpAppToolTurn(
-        MCP_APP_CAPABILITIES,
-        {
-          mcpServerStatus: Effect.succeed([
-            {
-              name: server,
-              status: "connected",
-              tools: [{ name: tool, _meta: { ui: { resourceUri } } }],
-            },
-          ]),
-        },
-        "mcp__" + server + "__" + tool,
-      );
-      assert.equal(mcpAppFromToolItem(item)?.server, renders ? server : undefined);
-      assert.deepEqual(mcpRequests, renders ? [{ server, uri: resourceUri }] : []);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          layerMcpAppServerPolicy.pipe(
-            Layer.provide(ServerSettingsService.layerTest({ mcpAppAllowedServers: ["codemode"] })),
-          ),
-        ).pipe(Layer.provideMerge(NodeCrypto.layer)),
+    { server: "other", tool: "tool", allowedServers: ["codemode", "app"], renders: false },
+    { server: "codemode", tool: "x__show", allowedServers: ["codemode"], renders: false },
+    { server: "codemode", tool: "x__show", allowedServers: ["codemode", "app"], renders: true },
+  ])(
+    "enforces the MCP App allowlist for Claude server $server with $allowedServers",
+    ({ server, tool, allowedServers, renders }) =>
+      Effect.gen(function* () {
+        const resourceUri = "ui://app/show";
+        const { item, mcpRequests } = yield* runClaudeMcpAppToolTurn(
+          MCP_APP_CAPABILITIES,
+          {
+            mcpServerStatus: Effect.succeed([
+              {
+                name: server,
+                status: "connected",
+                tools: [{ name: tool, _meta: { ui: { resourceUri } } }],
+              },
+            ]),
+          },
+          "mcp__" + server + "__" + tool,
+        );
+        assert.equal(mcpAppFromToolItem(item)?.server, renders ? server : undefined);
+        assert.deepEqual(mcpRequests, renders ? [{ server, uri: resourceUri }] : []);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            layerMcpAppServerPolicy.pipe(
+              Layer.provide(
+                ServerSettingsService.layerTest({ mcpAppAllowedServers: allowedServers }),
+              ),
+            ),
+          ).pipe(Layer.provideMerge(NodeCrypto.layer)),
+        ),
       ),
-    ),
   );
 
   it.effect.each([

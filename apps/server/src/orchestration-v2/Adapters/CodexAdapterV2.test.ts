@@ -9985,11 +9985,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     { server: "weather", allowedServers: undefined, renders: true, forged: false },
-    { server: "codemode", allowedServers: ["codemode"], renders: true, forged: false },
+    { server: "codemode", allowedServers: ["codemode", "weather"], renders: true, forged: false },
+    { server: "codemode", allowedServers: ["codemode"], renders: false, forged: false },
+    { server: "codemode", allowedServers: ["codemode"], renders: false, forged: true },
     { server: "other", allowedServers: ["codemode"], renders: false, forged: false },
     { server: "other", allowedServers: ["codemode"], renders: false, forged: true },
   ])(
-    "applies the Codex MCP App policy for $server (forged: $forged)",
+    "applies the Codex MCP App policy for $server with $allowedServers (forged: $forged)",
     ({ server, allowedServers, renders, forged }) =>
       Effect.gen(function* () {
         const toolCompleted =

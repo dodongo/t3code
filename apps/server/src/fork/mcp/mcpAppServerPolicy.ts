@@ -27,11 +27,10 @@ function toolNames(tool: ProviderAdapterV2McpTool | undefined) {
 
 export const mcpAppRouting = Effect.serviceOption(ForkHooks).pipe(
   Effect.map((hooks) => {
-    const allowed = Option.getOrUndefined(hooks)?.mcpAppServerAllowed;
-    const proxied = (app: McpAppReference) => allowed !== undefined && app.server === "codemode";
+    const allowed = Option.getOrUndefined(hooks)?.mcpAppServerAllowed ?? allow;
     return {
-      allowed(app: McpAppReference, uri = app.resourceUri) {
-        if (!proxied(app) || !allowed) return allowed?.(app.server) ?? allow();
+      allowed(app: Pick<McpAppReference, "server" | "resourceUri">, uri = app.resourceUri) {
+        if (app.server !== "codemode") return allowed(app.server);
         const mount = /^ui:\/\/([^/]+)\/.+$/u.exec(app.resourceUri)?.[1];
         if (!mount || !uri.startsWith(`ui://${mount}/`)) return Effect.succeed(false);
         try {
@@ -48,7 +47,8 @@ export const mcpAppRouting = Effect.serviceOption(ForkHooks).pipe(
         tools: readonly ProviderAdapterV2McpTool[],
         name: string | undefined,
       ) {
-        if (!proxied(app)) return tools.find((tool) => tool.name === (name ?? app.tool));
+        if (app.server !== "codemode")
+          return tools.find((tool) => tool.name === (name ?? app.tool));
         const opener = tools.find((tool) => tool.name === app.tool);
         const names = toolNames(opener);
         if (
@@ -72,8 +72,4 @@ export const mcpAppRouting = Effect.serviceOption(ForkHooks).pipe(
       },
     };
   }),
-);
-
-export const mcpAppServerPolicy = Effect.serviceOption(ForkHooks).pipe(
-  Effect.map((hooks) => Option.getOrUndefined(hooks)?.mcpAppServerAllowed ?? allow),
 );

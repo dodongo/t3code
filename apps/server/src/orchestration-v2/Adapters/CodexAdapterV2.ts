@@ -138,7 +138,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { mcpAppServerPolicy } from "../../fork/mcp/mcpAppServerPolicy.ts";
+import { mcpAppRouting } from "../../fork/mcp/mcpAppServerPolicy.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
@@ -2390,7 +2390,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             : session.gatewaySignInRequired(server),
         ),
       );
-  const mcpAppServerAllowed = yield* mcpAppServerPolicy;
+  const appRouting = yield* mcpAppRouting;
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -5167,10 +5167,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const projection = yield* projectCodexDynamicToolItem(item).pipe(
               Effect.provideService(Digest.Digest, digest),
             );
+            const projectedApp =
+              item.type === "mcpToolCall" ? mcpAppFromToolItem(projection) : undefined;
             const hideUnlistedAppReference =
-              item.type === "mcpToolCall" &&
-              mcpAppFromToolItem(projection) !== undefined &&
-              !(yield* mcpAppServerAllowed(item.server));
+              projectedApp !== undefined && !(yield* appRouting.allowed(projectedApp));
             const node: OrchestrationV2ExecutionNode = {
               id: nodeId,
               threadId: context.projectionThreadId,
@@ -6723,7 +6723,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (
                 appResourceUri !== undefined &&
                 payload.item.type === "mcpToolCall" &&
-                (yield* mcpAppServerAllowed(payload.item.server))
+                (yield* appRouting.allowed({
+                  server: payload.item.server,
+                  resourceUri: appResourceUri,
+                }))
               ) {
                 yield* captureMcpApp(context, payload.turnId, payload.item, appResourceUri);
                 return;
