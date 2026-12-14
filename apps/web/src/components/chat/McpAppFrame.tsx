@@ -422,6 +422,7 @@ export function McpAppFrame(props: {
       },
     });
     hostRef.current = host;
+    if (toolCall !== undefined) host.setToolCall(toolCall);
     return () => {
       hostRef.current = null;
       frameRef.current = null;
@@ -441,8 +442,7 @@ export function McpAppFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {
     if (toolCall !== undefined) hostRef.current?.setToolCall(toolCall);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each new document needs the call.
-  }, [toolCall, appDocument]);
+  }, [toolCall]);
 
   if (closed) {
     return (

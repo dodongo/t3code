@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
-import type { CSSProperties } from "react";
+import { StrictMode, type CSSProperties } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -37,13 +37,26 @@ send("ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "fu
   proof,
 );
 
+const loading = vi.hoisted(() => vi.fn(() => false));
+vi.mock("~/state/queries", () => {
+  const data = { item: { type: "dynamic_tool", input: { id: 19, compareId: 5 } } };
+  return {
+    useTurnItemDetail: ({ itemId }: { itemId: string }) => ({
+      data: itemId === "Cached" ? data : null,
+    }),
+  };
+});
+
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: `data:text/html,${encodeURIComponent(html)}`,
-    mcpAppDocumentProof: proof,
-    expiresAt: 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: () =>
+    loading()
+      ? { _tag: "Loading" }
+      : {
+          _tag: "Success",
+          url: `data:text/html,${encodeURIComponent(html)}`,
+          mcpAppDocumentProof: proof,
+          expiresAt: 60 * 60_000,
+        },
 }));
 
 function appFrame(
@@ -102,6 +115,26 @@ function observeApp() {
     [Symbol.dispose]: () => abort.abort(),
   };
 }
+
+it("delivers cached tool input when the iframe mounts after returning to the thread", async () => {
+  using app = observeApp();
+  const ui = () => <StrictMode>{appFrame("Cached")}</StrictMode>;
+  loading.mockReturnValue(true);
+  await using screen = await render(ui());
+  loading.mockReset();
+  expect(screen.getByTitle("Cached app").query()).toBeNull();
+  await screen.rerender(ui());
+  const frame = screen.getByTitle("Cached app").element() as HTMLIFrameElement;
+  await expect.element(frame).toHaveStyle({ height: "321px" });
+  await vi.waitFor(() =>
+    expect(
+      app
+        .messagesFor(frame)
+        .filter(({ method }) => method === "ui/notifications/tool-input")
+        .map(({ params }) => params?.arguments),
+    ).toEqual([{ id: 19, compareId: 5 }]),
+  );
+});
 
 it("admits app-requested PiP only from focused app activation", async () => {
   using app = observeApp();
