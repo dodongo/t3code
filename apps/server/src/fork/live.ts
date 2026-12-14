@@ -14,6 +14,7 @@ import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
 import { makeProfileCooldownHooks } from "./profileCooldown/hooks.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
+export { layerInlineResults } from "./mcp/inlineResults.ts";
 export { layerVoice } from "./voice.ts";
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";

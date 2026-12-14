@@ -1,11 +1,15 @@
 import type {
   MessageId,
+  OrchestratorMcpFailure,
+  RunId,
   ProviderInstanceId,
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { Caller } from "../mcp/threadAccess.ts";
+import type { InlineOutput } from "./mcp/inlineResults.ts";
 import type { PiUsageLimits } from "@t3tools/provider-pi/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,6 +27,11 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly publishInlineResult?: (
+    threadId: ThreadId,
+    runId: RunId,
+    output: InlineOutput,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
   readonly automaticCheckpoints?: boolean;
   readonly piUsageLimits?: PiUsageLimits["Service"];
   readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
@@ -78,6 +87,17 @@ interface ForkHooksShape {
 }
 
 export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
+  static readonly inlinePublisher = Effect.fn("ForkHooks.inlinePublisher")(function* ({
+    caller,
+  }: Caller) {
+    const publish = Option.getOrUndefined(
+      yield* Effect.serviceOption(ForkHooks),
+    )?.publishInlineResult;
+    const runId = caller?.activeRunId;
+    if (!publish || !caller || runId == null) return undefined;
+    return (output: InlineOutput) => publish(caller.id, runId, output);
+  });
+
   static readonly automaticCheckpoints = Effect.map(
     Effect.serviceOption(this),
     (hooks) => Option.getOrUndefined(hooks)?.automaticCheckpoints ?? true,
