@@ -21,7 +21,7 @@ import {
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
-const RIGHT_PANEL_KINDS = [
+const PERSISTED_RIGHT_PANEL_KINDS = [
   "diff",
   "files",
   "file",
@@ -36,7 +36,7 @@ const RIGHT_PANEL_KINDS = [
   "linked-thread",
   "workflow-run",
 ] as const;
-export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+export type RightPanelKind = RightPanelSurface["kind"];
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
@@ -50,6 +50,7 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
+  | { id: `mcp-app:${string}`; kind: "mcp-app"; title: string }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -210,7 +211,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "mcp-app"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -220,6 +228,7 @@ interface RightPanelStoreState {
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+  openMcpApp: (ref: ScopedThreadRef, id: `mcp-app:${string}`, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (
     ref: ScopedThreadRef,
@@ -340,6 +349,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "mcp-app"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -761,7 +771,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       return decoded === null ? [] : [decoded];
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
-                    if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    if (!(PERSISTED_RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind))
+                      return [];
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -1086,6 +1097,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return upsertSurface(current, singletonSurface(kind));
           }),
+        ),
+      openMcpApp: (ref, id, title) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), ({ maximized: _maximized, ...current }) =>
+            upsertSurface(current, { id, kind: "mcp-app", title }),
+          ),
         ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
@@ -1721,16 +1738,32 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       ),
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
-              ? []
-              : [
-                  [
-                    threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
-                  ],
-                ],
-          ),
+          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) => {
+            if (isPullRequestsPanelKey(threadKey)) return [];
+            const surfaces = threadState.surfaces
+              .filter((surface) => surface.kind !== "mcp-app")
+              .map(withoutReveal);
+            if (surfaces.length === threadState.surfaces.length) {
+              return [[threadKey, { ...threadState, surfaces }]];
+            }
+            const { activeSurfaceId, maximized, isOpen, ...rest } = threadState;
+            return [
+              [
+                threadKey,
+                {
+                  ...rest,
+                  surfaces,
+                  isOpen: isOpen && surfaces.length > 0,
+                  activeSurfaceId:
+                    activeSurfaceId === null ||
+                    surfaces.some((surface) => surface.id === activeSurfaceId)
+                      ? activeSurfaceId
+                      : (surfaces[0]?.id ?? null),
+                  ...(maximized && surfaces.length > 0 ? { maximized } : {}),
+                },
+              ],
+            ];
+          }),
         ),
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
@@ -1776,6 +1809,7 @@ useRightPanelStore.subscribe((next, previous) => {
     for (const surface of closedInOrder.map(withoutReveal)) {
       if (
         surface.kind === "terminal" ||
+        surface.kind === "mcp-app" ||
         (surface.kind === "preview" && surface.resourceId !== null)
       )
         continue;
