@@ -371,9 +371,8 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     environmentId: EnvironmentId | undefined,
     caller: Effect.Effect<ThreadRecord, OrchestratorMcpFailure>,
   ) {
-    const { settings, problem } = yield* input.target !== undefined &&
-    environmentId !== undefined &&
-    input.profile === undefined
+    const remoteWithoutProfile = environmentId !== undefined && input.profile === undefined;
+    const { settings, problem } = yield* remoteWithoutProfile
       ? readSettingsSnapshot
       : readDelegationSettings;
     const { thread: callerThread } = yield* caller;
@@ -387,11 +386,10 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     ) {
       return yield* unknownDelegationProfile(input.profile, problem);
     }
-    const profileName = yield* selectDelegationProfileName(
-      settings.delegation,
-      callerProfileName,
-      input.profile,
-    );
+    const profileName =
+      remoteWithoutProfile && callerProfileName === undefined
+        ? undefined
+        : yield* selectDelegationProfileName(settings.delegation, callerProfileName, input.profile);
     let profiled: { readonly profile: DelegationSettings["profiles"][string] } | undefined;
     if (profileName !== undefined) {
       if (

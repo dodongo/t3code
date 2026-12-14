@@ -10,6 +10,7 @@ import {
   GitCommandError,
   MessageId,
   type OrchestratorMcpDelegateTaskInput,
+  OrchestratorMcpFailure,
   type DelegationSettings,
   ProjectId,
   ProviderDriverKind,
@@ -174,6 +175,11 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         options: [{ id: "thinking", value: "low" }],
       };
       const caller = { ...scope, thread: { ...scope.thread!, providerInstanceId: pi } };
+      const remote = {
+        task: "Check the linked machine.",
+        userWords: delegationUserWords,
+        target: { environmentId: EnvironmentId.make("peer"), model: "peer-model" },
+      };
       type Delegation = Extract<OrchestrationV2ServerCommand, { type: "delegated_task.request" }>;
       const dispatched: Delegation[] = [];
       let callerProfile: string | undefined;
@@ -260,7 +266,18 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             adapterRegistryLayer([pi, claude, agy, piReviewer]),
             Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
             Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({
+              delegate: (_, input) => {
+                assert.isUndefined(input.profile);
+                assert.deepEqual(input.target, remote.target);
+                return Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "provider_unavailable",
+                    message: "Provider unavailable on peer",
+                  }),
+                );
+              },
+            }),
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           ),
         ),
@@ -390,6 +407,17 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           userWords: delegationUserWords,
         });
         assert.equal(dispatched.at(-1)?.delegationProfile, "reviewer");
+        const peerFailure = yield* service.delegateTask(caller, remote).pipe(Effect.flip);
+        assert.equal(peerFailure.message, "Provider unavailable on peer");
+        for (const input of [
+          { ...remote, profile: "reviewer" },
+          { ...remote, target: { environmentId: caller.environmentId } },
+        ]) {
+          assert.equal(
+            (yield* service.delegateTask(caller, input).pipe(Effect.flip)).code,
+            "invalid_request",
+          );
+        }
         const mainWorker = yield* start({}).pipe(Effect.flip);
         assert.equal(mainWorker.code, "invalid_request");
         assert.include(mainWorker.message, "reviewer, restricted");
@@ -417,6 +445,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           userWords: delegationUserWords,
         });
         assert.equal(dispatched.at(-1)?.delegationProfile, "worker");
+        assert.equal(
+          (yield* service.delegateTask(caller, remote).pipe(Effect.flip)).code,
+          "invalid_request",
+        );
         const disallowedChild = yield* start({ profile: "reviewer" }).pipe(Effect.flip);
         assert.equal(disallowedChild.code, "invalid_request");
         assert.include(
@@ -431,6 +463,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           .pipe(Effect.flip);
         assert.equal(cannotDelegate.code, "invalid_request");
         assert.include(cannotDelegate.message, "worker may not delegate tasks");
+        assert.include(
+          (yield* service.delegateTask(caller, remote).pipe(Effect.flip)).message,
+          "worker may not delegate tasks",
+        );
 
         callerProfile = undefined;
         yield* settings.updateSettings({

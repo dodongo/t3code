@@ -2,7 +2,7 @@ export const TOOL_GUIDANCE = {
   orchestrator_capabilities:
     "List local profiles and provider catalogs. `profile` checks one. `search` finds models.",
   delegate_task:
-    "Start one child agent with `task` and, if the local profile opts in, caller history as background. Copy relevant quotes from the calling thread's user messages into `userWords`. Call `orchestrator_capabilities` only when you don't know the profiles. `profile` sets the model, thinking, checkout and skills. `cwd` sets the folder. Never reroute targets. Save `taskId` for status or cancel. Follow `next`; don't poll. No secrets in `task`.",
+    "Start one child agent with `task` and, if the local profile opts in, caller history as background. Copy relevant quotes from the calling thread's user messages into `userWords`. For unknown profiles call `orchestrator_capabilities`. Local `profile` sets model, thinking, checkout and skills. For linked `target.environmentId`, omit `profile`. `cwd` sets the folder. Never reroute targets. Save `taskId` for status or cancel. Follow `next`; don't poll. No secrets in `task`.",
   request_secret:
     'Ask the user for a login, token, PIN, pairing code, or sudo password only they can give, instead of asking in chat. One secret per single-line card; never combine values. Open it, don\'t offer it. Returns one-use `secretRef`, or `delivery: "file"` a one-read pipe for its command, e.g. `adb pair <ip:port> "$(cat <file>)"`. Asked how: call now. Sign-in link: `url`. Pasted secret for child/script: `value`. Never from an old thread.',
   create_threads:
