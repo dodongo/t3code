@@ -175,7 +175,7 @@ export function McpAppFrame(props: {
   const toolDefinition = useEnvironmentQuery(
     mcpAppEnvironment.toolInfoQuery({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
+      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool, opener: true },
     }),
   ).data?.tool;
   const readResource = useAtomCommand(mcpAppEnvironment.readResource, { reportFailure: false });

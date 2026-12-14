@@ -121,7 +121,7 @@ const make = Effect.gen(function* () {
   const findTool = Effect.fn("McpAppRequests.findTool")(function* (
     threadId: ThreadId,
     resolved: Effect.Success<ReturnType<typeof resolve>>,
-    name: string,
+    name: string | undefined,
   ) {
     const tools = yield* resolved.mcpApps
       .listTools({ providerThread: resolved.providerThread, server: resolved.app.server })
@@ -131,7 +131,7 @@ const make = Effect.gen(function* () {
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
     const resolved = yield* resolve(input);
-    const tool = yield* findTool(input.threadId, resolved, input.name);
+    const tool = yield* findTool(input.threadId, resolved, input.opener ? undefined : input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
     return {
       callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),

@@ -214,6 +214,7 @@ describe("McpAppRequests", () => {
     const resourceUri = "ui://voice/ui%3A%2F%2Fvoice%2Fplayer";
     const names = {
       voice_open: "voice__voice_open",
+      voice__voice_open: "local_collision",
       voice_conversation: "mounted_call",
       secret: "model_only",
     };
@@ -224,6 +225,11 @@ describe("McpAppRequests", () => {
       { name: names.voice_open, inputSchema: {}, _meta: { ...metadata, ui: { resourceUri } } },
       {
         name: names.voice_conversation,
+        inputSchema: {},
+        _meta: { ...metadata, ui: { visibility: ["app"] } },
+      },
+      {
+        name: names.voice__voice_open,
         inputSchema: {},
         _meta: { ...metadata, ui: { visibility: ["app"] } },
       },
@@ -239,9 +245,15 @@ describe("McpAppRequests", () => {
       const target = { threadId, itemId };
       const launch = requests.callTool({ ...target, name: "voice_conversation", arguments: {} });
       assert.deepEqual(
-        (yield* requests.toolInfo({ ...target, name: gateway.tool })).tool,
+        (yield* requests.toolInfo({ ...target, name: gateway.tool, opener: true })).tool,
         tools[1],
       );
+      assert.deepEqual(
+        (yield* requests.toolInfo({ ...target, name: gateway.tool })).tool,
+        tools[3],
+      );
+      yield* requests.callTool({ ...target, name: gateway.tool, arguments: {} });
+      assert.deepEqual(calls.at(-1), { server: "codemode", tool: "local_collision" });
       assert.deepEqual(
         (yield* requests.toolInfo({ ...target, name: "voice_conversation" })).tool,
         tools[2],

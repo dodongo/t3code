@@ -25,6 +25,7 @@ export type McpAppCallToolResult = typeof McpAppCallToolResult.Type;
 
 export const McpAppToolInfoInput = Schema.Struct({
   ...McpAppTarget,
+  opener: Schema.optionalKey(Schema.Literal(true)),
   name: TrimmedNonEmptyString,
 });
 export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
