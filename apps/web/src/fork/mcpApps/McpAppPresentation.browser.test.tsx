@@ -14,7 +14,8 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { render } from "../../../test/render";
-import { McpAppPanel, McpAppPanelThread } from "./McpAppPresentation";
+import { McpAppPanelThread } from "./mcpAppPanel";
+import { McpAppPanel } from "./McpAppPresentation";
 
 const proof = "pip-document-proof";
 const html = injectMcpAppDocumentBootstrap(

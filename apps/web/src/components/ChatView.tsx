@@ -171,7 +171,7 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
-import { McpAppPanelThread } from "../fork/mcpApps/McpAppPresentation";
+import { McpAppPanelThread } from "../fork/mcpApps/mcpAppPanel";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {

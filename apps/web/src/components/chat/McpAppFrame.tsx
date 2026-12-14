@@ -32,12 +32,8 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
-import {
-  McpAppModeBar,
-  McpAppModeChrome,
-  mcpAppPopoverSupported,
-  useMcpAppPresentation,
-} from "~/fork/mcpApps/McpAppPresentation";
+import { mcpAppPopoverSupported, useMcpAppPresentation } from "~/fork/mcpApps/mcpAppPanel";
+import { McpAppModeBar, McpAppModeChrome } from "~/fork/mcpApps/McpAppPresentation";
 import { isActivatedVoiceLaunch } from "~/fork/mcpApps/voiceLaunch";
 import { m } from "~/i18n/messages";
 import { cn, randomUUID } from "~/lib/utils";
