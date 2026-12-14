@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -176,6 +176,66 @@ it("admits app-requested PiP only from focused app activation", async () => {
     if (original === undefined) Reflect.deleteProperty(navigator, "userActivation");
     else Object.defineProperty(navigator, "userActivation", original);
   }
+});
+
+it("keeps the app beside the conversation and the composer usable as the chat column resizes", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await page.viewport(1280, 800);
+  const submit = vi.fn();
+  const view = (width: number) => (
+    <div data-chat-column className="fixed top-0 left-0 flex h-dvh flex-col" style={{ width }}>
+      <div className="h-10 shrink-0" />
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div data-chat-canvas className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-auto">{appFrame()}</div>
+          <input aria-label="Prompt" />
+          <button type="button" className="self-end" onClick={submit}>
+            Submit
+          </button>
+        </div>
+      </div>
+      <div className="h-16 shrink-0" />
+    </div>
+  );
+  await using screen = await render(view(1000));
+  const frame = screen.getByTitle("Demo app").element();
+  const canvas = frame.closest("[data-chat-canvas]")!;
+  const space = canvas.parentElement!;
+  const box = frame.parentElement!;
+  const input = screen.getByRole("textbox", { name: "Prompt" });
+  const send = screen.getByRole("button", { name: "Submit" });
+  await screen.getByRole("button", { name: "Pop out" }).click();
+  await vi.waitFor(() => {
+    expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      canvas.getBoundingClientRect().right,
+    );
+  });
+  const pinned = box.getBoundingClientRect();
+  expect(pinned.right).toBeLessThanOrEqual(space.getBoundingClientRect().right);
+  expect(pinned.top).toBeGreaterThanOrEqual(space.getBoundingClientRect().top);
+  expect(pinned.bottom).toBeLessThanOrEqual(space.getBoundingClientRect().bottom);
+  expect(pinned.width).toBeGreaterThan(300);
+  await screen.rerender(view(400));
+  await vi.waitFor(() => {
+    expect(box.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      canvas.getBoundingClientRect().top,
+    );
+  });
+  expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    space.getBoundingClientRect().left,
+  );
+  expect(box.getBoundingClientRect().width).toBeGreaterThan(300);
+  await input.click();
+  await userEvent.keyboard("another prompt");
+  await send.click();
+  expect(submit).toHaveBeenCalledOnce();
+  await expect.element(input).toHaveValue("another prompt");
+  expect(box.matches(":popover-open")).toBe(true);
+  expect(screen.getByTitle("Demo app").element()).toBe(frame);
+  await screen.getByRole("button", { name: "Back to chat" }).click();
+  await vi.waitFor(() => expect(canvas.clientHeight).toBe(space.clientHeight));
+  expect(canvas.clientWidth).toBe(space.clientWidth);
 });
 
 it("preserves the iframe and delivers each host mode change while PiP stays open outside the app", async () => {

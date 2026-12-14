@@ -1,0 +1,31 @@
+@supports (anchor-name: --mcp-dock) {
+  [data-chat-column]:has([data-mcp-app-pip]:popover-open) {
+    container: mcp-column / inline-size;
+  }
+
+  [data-chat-column] > :has(> [data-chat-canvas] [data-mcp-app-pip]:popover-open) {
+    &::before {
+      content: "";
+      anchor-name: --mcp-dock;
+      order: 1;
+      flex: 0 0 min(42%, 32rem);
+    }
+
+    & [data-mcp-app-pip]:popover-open {
+      position-anchor: --mcp-dock;
+      inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+      margin: 8px;
+      width: auto;
+      height: auto;
+    }
+
+    @container mcp-column (width < 840px) {
+      flex-direction: column;
+
+      &::before {
+        order: 0;
+        flex-basis: min(44%, 340px);
+      }
+    }
+  }
+}

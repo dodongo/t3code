@@ -7,6 +7,8 @@ import { Button } from "~/components/ui/button";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 
+import "./dock.css";
+
 export const mcpAppPopoverSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
@@ -73,6 +75,7 @@ export function useMcpAppPresentation({
           },
         }
       : {}),
+    "data-mcp-app-pip": mode === "pip" ? "" : undefined,
     "data-mcp-app-fullscreen": mode === "fullscreen" ? "" : undefined,
     className: cn(
       "overflow-hidden",
