@@ -50,7 +50,12 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
+import {
+  EMPTY_PI_MODEL_CAPABILITIES,
+  isPiThinkingLevel,
+  PI_THINKING_LEVEL_LABELS,
+  piModelCapabilities,
+} from "./modelCapabilities.ts";
 import {
   parsePiDiscoveredCommands,
   withPiBuiltinSlashCommands,
@@ -86,17 +91,16 @@ interface PiDiscovery extends PiDiscoveredCommands {
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
   /** Pi without extensions can load no model, so text generation fails for every entry. */
   readonly textGenerationUnavailable: boolean;
-  /** Pi's active model is one T3 Code runs only through another provider, such as Claude. */
-  readonly excludedDefaultModel: boolean;
+  readonly defaultModel: ServerProviderModel | null;
 }
 
 function piModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
-  offerDefaultModel = true,
+  defaultModel: ServerProviderModel | null = PI_DEFAULT_MODEL,
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings(
-    offerDefaultModel ? [PI_DEFAULT_MODEL, ...discovered] : discovered,
+    defaultModel === null ? discovered : [defaultModel, ...discovered],
     customModels ?? [],
     EMPTY_PI_MODEL_CAPABILITIES,
   );
@@ -282,10 +286,20 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   const activeModel = recordField(stateData, "model");
   const activeProvider = recordString(activeModel, "provider");
   const activeModelId = recordString(activeModel, "id");
-  const excludedDefaultModel =
-    activeProvider !== undefined &&
-    activeModelId !== undefined &&
-    isPiExcludedModel(activeProvider, activeModelId);
+  let defaultModel: ServerProviderModel | null = PI_DEFAULT_MODEL;
+  if (activeProvider?.trim() && activeModelId?.trim()) {
+    if (isPiExcludedModel(activeProvider, activeModelId)) {
+      defaultModel = null;
+    } else {
+      const name = recordString(activeModel, "name")?.trim() || activeModelId;
+      const level = recordString(stateData, "thinkingLevel");
+      const thinking =
+        level && isPiThinkingLevel(level) ? PI_THINKING_LEVEL_LABELS[level] : undefined;
+      const provider = activeProvider === "amazon-bedrock" ? "Bedrock" : activeProvider;
+      const shortName = [name, thinking].filter(Boolean).join(" ") + " · " + provider;
+      defaultModel = { ...PI_DEFAULT_MODEL, name: "Pi default · " + shortName, shortName };
+    }
+  }
   return {
     models:
       textGenerationModelSlugs === undefined
@@ -301,12 +315,12 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     unavailableActiveModel:
       activeProvider !== undefined &&
       activeModelId !== undefined &&
-      !excludedDefaultModel &&
+      defaultModel !== null &&
       !discoveredModels.some((model) => model.subProvider === activeProvider)
         ? { provider: activeProvider, id: activeModelId }
         : undefined,
     textGenerationUnavailable: textGenerationModelSlugs?.size === 0,
-    excludedDefaultModel,
+    defaultModel,
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
@@ -649,7 +663,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   const models = piModelsFromSettings(
     piSettings.customModels,
     discovery.models,
-    !discovery.excludedDefaultModel,
+    discovery.defaultModel,
   );
   const message = !discovery.authenticated
     ? "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."

@@ -248,6 +248,32 @@ describe("PiProvider", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect.each([
+    {
+      model: { provider: "amazon-bedrock", id: "us.example", name: "Example (US)" },
+      thinkingLevel: "high",
+      expected: "Example (US) High · Bedrock",
+    },
+    {
+      model: { provider: "router", id: "auto" },
+      thinkingLevel: undefined,
+      expected: "auto · router",
+    },
+  ])("labels the default from Pi state without pinning $model.id", (row) =>
+    Effect.gen(function* () {
+      const spawner = yield* piDiscoverySpawner({ models: [row.model] }, undefined, Effect.void, {
+        state: { model: row.model, thinkingLevel: row.thinkingLevel },
+      });
+      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.equal(snapshot.models[0]?.slug, "default");
+      assert.equal(snapshot.models[0]?.shortName, row.expected);
+      assert.equal(snapshot.models[0]?.name, "Pi default · " + row.expected);
+      assert.equal(snapshot.models[1]?.name, "name" in row.model ? row.model.name : "router/auto");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reports a known unauthenticated inventory when Pi returns no usable models", () =>
     Effect.gen(function* () {
       const spawner = yield* piDiscoverySpawner({ models: [] });
@@ -256,6 +282,7 @@ describe("PiProvider", () => {
       );
       assert.equal(snapshot.status, "warning");
       assert.equal(snapshot.auth.status, "unauthenticated");
+      assert.equal(snapshot.models[0]?.name, "Pi default");
       assert.deepEqual(
         snapshot.models.map((model) => model.slug),
         ["default"],
