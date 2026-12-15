@@ -39,7 +39,6 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ForkReadModel } from "./ReadModel.ts";
-import { DelegatedTaskDeadlines } from "./DelegatedTaskDeadlines.ts";
 import { start, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
 
 const parentId = ThreadId.make("parent");
@@ -156,10 +155,7 @@ type Scenario =
   | "queued"
   | "second-run"
   | "parent-send"
-  | "other-send"
-  | "deadline-change"
-  | "deadline-from-unlimited"
-  | "deadline-on-restart";
+  | "other-send";
 
 it.effect.each([
   "running",
@@ -176,9 +172,6 @@ it.effect.each([
   "second-run",
   "parent-send",
   "other-send",
-  "deadline-change",
-  "deadline-from-unlimited",
-  "deadline-on-restart",
 ] satisfies Scenario[])("start: %s", (scenario) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -280,57 +273,7 @@ it.effect.each([
       assert.isTrue(attempts.every((command) => command.commandId.endsWith(":task:100:child-run")));
       return;
     }
-    const deadlines = yield* DelegatedTaskDeadlines;
-    if (scenario === "deadline-on-restart") {
-      yield* deadlines.set(taskId, childId, 90_000);
-      yield* TestClock.adjust("61 seconds");
-      yield* startReactor;
-      yield* TestClock.adjust("28 seconds");
-      assert.isEmpty(attempts);
-      yield* TestClock.adjust("1 second");
-      assert.deepEqual(
-        attempts.map(({ type }) => type),
-        ["run.interrupt"],
-      );
-      return;
-    }
     yield* startReactor;
-    if (scenario === "deadline-change" || scenario === "deadline-from-unlimited") {
-      yield* TestClock.adjust("50 seconds");
-      yield* deadlines.set(taskId, childId, 90_000);
-      yield* TestClock.adjust("20 seconds");
-      assert.isEmpty(attempts);
-      yield* deadlines.set(taskId, childId, 75_000);
-      const at = yield* DateTime.now;
-      yield* publish({
-        type: "message.updated",
-        ...base(childId),
-        occurredAt: at,
-        payload: {
-          id: MessageId.make("message:mcp:session:thread-send:after-override"),
-          threadId: childId,
-          runId: run.id,
-          nodeId: rootNodeId,
-          role: "user",
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: parentId,
-          text: "Return your current findings.",
-          attachments: [],
-          streaming: false,
-          createdAt: at,
-          updatedAt: at,
-        },
-      });
-      yield* TestClock.adjust("4 seconds");
-      assert.isEmpty(attempts);
-      yield* TestClock.adjust("1 second");
-      assert.deepEqual(
-        attempts.map(({ type }) => type),
-        ["run.interrupt"],
-      );
-      return;
-    }
     if (scenario === "parent-send" || scenario === "other-send") {
       yield* TestClock.adjust("55 seconds");
       assert.isEmpty(attempts);
@@ -503,7 +446,6 @@ it.effect.each([
           Layer.provide(NodeCrypto.layerDigest),
           Layer.provide(Sqlite.layerMemory),
         ),
-        DelegatedTaskDeadlines.layer.pipe(Layer.provide(Sqlite.layerMemory)),
         ServerSettings.layerTest({
           delegation: {
             profiles: {
@@ -511,9 +453,7 @@ it.effect.each([
                 model: "openai:worker",
                 checkout: "shared",
                 deniedSkills: [],
-                ...(scenario === "no-limit" || scenario === "deadline-from-unlimited"
-                  ? {}
-                  : { timeLimitMinutes: 1 }),
+                ...(scenario === "no-limit" ? {} : { timeLimitMinutes: 1 }),
               },
             },
           },

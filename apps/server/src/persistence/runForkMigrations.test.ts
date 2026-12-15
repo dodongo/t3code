@@ -56,10 +56,13 @@ const verifyUpgrade = (legacy: boolean) =>
         .filter(([id]) => id >= 118)
         .map(([migration_id, name]) => ({ migration_id, name })),
     );
+    assert.deepEqual(
+      yield* sql`SELECT name FROM sqlite_master WHERE name = 'fork_task_deadlines'`,
+      [],
+    );
     const ledger = yield* sql`SELECT * FROM fork_sql_migrations`;
     assert.deepEqual(yield* sql`SELECT name FROM fork_sql_migrations`, [
       { name: "DelegatedFollowupOwnership" },
-      { name: "DelegatedTaskDeadlines" },
     ]);
     assert.deepEqual(
       yield* sql`SELECT * FROM fork_followup_ownership`,
@@ -109,16 +112,21 @@ const verifyUpgrade = (legacy: boolean) =>
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("runMigrations", () => {
-  it.effect("adds deadlines once to an existing fork database", () =>
+  it.effect("accepts databases with the retired delegated deadline migration", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`CREATE TABLE fork_sql_migrations (name TEXT PRIMARY KEY, created_at TEXT NOT NULL) WITHOUT ROWID`;
-      yield* sql`INSERT INTO fork_sql_migrations VALUES ('DelegatedFollowupOwnership', CURRENT_TIMESTAMP)`;
+      yield* runMigrations({ toMigrationInclusive: upstreamHead });
       yield* runForkMigrations();
-      yield* sql`INSERT INTO fork_task_deadlines VALUES ('task', 1800000000123)`;
-      yield* runForkMigrations();
+      yield* sql`CREATE TABLE fork_task_deadlines (
+        task_id TEXT PRIMARY KEY NOT NULL,
+        deadline_ms INTEGER NOT NULL CHECK (typeof(deadline_ms) = 'integer')
+      ) WITHOUT ROWID`;
+      yield* sql`INSERT INTO fork_task_deadlines VALUES ('task', 1000)`;
+      yield* sql`INSERT INTO fork_sql_migrations VALUES ('DelegatedTaskDeadlines', CURRENT_TIMESTAMP)`;
+      assert.isFalse((yield* checkMigrations()).hasPending);
+      assert.deepEqual(yield* runMigrations(), []);
       assert.deepEqual(yield* sql`SELECT * FROM fork_task_deadlines`, [
-        { task_id: "task", deadline_ms: 1800000000123 },
+        { task_id: "task", deadline_ms: 1000 },
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

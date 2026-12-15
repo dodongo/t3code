@@ -65,7 +65,6 @@ import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { ForkReadModel } from "../ReadModel.ts";
-import { DelegatedTaskDeadlines } from "../DelegatedTaskDeadlines.ts";
 import * as TaskTime from "../mcp/taskTime.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
@@ -228,13 +227,7 @@ describe("orchestrator MCP toolkit", () => {
       const layerTest = Layer.merge(
         layerOrchestratorToolkit,
         McpHttpServer.toolkitRegistration(TaskTime.toolkit, TaskTime.handlers).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              ForkReadModel.layer,
-              ProjectionStore.layer,
-              DelegatedTaskDeadlines.layer,
-            ),
-          ),
+          Layer.provide(Layer.merge(ForkReadModel.layer, ProjectionStore.layer)),
           Layer.provide(database),
         ),
       ).pipe(
@@ -392,7 +385,7 @@ describe("orchestrator MCP toolkit", () => {
               );
               expect(queued?.senderThreadId).toBe(parentThreadId);
               expect(queued?.text).toBe(
-                `Profile default: Return your work within 20 minutes. If your parent set a task deadline, follow the limit shown by your task clock instead.\n\n${followUp.message}`,
+                `Return your work within 20 minutes.\n\n${followUp.message}`,
               );
               yield* TestClock.adjust("3 seconds");
               expect(yield* readTime()).toEqual({
@@ -419,16 +412,6 @@ describe("orchestrator MCP toolkit", () => {
               expect(child.messages.filter((message) => message.id === delivery.messageId)).toEqual(
                 [queued],
               );
-              const updated = yield* invoke("task_set_deadline", {
-                taskId: spawned.taskId,
-                remainingSeconds: 25,
-              });
-              expect(updated.isError).toBeFalsy();
-              expect(updated.structuredContent).toMatchObject({ taskId: spawned.taskId });
-              const { task } = (yield* readTime()) as {
-                task: { elapsedSeconds: number; limitSeconds: number };
-              };
-              expect(task.limitSeconds - task.elapsedSeconds).toBe(25);
               expect(child.messages.find((message) => message.role === "user")?.text).toBe(
                 `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 20 minutes.`,
               );

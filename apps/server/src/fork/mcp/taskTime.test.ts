@@ -27,7 +27,6 @@ import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { DelegatedTaskDeadlines } from "../DelegatedTaskDeadlines.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 import { handlers, toolkit } from "./taskTime.ts";
 
@@ -83,16 +82,13 @@ const filteredSubagents = (
 const layer = ({
   records = subagents,
   limit = true,
-  profiled = true,
 }: {
   records?: readonly OrchestrationV2Subagent[];
   limit?: boolean;
-  profiled?: boolean;
 } = {}) =>
   Layer.mergeAll(
     HandlersLayer.layer(handlers),
     liveThreadsLayer,
-    DelegatedTaskDeadlines.layer.pipe(Layer.provide(Sqlite.layerMemory)),
     ServerSettings.layerTest({
       delegation: {
         profiles: {
@@ -114,16 +110,18 @@ const layer = ({
         Effect.succeed(filteredSubagents(records, filter) as never),
       getThread: (id) =>
         Effect.succeed({
-          ...liveThreadShell(id),
-          ...(profiled ? { delegationProfile: "worker" } : {}),
+          id,
+          delegationProfile: "worker",
           lineage: { parentThreadId: id === childId ? parentId : null },
+          archivedAt: null,
+          deletedAt: null,
         } as unknown as OrchestrationV2AppThread),
     }),
     Layer.succeed(McpInvocationContext, invocation),
   );
 
-it("task time toolkit exposes read and deadline tools", () => {
-  assert.deepEqual(Object.keys(toolkit.tools), ["t3_task_time", "task_set_deadline"]);
+it("task time toolkit exposes only the read tool", () => {
+  assert.deepEqual(Object.keys(toolkit.tools), ["t3_task_time"]);
 });
 
 const readTime = (threadId: ThreadId) =>
@@ -139,86 +137,6 @@ const readTime = (threadId: ThreadId) =>
       thread: { ...invocation.thread, threadId },
     }),
   );
-
-const setDeadline = (
-  id: string,
-  remainingSeconds: number,
-  caller: McpInvocationContext["Service"] = invocation,
-) =>
-  Effect.gen(function* () {
-    const tools = yield* toolkit;
-    const [result] = yield* tools
-      .handle("task_set_deadline", { taskId: NodeId.make(id), remainingSeconds })
-      .pipe(Effect.flatMap(Stream.runCollect));
-    return result?.result;
-  }).pipe(Effect.provideService(McpInvocationContext, caller));
-
-it.effect("task_set_deadline shortens and extends just the requested task", () =>
-  Effect.gen(function* () {
-    yield* TestClock.adjust("12 seconds");
-    assert.deepEqual(yield* setDeadline("running", 18), {
-      taskId: NodeId.make("running"),
-      deadlineAt: "1970-01-01T00:00:30.000Z",
-    });
-    assert.deepEqual(yield* readTime(childId), {
-      task: { elapsedSeconds: 12, limitSeconds: 30 },
-    });
-    yield* TestClock.adjust("3 seconds");
-    assert.deepEqual(yield* setDeadline("running", 1_200), {
-      taskId: NodeId.make("running"),
-      deadlineAt: "1970-01-01T00:20:15.000Z",
-    });
-    assert.deepEqual(yield* readTime(childId), {
-      task: { elapsedSeconds: 15, limitSeconds: 1_215 },
-    });
-    assert.isNull(yield* (yield* DelegatedTaskDeadlines).get(NodeId.make("done")));
-  }).pipe(Effect.provide(layer())),
-);
-
-it.effect.each([
-  "settled",
-  "sibling",
-  "native",
-  "remote",
-  "unprofiled",
-  "no scope",
-  "no capability",
-] as const)("task_set_deadline refuses %s before changing the clock", (scenario) =>
-  Effect.gen(function* () {
-    const result = yield* setDeadline(scenario === "settled" ? "done" : "running", 5, {
-      ...invocation,
-      thread:
-        scenario === "no scope"
-          ? undefined
-          : { ...invocation.thread, threadId: scenario === "sibling" ? childId : parentId },
-      capabilities: scenario === "no capability" ? new Set() : invocation.capabilities,
-    });
-    assert.propertyVal(
-      result,
-      "code",
-      scenario === "no scope"
-        ? "thread_credential_required"
-        : scenario === "no capability"
-          ? "capability_denied"
-          : "task_not_found",
-    );
-    const deadlines = yield* DelegatedTaskDeadlines;
-    assert.isNull(yield* deadlines.get(NodeId.make("running")));
-    assert.isNull(yield* deadlines.get(NodeId.make("done")));
-  }).pipe(
-    Effect.provide(
-      layer({
-        profiled: scenario !== "unprofiled",
-        records:
-          scenario === "native"
-            ? [{ ...task("running", "running"), origin: "provider_native" }]
-            : scenario === "remote"
-              ? [{ ...task("running", "running"), childThreadId: null }]
-              : subagents,
-      }),
-    ),
-  ),
-);
 
 it.effect("t3_task_time reads elapsed seconds and the default limit", () =>
   Effect.gen(function* () {

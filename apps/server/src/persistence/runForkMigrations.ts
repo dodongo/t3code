@@ -3,6 +3,7 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const followupOwnership = "DelegatedFollowupOwnership";
+const retiredTaskDeadlines = "DelegatedTaskDeadlines";
 const createFollowupTables = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`CREATE TABLE fork_followup_ownership (
@@ -18,17 +19,7 @@ const createFollowupTables = Effect.gen(function* () {
     CHECK ((message_id IS NULL) <> (turn_item_id IS NULL))
   )`;
 });
-const createTaskDeadlines = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`CREATE TABLE fork_task_deadlines (
-    task_id TEXT PRIMARY KEY NOT NULL,
-    deadline_ms INTEGER NOT NULL CHECK (typeof(deadline_ms) = 'integer')
-  ) WITHOUT ROWID`;
-});
-const migrations = [
-  [followupOwnership, createFollowupTables],
-  ["DelegatedTaskDeadlines", createTaskDeadlines],
-] as const;
+const migrations = [[followupOwnership, createFollowupTables]] as const;
 
 const createLedger = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -39,7 +30,9 @@ const createLedger = Effect.gen(function* () {
 });
 
 export function unsupportedForkMigration(names: ReadonlyArray<string>) {
-  const unknown = names.find((name) => !migrations.some(([known]) => known === name));
+  const unknown = names.find(
+    (name) => name !== retiredTaskDeadlines && !migrations.some(([known]) => known === name),
+  );
   if (unknown !== undefined) {
     return new Migrator.MigrationError({
       kind: "BadState",

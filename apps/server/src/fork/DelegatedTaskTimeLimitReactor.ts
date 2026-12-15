@@ -17,7 +17,6 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
-import { DelegatedTaskDeadlines } from "./DelegatedTaskDeadlines.ts";
 import { getActiveTaskTime } from "./delegatedTaskTime.ts";
 
 export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettings): string => {
@@ -31,14 +30,13 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
   const engine = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
   const { subscribeChanges } = yield* ServerSettingsService;
-  const deadlines = yield* DelegatedTaskDeadlines;
 
   yield* forkParked(
     Effect.scoped(
       Effect.gen(function* () {
         const timers = yield* FiberMap.make<ThreadId>();
         const updates = yield* Queue.unbounded<ThreadId>();
-        const reactions = yield* KeyedLock.makeRunner<ThreadId>(deadlines.withLock);
+        const reactions = yield* KeyedLock.makeRunner<ThreadId>();
         const tracked = new Map<ThreadId, { taskId: NodeId; stopped: Set<RunId> }>();
         const logFailure = (cause: unknown) =>
           Effect.logWarning("Delegated task time limit reaction failed", { cause });
@@ -73,20 +71,16 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           Effect.catchCause(logFailure),
           Effect.forkScoped({ startImmediately: true }),
         );
-        yield* deadlines.changes.pipe(
-          Stream.runForEach((threadId) => Queue.offer(updates, threadId)),
-          Effect.catchCause(logFailure),
-          Effect.forkScoped({ startImmediately: true }),
-        );
         yield* enqueueActiveTasks;
         const refresh = Effect.fnUntraced(function* (threadId: ThreadId) {
           const timing = yield* getActiveTaskTime(threadId);
-          if (timing?.deadline == null) {
+          if (timing?.limitSeconds == null) {
             tracked.delete(threadId);
             yield* FiberMap.remove(timers, threadId);
             return;
           }
-          const { child, task, deadline } = timing;
+          const { child, task, startedAt, limitSeconds } = timing;
+          const deadline = startedAt + limitSeconds * 1_000;
           const previous = tracked.get(threadId);
           const state =
             previous?.taskId === task.id

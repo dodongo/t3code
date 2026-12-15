@@ -77,10 +77,12 @@ export interface KeyedRunner<Key> {
  * later effects. The forked fiber starts immediately, so it queues on the key's FIFO semaphore
  * before `run` returns; that keeps each key's effects in `run` order.
  */
-export const makeRunner = Effect.fn("KeyedLock.makeRunner")(function* <Key>(
-  withLock?: KeyedLock<Key>["withLock"],
-): Effect.fn.Return<KeyedRunner<Key>, never, Scope.Scope> {
-  const runLocked = withLock ?? (yield* make<Key>()).withLock;
+export const makeRunner = Effect.fn("KeyedLock.makeRunner")(function* <Key>(): Effect.fn.Return<
+  KeyedRunner<Key>,
+  never,
+  Scope.Scope
+> {
+  const lock = yield* make<Key>();
   const fibers = yield* FiberSet.make<void, never>();
   const quiescence = yield* Quiescence;
   return {
@@ -90,7 +92,7 @@ export const makeRunner = Effect.fn("KeyedLock.makeRunner")(function* <Key>(
         return FiberSet.run(
           fibers,
           quiescence
-            .busy(Effect.sync(release).pipe(Effect.andThen(runLocked(key, effect))))
+            .busy(Effect.sync(release).pipe(Effect.andThen(lock.withLock(key, effect))))
             .pipe(Effect.ensuring(Effect.sync(release))),
           { startImmediately: true },
         ).pipe(

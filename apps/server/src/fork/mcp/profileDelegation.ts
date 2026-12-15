@@ -838,11 +838,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       target.thread.lineage.parentThreadId === senderThreadId
     ) {
       const minutes = delegation.profiles[profile]?.timeLimitMinutes;
-      if (minutes !== undefined) {
-        notices.push(
-          `Profile default: ${timeLimitNotice(minutes, delegation)} If your parent set a task deadline, follow the limit shown by your task clock instead.`,
-        );
-      }
+      if (minutes !== undefined) notices.push(timeLimitNotice(minutes, delegation));
     }
     if (sendNotice !== undefined) notices.push(sendNotice);
     return [...notices, input.message].join("\n\n");

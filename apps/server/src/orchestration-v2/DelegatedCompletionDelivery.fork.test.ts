@@ -60,7 +60,6 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { ForkReadModel } from "../fork/ReadModel.ts";
-import { DelegatedTaskDeadlines } from "../fork/DelegatedTaskDeadlines.ts";
 import { start as startTimeLimit } from "../fork/DelegatedTaskTimeLimitReactor.ts";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -134,7 +133,6 @@ const layerTest = Layer.mergeAll(
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
   ForkReadModel.layer,
-  DelegatedTaskDeadlines.layer,
   EffectOutbox.layer,
 ).pipe(
   Layer.provideMerge(Layer.merge(RuntimeLayer.layerProjectService, WorktreeSetupTracker.layer)),
