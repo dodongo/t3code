@@ -18,7 +18,17 @@ const createFollowupTables = Effect.gen(function* () {
     CHECK ((message_id IS NULL) <> (turn_item_id IS NULL))
   )`;
 });
-const migrations = [[followupOwnership, createFollowupTables]] as const;
+const createTaskDeadlines = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE fork_task_deadlines (
+    task_id TEXT PRIMARY KEY NOT NULL,
+    deadline_ms INTEGER NOT NULL CHECK (typeof(deadline_ms) = 'integer')
+  ) WITHOUT ROWID`;
+});
+const migrations = [
+  [followupOwnership, createFollowupTables],
+  ["DelegatedTaskDeadlines", createTaskDeadlines],
+] as const;
 
 const createLedger = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
