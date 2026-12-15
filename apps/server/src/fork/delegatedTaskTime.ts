@@ -5,8 +5,10 @@ import * as Effect from "effect/Effect";
 
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { DelegatedTaskDeadlines } from "./DelegatedTaskDeadlines.ts";
 import { ForkReadModel } from "./ReadModel.ts";
-export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime")(function* (
+
+export const getActiveTask = Effect.fn("DelegatedTaskTime.getActiveTask")(function* (
   threadId: ThreadId,
 ) {
   const projections = yield* ProjectionStoreV2;
@@ -25,6 +27,18 @@ export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime"
       (task.status === "running" || task.status === "waiting" || task.status === "pending"),
   );
   if (task?.startedAt == null) return null;
+  return { child, task, startedAt: task.startedAt };
+});
+
+export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime")(function* (
+  threadId: ThreadId,
+) {
+  const active = yield* getActiveTask(threadId);
+  if (active === null) return null;
+  const { child, task, startedAt } = active;
+  const taskStart = DateTime.toEpochMillis(startedAt);
+  const override = yield* (yield* DelegatedTaskDeadlines).get(task.id);
+  if (override !== null) return { child, task, startedAt: taskStart, deadline: override };
 
   const { delegation } = yield* (yield* ServerSettingsService).getSettings;
   const profile = child.delegationProfile;
@@ -32,14 +46,15 @@ export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime"
     profile === undefined ? undefined : delegation.profiles[profile]?.timeLimitMinutes;
   const sentAt = yield* (yield* ForkReadModel).latestParentThreadSendAt(
     threadId,
-    parentThreadId,
-    task.startedAt,
+    task.threadId,
+    startedAt,
   );
+  const clockStart = sentAt ?? taskStart;
   return {
     child,
     task,
-    startedAt: sentAt ?? DateTime.toEpochMillis(task.startedAt),
-    limitSeconds: profileLimit === undefined ? null : profileLimit * 60,
+    startedAt: clockStart,
+    deadline: profileLimit === undefined ? null : clockStart + profileLimit * 60_000,
   };
 });
 
@@ -53,6 +68,7 @@ export const readTaskTime = Effect.fn("DelegatedTaskTime.readTaskTime")(function
   const now = yield* Clock.currentTimeMillis;
   return {
     elapsedSeconds: Math.floor((now - startedAt) / 1_000),
-    limitSeconds: timing?.limitSeconds ?? null,
+    limitSeconds:
+      timing?.deadline == null ? null : Math.ceil((timing.deadline - startedAt) / 1_000),
   };
 });

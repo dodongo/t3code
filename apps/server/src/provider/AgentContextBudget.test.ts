@@ -32,6 +32,7 @@ import {
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { DelegatedTaskDeadlines } from "../fork/DelegatedTaskDeadlines.ts";
 import { enabledForPruneCli } from "../fork/threadPrune/toolkit.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
@@ -71,6 +72,7 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
+  Layer.mock(DelegatedTaskDeadlines)({}),
   Layer.mock(AssetSigner)({}),
   DeviceClient.layerLocal.pipe(Layer.provideMerge(Layer.mock(DeviceService)({}))),
   Layer.mock(DocumentText)({}),

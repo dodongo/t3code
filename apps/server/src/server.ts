@@ -9,6 +9,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import { DelegatedTaskDeadlines } from "./fork/DelegatedTaskDeadlines.ts";
 import * as DelegatedTaskTimeLimitReactor from "./fork/DelegatedTaskTimeLimitReactor.ts";
 import { ForkReadModel } from "./fork/ReadModel.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -461,7 +462,9 @@ const layerPlatformServices = DocumentText.layer.pipe(
   ),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+const layerPersistence = DelegatedTaskDeadlines.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerConfig),
+);
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 

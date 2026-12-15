@@ -17,6 +17,7 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { DelegatedTaskDeadlines } from "./DelegatedTaskDeadlines.ts";
 import { getActiveTaskTime } from "./delegatedTaskTime.ts";
 
 export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettings): string => {
@@ -30,6 +31,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
   const engine = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
   const { subscribeChanges } = yield* ServerSettingsService;
+  const deadlines = yield* DelegatedTaskDeadlines;
 
   yield* forkParked(
     Effect.scoped(
@@ -71,16 +73,20 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
           Effect.catchCause(logFailure),
           Effect.forkScoped({ startImmediately: true }),
         );
+        yield* deadlines.changes.pipe(
+          Stream.runForEach((threadId) => Queue.offer(updates, threadId)),
+          Effect.catchCause(logFailure),
+          Effect.forkScoped({ startImmediately: true }),
+        );
         yield* enqueueActiveTasks;
         const refresh = Effect.fnUntraced(function* (threadId: ThreadId) {
           const timing = yield* getActiveTaskTime(threadId);
-          if (timing?.limitSeconds == null) {
+          if (timing?.deadline == null) {
             tracked.delete(threadId);
             yield* FiberMap.remove(timers, threadId);
             return;
           }
-          const { child, task, startedAt, limitSeconds } = timing;
-          const deadline = startedAt + limitSeconds * 1_000;
+          const { child, task, deadline } = timing;
           const previous = tracked.get(threadId);
           const state =
             previous?.taskId === task.id
@@ -172,7 +178,10 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
 
         while (true) {
           const threadId = yield* Queue.take(updates);
-          yield* reactions.run(threadId, refresh(threadId).pipe(Effect.catch(logFailure)));
+          yield* reactions.run(
+            threadId,
+            deadlines.withLock(threadId, refresh(threadId)).pipe(Effect.catch(logFailure)),
+          );
         }
       }),
     ),
