@@ -20,29 +20,33 @@ export function makeWorkspaceModels(
         ),
       );
 
-  const resolveInWorkspace = <A>(input: {
-    readonly instanceId: ServerProvider["instanceId"] | undefined;
-    readonly providers: ReadonlyArray<ServerProvider>;
-    readonly cwd: string | undefined;
-    readonly resolve: (
-      providers: ReadonlyArray<ServerProvider>,
-    ) => Effect.Effect<A, OrchestratorMcpFailure>;
-  }) => {
-    const { instanceId, providers, cwd, resolve } = input;
-    const resolved = resolve(withWorkspaceModels(providers, cwd));
-    if (instanceId === undefined) return resolved;
-    return resolved.pipe(
-      Effect.catchIf(
-        (error) => error.code === "provider_unavailable" || error.code === "model_unavailable",
-        () =>
-          (cwd === undefined
-            ? providerRegistry.refreshInstance(instanceId)
-            : providerRegistry
-                .refreshInstance(instanceId)
-                .pipe(Effect.andThen(scanWorkspace(instanceId, cwd)))
-          ).pipe(Effect.flatMap((refreshed) => resolve(withWorkspaceModels(refreshed, cwd)))),
-      ),
-    );
+  const workspaceCatalog = (
+    providers: ReadonlyArray<ServerProvider>,
+    refresh?: { readonly cwd: string | undefined },
+  ) => {
+    let catalog = withWorkspaceModels(providers, refresh?.cwd);
+    const refreshed = new Set<ServerProvider["instanceId"]>();
+    const resolve = Effect.fnUntraced(function* <A>(
+      instanceId: ServerProvider["instanceId"] | undefined,
+      pick: (providers: ReadonlyArray<ServerProvider>) => Effect.Effect<A, OrchestratorMcpFailure>,
+    ) {
+      if (refresh === undefined || instanceId === undefined || refreshed.has(instanceId))
+        return yield* pick(catalog);
+      const result = yield* Effect.result(pick(catalog));
+      if (result._tag === "Success") return result.success;
+      const error = result.failure;
+      if (error.code !== "provider_unavailable" && error.code !== "model_unavailable")
+        return yield* error;
+      refreshed.add(instanceId);
+      const updated = yield* providerRegistry.refreshInstance(instanceId);
+      const { cwd } = refresh;
+      catalog =
+        cwd === undefined
+          ? updated
+          : withWorkspaceModels(yield* scanWorkspace(instanceId, cwd), cwd);
+      return yield* pick(catalog);
+    });
+    return { resolve, refresh };
   };
 
   const listInWorkspace = Effect.fnUntraced(function* (cwd: string | undefined) {
@@ -67,5 +71,5 @@ export function makeWorkspaceModels(
     );
   });
 
-  return { listInWorkspace, resolveInWorkspace };
+  return { listInWorkspace, workspaceCatalog };
 }

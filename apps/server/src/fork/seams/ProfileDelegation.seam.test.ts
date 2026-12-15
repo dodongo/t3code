@@ -132,6 +132,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           },
         },
       ];
+      const piModels = models(piModel, "thinking", ["openai-alias"]);
       const providers = [
         {
           ...providerSnapshot({
@@ -145,7 +146,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               checkedAt: "2026-09-13T00:00:00.000Z",
               slashCommands: [],
               skills: [],
-              models: models(piModel, "thinking", ["openai-alias"]),
+              models: piModels,
             },
           ],
         },
@@ -185,6 +186,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       const dispatched: Delegation[] = [];
       let callerProfile: string | undefined;
       const refreshed: ProviderInstanceId[] = [];
+      const rootThreadId = ThreadId.make("thread:preferences-main");
+      let nested = false;
+      let rootReads = 0;
       const task = (command: Delegation) => ({
         id: taskId,
         threadId: parentThreadId,
@@ -217,6 +221,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               ...mockDelegationTimeline(),
               getThreadRecords: (threadId) =>
                 Effect.sync(() => {
+                  if (threadId === rootThreadId) {
+                    rootReads++;
+                    return parentProjection([], inheritedSelection);
+                  }
                   const latest = dispatched.at(-1);
                   if (threadId === childThreadId)
                     return {
@@ -235,6 +243,15 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                     thread: {
                       ...parent.thread,
                       worktreePath: cwd,
+                      ...(nested
+                        ? {
+                            lineage: {
+                              rootThreadId,
+                              parentThreadId: rootThreadId,
+                              relationshipToParent: "subagent" as const,
+                            },
+                          }
+                        : {}),
                       runtimeMode: "approval-required",
                       ...(callerProfile === undefined ? {} : { delegationProfile: callerProfile }),
                     },
@@ -259,9 +276,19 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                   refreshed.push(id);
                   return providers;
                 }),
-              refreshWorkspaceSnapshot: ({ cwd: scanned }) => {
+              refreshWorkspaceSnapshot: ({ cwd: scanned, instanceId }) => {
                 assert.equal(scanned, cwd);
-                return Effect.succeed(providers);
+                return Effect.succeed(
+                  providers.map((provider) =>
+                    provider.instanceId === pi && instanceId === pi
+                      ? {
+                          ...provider,
+                          workspaceSnapshots: [],
+                          models: [...piModels, ...models("discovered-model", "thinking")],
+                        }
+                      : provider,
+                  ),
+                );
               },
             }),
             adapterRegistryLayer([pi, claude, agy, piReviewer]),
@@ -387,14 +414,31 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           (yield* start({ runtimeMode: "full-access" }).pipe(Effect.flip)).code,
           "runtime_mode_escalation_denied",
         );
-        for (const input of [
-          { profile: "restricted" },
-          { profile: "restricted", target: { model: "anthropic:claude-test" } },
-        ]) {
-          yield* start(input);
-          assert.equal(dispatched.at(-1)?.delegationProfile, "restricted");
-          assert.deepEqual(dispatched.at(-1)?.deniedSkills, ["private:skill"]);
-        }
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              restricted: {
+                ...delegation.profiles.restricted,
+                fallbacks: [{ model: "google:gemini-test" }],
+              },
+            },
+          },
+        });
+        const supported = yield* service.capabilities(caller, { profile: "restricted" });
+        assert.equal(supported.profiles?.[0]?.selectedFallback?.instanceId, agy);
+        const enforced = yield* start({ profile: "restricted" });
+        assert.equal(enforced.providerInstanceId, agy);
+        assert.include(enforced.notice ?? "", "cannot enforce a skill deny list");
+        assert.notInclude(enforced.notice ?? "", "private:skill");
+        assert.equal(dispatched.at(-1)?.delegationProfile, "restricted");
+        assert.deepEqual(dispatched.at(-1)?.deniedSkills, ["private:skill"]);
+        const unsupported = yield* start({
+          profile: "restricted",
+          target: { model: "anthropic:claude-test" },
+        }).pipe(Effect.flip);
+        assert.equal(unsupported.code, "provider_unavailable");
 
         yield* settings.updateSettings({
           delegation: { ...delegation, mainProfiles: ["reviewer", "restricted"] },
@@ -533,6 +577,37 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             options: [{ id: "effort", value: "high" }],
           },
         );
+        assert.deepEqual(refreshed, [pi, pi, agy]);
+        const missingModel = { ...worker, model: "openai:unavailable" } as const;
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              worker: {
+                ...missingModel,
+                fallbacks: [
+                  { model: "openai:also-unavailable" },
+                  { model: "openai:discovered-model" },
+                ],
+              },
+              reviewer: missingModel,
+            },
+          },
+        });
+        const discovered = yield* start({});
+        assert.equal(discovered.model, "discovered-model");
+        assert.deepEqual(refreshed, [pi, pi, agy, pi]);
+        nested = true;
+        const listed = (yield* service.capabilities(caller, {})).profiles;
+        assert.deepEqual(
+          listed
+            ?.filter(({ name }) => name === "reviewer" || name === "worker")
+            .map((profile) => profile.selectedFallback),
+          [inheritedSelection, inheritedSelection],
+        );
+        assert.equal(rootReads, 1);
+        nested = false;
         yield* settings.updateSettings({ delegation });
 
         yield* settings.updateSettings({
@@ -553,6 +628,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           "Provider instance pi-bedrock is disabled for this project.",
         ]);
         assert.equal(disabled.message, disabledProfile.profiles?.[0]?.constraints[0]);
+        assert.deepEqual(refreshed, [pi, pi, agy, pi]);
 
         yield* settings.updateSettings({
           delegation: { ...delegation, providerByVendor: { openai: claude } },

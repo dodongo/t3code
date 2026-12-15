@@ -59,6 +59,7 @@ import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
+import type { makeWorkspaceModels } from "./workspaceModels.ts";
 
 const encodeThreadSendInput = Schema.encodeEffect(
   Schema.fromJsonString(OrchestratorMcpThreadSendInput),
@@ -118,6 +119,7 @@ export interface ResolvedTarget {
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
 
+type MakeWorkspaceCatalog = ReturnType<typeof makeWorkspaceModels>["workspaceCatalog"];
 type ThreadRecord = Pick<OrchestrationV2ThreadProjection, "thread">;
 type Profile = DelegationSettings["profiles"][string];
 type RestoreInterruptibility = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -132,14 +134,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly target: OrchestratorMcpTarget;
   }) => Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
-  readonly resolveInWorkspace: <A>(input: {
-    readonly instanceId: ServerProvider["instanceId"] | undefined;
-    readonly providers: ReadonlyArray<ServerProvider>;
-    readonly cwd: string | undefined;
-    readonly resolve: (
-      providers: ReadonlyArray<ServerProvider>,
-    ) => Effect.Effect<A, OrchestratorMcpFailure>;
-  }) => Effect.Effect<A, OrchestratorMcpFailure>;
+  readonly workspaceCatalog: MakeWorkspaceCatalog;
   readonly parentWorkspaceCwd: (
     parent: ThreadRecord,
   ) => Effect.Effect<string | undefined, OrchestratorMcpFailure>;
@@ -158,7 +153,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const {
     providerConstraints,
     resolveTarget,
-    resolveInWorkspace,
+    workspaceCatalog,
     parentWorkspaceCwd,
     loadOrchestrationCapableInstanceIds,
     loadThread,
@@ -215,11 +210,10 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(function* (input: {
     readonly profile: Pick<Profile, "model" | "providerInstanceId" | "options">;
     readonly modelOverride?: string | undefined;
-    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly catalog: ReturnType<MakeWorkspaceCatalog>;
     readonly adapters: ReadonlySet<ServerProvider["instanceId"]>;
     readonly settings: Settings;
     readonly projectId: ProjectId | undefined;
-    readonly refresh: { readonly cwd: string | undefined } | undefined;
   }) {
     const { instanceId, driver, vendor, model } = yield* resolveDelegationRoute(
       input.settings.delegation.providerByVendor,
@@ -233,57 +227,69 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       );
     }
     const usesProfileInstance = input.profile.providerInstanceId !== undefined;
-    const resolve = Effect.fnUntraced(function* (providers: ReadonlyArray<ServerProvider>) {
-      const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-      if (provider === undefined) {
-        return yield* failure(
-          "provider_unavailable",
-          `Provider instance ${instanceId} is not registered.`,
-        );
-      }
-      if (provider.driver !== driver) {
-        return yield* failure(
-          usesProfileInstance ? "invalid_request" : "provider_unavailable",
-          usesProfileInstance
-            ? `The delegation profile selects provider ${instanceId} with driver ${provider.driver}; the ${vendor} model requires ${driver}.`
-            : `The ${vendor} route maps to provider ${instanceId} with driver ${provider.driver}; it requires ${driver}.`,
-        );
-      }
-      if (
-        input.projectId !== undefined &&
-        !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, instanceId)
-      ) {
-        return yield* failure(
-          "provider_unavailable",
-          `Provider instance ${instanceId} is disabled for this project.`,
-        );
-      }
-      const constraints = providerConstraints(provider, input.adapters.has(instanceId));
-      if (constraints.length > 0) {
-        return yield* failure(
-          "provider_unavailable",
-          `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
-        );
-      }
-      const modelSelection = yield* resolveDelegationModel({
-        provider,
-        model,
-        profile: input.profile,
-      });
-      return {
-        modelSelection,
-        slug: advertisedModel(provider, modelSelection.model)?.slug ?? modelSelection.model,
-        supportedRuntimeModes: provider.supportedRuntimeModes,
-      };
-    });
-    return yield* input.refresh === undefined
-      ? resolve(input.providers)
-      : resolveInWorkspace({
-          instanceId,
-          providers: input.providers,
-          cwd: input.refresh.cwd,
-          resolve,
+    const disabled =
+      input.projectId !== undefined &&
+      !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, instanceId);
+    return yield* input.catalog.resolve(
+      disabled ? undefined : instanceId,
+      Effect.fnUntraced(function* (providers) {
+        const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+        if (provider === undefined) {
+          return yield* failure(
+            "provider_unavailable",
+            `Provider instance ${instanceId} is not registered.`,
+          );
+        }
+        if (provider.driver !== driver) {
+          return yield* failure(
+            usesProfileInstance ? "invalid_request" : "provider_unavailable",
+            usesProfileInstance
+              ? `The delegation profile selects provider ${instanceId} with driver ${provider.driver}; the ${vendor} model requires ${driver}.`
+              : `The ${vendor} route maps to provider ${instanceId} with driver ${provider.driver}; it requires ${driver}.`,
+          );
+        }
+        if (disabled) {
+          return yield* failure(
+            "provider_unavailable",
+            `Provider instance ${instanceId} is disabled for this project.`,
+          );
+        }
+        const constraints = providerConstraints(provider, input.adapters.has(instanceId));
+        if (constraints.length > 0) {
+          return yield* failure(
+            "provider_unavailable",
+            `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
+          );
+        }
+        const modelSelection = yield* resolveDelegationModel({
+          provider,
+          model,
+          profile: input.profile,
         });
+        return {
+          modelSelection,
+          slug: advertisedModel(provider, modelSelection.model)?.slug ?? modelSelection.model,
+          supportedRuntimeModes: provider.supportedRuntimeModes,
+        };
+      }),
+    );
+  });
+
+  const currentMain = Effect.fnUntraced(function* (parent: ThreadRecord) {
+    let main = parent.thread;
+    const visited = new Set<ThreadId>();
+    while (main.lineage?.relationshipToParent === "subagent") {
+      const id = main.lineage.parentThreadId;
+      if (id === null || visited.has(id)) {
+        return yield* failure(
+          "orchestration_error",
+          "Cannot trace this delegation to its main thread.",
+        );
+      }
+      visited.add(id);
+      main = (yield* loadThread(id)).thread;
+    }
+    return main.modelSelection;
   });
 
   const resolvePreferences = Effect.fn("ProfileDelegation.resolvePreferences")(function* (input: {
@@ -291,16 +297,16 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     readonly profile: Profile;
     readonly settings: Settings;
     readonly parent: ThreadRecord | undefined;
-    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly catalog: ReturnType<MakeWorkspaceCatalog>;
     readonly adapters: ReadonlySet<ServerProvider["instanceId"]>;
-    readonly refresh?: { readonly cwd: string | undefined };
+    readonly main?: ReturnType<typeof currentMain> | undefined;
     readonly runtimeMode: RuntimeMode;
     readonly requestedRuntimeMode?: OrchestratorMcpDelegateTaskInput["runtimeMode"];
     readonly target?: OrchestratorMcpDelegateTaskInput["target"];
     readonly inherited?: Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
   }) {
-    const { profileName, profile, settings, parent, providers, adapters, refresh, target } = input;
-    const context = { settings, providers, adapters, projectId: parent?.thread.projectId, refresh };
+    const { profileName, profile, settings, parent, catalog, adapters, target } = input;
+    const context = { settings, catalog, adapters, projectId: parent?.thread.projectId };
     const primary =
       input.inherited ??
       resolveProfile({
@@ -322,20 +328,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       if (parent !== undefined) {
         attempts.push(
           Effect.gen(function* () {
-            let main = parent.thread;
-            const visited = new Set<ThreadId>();
-            while (main.lineage?.relationshipToParent === "subagent") {
-              const id = main.lineage.parentThreadId;
-              if (id === null || visited.has(id)) {
-                return yield* failure(
-                  "orchestration_error",
-                  "Cannot trace this delegation to its main thread.",
-                );
-              }
-              visited.add(id);
-              main = (yield* loadThread(id)).thread;
-            }
-            const { instanceId, model, options } = main.modelSelection;
+            const { instanceId, model, options } = yield* input.main ?? currentMain(parent);
             if (
               !resolveProjectProviderInstanceEnabled(settings, parent.thread.projectId, instanceId)
             ) {
@@ -344,20 +337,13 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                 `Provider instance ${instanceId} is disabled for this project.`,
               );
             }
-            const resolve = (catalog: ReadonlyArray<ServerProvider>) =>
+            return yield* catalog.resolve(instanceId, (providers) =>
               resolveTarget({
                 parent,
-                providers: catalog,
+                providers,
                 target: { providerInstanceId: instanceId, model, options: options ?? [] },
-              });
-            return yield* refresh === undefined
-              ? resolve(providers)
-              : resolveInWorkspace({
-                  instanceId,
-                  providers,
-                  cwd: refresh.cwd,
-                  resolve,
-                });
+              }),
+            );
           }),
         );
       }
@@ -383,6 +369,19 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             input.requestedRuntimeMode,
             candidate,
           );
+          yield* requireSkillDenyListSupport(providerAdapters, instanceId, {
+            deniedSkills: profile.deniedSkills,
+            delegationProfile: profileName,
+          }).pipe(
+            Effect.mapError((error) =>
+              failure(
+                "provider_unavailable",
+                error._tag === "SkillDenyListUnsupportedError"
+                  ? `Provider driver ${error.driver} cannot enforce a skill deny list.`
+                  : error.message,
+              ),
+            ),
+          );
           if (Option.isSome(profileUnavailable)) {
             const reason = yield* profileUnavailable
               .value({ profile: profileName, providerInstanceId: instanceId, model })
@@ -390,7 +389,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             if (reason !== undefined) {
               return yield* failure(
                 "provider_unavailable",
-                `Profile ${profileName} is unavailable on ${model} (${instanceId}). ${refresh === undefined ? "Cooling down." : reason}`,
+                `Profile ${profileName} is unavailable on ${model} (${instanceId}). ${catalog.refresh === undefined ? "Cooling down." : reason}`,
               );
             }
           }
@@ -462,6 +461,8 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     const mainProfiles =
       callerProfileName === undefined ? settings.delegation.mainProfiles : undefined;
     const allowedProfiles = callerProfile?.allowedProfiles;
+    const main = parent === undefined ? undefined : yield* Effect.cached(currentMain(parent));
+    const catalog = workspaceCatalog(providers);
     const profiles =
       scope.client?.linked === true
         ? undefined
@@ -485,25 +486,16 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                   profileName: name,
                   profile,
                   parent,
-                  providers,
+                  main,
+                  catalog,
                   adapters: orchestrationCapableInstanceIds,
                   settings,
                   runtimeMode,
                 }).pipe(
-                  Effect.tap(({ modelSelection }) =>
-                    requireSkillDenyListSupport(providerAdapters, modelSelection.instanceId, {
-                      deniedSkills: profile.deniedSkills,
-                      delegationProfile: name,
-                    }),
-                  ),
                   Effect.match({
                     onFailure: (error) => ({
                       canRunChildTask: false,
-                      constraints: [
-                        error._tag === "SkillDenyListUnsupportedError"
-                          ? `Provider driver ${error.driver} cannot enforce a skill deny list.`
-                          : error.message,
-                      ],
+                      constraints: [error.message],
                     }),
                     onSuccess: ({ modelSelection, fallbackNotice }) => ({
                       canRunChildTask: true,
@@ -682,9 +674,8 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             profile,
             settings: latest,
             parent: yield* loadThread(scope.thread.threadId),
-            providers: yield* loadProviders,
+            catalog: workspaceCatalog(yield* loadProviders, { cwd }),
             adapters: yield* loadOrchestrationCapableInstanceIds(),
-            refresh: { cwd },
             runtimeMode: thread.runtimeMode,
           });
           const outcome = yield* threadManagement
@@ -838,7 +829,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
         profile,
         settings,
         parent: { thread },
-        providers: yield* loadProviders,
+        catalog: workspaceCatalog(yield* loadProviders),
         adapters: yield* loadOrchestrationCapableInstanceIds(),
         runtimeMode: thread.runtimeMode,
       });

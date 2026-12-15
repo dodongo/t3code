@@ -1788,7 +1788,7 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const { listInWorkspace, resolveInWorkspace } = makeWorkspaceModels(
+  const { listInWorkspace, workspaceCatalog } = makeWorkspaceModels(
     projects,
     providerRegistry,
     withWorkspaceModels,
@@ -1812,18 +1812,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(threadManagementFailure));
 
   const resolveTargetRechecking = (
-    input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
+    input: Omit<Parameters<typeof resolveTarget>[0], "providers"> & {
+      readonly catalog: ReturnType<typeof workspaceCatalog>;
+    },
   ) =>
-    resolveInWorkspace({
-      instanceId:
-        input.target?.providerInstanceId ??
+    input.catalog.resolve(
+      input.target?.providerInstanceId ??
         (input.target?.driverKind === undefined
           ? input.parent.thread.modelSelection.instanceId
           : undefined),
-      providers: input.providers,
-      cwd: input.cwd,
-      resolve: (providers) => resolveTarget({ ...input, providers }),
-    });
+      (providers) => resolveTarget({ ...input, providers }),
+    );
 
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
@@ -2018,7 +2017,7 @@ const make = Effect.gen(function* () {
   const profiles = yield* makeProfileDelegation({
     providerConstraints,
     resolveTarget,
-    resolveInWorkspace,
+    workspaceCatalog,
     parentWorkspaceCwd,
     loadOrchestrationCapableInstanceIds,
     loadThread: (threadId) => loadThreadRecords(threadId, []),
@@ -3079,7 +3078,8 @@ const make = Effect.gen(function* () {
       }
       const providers = yield* loadProviders;
       const cwd = requestedCwd ?? (yield* parentWorkspaceCwd(parent));
-      const inherited = resolveTargetRechecking({ parent, target: input.target, providers, cwd });
+      const catalog = workspaceCatalog(providers, { cwd });
+      const inherited = resolveTargetRechecking({ parent, target: input.target, catalog });
       const { modelSelection, runtimeMode, fallbackNotice } = yield* childProfileName ===
         undefined || childProfile === undefined
         ? Effect.gen(function* () {
@@ -3100,9 +3100,8 @@ const make = Effect.gen(function* () {
             profile: childProfile,
             settings,
             parent,
-            providers,
+            catalog,
             adapters: yield* loadOrchestrationCapableInstanceIds(),
-            refresh: { cwd },
             runtimeMode: parent.thread.runtimeMode,
             requestedRuntimeMode: input.runtimeMode,
             target: input.target,
@@ -3302,8 +3301,7 @@ const make = Effect.gen(function* () {
                         ...request.target,
                         providerInstanceId: committedThread.modelSelection.instanceId,
                       },
-                providers,
-                cwd,
+                catalog: workspaceCatalog(providers, { cwd }),
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
