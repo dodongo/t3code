@@ -1,5 +1,6 @@
 import type { NodeId, ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,7 +33,7 @@ export class DelegatedTaskDeadlines extends Context.Service<
         changes: Stream.fromPubSub(changes),
         get: Effect.fn("DelegatedTaskDeadlines.get")(function* (taskId) {
           const [row] = yield* sql<{ readonly deadline_ms: number }>`
-            SELECT deadline_ms FROM fork_task_deadlines WHERE task_id = ${taskId}`;
+            SELECT deadline_ms FROM fork_task_deadlines WHERE task_id = ${taskId}`.pipe(readOnly);
           return row?.deadline_ms ?? null;
         }),
         set: Effect.fn("DelegatedTaskDeadlines.set")(function* (taskId, childThreadId, deadlineMs) {

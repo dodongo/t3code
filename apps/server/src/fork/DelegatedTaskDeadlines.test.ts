@@ -1,9 +1,14 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { NodeId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { runForkMigrations } from "../persistence/runForkMigrations.ts";
 import { DelegatedTaskDeadlines } from "./DelegatedTaskDeadlines.ts";
@@ -31,6 +36,48 @@ it.effect("persists independent task deadlines across service restarts", () =>
     assert.equal(yield* fresh.get(task), deadline - 1);
     assert.equal(yield* fresh.get(other), deadline + 1);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads committed deadlines while a writer transaction is open", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-deadlines-" });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* runForkMigrations();
+      const store = yield* DelegatedTaskDeadlines;
+      yield* store.set(task, child, deadline);
+      assert.equal(yield* store.get(task), deadline);
+
+      const opened = yield* Deferred.make<void>();
+      const reader = yield* Deferred.await(opened).pipe(
+        Effect.andThen(store.get(task)),
+        Effect.forkChild,
+      );
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE fork_task_deadlines SET deadline_ms = ${deadline + 1}`;
+          yield* Deferred.succeed(opened, undefined);
+          assert.equal(yield* Fiber.join(reader), deadline);
+        }),
+      );
+      assert.equal(yield* store.get(task), deadline + 1);
+    }).pipe(
+      Effect.provide(
+        DelegatedTaskDeadlines.layer.pipe(
+          Layer.provideMerge(
+            NodeSqliteClient.layer({
+              filename: path.join(directory, "state.sqlite"),
+              readerWorker: true,
+              writerWorker: true,
+            }),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("notifies subscribers only after successful deadline writes", () =>
