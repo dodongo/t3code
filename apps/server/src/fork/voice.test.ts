@@ -160,8 +160,8 @@ function openVoicePage(voiceHtml: string) {
   class TestSocket {
     static readonly OPEN = 1;
     readonly readyState = TestSocket.OPEN;
-    readonly bufferedAmount = 0;
-    readonly sent: Array<{ type: string; audio?: string }> = [];
+    bufferedAmount = 0;
+    readonly sent: Array<{ type: string; audio?: string; audioId?: number; seq?: number }> = [];
     readonly close = vi.fn();
     onclose?: () => void;
     onmessage?: (event: { data: Uint8Array }) => void;
@@ -176,7 +176,7 @@ function openVoicePage(voiceHtml: string) {
     receive(message: Record<string, unknown>) {
       this.onmessage?.({ data: new TextEncoder().encode(JSON.stringify(message) + "\n") });
     }
-    ready(resumeToken: string) {
+    ready(resumeToken: string, audioAck?: boolean) {
       this.receive({
         type: "ready",
         title: "Voice test",
@@ -186,6 +186,7 @@ function openVoicePage(voiceHtml: string) {
         threadVoice: true,
         heartbeat: true,
         resumeToken,
+        audioAck,
         typedVoice: true,
       });
       expect(this.sent.at(-1)).toEqual({ type: "ping" });
@@ -395,7 +396,7 @@ voicePageTest(
     expect(tracks[0]?.enabled).toBe(true);
     const stale = worklets[0]?.port.onmessage;
     stale?.({ data: captured });
-    expect(socket.pcm()).toEqual([speech]);
+    expect(socket.sent.at(-1)).toEqual({ type: "pcm", audio: speech });
     element("voice-text").value = "not in two-way";
     element("voice-composer").onsubmit?.(submit);
     expect(socket.sent.some(({ type }) => type === "text")).toBe(false);
@@ -589,6 +590,132 @@ voicePageTest(
     expect(off.sent).toEqual([{ type: "ping" }]);
   },
 );
+
+voicePageTest(
+  "replays only outstanding audio after pong without restarting capture",
+  async ({ element, sockets, worklets, constructWorklet, getUserMedia }) => {
+    const first = sockets[0]!;
+    first.ready("b".repeat(43), true);
+    await element("voice-two-way").onclick?.();
+    const audioId = first.sent.at(-1)?.audioId;
+    expect(Number.isInteger(audioId)).toBe(true);
+    expect(audioId).toBeGreaterThan(0);
+    const start = { type: "start-realtime", threadVoice: true, audioId };
+    expect(first.sent.at(-1)).toEqual(start);
+    const capture = worklets[0]!.port;
+    capture.onmessage?.({ data: captured });
+    expect(first.sent.at(-1)).toEqual({ type: "pcm", seq: 1, audio: speech });
+    first.receive({ type: "ack", audioId, seq: 1 });
+    capture.onmessage?.({ data: captured });
+    const second = { type: "pcm", seq: 2, audio: speech };
+    expect(first.sent.at(-1)).toEqual(second);
+    first.onclose?.();
+    capture.onmessage?.({ data: new Uint8Array(2560).fill(43).buffer });
+    await vi.advanceTimersByTimeAsync(250);
+    const retry = sockets[1]!;
+    retry.ready("c".repeat(43), true);
+    expect(retry.sent).toEqual([
+      { type: "ping" },
+      start,
+      second,
+      { type: "pcm", seq: 3, audio: Buffer.alloc(2560, 43).toString("base64") },
+    ]);
+    expect(constructWorklet).toHaveBeenCalledOnce();
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    retry.receive({ type: "ack", audioId, seq: 3 });
+    capture.onmessage?.({ data: captured });
+    const fourth = { type: "pcm", seq: 4, audio: speech };
+    expect(retry.sent.at(-1)).toEqual(fourth);
+    retry.onclose?.();
+    await vi.advanceTimersByTimeAsync(250);
+    sockets[2]!.ready("d".repeat(43), true);
+    expect(sockets[2]!.sent).toEqual([{ type: "ping" }, start, fourth]);
+  },
+);
+
+voicePageTest(
+  "flushes queued capture when socket pressure clears",
+  async ({ element, sockets, worklets }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43), true);
+    await element("voice-two-way").onclick?.();
+    socket.bufferedAmount = 32769;
+    worklets[0]!.port.onmessage?.({ data: captured });
+    expect(socket.pcm()).toEqual([]);
+    socket.bufferedAmount = 0;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(socket.sent.at(-1)).toEqual({ type: "pcm", seq: 1, audio: speech });
+  },
+);
+
+voicePageTest(
+  "discards one-way backlog and ignores acknowledgements from previous capture",
+  async ({ element, sockets, worklets }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43), true);
+    await element("voice-two-way").onclick?.();
+    const oldId = socket.sent.at(-1)!.audioId!;
+    worklets[0]!.port.onmessage?.({ data: captured });
+    await element("voice-one-way").onclick?.();
+    await element("voice-two-way").onclick?.();
+    const audioId = socket.sent.at(-1)!.audioId!;
+    expect(audioId).toBeGreaterThan(oldId);
+    expect(socket.sent.at(-1)).toEqual({ type: "mode", mode: "two-way", audioId });
+    worklets[1]!.port.onmessage?.({ data: new Uint8Array(2560).fill(44).buffer });
+    socket.receive({ type: "ack", audioId: oldId, seq: 1 });
+    socket.onclose?.();
+    await vi.advanceTimersByTimeAsync(250);
+    const retry = sockets[1]!;
+    retry.ready("c".repeat(43), true);
+    expect(retry.sent).toEqual([
+      { type: "ping" },
+      { type: "start-realtime", threadVoice: true, audioId },
+      { type: "pcm", seq: 1, audio: Buffer.alloc(2560, 44).toString("base64") },
+    ]);
+  },
+);
+
+for (const reason of ["Off", "hidden", "overflow", "unacked expiry", "disconnect expiry"]) {
+  voicePageTest(
+    `drops negotiated capture on ${reason} without automatic restart`,
+    async ({ element, sockets, tracks, worklets, document }) => {
+      const socket = sockets[0]!;
+      socket.ready("b".repeat(43), true);
+      await element("voice-two-way").onclick?.();
+      const port = worklets[0]!.port;
+      const capture = port.onmessage!;
+      if (reason !== "disconnect expiry") capture({ data: captured });
+      if (reason === "overflow") {
+        for (let i = 1; i < 62; i++) capture({ data: captured });
+        expect(tracks[0]!.stop).not.toHaveBeenCalled();
+        capture({ data: captured });
+      } else if (reason.endsWith("expiry")) {
+        if (reason === "disconnect expiry") socket.onclose?.();
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(tracks[0]!.stop).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        socket.onclose?.();
+        if (reason === "Off") await element("voice-off").onclick?.();
+        else {
+          document.hidden = true;
+          document.dispatchEvent(new Event("visibilitychange"));
+          document.hidden = false;
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      }
+      expect(tracks[0]!.stop).toHaveBeenCalledOnce();
+      expect(port.close).toHaveBeenCalledOnce();
+      capture({ data: captured });
+      if (reason === "overflow" || reason === "unacked expiry") socket.onclose?.();
+      await vi.advanceTimersByTimeAsync(250);
+      const retry = sockets[1]!;
+      retry.ready("c".repeat(43), true);
+      expect(retry.sent).toEqual([{ type: "ping" }]);
+      expect(worklets).toHaveLength(1);
+    },
+  );
+}
 
 voicePageTest(
   "recovers from permission denial directly from Ready",
