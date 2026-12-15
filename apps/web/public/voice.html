@@ -153,12 +153,12 @@
         border-style: dashed;
       }
       .reconnecting #mic::after,
-      .reconnecting .wave,
+      .reconnecting.no-capture .wave,
       .no-capture #input-wave,
       #muted {
         display: none;
       }
-      .reconnecting.duplex #mic[aria-pressed="true"] #muted {
+      .reconnecting.duplex.no-capture #mic[aria-pressed="true"] #muted {
         display: grid;
         justify-items: center;
         gap: 0.3rem;
@@ -509,6 +509,9 @@
                 if (this.pending < 4) {
                   this.port.postMessage(this.frame.buffer);
                   this.pending++;
+                } else {
+                  this.port.postMessage(null);
+                  return false;
                 }
                 this.offset = 0;
               }
@@ -568,6 +571,11 @@
         let retryDelay = 250;
         let phase = "connecting";
         let stalledAt;
+        const buffering = "Still listening. Buffering up to five seconds in memory.";
+        let audioAck;
+        let nextAudioId = 0;
+        let uplink;
+        let flushTimer;
         let timeout;
         let output;
         let frame;
@@ -651,6 +659,8 @@
         }
 
         function stopInput() {
+          clearTimeout(flushTimer);
+          uplink = undefined;
           for (const track of stream?.getAudioTracks() ?? []) track.enabled = false;
           if (!capture) return;
           capture.onprocessorerror = null;
@@ -662,7 +672,10 @@
         }
 
         function pauseAudio() {
-          stopInput();
+          if (uplink) {
+            uplink.disconnected ??= performance.now();
+            uplink.sent = 0;
+          } else stopInput();
           silence();
           stopSpeech();
         }
@@ -773,7 +786,7 @@
             mode = "off";
             stopAudio();
           } else pauseAudio();
-          if (phase === "live") connectionSound(false);
+          if (phase === "live" && !uplink) connectionSound(false);
           retryUntil ??= performance.now() + 75000;
           const remaining = retryUntil - performance.now();
           if (remaining <= 0) return finish("Could not reconnect. Open a new voice link from T3.");
@@ -783,9 +796,12 @@
             mode === "one-way"
               ? "Replies will resume. Your microphone will stay off."
               : mode === "two-way"
-                ? "Listening will resume automatically."
+                ? uplink
+                  ? buffering
+                  : "Listening will resume automatically."
                 : "",
           );
+          flushAudio();
           timeout = setTimeout(connect, Math.min(remaining, retryDelay));
           retryDelay = Math.min(5000, retryDelay * 2);
         }
@@ -899,7 +915,40 @@
           }
         };
 
+        function flushAudio() {
+          clearTimeout(flushTimer);
+          if (!uplink) return;
+          if (document.hidden) return pause();
+          const { pending, disconnected } = uplink;
+          const now = performance.now();
+          const remaining =
+            Math.min(disconnected ?? Infinity, pending[0]?.at ?? Infinity) + 5000 - now;
+          if (remaining <= 0 || pending.length > 62)
+            return turnOff(
+              "Audio connection fell behind. Choose Two-way and repeat your last thought.",
+            );
+          if (!Number.isFinite(remaining)) return;
+          let delay = remaining;
+          if (phase === "live") {
+            while (uplink.sent < pending.length) {
+              const packet = pending[uplink.sent];
+              if (!write({ type: "pcm", seq: packet.seq, audio: packet.audio })) {
+                if (phase !== "live") return;
+                delay = Math.min(delay, 40);
+                break;
+              }
+              packet.sentAt = now;
+              uplink.sent++;
+              uplink.highest = Math.max(uplink.highest, packet.seq);
+            }
+            if (uplink.sent) delay = Math.min(delay, pending[0].sentAt + 1500 - now);
+            if (delay <= 0) return retry();
+          }
+          flushTimer = setTimeout(flushAudio, Math.ceil(delay));
+        }
+
         function startInput() {
+          if (audioAck) uplink = { id: ++nextAudioId, seq: 0, highest: 0, sent: 0, pending: [] };
           const node = new AudioWorkletNode(context, "voice-capture", {
             channelCount: 1,
             channelCountMode: "explicit",
@@ -909,10 +958,16 @@
             if (capture === node) turnOff("Microphone processing failed. Choose a mode to retry.");
           };
           node.port.onmessage = ({ data }) => {
-            if (capture !== node || phase !== "live" || mode !== "two-way" || document.hidden)
-              return;
+            if (capture !== node || mode !== "two-way" || document.hidden) return;
+            if (!data) return turnOff("Microphone fell behind. Choose Two-way and try again.");
             node.port.postMessage(null);
-            write({ type: "pcm", audio: btoa(String.fromCharCode(...new Uint8Array(data))) });
+            const audio = btoa(String.fromCharCode(...new Uint8Array(data)));
+            if (!uplink) {
+              if (phase === "live") write({ type: "pcm", audio });
+              return;
+            }
+            uplink.pending.push({ seq: ++uplink.seq, audio, at: performance.now() });
+            flushAudio();
           };
           lowpass.connect(node);
           if (frame === undefined) animate?.();
@@ -922,11 +977,16 @@
 
         function listen() {
           if (document.hidden) return pause();
-          if (!write({ type: "start-realtime", threadVoice, routing })) return false;
+          if (!write({ type: "start-realtime", threadVoice, routing, audioId: uplink?.id }))
+            return false;
           if (mode === "one-way" && !write({ type: "mode", mode })) return false;
           show("live", mode === "one-way" ? "Type and listen" : "Talk and listen");
           synth.hidden = !routing;
-          return true;
+          if (uplink) {
+            uplink.disconnected = undefined;
+            flushAudio();
+          }
+          return phase === "live";
         }
 
         function turnOff(message = "") {
@@ -1026,7 +1086,8 @@
             micRequest = undefined;
             mode = next;
             if (live) {
-              if (write({ type: "mode", mode })) show("live", "Talk and listen");
+              if (write({ type: "mode", mode, audioId: uplink?.id }))
+                show("live", "Talk and listen");
               return;
             }
             if (!listen()) return;
@@ -1123,6 +1184,11 @@
           ) {
             if (
               message.realtime !== true ||
+              (message.audioAck !== undefined &&
+                (message.audioAck !== true ||
+                  !message.threadVoice ||
+                  !message.heartbeat ||
+                  !message.resumeToken)) ||
               (message.heartbeat !== undefined && message.heartbeat !== true) ||
               (message.typedVoice !== undefined && message.typedVoice !== true) ||
               (message.threadVoice !== undefined && message.threadVoice !== true) ||
@@ -1148,6 +1214,7 @@
                   message.destinations !== destinations ||
                   message.routing !== routing ||
                   message.heartbeat !== heartbeat ||
+                  message.audioAck !== audioAck ||
                   message.typedVoice !== typedVoice ||
                   message.resumeToken === undefined))
             ) {
@@ -1159,6 +1226,7 @@
                 throw new Error("Invalid resume token");
               resumeToken = message.resumeToken;
             }
+            audioAck = message.audioAck;
             heartbeat = message.heartbeat;
             typedVoice = message.typedVoice;
             threadVoice = message.threadVoice;
@@ -1178,6 +1246,9 @@
               ? "Two-way sends mic audio, including nearby voices, through T3 Connect to your Mac. It saves text and timing, not audio. Claude Opus receives the text in CC-Voice. Tasks go to Astra on Bedrock in CC-Main. Both can use tools. Stop ends audio, not work."
               : threadVoice
                 ? "Two-way sends mic audio, including nearby voices, through T3 Connect to your Mac. Your Mac saves text and timing, not audio. Typed and transcribed text can reach both pinned threads. Both can use tools. " +
+                  (audioAck
+                    ? "While visible, Two-way keeps up to five seconds in memory to resend after a brief disconnect. "
+                    : "") +
                   (destinations ?? "Check the models in T3 before starting.")
                 : "In Two-way, T3 Connect sends audio to your Mac. Your Mac saves a transcript and timing, not audio. Astra on Amazon Bedrock receives the text. Calls stay separate from your T3 chat.";
             element("work").hidden = !threadVoice;
@@ -1188,6 +1259,19 @@
               phase = "confirming";
               ping();
             } else connected();
+          } else if (type === "ack" && audioAck) {
+            if (!uplink || message.audioId !== uplink.id) return;
+            if (
+              !Number.isSafeInteger(message.seq) ||
+              message.seq < 1 ||
+              message.seq > uplink.highest
+            )
+              throw new Error("Invalid audio acknowledgement");
+            while (uplink.pending.length && uplink.pending[0].seq <= message.seq) {
+              uplink.pending.shift();
+              if (uplink.sent) uplink.sent--;
+            }
+            flushAudio();
           } else if (type === "pong" && heartbeat === true) {
             heartbeatWaiting = false;
             clearTimeout(heartbeatTimer);
@@ -1237,9 +1321,10 @@
           retryUntil = undefined;
           retryDelay = 250;
           if (document.hidden) return pause();
+          flushAudio();
           if (mode !== "off" && context?.state === "running") {
             try {
-              if (mode === "two-way") startInput();
+              if (mode === "two-way" && !capture) startInput();
             } catch {
               mode = "off";
               stopAudio();
@@ -1253,7 +1338,7 @@
             mode = "off";
             stopAudio();
           }
-          show("ready", "Ready");
+          show("ready", "Ready", notice.textContent);
         }
 
         function connect() {
@@ -1266,7 +1351,7 @@
               return finish("Could not reconnect. Open a new voice link from T3.");
           }
           stalledAt = undefined;
-          show("connecting", resuming ? "Reconnecting…" : "Connecting…");
+          show("connecting", resuming ? "Reconnecting…" : "Connecting…", uplink ? buffering : "");
           try {
             socket = new WebSocket(
               new URL("/api/voice", location.href).href.replace(/^http/, "ws"),

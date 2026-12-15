@@ -593,7 +593,7 @@ voicePageTest(
 
 voicePageTest(
   "replays only outstanding audio after pong without restarting capture",
-  async ({ element, sockets, worklets, constructWorklet, getUserMedia }) => {
+  async ({ element, sockets, worklets, constructWorklet, getUserMedia, tracks }) => {
     const first = sockets[0]!;
     first.ready("b".repeat(43), true);
     await element("voice-two-way").onclick?.();
@@ -610,6 +610,8 @@ voicePageTest(
     const second = { type: "pcm", seq: 2, audio: speech };
     expect(first.sent.at(-1)).toEqual(second);
     first.onclose?.();
+    expect(tracks[0]?.enabled).toBe(true);
+    expect(element("notice").textContent).toContain("Still listening");
     capture.onmessage?.({ data: new Uint8Array(2560).fill(43).buffer });
     await vi.advanceTimersByTimeAsync(250);
     const retry = sockets[1]!;
@@ -672,6 +674,25 @@ voicePageTest(
       { type: "start-realtime", threadVoice: true, audioId },
       { type: "pcm", seq: 1, audio: Buffer.alloc(2560, 44).toString("base64") },
     ]);
+  },
+);
+
+voicePageTest(
+  "recovers a silent socket and rejects impossible acknowledgements",
+  async ({ element, sockets, tracks, worklets }) => {
+    const first = sockets[0]!;
+    first.ready("b".repeat(43), true);
+    await element("voice-two-way").onclick?.();
+    const audioId = first.sent.at(-1)?.audioId;
+    worklets[0]!.port.onmessage?.({ data: captured });
+    await vi.advanceTimersByTimeAsync(1750);
+    expect(first.close).toHaveBeenCalledOnce();
+    const resumed = sockets[1]!;
+    resumed.ready("c".repeat(43), true);
+    expect(resumed.sent.at(-1)).toEqual({ type: "pcm", seq: 1, audio: speech });
+    resumed.receive({ type: "ack", audioId, seq: 2 });
+    expect(tracks[0]?.stop).toHaveBeenCalledOnce();
+    expect(resumed.close).toHaveBeenCalledOnce();
   },
 );
 
