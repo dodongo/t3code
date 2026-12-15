@@ -122,6 +122,26 @@ describe("KeyedLock", () => {
     }),
   );
 
+  it.effect("queues the runner behind a caller holding its lock", () =>
+    Effect.gen(function* () {
+      const lock = yield* KeyedLock.make<string>();
+      const runner = yield* KeyedLock.makeRunner<string>(lock.withLock);
+      const ran = yield* Deferred.make<void>();
+      const otherRan = yield* Deferred.make<void>();
+
+      yield* lock.withLock(
+        "busy",
+        Effect.gen(function* () {
+          yield* runner.run("busy", Deferred.succeed(ran, undefined).pipe(Effect.asVoid));
+          yield* runner.run("other", Deferred.succeed(otherRan, undefined).pipe(Effect.asVoid));
+          yield* Deferred.await(otherRan);
+          assert.isFalse(yield* Deferred.isDone(ran));
+        }),
+      );
+      yield* Deferred.await(ran);
+    }),
+  );
+
   it.effect("runs the effect in the caller's scope", () =>
     Effect.gen(function* () {
       const lock = yield* KeyedLock.make<string>();

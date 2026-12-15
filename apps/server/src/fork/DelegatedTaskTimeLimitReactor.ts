@@ -38,7 +38,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
       Effect.gen(function* () {
         const timers = yield* FiberMap.make<ThreadId>();
         const updates = yield* Queue.unbounded<ThreadId>();
-        const reactions = yield* KeyedLock.makeRunner<ThreadId>();
+        const reactions = yield* KeyedLock.makeRunner<ThreadId>(deadlines.withLock);
         const tracked = new Map<ThreadId, { taskId: NodeId; stopped: Set<RunId> }>();
         const logFailure = (cause: unknown) =>
           Effect.logWarning("Delegated task time limit reaction failed", { cause });
@@ -178,10 +178,7 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
 
         while (true) {
           const threadId = yield* Queue.take(updates);
-          yield* reactions.run(
-            threadId,
-            deadlines.withLock(threadId, refresh(threadId)).pipe(Effect.catch(logFailure)),
-          );
+          yield* reactions.run(threadId, refresh(threadId).pipe(Effect.catch(logFailure)));
         }
       }),
     ),
