@@ -636,6 +636,31 @@ voicePageTest(
 );
 
 voicePageTest(
+  "stops a rejected audio stream and allows a fresh microphone on the same link",
+  async ({ element, sockets, tracks, worklets }) => {
+    const socket = sockets[0]!;
+    socket.ready("b".repeat(43), true);
+    await element("voice-two-way").onclick?.();
+    const audioId = socket.sent.at(-1)!.audioId!;
+    worklets[0]!.port.onmessage?.({ data: captured });
+    const rejection = { type: "notice", stopAudioId: audioId, text: "Repeat your last thought." };
+    socket.receive(rejection);
+    expect(tracks[0]!.stop).toHaveBeenCalledOnce();
+    expect(socket.sent.at(-1)).toEqual({ type: "stop" });
+    socket.receive({ type: "stopped" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(element("notice").textContent).toBe(rejection.text);
+    expect(sockets).toHaveLength(1);
+    await element("voice-two-way").onclick?.();
+    expect(socket.sent.at(-1)!.audioId).toBeGreaterThan(audioId);
+    socket.receive(rejection);
+    expect(tracks[1]!.enabled).toBe(true);
+    worklets[1]!.port.onmessage?.({ data: captured });
+    expect(socket.sent.at(-1)).toEqual({ type: "pcm", seq: 1, audio: speech });
+  },
+);
+
+voicePageTest(
   "flushes queued capture when socket pressure clears",
   async ({ element, sockets, worklets }) => {
     const socket = sockets[0]!;

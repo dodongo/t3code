@@ -1289,7 +1289,9 @@
             if (!speaker.value || !pitch.value || !pace.value)
               throw new Error("Invalid voice settings");
           } else if (type === "notice" && typeof text === "string") {
-            if (phase === "live") notice.textContent = text;
+            if (audioAck && message.stopAudioId !== undefined) {
+              if (uplink && message.stopAudioId === uplink.id) turnOff(text);
+            } else if (phase === "live") notice.textContent = text;
           } else if (type === "pcm" && typeof message.audio === "string") {
             if (phase !== "live" || document.hidden) return;
             const bytes = Uint8Array.from(atob(message.audio), (byte) => byte.charCodeAt(0));
