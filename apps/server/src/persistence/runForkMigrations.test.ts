@@ -59,6 +59,7 @@ const verifyUpgrade = (legacy: boolean) =>
     const ledger = yield* sql`SELECT * FROM fork_sql_migrations`;
     assert.deepEqual(yield* sql`SELECT name FROM fork_sql_migrations`, [
       { name: "DelegatedFollowupOwnership" },
+      { name: "DelegatedTaskDeadlines" },
     ]);
     assert.deepEqual(
       yield* sql`SELECT * FROM fork_followup_ownership`,
@@ -108,6 +109,19 @@ const verifyUpgrade = (legacy: boolean) =>
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("runMigrations", () => {
+  it.effect("adds deadlines once to an existing fork database", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE fork_sql_migrations (name TEXT PRIMARY KEY, created_at TEXT NOT NULL) WITHOUT ROWID`;
+      yield* sql`INSERT INTO fork_sql_migrations VALUES ('DelegatedFollowupOwnership', CURRENT_TIMESTAMP)`;
+      yield* runForkMigrations();
+      yield* sql`INSERT INTO fork_task_deadlines VALUES ('task', 1800000000123)`;
+      yield* runForkMigrations();
+      assert.deepEqual(yield* sql`SELECT * FROM fork_task_deadlines`, [
+        { task_id: "task", deadline_ms: 1800000000123 },
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect.each([upstreamHead - 1, upstreamHead])(
     "refuses unknown fork migrations before writing at upstream migration %i",
     (head) =>
