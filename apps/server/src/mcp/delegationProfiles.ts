@@ -65,7 +65,7 @@ export function resolveDelegationRoute(
 }
 
 export function profileProviderInstance(
-  profile: DelegationSettings["profiles"][string],
+  profile: Pick<DelegationSettings["profiles"][string], "model" | "providerInstanceId">,
   override: string | undefined,
 ): ProviderInstanceId | undefined {
   if (override === undefined) return profile.providerInstanceId;
@@ -79,7 +79,7 @@ export function profileProviderInstance(
 export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(function* (input: {
   readonly provider: ServerProvider;
   readonly model: string;
-  readonly profile: DelegationSettings["profiles"][string];
+  readonly profile: Pick<DelegationSettings["profiles"][string], "model" | "options">;
 }): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
   const { provider, profile } = input;
   const desired = profile.options?.thinking;

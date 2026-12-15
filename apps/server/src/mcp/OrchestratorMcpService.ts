@@ -4,7 +4,7 @@ import { cancelLocalTask } from "../fork/mcp/taskCancellation.ts";
 import { makeWorkspaceModels } from "../fork/mcp/workspaceModels.ts";
 import { makeDelegationWorkspace } from "../fork/mcp/delegationWorkspace.ts";
 import { delegatedPrompt, verifyDelegationUserWords } from "../fork/mcp/delegatedPrompt.ts";
-import { makeProfileDelegation } from "../fork/mcp/profileDelegation.ts";
+import { makeProfileDelegation, type ResolvedTarget } from "../fork/mcp/profileDelegation.ts";
 import {
   CommandId,
   ProviderDriverKind,
@@ -12,7 +12,6 @@ import {
   idleCompactionOf,
   isProviderAvailable,
   MessageId,
-  type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestrationV2ForceStopThreadResult,
@@ -198,11 +197,6 @@ function promptTitle(prompt: string): string {
     title += segment;
   }
   return title;
-}
-
-interface ResolvedTarget {
-  readonly modelSelection: ModelSelection;
-  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
 
 type TerminalTaskStatus = Extract<
@@ -2014,6 +2008,7 @@ const make = Effect.gen(function* () {
     }
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+      slug: advertised?.slug ?? model,
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
@@ -2022,6 +2017,7 @@ const make = Effect.gen(function* () {
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
   const profiles = yield* makeProfileDelegation({
     providerConstraints,
+    resolveTarget,
     resolveInWorkspace,
     parentWorkspaceCwd,
     loadOrchestrationCapableInstanceIds,
@@ -2899,7 +2895,7 @@ const make = Effect.gen(function* () {
         callerProfileName: parent?.thread.delegationProfile,
         providers,
         orchestrationCapableInstanceIds,
-        projectId: parent?.thread.projectId,
+        parent,
         runtimeMode: limits.runtimeMode,
       });
       const inherited = parent?.thread.modelSelection;
@@ -3064,33 +3060,17 @@ const make = Effect.gen(function* () {
           "Delegated tasks require an active run owned by this MCP provider session.",
         );
       }
-      const mainDefault = settings.defaultModelSelection;
-      const mainTarget =
-        mainDefault == null
-          ? undefined
-          : {
-              providerInstanceId: mainDefault.instanceId,
-              model: mainDefault.model,
-              options: mainDefault.options ?? [],
-            };
-      const noMainDefault = failure("provider_unavailable", "Settings name no main default model.");
+      const childProfileName = profileName ?? callerProfileName;
+      const childProfile = profiled?.profile ?? callerProfile;
       const persistent = profiles.persistentReuse({
         input,
         scope,
         callerProfileName,
-        childProfileName: profileName ?? callerProfileName,
-        childProfile: profiled?.profile ?? callerProfile,
+        childProfileName,
+        childProfile,
         settings,
         replay,
         parentRun,
-        mainDefault: (cwd) =>
-          mainTarget === undefined
-            ? noMainDefault
-            : loadProviders.pipe(
-                Effect.flatMap((providers) =>
-                  resolveTargetRechecking({ parent, target: mainTarget, providers, cwd }),
-                ),
-              ),
       });
       if (persistent !== undefined) {
         const receipt = yield* persistent.check(false);
@@ -3099,39 +3079,35 @@ const make = Effect.gen(function* () {
       }
       const providers = yield* loadProviders;
       const cwd = requestedCwd ?? (yield* parentWorkspaceCwd(parent));
-      const resolveFor = Effect.fn("OrchestratorMcpService.resolveChildTarget")(function* (
-        target: OrchestratorMcpTarget | undefined,
-      ) {
-        const resolved = yield* resolveTargetRechecking({ parent, target, providers, cwd });
-        const runtimeMode = yield* resolveRuntimeMode(
-          parent.thread.runtimeMode,
-          input.runtimeMode,
-          resolved,
-        );
-        return { modelSelection: resolved.modelSelection, runtimeMode };
-      });
-      const { modelSelection, runtimeMode, fallbackNotice } = yield* profiles.withProfileFallback({
-        profileName: profileName ?? callerProfileName,
-        own:
-          profiled === undefined
-            ? resolveFor(input.target)
-            : profiles.resolveTarget({
-                profile: profiled.profile,
-                modelOverride: input.target?.model,
-                providers,
-                settings,
-                projectId: parent.thread.projectId,
-                cwd,
-                parentRuntimeMode: parent.thread.runtimeMode,
-                requestedRuntimeMode: input.runtimeMode,
-              }),
-        fallback:
-          input.target?.model !== undefined
-            ? undefined
-            : mainTarget === undefined
-              ? noMainDefault
-              : resolveFor(mainTarget),
-      });
+      const inherited = resolveTargetRechecking({ parent, target: input.target, providers, cwd });
+      const { modelSelection, runtimeMode, fallbackNotice } = yield* childProfileName ===
+        undefined || childProfile === undefined
+        ? Effect.gen(function* () {
+            const target = yield* inherited;
+            const runtimeMode = yield* resolveRuntimeMode(
+              parent.thread.runtimeMode,
+              input.runtimeMode,
+              target,
+            );
+            return {
+              modelSelection: target.modelSelection,
+              runtimeMode,
+              fallbackNotice: undefined,
+            };
+          })
+        : profiles.resolvePreferences({
+            profileName: childProfileName,
+            profile: childProfile,
+            settings,
+            parent,
+            providers,
+            adapters: yield* loadOrchestrationCapableInstanceIds(),
+            refresh: { cwd },
+            runtimeMode: parent.thread.runtimeMode,
+            requestedRuntimeMode: input.runtimeMode,
+            target: input.target,
+            ...(profiled === undefined ? { inherited } : {}),
+          });
       const interactionMode = parent.thread.interactionMode;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (

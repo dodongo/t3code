@@ -912,6 +912,8 @@ const OrchestratorMcpProfileCapability = Schema.Struct({
   model: delegationProfileFields.model,
   providerInstanceId: Schema.NullOr(ProviderInstanceId),
   options: delegationProfileFields.options.schema,
+  fallbacks: delegationProfileFields.fallbacks,
+  selectedFallback: Schema.optionalKey(ModelSelection),
   checkout: delegationProfileFields.checkout,
   deniedSkillCount: NonNegativeInt,
   canRunChildTask: Schema.Boolean,

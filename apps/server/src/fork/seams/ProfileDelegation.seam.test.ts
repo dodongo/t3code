@@ -12,6 +12,7 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpFailure,
   type DelegationSettings,
+  type ModelSelection,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -501,6 +502,38 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.equal(unadvertisedThinking.code, "model_unavailable");
         assert.include(unadvertisedThinking.message, "does not advertise thinking max");
         assert.deepEqual(refreshed, [pi, pi]);
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              worker: {
+                ...worker,
+                model: "openai:openai-alias",
+                excludedModels: ["openai-test:stable"],
+                fallbacks: [
+                  { model: "google:gemini-test", options: { thinking: "max" } },
+                  { model: "anthropic:claude-test", options: { thinking: "high" } },
+                ],
+              },
+            },
+          },
+        });
+        const alternate = yield* start({});
+        assert.equal(alternate.providerInstanceId, claude);
+        assert.deepEqual(alternate.options, [{ id: "effort", value: "high" }]);
+        assert.include(alternate.notice ?? "", `excludes ${piModel}`);
+        assert.include(alternate.notice ?? "", "does not advertise thinking max");
+        assert.deepEqual(
+          (yield* service.capabilities(caller, { profile: "worker" })).profiles?.[0]
+            ?.selectedFallback,
+          {
+            instanceId: claude,
+            model: "claude-test",
+            options: [{ id: "effort", value: "high" }],
+          },
+        );
+        yield* settings.updateSettings({ delegation });
 
         yield* settings.updateSettings({
           projectSettingsOverrides: {
@@ -519,7 +552,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.deepEqual(disabledProfile.profiles?.[0]?.constraints, [
           "Provider instance pi-bedrock is disabled for this project.",
         ]);
-        assert.include(disabled.message, "fallback to the main default model failed");
+        assert.equal(disabled.message, disabledProfile.profiles?.[0]?.constraints[0]);
 
         yield* settings.updateSettings({
           delegation: { ...delegation, providerByVendor: { openai: claude } },
@@ -574,7 +607,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           assert.lengthOf(constraints, 1);
           assert.include(invalidReviewer.message, constraints.join(""));
         }
-        assert.lengthOf(dispatched, 14);
+        assert.lengthOf(dispatched, 15);
       }).pipe(Effect.provide(serviceLayer));
     }),
   );
@@ -735,6 +768,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 : Effect.die("A delegate in an existing folder must skip setup"),
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
+            refreshWorkspaceSnapshot: () => Effect.succeed([]),
             getProviders: Effect.succeed(
               [
                 { instanceId, driver },
@@ -783,7 +817,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               Effect.tap(() => Ref.getAndSet(beforeProviderRead, Effect.void).pipe(Effect.flatten)),
             ),
           }),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedNone,
+            workspaceScanDirectory: Effect.succeed,
+          }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -800,7 +837,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const sink = yield* EventSink.EventSinkV2;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const startParent = (parentThreadId: ThreadId) =>
+      const startParent = (parentThreadId: ThreadId, selection: ModelSelection = modelSelection) =>
         Effect.gen(function* () {
           yield* orchestration.dispatch({
             type: "thread.create",
@@ -808,7 +845,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             threadId: parentThreadId,
             projectId,
             title: "Parent",
-            modelSelection,
+            modelSelection: selection,
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: "parent-branch",
@@ -1210,12 +1247,80 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
   );
 
   it.effect(
-    "delegateTask: an unavailable profile falls back to the main default model, including one a child inherits",
+    "delegateTask: picks the first available model and its own reasoning on a shared driver",
+    () =>
+      Effect.gen(function* () {
+        const unavailable = yield* Ref.make(["gpt-5.4"]);
+        const { service, scope, serverSettings, otherPi } = yield* delegationFixture.pipe(
+          Effect.provideService(ForkHooks, {
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+            profileUnavailable: ({ model }) =>
+              Ref.get(unavailable).pipe(
+                Effect.map((models) => (models.includes(model) ? "Cooling down." : undefined)),
+              ),
+          }),
+        );
+        const { delegation } = yield* serverSettings.getSettings;
+        yield* serverSettings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              shared: {
+                ...delegation.profiles.shared!,
+                options: { thinking: "xhigh" },
+                fallbacks: [
+                  { model: "anthropic:not-mapped" },
+                  { model: "openai:gpt-6-sol", options: { thinking: "medium" } },
+                  { model: "openai:gpt-6-astra", providerInstanceId: otherPi },
+                ],
+              },
+            },
+          },
+        });
+        const request = { task: "Inspect", userWords: delegationUserWords, profile: "shared" };
+        const capability = (yield* service.capabilities(client, { profile: "shared" }))
+          .profiles?.[0];
+        assert.isTrue(capability?.canRunChildTask);
+        assert.deepEqual(capability?.selectedFallback, {
+          instanceId: ProviderInstanceId.make("pi"),
+          model: "gpt-6-sol",
+          options: [{ id: "thinking", value: "medium" }],
+        });
+        assert.equal(capability?.fallbacks?.[1]?.model, "openai:gpt-6-sol");
+        const first = yield* service.delegateTask(scope, request);
+        assert.equal(first.providerInstanceId, "pi");
+        assert.equal(first.model, "gpt-6-sol");
+        assert.deepEqual(first.options, [{ id: "thinking", value: "medium" }]);
+        assert.include(first.notice ?? "", "gpt-6-sol");
+        const pinned = yield* service
+          .delegateTask(scope, {
+            ...request,
+            target: { model: "openai:gpt-5.4" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(pinned.code, "provider_unavailable");
+        yield* Ref.set(unavailable, ["gpt-5.4", "gpt-6-sol"]);
+        const next = yield* service.delegateTask(scope, request);
+        assert.equal(next.providerInstanceId, otherPi);
+        assert.equal(next.model, "gpt-6-astra");
+        assert.deepEqual(next.options, []);
+        yield* Ref.set(unavailable, []);
+        const restored = yield* service.delegateTask(scope, request);
+        assert.isUndefined(restored.notice);
+        assert.deepEqual(restored.options, [{ id: "thinking", value: "xhigh" }]);
+      }),
+  );
+
+  it.effect(
+    "delegateTask: falls back to the active main selection, including for nested tasks",
     () =>
       Effect.gen(function* () {
         const reason = yield* Ref.make<string | undefined>(undefined);
         const asked = yield* Ref.make<ReadonlyArray<string>>([]);
-        const { scope, service, orchestration, worker, serverSettings, otherPi } =
+        const { startParent, service, orchestration, worker, serverSettings, otherPi } =
           yield* delegationFixture.pipe(
             Effect.provideService(ForkHooks, {
               agentWorkspace: ForkHooks.keepAgentWorktree,
@@ -1223,7 +1328,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               beforeQueuedDelivery: () => Effect.void,
               profileUnavailable: ({ profile, providerInstanceId }) =>
                 Ref.update(asked, (prior) => [...prior, `${profile}@${providerInstanceId}`]).pipe(
-                  Effect.andThen(Ref.get(reason)),
+                  Effect.andThen(
+                    providerInstanceId === instanceId ? Effect.undefined : Ref.get(reason),
+                  ),
                 ),
               runtimeInstructions: () => Effect.undefined,
             }),
@@ -1236,16 +1343,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 .getThreadProjection(childThreadId)
                 .pipe(Effect.map(({ thread }) => thread.modelSelection));
 
-        const noDefault = yield* Effect.flip(
-          Ref.set(reason, "Neon is down.").pipe(
-            Effect.andThen(service.delegateTask(scope, request)),
-          ),
-        );
-        assert.equal(
-          noDefault.message,
-          "Profile shared is unavailable (Neon is down.), and its fallback to the main default model failed: Settings name no main default model.",
-        );
-
+        const main = { ...modelSelection, options: [{ id: "thinking", value: "medium" }] };
+        const scope = yield* startParent(ThreadId.make("thread:current-main"), main);
+        yield* Ref.set(reason, "Neon is down.");
         yield* serverSettings.updateSettings({
           defaultModelSelection: {
             instanceId: otherPi,
@@ -1254,22 +1354,16 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           },
         });
         const fellBack = yield* service.delegateTask(scope, request);
-        assert.equal(
-          fellBack.notice,
-          `PROFILE FALLBACK: shared is unavailable, so this child runs on the main default model gpt-6-astra (${otherPi}). Neon is down. Report shared as unavailable.`,
-        );
-        assert.deepEqual(yield* model(fellBack.childThreadId), {
-          instanceId: otherPi,
-          model: "gpt-6-astra",
-          options: [{ id: "thinking", value: "xhigh" }],
-        });
+        assert.include(fellBack.notice ?? "", "current Main, gpt-5.4 (codex)");
+        assert.include(fellBack.notice ?? "", "Neon is down.");
+        assert.deepEqual(yield* model(fellBack.childThreadId), main);
         const fallbackChild = yield* orchestration.getThreadProjection(fellBack.childThreadId!);
         assert.equal(fallbackChild.thread.delegationProfile, "shared");
         const chosen = yield* Effect.flip(
           service.delegateTask(scope, { ...request, target: { model: "openai:gpt-5.4" } }),
         );
         assert.equal(chosen.code, "provider_unavailable");
-        assert.equal(chosen.message, "Profile shared is unavailable: Neon is down.");
+        assert.include(chosen.message, "Neon is down.");
 
         yield* Ref.set(reason, undefined);
         const malformed = yield* Effect.flip(
@@ -1293,7 +1387,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.equal((yield* model(own.childThreadId)).instanceId, "pi");
         assert.deepEqual(yield* Ref.get(asked), [
           "shared@pi",
-          "shared@pi",
+          "shared@codex",
           "shared@pi",
           "shared@pi",
         ]);
@@ -1318,8 +1412,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           task: "Nested",
           userWords: delegationUserWords,
         });
-        assert.match(nested.notice ?? "", /^PROFILE FALLBACK: shared is unavailable/);
-        assert.equal((yield* model(nested.childThreadId)).instanceId, otherPi);
+        assert.include(nested.notice ?? "", "current Main");
+        assert.deepEqual(yield* model(nested.childThreadId), main);
 
         const { delegation } = yield* serverSettings.getSettings;
         yield* serverSettings.updateSettings({
@@ -1333,16 +1427,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         });
         yield* Ref.set(reason, undefined);
         const unmapped = yield* service.delegateTask(scope, request);
-        assert.equal(
-          unmapped.notice,
-          `PROFILE FALLBACK: shared is unavailable, so this child runs on the main default model gpt-6-astra (${otherPi}). No provider instance is mapped for anthropic. Report shared as unavailable.`,
-        );
-        assert.equal((yield* model(unmapped.childThreadId)).instanceId, otherPi);
+        assert.include(unmapped.notice ?? "", "No provider instance is mapped for anthropic.");
+        assert.deepEqual(yield* model(unmapped.childThreadId), main);
       }),
   );
 
   it.effect(
-    "delegateTask: moves the persistent child of an unavailable profile to the main default model",
+    "delegateTask: moves the persistent child to its next available preference and back",
     () =>
       Effect.gen(function* () {
         const reason = yield* Ref.make<string | undefined>(undefined);
@@ -1352,12 +1443,29 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               agentWorkspace: ForkHooks.keepAgentWorktree,
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: () => Effect.void,
-              profileUnavailable: () => Ref.get(reason),
+              profileUnavailable: ({ providerInstanceId }) =>
+                providerInstanceId === "pi" ? Ref.get(reason) : Effect.undefined,
               runtimeInstructions: () => Effect.undefined,
             }),
           );
+        const { delegation } = yield* serverSettings.getSettings;
         yield* serverSettings.updateSettings({
-          defaultModelSelection: { instanceId: otherPi, model: "gpt-6-astra" },
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              advisor: {
+                ...delegation.profiles.advisor!,
+                fallbacks: [
+                  {
+                    model: "openai:gpt-6-astra",
+                    providerInstanceId: otherPi,
+                    options: { thinking: "medium" },
+                  },
+                ],
+              },
+            },
+          },
         });
         const request = { task: "Review", userWords: delegationUserWords, profile: "advisor" };
         const { taskId, childThreadId, childRunId } = yield* service.delegateTask(scope, request);
@@ -1401,10 +1509,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
 
         yield* Ref.set(reason, "Neon is down.");
         const fellBack = yield* service.delegateTask(scope, request).pipe(Effect.flip);
-        assert.match(
-          fellBack.message,
-          /^PROFILE FALLBACK: advisor is unavailable, so this child runs on the main default model gpt-6-astra \(pi_other\)\. Neon is down\. Report advisor as unavailable\. Profile advisor already has a child thread\. Reuse it with t3_thread_send/,
-        );
+        assert.include(fellBack.message, "fallback 1, gpt-6-astra (pi_other)");
+        assert.include(fellBack.message, "Reuse it with t3_thread_send");
+        const updated = yield* orchestration.getThreadProjection(childThreadId);
+        assert.deepEqual(updated.thread.modelSelection.options, [
+          { id: "thinking", value: "medium" },
+        ]);
+        assert.lengthOf(updated.runs, 1);
         assert.equal(yield* instance, otherPi);
 
         yield* Ref.set(reason, undefined);
@@ -1442,8 +1553,32 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           userWords: delegationUserWords,
           profile: "shared",
         });
-        assert.equal(child.providerInstanceId, otherPi);
-        assert.match(child.notice ?? "", /^PROFILE FALLBACK: shared is unavailable/);
+        assert.equal(child.providerInstanceId, instanceId);
+        assert.include(child.notice ?? "", "current Main");
+        yield* serverSettings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              shared: {
+                ...delegation.profiles.shared!,
+                model: "anthropic:claude-test",
+                excludedModels: [modelSelection.model],
+              },
+            },
+          },
+        });
+        const excluded = yield* service
+          .delegateTask(scope, {
+            task: "Review",
+            userWords: delegationUserWords,
+            profile: "shared",
+          })
+          .pipe(Effect.flip);
+        assert.include(excluded.message, "excludes gpt-5.4");
+        const capability = (yield* service.capabilities(scope, { profile: "shared" }))
+          .profiles?.[0];
+        assert.isFalse(capability?.canRunChildTask);
+        assert.include(capability?.constraints[0] ?? "", "excludes gpt-5.4");
       }),
   );
 
@@ -1746,6 +1881,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     "drifted",
     "undrifted",
     "option-only drift",
+    "available fallback",
     "unprofiled",
     "normalized Antigravity",
     "Antigravity thinking edit",
@@ -1799,6 +1935,22 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             },
           });
           yield* worker.drain();
+        }
+        if (scenario === "available fallback") {
+          const { delegation } = yield* serverSettings.getSettings;
+          yield* serverSettings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: {
+                ...delegation.profiles,
+                advisor: {
+                  ...advisor,
+                  model: "openai:not-installed",
+                  fallbacks: [{ model: advisor.model }],
+                },
+              },
+            },
+          });
         }
         if (scenario === "Antigravity drift") {
           const { delegation } = yield* serverSettings.getSettings;

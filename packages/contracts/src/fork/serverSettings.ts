@@ -61,12 +61,25 @@ export const SkillName = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*)*$/),
 );
 
+const modelPreference = Schema.Struct({
+  model: Schema.toEncoded(DelegationModelReferenceParts),
+  providerInstanceId: Schema.optionalKey(ProviderInstanceId),
+  options: Schema.optionalKey(DelegationProfileOptions),
+});
+
 const DelegationProfile = rejectUnknownProfileFields(
   Schema.Struct({
     ...delegationInstructionFields,
-    model: Schema.toEncoded(DelegationModelReferenceParts),
-    providerInstanceId: Schema.optionalKey(ProviderInstanceId),
-    options: Schema.optionalKey(DelegationProfileOptions),
+    ...modelPreference.fields,
+    fallbacks: Schema.optionalKey(
+      Schema.Array(rejectUnknownProfileFields(modelPreference)).check(Schema.isMaxLength(16)),
+    ),
+    excludedModels: Schema.optionalKey(
+      Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(512))).check(
+        Schema.isMaxLength(64),
+        Schema.isUnique(),
+      ),
+    ),
     deniedSkills: Schema.Array(SkillName).check(Schema.isMaxLength(256), Schema.isUnique()),
     environment: Schema.optionalKey(
       Schema.Record(
