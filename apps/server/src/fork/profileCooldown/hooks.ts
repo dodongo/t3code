@@ -32,12 +32,13 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
   const store = yield* ForkReadModel;
   const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = Effect.fn(
     "ProfileCooldown.profileUnavailable",
-  )(function* ({ profile, providerInstanceId }) {
+  )(function* ({ profile, providerInstanceId, model }) {
     const now = yield* DateTime.now;
     const { ended, latestActiveAt } = yield* store
       .recentProfileOutcomes({
         profile,
         providerInstanceId,
+        model,
         limit: OUTCOMES_READ,
         activeSince: DateTime.subtract(now, { milliseconds: COOLDOWN_MAX_MS }),
       })
@@ -85,7 +86,7 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
       parentThreadId,
     }) {
       if (profile === undefined || parentThreadId === null || !CHECKED_KINDS.has(kind)) return;
-      const { providerInstanceId } = yield* store
+      const { providerInstanceId, model } = yield* store
         .thread(targetThreadId)
         .pipe(
           Effect.mapError(
@@ -93,10 +94,10 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
               new ForkRefusal({ message: `Unable to read the target thread: ${error.message}` }),
           ),
         );
-      const reason = yield* profileUnavailable({ profile, providerInstanceId });
+      const reason = yield* profileUnavailable({ profile, providerInstanceId, model });
       if (reason === undefined) return;
       return yield* new ForkRefusal({
-        message: `PROFILE UNAVAILABLE: ${profile} cannot take this message on its own model. ${reason} Start a new delegate_task for this work instead, which T3 runs on the main model.`,
+        message: `PROFILE UNAVAILABLE: ${profile} cannot take this message on its own model. ${reason} Start a new delegate_task for this work instead, which T3 runs on the next available model.`,
       });
     }),
   } satisfies Pick<ForkHooks["Service"], "beforeAgentRun" | "profileUnavailable">;

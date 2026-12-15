@@ -48,7 +48,12 @@ function withHooks<A, E>(
         runs: [],
         profileOutcomes: outcomes,
         ...(activeAt === undefined ? {} : { latestActiveAt: at(activeAt) }),
-        thread: { profile: "reviewer-neon", parentThreadId: parent, providerInstanceId: instance },
+        thread: {
+          profile: "reviewer-neon",
+          parentThreadId: parent,
+          providerInstanceId: instance,
+          model: "gemini",
+        },
       }),
     ),
     ServerSettingsService.layerTest({}),
@@ -64,7 +69,11 @@ const reason = (outcomes: ReadonlyArray<ProfileRunOutcome>, minutes: number, act
     outcomes,
     minutes,
     (hooks) =>
-      hooks.profileUnavailable!({ profile: "reviewer-neon", providerInstanceId: instance }),
+      hooks.profileUnavailable!({
+        profile: "reviewer-neon",
+        providerInstanceId: instance,
+        model: "gemini",
+      }),
     activeAt,
   );
 
@@ -137,7 +146,7 @@ describe("makeProfileCooldownHooks", () => {
           ),
         );
       expect(yield* send([failed(0)], 0.5)).toMatch(
-        /^PROFILE UNAVAILABLE: reviewer-neon cannot take this message on its own model\. Its last run on antigravity failed .* Start a new delegate_task for this work instead, which T3 runs on the main model\.$/,
+        /^PROFILE UNAVAILABLE: reviewer-neon cannot take this message on its own model\. Its last run on antigravity failed .* Start a new delegate_task for this work instead, which T3 runs on the next available model\.$/,
       );
       expect(yield* send([failed(0)], 1)).toBeUndefined();
       expect(yield* send([failed(0)], 0.5, "delegateReuse")).toBeUndefined();

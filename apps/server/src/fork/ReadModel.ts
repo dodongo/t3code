@@ -43,6 +43,7 @@ export class ForkReadModel extends Context.Service<
         readonly parentThreadId: ThreadId | null;
         readonly isDelegatedChild: boolean;
         readonly providerInstanceId: ProviderInstanceId;
+        readonly model: string;
       },
       Error
     >;
@@ -69,6 +70,7 @@ export class ForkReadModel extends Context.Service<
     readonly recentProfileOutcomes: (input: {
       readonly profile: string;
       readonly providerInstanceId: ProviderInstanceId;
+      readonly model: string;
       readonly limit: number;
       readonly activeSince: DateTime.Utc;
     }) => Effect.Effect<
@@ -92,6 +94,7 @@ export class ForkReadModel extends Context.Service<
             profile: thread.delegationProfile,
             parentThreadId: thread.lineage.parentThreadId,
             isDelegatedChild: thread.lineage.relationshipToParent === "subagent",
+            model: thread.modelSelection.model,
             providerInstanceId: thread.modelSelection.instanceId,
           };
         }),
@@ -201,6 +204,7 @@ export class ForkReadModel extends Context.Service<
         recentProfileOutcomes: Effect.fn("ForkReadModel.recentProfileOutcomes")(function* ({
           profile,
           providerInstanceId,
+          model,
           limit,
           activeSince,
         }) {
@@ -208,7 +212,9 @@ export class ForkReadModel extends Context.Service<
             t.deleted_at IS NULL
             AND json_valid(t.payload_json)
             AND json_extract(t.payload_json, '$.delegationProfile') = ${profile}`;
-          const onInstance = sql`COALESCE(r.provider_instance_id, r.provider) = ${providerInstanceId}`;
+          const onModel = sql`COALESCE(r.provider_instance_id, r.provider) = ${providerInstanceId}
+            AND json_valid(r.payload_json)
+            AND json_extract(r.payload_json, '$.modelSelection.model') = ${model}`;
           const rows = yield* sql<{
             readonly status: "completed" | "failed";
             readonly at: string;
@@ -219,7 +225,7 @@ export class ForkReadModel extends Context.Service<
               FROM orchestration_v2_projection_threads t
               CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 ON r.thread_id = t.thread_id AND r.status IN ('completed', 'failed')
-              WHERE ${profileThread} AND ${onInstance} AND r.completed_at IS NOT NULL
+              WHERE ${profileThread} AND ${onModel} AND r.completed_at IS NOT NULL
               ORDER BY r.completed_at DESC LIMIT ${limit}
             )
             SELECT status, at,
@@ -237,7 +243,7 @@ export class ForkReadModel extends Context.Service<
             FROM orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_recovery_idx
             CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
             WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-              AND ${onInstance}
+              AND ${onModel}
               AND r.requested_at >= ${DateTime.formatIso(activeSince)}
               AND ${profileThread}
           `.pipe(readOnly);

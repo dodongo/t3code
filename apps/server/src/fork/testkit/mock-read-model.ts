@@ -11,6 +11,7 @@ export function mockReadModel(input: {
     readonly profile: string;
     readonly parentThreadId: Parameters<ForkReadModel["Service"]["thread"]>[0];
     readonly providerInstanceId?: ProviderInstanceId;
+    readonly model?: string;
   };
 }): ForkReadModel["Service"] {
   return {
@@ -19,6 +20,7 @@ export function mockReadModel(input: {
         profile: input.thread?.profile,
         parentThreadId: input.thread?.parentThreadId ?? null,
         isDelegatedChild: input.thread !== undefined,
+        model: input.thread?.model ?? "test-model",
         providerInstanceId: input.thread?.providerInstanceId ?? ProviderInstanceId.make("pi"),
       }),
     latestParentThreadSendAt: () => Effect.succeed(null),
