@@ -33,11 +33,12 @@ it.effect(
         status: string,
         requestedAt: string,
         completedAt: string | null,
-        provider = "antigravity",
+        provider = "pi",
+        model = "amazon-bedrock/opus",
       ) => sql`
         INSERT INTO orchestration_v2_projection_runs
           (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json, provider_instance_id)
-        VALUES (${id}, ${threadId}, ${ordinal}, 'legacy', ${status}, ${requestedAt}, ${completedAt}, '{}', ${provider})`;
+        VALUES (${id}, ${threadId}, ${ordinal}, 'legacy', ${status}, ${requestedAt}, ${completedAt}, ${JSON.stringify({ modelSelection: { instanceId: provider, model } })}, ${provider})`;
       const minute = (value: number) => `2026-01-01T00:${String(value).padStart(2, "0")}:00.000Z`;
       yield* run("a-1", "neon-a", 1, "completed", minute(0), minute(1));
       yield* run("a-2", "neon-a", 2, "failed", minute(2), minute(4));
@@ -52,6 +53,8 @@ it.effect(
       yield* run("b-3", "neon-b", 3, "completed", minute(6), minute(7), "claudeAgent");
       yield* run("deleted-1", "neon-deleted", 1, "failed", minute(5), minute(6));
       yield* run("worker-1", "worker", 1, "failed", minute(6), minute(7));
+      yield* run("b-4", "neon-b", 4, "completed", minute(8), minute(9), "pi", "openai-codex/gpt");
+      yield* run("b-5", "neon-b", 5, "running", minute(10), null, "pi", "openai-codex/gpt");
       const item = (
         id: string,
         runId: string,
@@ -73,13 +76,17 @@ it.effect(
           (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
         VALUES ('broken', 'project', 'title', 'pi', 'full-access', 'default', '2026-01-01', '2026-01-01', 'not json')`;
 
-      const read = (limit: number) =>
+      const read = (limit: number, model = "amazon-bedrock/opus") =>
         store.recentProfileOutcomes({
           profile: "reviewer-neon",
-          providerInstanceId: ProviderInstanceId.make("antigravity"),
+          providerInstanceId: ProviderInstanceId.make("pi"),
+          model,
           limit,
           activeSince: DateTime.makeUnsafe(minute(2)),
         });
+      const codex = yield* read(3, "openai-codex/gpt");
+      expect(codex.ended.map(({ status }) => status)).toEqual(["completed"]);
+      expect(codex.latestActiveAt && DateTime.formatIso(codex.latestActiveAt)).toBe(minute(10));
       const { ended, latestActiveAt } = yield* read(3);
       expect(
         ended.map(({ status, at, failure }) => [status, DateTime.formatIso(at), failure?.message]),

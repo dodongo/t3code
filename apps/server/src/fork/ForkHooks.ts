@@ -74,6 +74,7 @@ interface ForkHooksShape {
   readonly profileUnavailable?: (input: {
     readonly profile: string;
     readonly providerInstanceId: ProviderInstanceId;
+    readonly model: string;
   }) => Effect.Effect<string | undefined, ForkRefusal>;
   /** The variables a delegation profile sets in its sessions, or undefined for none. */
   readonly profileEnvironment?: (
