@@ -620,7 +620,6 @@ export interface OrchestratorV2Shape {
   readonly getWorkspaceMoveBlocker: (
     records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
   ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
-  readonly awaitLatestRunCapture: (threadId: ThreadId) => Effect.Effect<void, OrchestratorV2Error>;
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
@@ -2079,6 +2078,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
     }
     return false;
+  });
+
+  const runtimeBackgroundProviderThreads = Effect.fn(
+    "Orchestrator.runtimeBackgroundProviderThreads",
+  )(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
+    excluding?: ReadonlySet<OrchestrationV2ProviderThread["id"]>,
+  ) {
+    return yield* Effect.filter(projection.providerThreads, (thread) => {
+      if (excluding?.has(thread.id) === true) return Effect.succeed(false);
+      const session = projection.providerSessions.find(
+        (candidate) =>
+          candidate.id === thread.providerSessionId &&
+          candidate.status !== "stopped" &&
+          candidate.status !== "error",
+      );
+      return session === undefined
+        ? Effect.succeed(false)
+        : sessionHasBackgroundWork(session, [thread]);
+    });
   });
 
   // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
@@ -5019,18 +5038,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* reject("The thread started new work after requesting the move.");
     }
     if (
-      threadHasUnfinishedWork({
-        runs: records.runs.filter((run) => run.status !== "queued" || run.queueHeld !== true),
-        runtimeRequests: records.runtimeRequests,
-      }) ||
       (shell?.pendingBackgroundTasks?.length ?? 0) > 0 ||
       (shell?.runningSubagentCount ?? 0) > 0
     ) {
       return "unfinished-work" as const;
     }
-    return (yield* hasUnsettledCheckpointCapture(command.threadId))
-      ? ("checkpoint-capture" as const)
-      : null;
+    const blocker = yield* getWorkspaceMoveBlocker({
+      ...records,
+      runs: records.runs.filter((run) => run.status !== "queued" || run.queueHeld !== true),
+    });
+    if (blocker === "unfinished-work") return blocker;
+    const providerContext = yield* loadProjectionForCommand(
+      command,
+      ["providerSessions", "providerThreads"],
+      { omitSettledSubagentRecords: true },
+    );
+    return (yield* runtimeBackgroundProviderThreads(providerContext)).length > 0
+      ? ("unfinished-work" as const)
+      : blocker;
   });
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
@@ -16589,13 +16614,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const records = yield* loadProjectionForCommand(
       command,
-      ["runs", "providerThreads", "subagents"],
+      ["runs", "providerThreads", "providerSessions", "subagents"],
       {
         stopRunIds: turnItems.flatMap((item) => (item.runId === null ? [] : [item.runId])),
       },
     );
     const projection = { ...records, turnItems };
     if (projection.thread.deletedAt !== null) return undefined;
+    const stopRuntimeBackgroundWork = Effect.gen(function* () {
+      const stopping = new Set(
+        (yield* Ref.get(effects)).flatMap(({ request }) =>
+          request.type === "provider-turn.interrupt" && request.subagent === undefined
+            ? [request.providerThreadId]
+            : [],
+        ),
+      );
+      const additions: Array<PendingOrchestrationEffectV2> = [];
+      for (const thread of yield* runtimeBackgroundProviderThreads(projection, stopping)) {
+        const sessionId = thread.providerSessionId;
+        if (sessionId === null) continue;
+        const {
+          providerTurns: [turn],
+        } = yield* loadProjectionForCommand(command, ["providerTurns"], {
+          providerTurnThreadIds: [thread.id],
+          latestProviderTurnOnly: true,
+        });
+        if (turn === undefined) continue;
+        additions.push({
+          id: `effect:${command.commandId}:provider-turn.interrupt:${turn.id}`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: {
+            type: "provider-turn.interrupt",
+            providerSessionId: sessionId,
+            providerThreadId: thread.id,
+            providerTurnId: turn.id,
+          },
+        });
+      }
+      if (additions.length > 0)
+        yield* Ref.update(effects, (existing) => [...existing, ...additions]);
+    });
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||
@@ -16645,6 +16704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(events, (existing) => [...existing, ...written]);
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
+        yield* stopRuntimeBackgroundWork;
         yield* stopDelegatedTasks;
         return interrupted.value;
       }
@@ -16710,6 +16770,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
+    yield* stopRuntimeBackgroundWork;
     yield* stopDelegatedTasks;
     return undefined;
   });
@@ -19422,7 +19483,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
-        while (yield* hasUnsettledCheckpointCapture(command.threadId)) {
+        while (
+          (yield* hasUnsettledCheckpointCapture(command.threadId)) ||
+          (prepared.stopped &&
+            ((yield* projectionStore
+              .getThreadShell(command.threadId)
+              .pipe(mapDispatchError(command)))?.runningSubagentCount ?? 0) > 0)
+        ) {
           yield* Effect.sleep("100 millis");
         }
       }).pipe(
@@ -20600,7 +20667,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getWorkspaceMoveBlocker,
-    awaitLatestRunCapture,
     hasUnsettledCheckpointCapture,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {

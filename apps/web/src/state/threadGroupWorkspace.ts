@@ -108,10 +108,18 @@ export async function moveThreadGroup<T extends GroupThread>(input: {
 
   const failures: Array<{ readonly thread: T; readonly error: string }> = [];
   let moved = 0;
-  for (const thread of movers) {
-    const error = await input.move(thread);
-    if (error === null) moved++;
-    else failures.push({ thread, error });
+  const batchSize = 4;
+  for (let start = 0; start < movers.length; start += batchSize) {
+    const results = await Promise.all(
+      movers.slice(start, start + batchSize).map(async (thread) => ({
+        thread,
+        error: await input.move(thread),
+      })),
+    );
+    for (const { thread, error } of results) {
+      if (error === null) moved++;
+      else failures.push({ thread, error });
+    }
   }
   return { _tag: "Complete", moved, failures } as const;
 }

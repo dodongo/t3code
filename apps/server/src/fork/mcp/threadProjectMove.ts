@@ -161,6 +161,7 @@ export const handlers = McpToolAccess.toLayer(
                     }),
                   ),
                 ),
+              { concurrency: 4 },
             );
             return { results };
           }),

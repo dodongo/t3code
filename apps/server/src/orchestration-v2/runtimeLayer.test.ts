@@ -4786,6 +4786,162 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }),
   );
 
+  it.effect("stops provider-only background work before moving an idle thread", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const folder = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-runtime-work-source-",
+      });
+      const destination = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-runtime-work-target-",
+      });
+      const projectId = ProjectId.make("runtime-work-move-project");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-work-move-project"),
+        projectId,
+        title: "Destination",
+        workspaceRoot: destination,
+      });
+      const { createThread } = yield* setup("runtime-work");
+      const threadId = yield* createThread("main", folder);
+      const send = CommandId.make("runtime-work-send");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: send,
+        threadId,
+        messageId: MessageId.make("runtime-work-send"),
+        text: "Set up background work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const {
+        runs: [run],
+        providerThreads: [providerThread],
+      } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isDefined(run);
+      assert.isDefined(providerThread);
+      const nodeId = run.rootNodeId;
+      assert.isNotNull(nodeId);
+      const providerSessionId = ProviderSessionId.make("runtime-work-session");
+      const providerTurnId = ProviderTurnId.make("runtime-work-turn");
+      const now = yield* DateTime.now;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider completion supplied by fixture",
+      });
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make("runtime-work-seed"),
+        effects: [],
+        events: [
+          {
+            id: EventId.make("runtime-work-session"),
+            type: "provider-session.attached",
+            threadId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: providerSessionId,
+              driver,
+              providerInstanceId: modelSelection.instanceId,
+              status: "ready",
+              cwd: folder,
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+          {
+            id: EventId.make("runtime-work-thread"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...providerThread, providerSessionId },
+          },
+          {
+            id: EventId.make("runtime-work-turn"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: providerTurnId,
+              providerThreadId: providerThread.id,
+              nodeId,
+              runAttemptId: run.activeAttemptId,
+              nativeTurnRef: null,
+              ordinal: run.ordinal,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("runtime-work-run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      assert.isEmpty((yield* shellOf(threadId))!.pendingBackgroundTasks);
+      const pending = yield* Ref.make(true);
+      const interruptTurn = vi.fn(() => Ref.set(pending, false));
+      const runtime = {
+        hasPendingBackgroundWork: Ref.get(pending),
+        hasPendingBackgroundWorkForThread: () => Ref.get(pending),
+        interruptTurn,
+      } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
+      const get = sessions.get;
+      const sessionSpy = vi
+        .spyOn(sessions, "get")
+        .mockImplementation((id) =>
+          id === providerSessionId ? Effect.succeedSome(runtime) : get(id),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+      const commandId = CommandId.make("runtime-work-move");
+      const interruptId = `effect:${commandId}:stop:provider-turn.interrupt:${providerTurnId}`;
+      const move = yield* orchestrator
+        .dispatch({
+          type: "thread.workspace.move",
+          commandId,
+          threadId,
+          projectId,
+          worktreePath: null,
+          expectedProjectId: SCRATCH_PROJECT_ID,
+          expectedWorktreePath: folder,
+          stopIfBusy: true,
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.raceFirst(
+        Effect.gen(function* () {
+          while (Option.isNone(yield* outbox.get(interruptId))) {
+            yield* outbox.awaitAvailable;
+          }
+        }),
+        Fiber.join(move).pipe(Effect.andThen(Effect.die("Moved without stopping runtime work."))),
+      );
+      yield* worker.drain();
+      yield* Fiber.join(move);
+      assert.equal((yield* shellOf(threadId))?.projectId, projectId);
+      assert.isFalse(yield* Ref.get(pending));
+      assert.lengthOf(interruptTurn.mock.calls, 1);
+    }),
+  );
+
   it.effect(
     "stops a thread, moves its held queue and schedule, and resumes in the destination",
     () =>
