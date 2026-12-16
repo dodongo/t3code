@@ -238,6 +238,7 @@ import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
+  usesClaudeAgentStack,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
   compileClaudeModelSelection,
@@ -4525,6 +4526,12 @@ function claudeBypassAvailability(
   };
 }
 
+function claudeSettingsSources(customHome: boolean, usesStack: boolean) {
+  const sources: Array<"user" | "project" | "local"> = customHome ? [] : ["user"];
+  if (!usesStack) sources.push("project", "local");
+  return sources;
+}
+
 const CLAUDE_AUTO_DISABLED_BY_ORDER = [
   "managed-settings",
   "user-settings",
@@ -4564,7 +4571,10 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
       try: () =>
         resolveSettings({
           ...(cwd === null ? {} : { cwd }),
-          settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+          settingSources: claudeSettingsSources(
+            customHome,
+            usesClaudeAgentStack(input.settings.binaryPath, path),
+          ),
           serverManagedSettings: claudeSdkBypassSettings(remote),
         }),
       catch: (cause) => queryRunnerError(cause, "resolveSettings"),
@@ -6863,6 +6873,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   };
   const appRouting = yield* mcpAppRouting;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
+  const usesStack = usesClaudeAgentStack(adapterOptions.settings.binaryPath, path);
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -6929,7 +6940,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         try: () =>
           resolveSettings({
             ...(cwd === null ? {} : { cwd }),
-            settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+            settingSources: claudeSettingsSources(customHome, usesStack),
           }),
         catch: (cause) => queryRunnerError(cause, "resolveSettings"),
       }).pipe(Effect.orElseSucceed(() => undefined));
@@ -6947,7 +6958,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     cwd: string | null,
   ) {
     const localDirectory =
-      cwd === null
+      cwd === null || usesStack
         ? null
         : yield* claudeLocalSettingsDirectory(cwd).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
