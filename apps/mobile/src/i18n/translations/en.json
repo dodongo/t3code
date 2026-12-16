@@ -4867,7 +4867,8 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
-  "ae5217891f33d8de": "Agent access for 24h",
+  "1c129c9c9d26f265": "Agent reads once",
+  "1a29174dd207ee11": "Visible on the page",
   "e2e8254c030c566c": "Hidden from agent",
   "a5d0450a81e31cfa": "Paste the secret",
   "5b9acf8a434c232e": "Saved securely and kept private",

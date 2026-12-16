@@ -4967,7 +4967,8 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
-  "ae5217891f33d8de": "Acceso del agente 24 h",
+  "1c129c9c9d26f265": "El agente lee una sola vez",
+  "1a29174dd207ee11": "Visible en la página",
   "e2e8254c030c566c": "Oculto para el agente",
   "a5d0450a81e31cfa": "Pega el secreto",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",

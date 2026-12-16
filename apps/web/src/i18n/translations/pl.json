@@ -2369,6 +2369,7 @@
   "1a1e09aebc2abf9c": "Cel wstrzymany",
   "1a1f6c37865a03ce": "Buduj",
   "1a242d5421628927": "Kontroluje, czy praca w tle może się wykonywać po uruchomieniu subskrybowanego interwału.",
+  "1a29174dd207ee11": "Widoczne na stronie",
   "1a3f40c2574ecb68": "Włączono automatyczne scalanie stacku",
   "1a4a339d41cca074": [
     "Nie udało się potwierdzić tego checkoutu na najnowszym commicie ",
@@ -2544,6 +2545,7 @@
   "1beaf4a85c14844b": "Kod parowania",
   "1c0b60942485e277": [["organization"], " zarządza aktualizacjami T3 Code."],
   "1c0ea80db888744e": "Nie znaleziono modeli",
+  "1c129c9c9d26f265": "Agent odczytuje tylko raz",
   "1c17416799e52ded": "Wybieraj okno za każdym razem",
   "1c1929d5704758d3": "Powiązane środowiska",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter zawsze"],
@@ -17292,7 +17294,6 @@
   "ae45aa87831dc0de": ["Menu teraz: ", ["options"]],
   "ae4761ddc038b102": "Komputery, którym tu ufasz, mogą odczytywać dane pull requestów przez dostęp do kontroli wersji innych komputerów. Włącz oba komputery. Odczyt i działanie może korzystać z szerszych uprawnień niż komputer, do którego należą. Dotyczy tylko tego urządzenia.",
   "ae51240f58f43cb1": "Działa samodzielnie",
-  "ae5217891f33d8de": "Dostęp agenta 24 h",
   "ae5369a4ed8ad286": "Wczytywanie pliku",
   "ae6274867c074936": "Rakieta",
   "ae659281075cedc6": "Brak podłączonego komputera",

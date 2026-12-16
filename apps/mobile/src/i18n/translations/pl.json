@@ -5115,7 +5115,8 @@
     ["number"],
     " wymaga ścieżki pod body, headers lub query oraz wartości."
   ],
-  "ae5217891f33d8de": "Dostęp agenta 24 h",
+  "1c129c9c9d26f265": "Agent odczytuje tylko raz",
+  "1a29174dd207ee11": "Widoczne na stronie",
   "e2e8254c030c566c": "Ukryte przed agentem",
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",

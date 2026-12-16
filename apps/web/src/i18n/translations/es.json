@@ -2240,6 +2240,7 @@
   "1a1e09aebc2abf9c": "Objetivo en pausa",
   "1a1f6c37865a03ce": "Compilar",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
+  "1a29174dd207ee11": "Visible en la página",
   "1a3f40c2574ecb68": "Fusión automática de la pila activada",
   "1a4a339d41cca074": [
     "No se pudo confirmar que este checkout esté en el último commit de la ",
@@ -2407,6 +2408,7 @@
   "1beaf4a85c14844b": "Código de emparejamiento",
   "1c0b60942485e277": [["organization"], " gestiona las actualizaciones de T3 Code."],
   "1c0ea80db888744e": "No se encontraron modelos",
+  "1c129c9c9d26f265": "El agente lee una sola vez",
   "1c17416799e52ded": "Elige una ventana cada vez",
   "1c1929d5704758d3": "Entornos vinculados",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter siempre"],
@@ -16222,7 +16224,6 @@
   "ae45aa87831dc0de": ["Menú actual: ", ["options"]],
   "ae4761ddc038b102": "Las máquinas en las que confías aquí pueden leer datos de PR a través del acceso al control de versiones de las otras. Activa ambas máquinas. Leer y actuar puede usar permisos más amplios que los de la máquina propietaria. Solo se aplica a este dispositivo.",
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
-  "ae5217891f33d8de": "Acceso del agente 24 h",
   "ae5369a4ed8ad286": "Cargando el archivo",
   "ae6274867c074936": "Cohete",
   "ae659281075cedc6": "No hay ningún equipo conectado",

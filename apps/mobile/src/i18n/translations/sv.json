@@ -4920,7 +4920,8 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
-  "ae5217891f33d8de": "Agentåtkomst i 24 h",
+  "1c129c9c9d26f265": "Agenten läser en gång",
+  "1a29174dd207ee11": "Synligt på sidan",
   "e2e8254c030c566c": "Dolt för agenten",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",

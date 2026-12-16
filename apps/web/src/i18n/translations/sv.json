@@ -2223,6 +2223,7 @@
   "1a1e09aebc2abf9c": "Målet pausat",
   "1a1f6c37865a03ce": "Bygg",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
+  "1a29174dd207ee11": "Synligt på sidan",
   "1a3f40c2574ecb68": "Automatisk merge för stacken aktiverad",
   "1a4a339d41cca074": [
     "Den här utcheckningen kunde inte bekräftas på den senaste commiten i ",
@@ -2394,6 +2395,7 @@
   "1beaf4a85c14844b": "Parkopplingskod",
   "1c0b60942485e277": [["organization"], " hanterar uppdateringar av T3 Code."],
   "1c0ea80db888744e": "Inga modeller hittades",
+  "1c129c9c9d26f265": "Agenten läser en gång",
   "1c17416799e52ded": "Välj ett fönster varje gång",
   "1c1929d5704758d3": "Länkade miljöer",
   "1c1ab7ec5097e10c": ["Alltid ", ["modifierLabel"], " + Enter"],
@@ -16094,7 +16096,6 @@
   "ae45aa87831dc0de": ["Menyn nu: ", ["options"]],
   "ae4761ddc038b102": "Datorer du litar på här kan läsa PR-data via varandras åtkomst till versionshantering. Aktivera på båda datorerna. Läs och agera kan använda bredare behörigheter än den dator som äger dem. Gäller bara den här enheten.",
   "ae51240f58f43cb1": "Körs på egen hand",
-  "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "ae5369a4ed8ad286": "Läser in fil",
   "ae6274867c074936": "Raket",
   "ae659281075cedc6": "Ingen dator ansluten",

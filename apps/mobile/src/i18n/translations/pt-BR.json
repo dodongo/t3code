@@ -4961,7 +4961,8 @@
     ["number"],
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
-  "ae5217891f33d8de": "Acesso do agente 24 h",
+  "1c129c9c9d26f265": "O agente lê uma única vez",
+  "1a29174dd207ee11": "Visível na página",
   "e2e8254c030c566c": "Oculto para o agente",
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
