@@ -4786,67 +4786,134 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }),
   );
 
-  it.effect("moves a thread and its schedule and starts the next run in the destination", () =>
-    Effect.gen(function* () {
-      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
-      const newProjectId = ProjectId.make("move-thread-destination");
-      yield* projects.create({
-        commandId: CommandId.make("move-thread-project"),
-        projectId: newProjectId,
-        title: "Destination",
-        workspaceRoot: destination,
-      });
-      const { folder, createThread } = yield* setup("workspace-move");
-      const threadId = yield* createThread("main", folder);
-      const { task } = yield* tasks.upsert({
-        id: ScheduledTaskId.make("move-thread-bound"),
-        title: "Bound",
-        prompt: "Check in",
-        enabled: true,
-        schedule: { type: "interval", everyMs: 60_000 },
-        projectId: SCRATCH_PROJECT_ID,
-        threadId,
-        workspaceStrategy: { type: "root" },
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const target = { type: "project", projectId: newProjectId } as const;
-      const moved = yield* workspace.moveWorkspace({ threadId, target });
-      assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
-      const shell = yield* shellOf(threadId);
-      assert.equal(shell?.id, threadId);
-      assert.equal(shell?.projectId, newProjectId);
-      assert.isNull(shell?.worktreePath);
-      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
-      assert.equal(saved?.threadId, threadId);
-      assert.equal(saved?.projectId, newProjectId);
+  it.effect(
+    "stops a thread, moves its held queue and schedule, and resumes in the destination",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const destination = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-thread-move-",
+        });
+        const newProjectId = ProjectId.make("move-thread-destination");
+        yield* projects.create({
+          commandId: CommandId.make("move-thread-project"),
+          projectId: newProjectId,
+          title: "Destination",
+          workspaceRoot: destination,
+        });
+        const folder = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-source-" });
+        const { createThread } = yield* setup("workspace-move");
+        const threadId = yield* createThread("main", folder);
+        const { task } = yield* tasks.upsert({
+          id: ScheduledTaskId.make("move-thread-bound"),
+          title: "Bound",
+          prompt: "Check in",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: SCRATCH_PROJECT_ID,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const send = (id: string, type: "start_immediately" | "queue_after_active") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(id),
+            threadId,
+            messageId: MessageId.make(id),
+            text: id,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        yield* send("move-thread-first", "start_immediately");
+        yield* send("move-thread-queued", "queue_after_active");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          before.runs.map(({ status }) => status),
+          ["starting", "queued"],
+        );
 
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("move-thread-send"),
-        threadId,
-        messageId: MessageId.make("move-thread-send"),
-        text: "Continue in the destination.",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
+        const invalid = yield* workspace
+          .moveWorkspace({
+            threadId,
+            target: { type: "directory", path: `${destination}/missing` },
+          })
+          .pipe(Effect.flip);
+        assert.match(invalid.message, /destination directory is unavailable/);
+        assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runs, before.runs);
+        assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
 
-      const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
-      assert.match(error.message, /Finish or stop/);
-    }).pipe(Effect.scoped),
+        const target = { type: "project", projectId: newProjectId } as const;
+        const unchanged = yield* workspace.moveWorkspace({
+          threadId,
+          target: { type: "scratch" },
+        });
+        assert.deepEqual(unchanged, { projectId: SCRATCH_PROJECT_ID, cwd: folder });
+        const superseded = yield* workspace
+          .moveWorkspace({ threadId, target, afterRunId: RunId.make("superseded-move-run") })
+          .pipe(Effect.flip);
+        assert.match(superseded.message, /started new work/);
+        assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runs, before.runs);
+        const pendingMove = yield* workspace
+          .moveWorkspace({ threadId, target })
+          .pipe(Effect.forkChild);
+        const captureEffectId = `effect:checkpoint.capture:${before.runs[0]!.id}`;
+        yield* Effect.raceFirst(
+          Effect.gen(function* () {
+            while (Option.isNone(yield* outbox.get(captureEffectId))) {
+              yield* outbox.awaitAvailable;
+            }
+          }),
+          Fiber.join(pendingMove).pipe(
+            Effect.andThen(Effect.die("Moved before checkpoint capture.")),
+          ),
+        );
+        assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+        assert.deepEqual(
+          yield* outbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["checkpoint.capture"],
+            reason: "checkpoint capture settled by fixture",
+          }),
+          [captureEffectId],
+        );
+        yield* TestClock.adjust("100 millis");
+        const moved = yield* Fiber.join(pendingMove);
+        assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
+        const shell = yield* shellOf(threadId);
+        assert.equal(shell?.id, threadId);
+        assert.equal(shell?.projectId, newProjectId);
+        assert.isNull(shell?.worktreePath);
+        const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+        assert.equal(saved?.threadId, threadId);
+        assert.equal(saved?.projectId, newProjectId);
+
+        const stopped = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(stopped.runs[0]?.status, "interrupted");
+        assert.equal(stopped.runs[1]?.id, before.runs[1]?.id);
+        assert.equal(stopped.runs[1]?.status, "queued");
+        assert.isTrue(stopped.runs[1]?.queueHeld);
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("move-thread-resume"),
+          threadId,
+        });
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(resumed.runs.at(-1)?.status, "starting");
+        assert.equal(resumed.checkpointScopes.at(-1)?.cwd, destination);
+      }).pipe(Effect.scoped),
   );
 
   it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>

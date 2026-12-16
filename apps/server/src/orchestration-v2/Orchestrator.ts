@@ -4947,6 +4947,92 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return decided.success;
   });
 
+  const inspectWorkspaceMove = Effect.fn("Orchestrator.inspectWorkspaceMove")(function* (
+    command: Extract<DispatchCommand, { readonly type: "thread.workspace.move" }>,
+    thread: Pick<
+      OrchestrationV2ThreadShell,
+      "projectId" | "worktreePath" | "deletedAt" | "archivedAt" | "lineage" | "handoff"
+    >,
+  ) {
+    yield* refuseMovedThread(command, thread.handoff);
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (
+      thread.projectId !== command.expectedProjectId ||
+      thread.worktreePath !== command.expectedWorktreePath
+    ) {
+      return yield* reject("The thread's workspace changed. Try again.");
+    }
+    if (
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.lineage.relationshipToParent === "subagent"
+    ) {
+      return yield* reject("Only active threads outside a subagent session can change workspace.");
+    }
+    if (thread.handoff?.state === "pending") {
+      return yield* reject("Cancel the current machine move before changing workspace.");
+    }
+    const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
+    if (
+      Option.isNone(target) ||
+      target.value.deletedAt !== null ||
+      target.value.archivedAt != null
+    ) {
+      return yield* reject("The destination project is unavailable.");
+    }
+    const cwd = command.worktreePath ?? target.value.workspaceRoot;
+    if (
+      !(yield* fileSystem.stat(cwd).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ))
+    ) {
+      return yield* reject(`The destination directory is unavailable: ${cwd}`);
+    }
+    if (
+      command.stopIfBusy === true &&
+      command.projectId === thread.projectId &&
+      command.worktreePath === thread.worktreePath
+    )
+      return null;
+
+    const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
+      turnItemTypes: [],
+      ...(command.afterRunId === undefined ? {} : { includeLatestExecutedRun: true }),
+    });
+    if (command.stopIfBusy !== true) return yield* getWorkspaceMoveBlocker(records);
+
+    const shell = yield* projectionStore
+      .getThreadShell(command.threadId)
+      .pipe(mapDispatchError(command));
+    if (
+      command.afterRunId !== undefined &&
+      (latestExecutedRun(records.runs)?.id !== command.afterRunId ||
+        shell?.activeRunId != null ||
+        shell?.activityRunStatus != null)
+    ) {
+      return yield* reject("The thread started new work after requesting the move.");
+    }
+    if (
+      threadHasUnfinishedWork({
+        runs: records.runs.filter((run) => run.status !== "queued" || run.queueHeld !== true),
+        runtimeRequests: records.runtimeRequests,
+      }) ||
+      (shell?.pendingBackgroundTasks?.length ?? 0) > 0 ||
+      (shell?.runningSubagentCount ?? 0) > 0
+    ) {
+      return "unfinished-work" as const;
+    }
+    return (yield* hasUnsettledCheckpointCapture(command.threadId))
+      ? ("checkpoint-capture" as const)
+      : null;
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -5350,57 +5436,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     let workspaceChanged = false;
     if (command.type === "thread.workspace.move") {
-      yield* refuseMovedThread(command, thread.handoff);
-      const reject = (cause: string) =>
-        new OrchestratorDispatchError({
+      const blocker = yield* inspectWorkspaceMove(command, thread);
+      if (blocker !== null) {
+        return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause,
+          cause:
+            blocker === "unfinished-work"
+              ? "The thread still has work running. Try moving it again after it stops."
+              : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
-      if (
-        thread.projectId !== command.expectedProjectId ||
-        thread.worktreePath !== command.expectedWorktreePath
-      ) {
-        return yield* reject("The thread's workspace changed. Try again.");
-      }
-      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
-        return yield* reject(
-          "Only active threads outside a subagent session can change workspace.",
-        );
-      }
-      if (thread.handoff?.state === "pending") {
-        return yield* reject("Cancel the current machine move before changing workspace.");
-      }
-      const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-        turnItemTypes: [],
-      });
-      const blocker = yield* getWorkspaceMoveBlocker(records);
-      if (blocker !== null) {
-        return yield* reject(
-          blocker === "unfinished-work"
-            ? "Finish or stop the thread's current work before moving it."
-            : "This thread is still saving a checkpoint. Try again after it finishes.",
-        );
-      }
-      const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
-      if (
-        Option.isNone(target) ||
-        target.value.deletedAt !== null ||
-        target.value.archivedAt != null
-      ) {
-        return yield* reject("The destination project is unavailable.");
-      }
-      const cwd = command.worktreePath ?? target.value.workspaceRoot;
-      if (
-        !(yield* fileSystem.stat(cwd).pipe(
-          Effect.map((stat) => stat.type === "Directory"),
-          Effect.orElseSucceed(() => false),
-        ))
-      ) {
-        return yield* reject(`The destination directory is unavailable: ${cwd}`);
       }
       workspaceChanged =
         command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
+      if (!workspaceChanged && command.stopIfBusy === true) return;
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
@@ -18998,6 +19047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
+          (command.type === "thread.workspace.move" && command.stopIfBusy === true) ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
           command.type === "subagent.stop" ||
@@ -19326,6 +19376,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command, [], undefined, undefined, delegatedFirstMessage),
     );
+    if (command.type === "thread.workspace.move" && command.stopIfBusy === true) {
+      const stopId = CommandId.make(`${command.commandId}:stop`);
+      const prepared = yield* threadDispatch.withLock(
+        command.threadId,
+        Effect.gen(function* () {
+          const receipt = yield* commandReceipts
+            .getByCommandId(command.commandId)
+            .pipe(mapDispatchError(command));
+          if (Option.isSome(receipt))
+            return { result: yield* replayCommandReceipt(command, receipt.value) };
+          const thread = yield* projectionStore
+            .getThread(command.threadId)
+            .pipe(mapDispatchError(command));
+          const blocker = yield* inspectWorkspaceMove(command, thread);
+          if (blocker === null) return { result: yield* dispatchWithReceiptEffect(command) };
+          if (blocker === "unfinished-work") {
+            yield* dispatchWithReceiptEffect({
+              type: "thread.stop",
+              commandId: stopId,
+              threadId: command.threadId,
+            });
+          }
+          return { result: null, stopped: blocker === "unfinished-work" };
+        }),
+      );
+      if (prepared.result !== null) return prepared.result;
+
+      yield* Effect.gen(function* () {
+        if (prepared.stopped) {
+          const effects = yield* effectOutbox
+            .listByCommandId(stopId)
+            .pipe(mapDispatchError(command));
+          yield* Effect.forEach(effects, ({ id }) => effectOutbox.awaitSettled(id), {
+            discard: true,
+          }).pipe(mapDispatchError(command));
+          const settled = yield* effectOutbox
+            .listByCommandId(stopId)
+            .pipe(mapDispatchError(command));
+          if (settled.some(({ status }) => status !== "succeeded")) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Could not confirm the thread stopped. Try moving it again after it stops.",
+            });
+          }
+        }
+        while (yield* hasUnsettledCheckpointCapture(command.threadId)) {
+          yield* Effect.sleep("100 millis");
+        }
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: "15 seconds",
+          orElse: () =>
+            Effect.fail(
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause:
+                  "The thread did not finish stopping or saving its checkpoint in time. Try again.",
+              }),
+            ),
+        }),
+        Effect.interruptible,
+      );
+      return yield* dispatch;
+    }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
