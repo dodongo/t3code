@@ -31,7 +31,6 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
 
@@ -162,9 +161,12 @@ const makeAdapter = (
   },
 });
 
-const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps }) => {
+const makeLayer = (options?: {
+  readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
+  readonly useServerPolicy?: boolean;
+}) => {
   const layerDb = SqlitePersistence.layerMemory;
-  const layerSettings = ServerSettings.layerTest();
+  const layerSettings = ServerSettingsService.layerTest();
   const layerProjection = ProjectionStore.layer.pipe(
     Layer.provide(NodeCrypto.layerDigest),
     Layer.provide(layerDb),
@@ -180,13 +182,12 @@ const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapte
       LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerCore), Layer.provide(layerDb)),
     ),
     Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDb))),
-    Layer.provideMerge(layerSettings),
   );
   const layerModelContext = McpAppModelContext.layer.pipe(Layer.provide(layerDb));
-  const layerRequests = McpAppRequests.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext)),
-  );
-  return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
+  const layerApp = Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext);
+  return (
+    options?.useServerPolicy ? layerApp.pipe(Layer.provide(layerMcpAppServerPolicy)) : layerApp
+  ).pipe(Layer.provideMerge(layerSettings));
 };
 
 const seedAppThread = Effect.fn("seedAppThread")(function* (
@@ -331,34 +332,32 @@ describe("McpAppRequests", () => {
     "rechecks the MCP App allowlist on every %s request for a stored reference",
     (method) => {
       const { mcpApps } = makeMcpApps();
-      const settings = ServerSettingsService.layerTest();
       return Effect.gen(function* () {
         yield* seedAppThread();
         const service = yield* ServerSettingsService;
         const requests = yield* McpAppRequests.McpAppRequests;
         const target = { threadId, itemId };
         const request = {
-          callTool: requests.callTool({ ...target, name: "refresh", arguments: {} }),
-          readResource: requests.readResource({ ...target, uri: app.resourceUri }),
-          toolInfo: requests.toolInfo({ ...target, name: "refresh" }),
-          updateModelContext: requests.updateModelContext({
-            ...target,
-            conversationThreadId: threadId,
-          }),
-        }[method].pipe(Effect.asVoid);
+          callTool: requests
+            .callTool({ ...target, name: "refresh", arguments: {} })
+            .pipe(Effect.asVoid),
+          readResource: requests
+            .readResource({ ...target, uri: app.resourceUri })
+            .pipe(Effect.asVoid),
+          toolInfo: requests.toolInfo({ ...target, name: "refresh" }).pipe(Effect.asVoid),
+          updateModelContext: requests
+            .updateModelContext({
+              ...target,
+              conversationThreadId: threadId,
+            })
+            .pipe(Effect.asVoid),
+        }[method];
         yield* request;
         yield* service.updateSettings({ mcpAppAllowedServers: ["codemode"] });
         assert.equal(yield* reason(request), "not-an-app");
         yield* service.updateSettings({ mcpAppAllowedServers: [app.server] });
         yield* request;
-      }).pipe(
-        Effect.provide(
-          makeLayer({ mcpApps }).pipe(
-            Layer.provide(layerMcpAppServerPolicy),
-            Layer.provideMerge(settings),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(makeLayer({ mcpApps, useServerPolicy: true })));
     },
   );
 
@@ -472,10 +471,8 @@ describe("McpAppRequests", () => {
       Effect.provide(
         makeLayer({
           mcpApps: { ...mcpApps, listTools: () => Effect.succeed(tools) },
-        }).pipe(
-          Layer.provide(layerMcpAppServerPolicy),
-          Layer.provideMerge(ServerSettingsService.layerTest()),
-        ),
+          useServerPolicy: true,
+        }),
       ),
     );
   });
