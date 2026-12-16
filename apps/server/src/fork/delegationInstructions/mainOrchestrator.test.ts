@@ -27,11 +27,11 @@ it.layer(NodeServices.layer)("main-orchestrator", (it) => {
       const machine = yield* makeMainOrchestrator(dir);
       const resolve = makeRuntimeInstructions(settings, machine.current);
       const target = resolve({ threadId: first.threadId, lineage });
-      expect(yield* target).toBe("Main");
+      expect(yield* target).toEqual({ instructions: "Main" });
       expect(yield* fs.readDirectory(dir)).toEqual([]);
       yield* machine.designate(first);
       yield* machine.designate(first);
-      expect(yield* target).toBe("Main\n\nCoordinate");
+      expect(yield* target).toEqual({ instructions: "Main\n\nCoordinate", mainOrchestrator: true });
       const resumed = yield* makeMainOrchestrator(dir);
       expect(yield* resumed.current).toBe(first.threadId);
       expect(yield* Effect.flip(resumed.designate(second))).toMatchObject({
@@ -42,23 +42,23 @@ it.layer(NodeServices.layer)("main-orchestrator", (it) => {
           threadId: second.threadId,
           lineage: { ...lineage, rootThreadId: second.threadId },
         }),
-      ).toBe("Main");
+      ).toEqual({ instructions: "Main" });
       expect(
         yield* resolve({
           threadId: second.threadId,
           lineage: { ...lineage, parentThreadId: first.threadId, relationshipToParent: "fork" },
         }),
-      ).toBe("Main");
+      ).toEqual({ instructions: "Main" });
       const another = yield* makeMainOrchestrator(yield* fs.makeTempDirectoryScoped());
       expect(
         yield* makeRuntimeInstructions(
           settings,
           another.current,
         )({ threadId: first.threadId, lineage }),
-      ).toBe("Main");
+      ).toEqual({ instructions: "Main" });
       yield* another.designate(second);
       expect(yield* another.current).toBe(second.threadId);
-      expect(yield* target).toBe("Main\n\nCoordinate");
+      expect(yield* target).toEqual({ instructions: "Main\n\nCoordinate", mainOrchestrator: true });
     }),
   );
 

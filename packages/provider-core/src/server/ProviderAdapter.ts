@@ -73,6 +73,7 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   /** The delegation profile's variables, set over the provider instance's environment. */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   instructions: Schema.optional(Schema.String),
+  mainOrchestrator: Schema.optionalKey(Schema.Literal(true)),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /**

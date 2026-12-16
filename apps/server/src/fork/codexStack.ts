@@ -215,6 +215,16 @@ export const makeCodexStack = Path.Path.pipe(
         ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
       };
       if (
+        policy?.mainOrchestrator &&
+        policy.delegationProfile === undefined &&
+        input.modelSelection?.model === "gpt-6.1-terra" &&
+        input.reasoningEffort === "high"
+      ) {
+        const rawWindow = Math.ceil(272_000 / 0.95);
+        config.model_context_window = rawWindow;
+        config.model_auto_compact_token_limit = Math.floor(rawWindow * 0.9);
+      }
+      if (
         profile !== undefined &&
         !options.environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
         threadId !== null &&

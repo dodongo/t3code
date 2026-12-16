@@ -45,7 +45,9 @@ it.effect.each(
 )("runtimeInstructions: $name", ({ input, expected }) =>
   Effect.gen(function* () {
     const resolve = makeRuntimeInstructions(Effect.succeed(settings));
-    expect(yield* resolve({ threadId, ...input })).toBe(expected);
+    expect(yield* resolve({ threadId, ...input })).toEqual(
+      expected === undefined ? undefined : { instructions: expected },
+    );
   }),
 );
 

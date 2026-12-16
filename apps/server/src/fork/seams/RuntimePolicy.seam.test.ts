@@ -93,11 +93,12 @@ describe("RuntimePolicyV2.resolve", () => {
                   rootThreadId: threadId,
                 },
               });
-              return "Fork runtime instructions";
+              return { instructions: "Fork runtime instructions", mainOrchestrator: true as const };
             }),
         }),
       );
       expect(result.instructions).toBe("Fork runtime instructions");
+      expect(result.mainOrchestrator).toBe(true);
     }),
   );
 

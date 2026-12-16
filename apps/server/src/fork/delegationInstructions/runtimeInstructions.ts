@@ -14,20 +14,27 @@ export const makeRuntimeInstructions =
     (delegationProfile === undefined && !isListedThreadLineage(lineage))
       ? Effect.undefined
       : getSettings.pipe(
-          Effect.flatMap(({ delegation }) => {
-            if (delegationProfile !== undefined) {
-              return Effect.succeed(delegation.profiles[delegationProfile]?.instructions);
-            }
-            const { instructions, mainOrchestratorInstructions } = delegation;
-            if (!mainOrchestratorInstructions || lineage.parentThreadId !== null) {
-              return Effect.succeed(instructions);
-            }
-            return Effect.map(mainOrchestrator, (selected) =>
-              selected === threadId
-                ? [instructions, mainOrchestratorInstructions].filter(Boolean).join("\n\n")
-                : instructions,
-            );
-          }),
+          Effect.flatMap(
+            Effect.fnUntraced(function* ({ delegation }) {
+              const instructions =
+                delegationProfile === undefined
+                  ? delegation.instructions
+                  : delegation.profiles[delegationProfile]?.instructions;
+              const supplement = delegation.mainOrchestratorInstructions;
+              if (
+                delegationProfile === undefined &&
+                lineage.parentThreadId === null &&
+                supplement &&
+                (yield* mainOrchestrator) === threadId
+              ) {
+                return {
+                  instructions: [instructions, supplement].filter(Boolean).join("\n\n"),
+                  mainOrchestrator: true as const,
+                };
+              }
+              return instructions === undefined ? undefined : { instructions };
+            }),
+          ),
           Effect.catch((error) =>
             Effect.logWarning("Could not load delegation instructions.", error).pipe(
               Effect.as(undefined),

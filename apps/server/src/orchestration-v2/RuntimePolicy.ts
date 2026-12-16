@@ -266,7 +266,7 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               );
         const policy = {
-          ...(instructions === undefined ? {} : { instructions }),
+          ...instructions,
           ...(environment === undefined || Object.keys(environment).length === 0
             ? {}
             : { environment }),

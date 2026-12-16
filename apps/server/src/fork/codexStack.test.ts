@@ -135,6 +135,36 @@ describe("codexStack", () => {
         expect(accepts?.({ ...config, ...patch })).toBe(false);
     }),
   );
+  it.effect("limits the longer Terra High window to the designated main thread", () =>
+    Effect.gen(function* () {
+      const stack = (yield* makeCodexStack)(options);
+      if (!stack) throw new Error("missing profile");
+      const target = {
+        ...input,
+        modelSelection: { model: "gpt-6.1-terra" },
+        runtimePolicy: { ...runtimePolicy, mainOrchestrator: true as const },
+      };
+      const extended = stack.params(target);
+      expect(extended.config).toMatchObject({
+        model_reasoning_effort: "high",
+        model_context_window: 286_316,
+        model_auto_compact_token_limit: 257_684,
+      });
+      for (const patch of [
+        { runtimePolicy },
+        { runtimePolicy: { ...target.runtimePolicy, delegationProfile: "reviewer" } },
+        { modelSelection: input.modelSelection },
+        { reasoningEffort: "medium" },
+        { reasoningEffort: undefined },
+      ]) {
+        const ordinary = stack.params({ ...target, ...patch });
+        expect(ordinary.config).not.toHaveProperty("model_context_window");
+        expect(ordinary.config).not.toHaveProperty("model_auto_compact_token_limit");
+        expect(stack.needsReload(extended, ordinary, true)).toBe(true);
+        expect(stack.needsReload(ordinary, extended, true)).toBe(true);
+      }
+    }),
+  );
   it.effect(
     "reloads only when the loaded thread's tools, policy, effort or prompt change",
     Effect.fnUntraced(function* () {

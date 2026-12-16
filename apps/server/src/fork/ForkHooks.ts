@@ -88,7 +88,9 @@ interface ForkHooksShape {
     readonly threadId: ThreadId;
     readonly delegationProfile?: string;
     readonly lineage: OrchestrationV2AppThreadLineage;
-  }) => Effect.Effect<string | undefined>;
+  }) => Effect.Effect<
+    { readonly instructions: string; readonly mainOrchestrator?: true } | undefined
+  >;
 }
 
 export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
