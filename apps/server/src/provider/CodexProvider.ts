@@ -257,10 +257,13 @@ export function codexDefaultReasoningEffortOverride(model: string): "medium" | u
 
 export function mapCodexModelCapabilities(
   model: CodexSchema.V2ModelListResponse__Model,
+  useCatalogReasoningDefault = false,
 ): ModelCapabilities {
+  const reasoningDefault = useCatalogReasoningDefault
+    ? model.defaultReasoningEffort
+    : (codexDefaultReasoningEffortOverride(model.model) ?? model.defaultReasoningEffort);
   const reasoningOptions = model.supportedReasoningEfforts.map(({ reasoningEffort }) =>
-    reasoningEffort ===
-    (codexDefaultReasoningEffortOverride(model.model) ?? model.defaultReasoningEffort)
+    reasoningEffort === reasoningDefault
       ? {
           id: reasoningEffort,
           label: reasoningEffortLabel(reasoningEffort),
@@ -348,6 +351,7 @@ export function mapCodexModelCapabilities(
 
 function parseCodexModelListResponse(
   response: CodexSchema.V2ModelListResponse,
+  useCatalogReasoningDefault: boolean | undefined,
 ): ReadonlyArray<ServerProviderModel> {
   return response.data.map((model) => ({
     slug: model.model,
@@ -355,7 +359,7 @@ function parseCodexModelListResponse(
     isCustom: false,
     ...(model.isDefault ? { isDefault: true } : {}),
     ...(model.inputModalities?.includes("audio") ? { supportsAudioInput: true } : {}),
-    capabilities: mapCodexModelCapabilities(model),
+    capabilities: mapCodexModelCapabilities(model, useCatalogReasoningDefault),
   }));
 }
 
@@ -520,6 +524,7 @@ function parseCodexSkillsListResponse(
 
 const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
+  useCatalogReasoningDefault: boolean | undefined,
 ) {
   const models: ServerProviderModel[] = [];
   let cursor: string | null | undefined = undefined;
@@ -529,7 +534,7 @@ const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
       "model/list",
       cursor ? { cursor } : {},
     );
-    models.push(...parseCodexModelListResponse(response));
+    models.push(...parseCodexModelListResponse(response, useCatalogReasoningDefault));
     cursor = response.nextCursor;
   } while (cursor);
 
@@ -578,9 +583,10 @@ const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(functio
   readonly codexHome: string;
   readonly spawnedAtMs: number;
   readonly deadlineMs: number;
+  readonly useCatalogReasoningDefault: boolean | undefined;
 }) {
   const models = yield* withCodexDiscoveryDeadline(
-    requestAllCodexModels(input.client),
+    requestAllCodexModels(input.client, input.useCatalogReasoningDefault),
     input.deadlineMs,
   );
   if (models === undefined) return undefined;
@@ -601,8 +607,10 @@ const requestCodexChatGptModels = Effect.fn("requestCodexChatGptModels")(functio
     return models;
   }
   return (
-    (yield* withCodexDiscoveryDeadline(requestAllCodexModels(input.client), input.deadlineMs)) ??
-    models
+    (yield* withCodexDiscoveryDeadline(
+      requestAllCodexModels(input.client, input.useCatalogReasoningDefault),
+      input.deadlineMs,
+    )) ?? models
   );
 });
 
@@ -739,6 +747,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly skipNativeUsage?: boolean;
+  readonly useCatalogReasoningDefault?: boolean;
   readonly startupWorkScope: Scope.Scope;
 }) {
   const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -785,8 +794,12 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
             codexHome: initialize.codexHome,
             spawnedAtMs,
             deadlineMs,
+            useCatalogReasoningDefault: input.useCatalogReasoningDefault,
           })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+        : withCodexDiscoveryDeadline(
+            requestAllCodexModels(client, input.useCatalogReasoningDefault),
+            deadlineMs,
+          ),
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
         client.request("config/read", { includeLayers: false }),
@@ -1189,6 +1202,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     readonly cwd: string;
     readonly environment?: NodeJS.ProcessEnv;
     readonly skipNativeUsage?: boolean;
+    readonly useCatalogReasoningDefault?: boolean;
     readonly startupWorkScope: Scope.Scope;
   }) => Effect.Effect<
     CodexAppServerProviderSnapshot,
@@ -1196,12 +1210,16 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
-  managedAuth?: ServerProvider["auth"],
+  options?: {
+    readonly managedAuth?: ServerProvider["auth"];
+    readonly useCatalogReasoningDefault?: boolean;
+  },
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope
 > {
+  const { managedAuth, useCatalogReasoningDefault } = options ?? {};
   const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const emptyModels = emptyCodexModelsFromSettings(codexSettings);
@@ -1236,6 +1254,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     cwd: process.cwd(),
     environment: resolvedEnvironment,
     ...(managedAuth ? { skipNativeUsage: true } : {}),
+    ...(useCatalogReasoningDefault ? { useCatalogReasoningDefault } : {}),
     // The provider's scope, not the probe's: it outlives this check and closes on shutdown.
     startupWorkScope: yield* Scope.Scope,
   }).pipe(

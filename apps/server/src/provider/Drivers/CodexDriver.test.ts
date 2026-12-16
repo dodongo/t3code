@@ -138,6 +138,17 @@ it.layer(layerTest)("CodexDriver", (it) => {
         { slug: "gpt-5.4", effort: "high" },
       ],
     },
+    {
+      case: "isolated reasoning default",
+      models: [{ slug: "gpt-6-astra", effort: "low" }],
+      reasoningDefault: "low",
+    },
+    {
+      case: "ordinary reasoning default",
+      ordinary: true,
+      models: [{ slug: "gpt-6-astra", effort: "low" }],
+      reasoningDefault: "medium",
+    },
     { case: "incomplete profile", incomplete: true, message: "isolated model catalog" },
     { case: "ready" },
     { case: "ordinary Codex", ordinary: true, incomplete: true, models: [] },
@@ -187,7 +198,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   hidden: false,
                   isDefault: index === 0,
                   defaultReasoningEffort: effort,
-                  supportedReasoningEfforts: [{ reasoningEffort: effort, description: "" }],
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: effort, description: "" },
+                    ...(slug === "gpt-6-astra"
+                      ? [{ reasoningEffort: "medium", description: "" }]
+                      : []),
+                  ],
                 }),
               ),
               nextCursor: null,
@@ -260,6 +276,21 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(snapshot.status).toBe(
         scenario.signedOut ? "error" : scenario.message ? "warning" : "ready",
       );
+      if (scenario.reasoningDefault) {
+        const reasoning = snapshot.models
+          .find((model) => model.slug === "gpt-6-astra")
+          ?.capabilities?.optionDescriptors?.find((option) => option.id === "reasoningEffort");
+        expect(reasoning).toMatchObject({
+          currentValue: scenario.reasoningDefault,
+          options: [
+            { id: "low", ...(scenario.reasoningDefault === "low" ? { isDefault: true } : {}) },
+            {
+              id: "medium",
+              ...(scenario.reasoningDefault === "medium" ? { isDefault: true } : {}),
+            },
+          ],
+        });
+      }
       if (scenario.message) expect(snapshot.message).toContain(scenario.message);
       if (scenario.signedOut) expect(snapshot.setup?.canAuthenticate).toBe(true);
     }),

@@ -217,7 +217,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             effective.config,
             undefined,
             effective.environment,
-            managedAuth,
+            { managedAuth },
           ).pipe(Effect.provideService(Scope.Scope, providerScope));
           const credentials = yield* runtime.auth.access;
           // Another server can replace the saved profile while the native probe runs.
