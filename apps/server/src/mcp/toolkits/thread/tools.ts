@@ -31,6 +31,35 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+import * as Workspace from "../../../project/ThreadWorkspaceService.ts";
+
+const MoveThreadsTool = Tool.make("t3_move_threads_to_project", {
+  description:
+    "Move threads to a project on this machine. Omit threadIds for this thread. List all same-machine members to move a group without changing membership. Moves are not atomic. Source files stay where they are; the next run uses the project root. An active caller's move is queued until its run succeeds; queued does not mean moved.",
+  parameters: Schema.Struct({
+    projectId: ProjectId,
+    threadIds: Schema.optional(Schema.NonEmptyArray(ThreadId).check(Schema.isMaxLength(50))),
+  }),
+  success: Schema.Struct({
+    results: Schema.Array(
+      Schema.Union([
+        Schema.Struct({ threadId: ThreadId, status: Schema.Literals(["moved", "queued"]) }),
+        Schema.Struct({
+          threadId: ThreadId,
+          status: Schema.Literal("failed"),
+          message: Schema.String,
+        }),
+      ]),
+    ),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [Workspace.ThreadWorkspaceService, ThreadManagementService.ThreadManagementService],
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
     "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
@@ -253,6 +282,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadOrganizeTool,
+  MoveThreadsTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,
