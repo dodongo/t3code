@@ -3084,6 +3084,7 @@
   "246f4ced8ab2303e": "Hämta basgren",
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "24894c6827082fb9": "Ta bort gren",
+  "248c13843d858229": "Det gick inte att bekräfta att arbetsytan uppdaterades.",
   "249c643b02ef3ea5": [
     "Checka ut den här",
     " ",
@@ -4892,6 +4893,7 @@
   "3792d438dd71b999": "pull request merge stängd automatiskt sidofält",
   "379879dcccc4b8de": "Installera, logga in, klistra in en kod.",
   "379d3b980dbe461c": "Ta med apptext i ögonblicksbilder",
+  "37a767042792de9f": "Flytta till projekt…",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "37c363ef09a08a15": ["tog bort etiketten ", ["label"]],
   "37c5c772522019f5": [
@@ -7094,6 +7096,7 @@
   "4cd47a014ad813a1": "Terminalens teckensnitt",
   "4cd9e3c9e76dcc21": "Det gick inte att importera åtgärden.",
   "4cdbd7e464b7ab7b": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningskoden.",
+  "4cdebbee52ef20fa": "Inga gruppmedlemmar behöver flyttas",
   "4ce02140c8e4c830": "Instruktioner för rensning",
   "4ce0ed431793c08c": "Logga in med Google",
   "4ce53b9fc5d1a8ac": [
@@ -9623,6 +9626,7 @@
     "”. Du kan fortsätta på den här refen eller skapa en funktionsref och köra samma åtgärd där."
   ],
   "699cbc0e36dd2d82": [["host"], " kunde inte upprätta en WebSocket-anslutning."],
+  "699f60bf006fb397": "Vänta tills trådlistan har återanslutit och försök igen.",
   "69a369f4b19909de": "Skärminspelning",
   "69ab232e17f6e4b2": "Avregistrera",
   "69ac8e85cf38f12f": "Hoppa till senaste",
@@ -11750,6 +11754,7 @@
     ["environment"],
     "; dess användning räknas inte med i totalerna."
   ],
+  "7d868b8e4dde2eec": "Flytta grupp",
   "7d86ce2f9b8d5ef9": "Anslut Magic Keyboard",
   "7d87cf28496f22d7": "En rad",
   "7d8c4fc69eb08bd8": "agenter cli codex claude cursor grok fx kiro opencode antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
@@ -11805,6 +11810,7 @@
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " till"],
   "7e2cba596d81ca14": "Den överordnade tråden togs bort",
+  "7e344372272a2cc8": "Flyttar gruppens oarkiverade trådar i den här miljön, oavsett projekt och avsnitt. Konversationer och gruppmedlemskap bevaras. Filerna ligger kvar.",
   "7e36fa960692e061": "Redigera Simlock-värd",
   "7e3fe38a53ce718a": ["Ange hela minuter från 1 till ", ["max"], ", eller lämna tomt."],
   "7e478f4c3717ea92": ["För många kopior av ”", ["label"], "”."],
@@ -13498,6 +13504,7 @@
   "924d45f1b5ad9588": [["error"], " Spara det för att öppna det i en annan app."],
   "924e0352121dc0b3": "Ta bort länk",
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
+  "9257716cbbf41869": "Flytta gruppen till projekt",
   "925784e5630d12ab": "Den här appen är inte ansluten till den",
   "9258c0e31a62c306": "Återställ kortkommando för att skicka till standard",
   "92628396c558d315": "Förbereder",
@@ -13580,6 +13587,11 @@
   "93669c27085bcbad": "Använd Konfigurera på annat sätt.",
   "9368ba432b822921": "Kunde inte konfigurera tillägget",
   "936b24e87270b744": "Nightly",
+  "93778e270575cf6e": [
+    "Inga trådar flyttades. Vänta tills ",
+    ["title"],
+    " har slutfört sitt pågående arbete."
+  ],
   "9381a2b46133f58b": "Visningsytans höjd",
   "9381c8db61c7b0d4": ["Stoppade ", ["program"]],
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
@@ -17980,6 +17992,7 @@
   "c346cb0e2efc48cc": ["Tomma platshållare: ", ["fields"]],
   "c34f8115de17cf4b": "Den uppladdade filen har gått ut. Ta bort den och bifoga den igen.",
   "c357fbf49a743a2a": ["Läser in hooks för ", ["provider"]],
+  "c35882268e443ba5": "Det gick inte att läsa in alla gruppmedlemmar.",
   "c35917685da189ed": [["item"], " är över ", ["target"], "."],
   "c35ff689e28afdcf": "Omgång",
   "c3634a39f8c033a6": "Återkalla",
@@ -18134,6 +18147,7 @@
   ],
   "c4d98b8e8539d89c": "Trådpanel: växla",
   "c4da46c1c7f9360f": "Granskning krävs",
+  "c4dfd5698213cfb3": "Det här målet är inte längre tillgängligt.",
   "c4e024a0269050de": ["Ta bort sidochatten ”", ["title"], "”?"],
   "c4e68ca143d1cb28": "Byt konto",
   "c4ef799443971ddd": "Rörelse",
@@ -18375,6 +18389,13 @@
   ],
   "c79b18d50cc65904": "Stäng med kommentar",
   "c79c264491fe6fdf": "Användarnamn",
+  "c79d5f96d23c9764": [
+    "Bekräftade flyttar: ",
+    ["confirmed"],
+    ". Flyttar med fel: ",
+    ["unconfirmed"],
+    ". Kontrollera trådarna innan du försöker igen."
+  ],
   "c7a96a282279387e": "uppdatera T3 Code på den datorn",
   "c7ad0565a997b609": "Nattlig beroendekontroll",
   "c7b337b413a0b228": "Förhandsvisningen stängdes.",
@@ -19751,6 +19772,7 @@
   ],
   "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
   "d4e4b2126eba7df0": "Använd reguljärt uttryck",
+  "d4e5136b8f10e51e": ["Inga trådar flyttades. ", ["title"], " kan inte flyttas just nu."],
   "d4e97aac7756bb9e": ["Hexvärde i väljaren för ", ["label"]],
   "d4eb1f779523e500": "Stoppad",
   "d4ed9b258c52c74c": ["Länka till ", ["target"]],
@@ -22128,6 +22150,7 @@
   "ee3a7b625ec7399d": "Den här anslutningen saknar behörighet att ändra inställningar i den primära miljön.",
   "ee3d9f83f7b1f447": "Kopiera filsökväg",
   "ee478f4526b4ca8f": "Tråd",
+  "ee4c0457920cddb7": "Gruppens arbetsyta har uppdaterats",
   "ee4d104c54e60bd3": "Agenter",
   "ee4e0ab2332a0cc5": "Skapa terminaler och skicka indata till skal som körs.",
   "ee5965c6551e270b": "Gå till aktuell plats",

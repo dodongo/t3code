@@ -3108,6 +3108,7 @@
   "246f4ced8ab2303e": "Buscar o branch base",
   "247271111f0b1553": ["Entrar em ", ["server"]],
   "24894c6827082fb9": "Excluir branch",
+  "248c13843d858229": "Não foi possível confirmar a atualização da área de trabalho.",
   "249c643b02ef3ea5": [
     "Fazer checkout",
     " ",
@@ -4912,6 +4913,7 @@
   "3792d438dd71b999": "pull request merge mesclado fechado automaticamente barra lateral",
   "379879dcccc4b8de": "Instale, entre, cole um código.",
   "379d3b980dbe461c": "Incluir texto do app nos snapshots",
+  "37a767042792de9f": "Mover para o projeto…",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "37c363ef09a08a15": ["removeu o rótulo ", ["label"]],
   "37c5c772522019f5": [
@@ -7126,6 +7128,7 @@
   "4cd47a014ad813a1": "Fonte do terminal",
   "4cd9e3c9e76dcc21": "Falha ao importar a ação.",
   "4cdbd7e464b7ab7b": "A API da área de transferência não está disponível ao copiar o código de login.",
+  "4cdebbee52ef20fa": "Nenhum membro do grupo precisa ser movido",
   "4ce02140c8e4c830": "Instruções de limpeza",
   "4ce0ed431793c08c": "Entrar com o Google",
   "4ce53b9fc5d1a8ac": [
@@ -9680,6 +9683,7 @@
     "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."
   ],
   "699cbc0e36dd2d82": [["host"], " não conseguiu estabelecer uma conexão WebSocket."],
+  "699f60bf006fb397": "Aguarde até que a lista de conversas se reconecte e tente novamente.",
   "69a369f4b19909de": "Gravação de Tela",
   "69ab232e17f6e4b2": "Cancelar registro",
   "69ac8e85cf38f12f": "Ir para o mais recente",
@@ -11819,6 +11823,7 @@
     ["environment"],
     "; o uso dele fica fora dos totais."
   ],
+  "7d868b8e4dde2eec": "Mover grupo",
   "7d86ce2f9b8d5ef9": "Conectar o Magic Keyboard",
   "7d87cf28496f22d7": "Uma linha",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google entrar sair instalar assinatura instâncias autenticação chave de api modelos configuração caminho do binário diretório de configuração codex_home shadow home endpoint argumentos variáveis de ambiente nome de exibição cor de destaque personalizado favorito oculto compactação automática sessões nativas importar retomar",
@@ -11874,6 +11879,7 @@
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
   "7e2c9d593ebbeb07": [["path"], " e mais ", ["count"]],
   "7e2cba596d81ca14": "A thread principal foi excluída",
+  "7e344372272a2cc8": "Move as conversas não arquivadas deste grupo neste ambiente, independentemente do projeto ou da seção. O histórico e a associação ao grupo são mantidos. Os arquivos permanecem no local atual.",
   "7e36fa960692e061": "Editar host Simlock",
   "7e3fe38a53ce718a": ["Informe minutos inteiros de 1 a ", ["max"], " ou deixe em branco."],
   "7e478f4c3717ea92": ["Cópias demais de \"", ["label"], "\"."],
@@ -13595,6 +13601,7 @@
   "924d45f1b5ad9588": [["error"], " Salve-a para abrir em outro app."],
   "924e0352121dc0b3": "Desvincular",
   "924e03e2b25540c1": "Redefinir os detalhes da thread para o padrão",
+  "9257716cbbf41869": "Mover grupo para o projeto",
   "925784e5630d12ab": "Este app não está conectado a ela",
   "9258c0e31a62c306": "Redefinir o atalho de envio para o padrão",
   "92628396c558d315": "Preparando",
@@ -13677,6 +13684,11 @@
   "93669c27085bcbad": "Use Configurar de outra forma.",
   "9368ba432b822921": "Não foi possível configurar a extensão",
   "936b24e87270b744": "Nightly",
+  "93778e270575cf6e": [
+    "Nenhuma conversa foi movida. Aguarde ",
+    ["title"],
+    " terminar o trabalho em andamento."
+  ],
   "9381a2b46133f58b": "Altura da viewport",
   "9381c8db61c7b0d4": [["program"], " interrompido"],
   "93a0de7f3ff8287b": "Verificar atualizações",
@@ -18111,6 +18123,7 @@
   "c346cb0e2efc48cc": ["Placeholders vazios: ", ["fields"]],
   "c34f8115de17cf4b": "O arquivo enviado expirou. Remova-o e anexe-o novamente.",
   "c357fbf49a743a2a": ["Carregando hooks do ", ["provider"]],
+  "c35882268e443ba5": "Não foi possível carregar todos os membros do grupo.",
   "c35917685da189ed": [["item"], " está sobre ", ["target"], "."],
   "c35ff689e28afdcf": "Turno",
   "c3634a39f8c033a6": "Revogar",
@@ -18271,6 +18284,7 @@
   ],
   "c4d98b8e8539d89c": "Painel da thread: alternar",
   "c4da46c1c7f9360f": "Revisão necessária",
+  "c4dfd5698213cfb3": "Esse destino não está mais disponível.",
   "c4e024a0269050de": ["Excluir o chat paralelo \"", ["title"], "\"?"],
   "c4e68ca143d1cb28": "Trocar de conta",
   "c4ef799443971ddd": "Movimento",
@@ -18512,6 +18526,13 @@
   ],
   "c79b18d50cc65904": "Fechar com comentário",
   "c79c264491fe6fdf": "Nome de usuário",
+  "c79d5f96d23c9764": [
+    "Movimentações confirmadas: ",
+    ["confirmed"],
+    ". Movimentações com erros: ",
+    ["unconfirmed"],
+    ". Confira as conversas antes de tentar novamente."
+  ],
   "c7a96a282279387e": "atualize o T3 Code nessa máquina",
   "c7ad0565a997b609": "Verificação noturna de dependências",
   "c7b337b413a0b228": "Pré-visualização fechada.",
@@ -19895,6 +19916,7 @@
   ],
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
   "d4e4b2126eba7df0": "Usar expressão regular",
+  "d4e5136b8f10e51e": ["Nenhuma conversa foi movida. Não é possível mover ", ["title"], " agora."],
   "d4e97aac7756bb9e": ["Valor hexadecimal do seletor de ", ["label"]],
   "d4eb1f779523e500": "Parou",
   "d4ed9b258c52c74c": ["Vincular a ", ["target"]],
@@ -22282,6 +22304,7 @@
   "ee3a7b625ec7399d": "Esta conexão não tem permissão para alterar configurações no ambiente principal.",
   "ee3d9f83f7b1f447": "Copiar caminho do arquivo",
   "ee478f4526b4ca8f": "Thread",
+  "ee4c0457920cddb7": "Área de trabalho do grupo atualizada",
   "ee4d104c54e60bd3": "Agentes",
   "ee4e0ab2332a0cc5": "Criar terminais e enviar entrada para shells em execução.",
   "ee5965c6551e270b": "Ir para o trecho atual",

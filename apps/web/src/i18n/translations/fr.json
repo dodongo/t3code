@@ -3120,6 +3120,7 @@
   "246f4ced8ab2303e": "Récupérer la branche de base",
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "24894c6827082fb9": "Supprimer la branche",
+  "248c13843d858229": "Impossible de confirmer la mise à jour de l’espace de travail.",
   "249c643b02ef3ea5": [
     "Extraire cette",
     " ",
@@ -4941,6 +4942,7 @@
   "3792d438dd71b999": "pull request fusion fermée automatiquement barre latérale",
   "379879dcccc4b8de": "Installez, connectez-vous, collez un code.",
   "379d3b980dbe461c": "Inclure le texte de l’app dans les captures",
+  "37a767042792de9f": "Déplacer vers un projet…",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "37c363ef09a08a15": ["a retiré le libellé ", ["label"]],
   "37c5c772522019f5": [
@@ -7175,6 +7177,7 @@
   "4cd47a014ad813a1": "Police du terminal",
   "4cd9e3c9e76dcc21": "Échec de l’import de l’action.",
   "4cdbd7e464b7ab7b": "L’API Presse-papiers n’est pas disponible pour copier le code de connexion.",
+  "4cdebbee52ef20fa": "Aucun membre du groupe à déplacer",
   "4ce02140c8e4c830": "Instructions de nettoyage",
   "4ce0ed431793c08c": "Se connecter avec Google",
   "4ce53b9fc5d1a8ac": [
@@ -9729,6 +9732,7 @@
     " ». Vous pouvez continuer sur cette ref ou créer une ref de fonctionnalité et y lancer la même action."
   ],
   "699cbc0e36dd2d82": [["host"], " n’a pas pu établir de connexion WebSocket."],
+  "699f60bf006fb397": "Attendez que la liste des fils se reconnecte, puis réessayez.",
   "69a369f4b19909de": "Enregistrement de l’écran",
   "69ab232e17f6e4b2": "Désinscrire",
   "69ac8e85cf38f12f": "Aller au plus récent",
@@ -11884,6 +11888,7 @@
     ["environment"],
     " ; son utilisation est exclue des totaux."
   ],
+  "7d868b8e4dde2eec": "Déplacer le groupe",
   "7d86ce2f9b8d5ef9": "Attacher le Magic Keyboard",
   "7d87cf28496f22d7": "Une ligne",
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google se connecter se déconnecter installer abonnement instances authentification clé d’api modèles configuration chemin du binaire répertoire de configuration codex_home home fantôme point de terminaison arguments variables d’environnement nom d’affichage couleur d’accent personnalisé favori masqué compactage auto sessions natives importer reprendre",
@@ -11939,6 +11944,7 @@
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
   "7e2c9d593ebbeb07": [["path"], " et ", ["count"], " de plus"],
   "7e2cba596d81ca14": "Le fil parent a été supprimé",
+  "7e344372272a2cc8": "Déplace les fils non archivés de ce groupe dans cet environnement, quels que soient leur projet et leur section. Les conversations et l’appartenance au groupe sont conservées. Les fichiers restent en place.",
   "7e36fa960692e061": "Modifier l’hôte Simlock",
   "7e3fe38a53ce718a": [
     "Saisissez un nombre entier de minutes entre 1 et ",
@@ -13652,6 +13658,7 @@
   "924d45f1b5ad9588": [["error"], " Enregistrez-la pour l’ouvrir dans une autre app."],
   "924e0352121dc0b3": "Dissocier",
   "924e03e2b25540c1": "Réinitialiser les détails du fil à la valeur par défaut",
+  "9257716cbbf41869": "Déplacer le groupe vers un projet",
   "925784e5630d12ab": "Cette app n’y est pas connectée",
   "9258c0e31a62c306": "Réinitialiser le raccourci d’envoi à la valeur par défaut",
   "92628396c558d315": "Préparation",
@@ -13734,6 +13741,11 @@
   "93669c27085bcbad": "Utilisez Configurer autrement.",
   "9368ba432b822921": "Impossible de configurer l’extension",
   "936b24e87270b744": "Nightly",
+  "93778e270575cf6e": [
+    "Aucun fil déplacé. Attendez que ",
+    ["title"],
+    " termine le travail en cours."
+  ],
   "9381a2b46133f58b": "Hauteur de la fenêtre d’affichage",
   "9381c8db61c7b0d4": [["program"], " arrêté"],
   "93a0de7f3ff8287b": "Rechercher des mises à jour",
@@ -18182,6 +18194,7 @@
   "c346cb0e2efc48cc": ["Espaces réservés vides : ", ["fields"]],
   "c34f8115de17cf4b": "Le fichier envoyé a expiré. Retirez-le et joignez-le à nouveau.",
   "c357fbf49a743a2a": ["Chargement des hooks de ", ["provider"]],
+  "c35882268e443ba5": "Impossible de charger tous les membres du groupe.",
   "c35917685da189ed": [["item"], " est au-dessus de ", ["target"], "."],
   "c35ff689e28afdcf": "Tour",
   "c3634a39f8c033a6": "Révoquer",
@@ -18339,6 +18352,7 @@
   ],
   "c4d98b8e8539d89c": "Panneau du fil : afficher/masquer",
   "c4da46c1c7f9360f": "Revue requise",
+  "c4dfd5698213cfb3": "Cette destination n’est plus disponible.",
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
   "c4e68ca143d1cb28": "Changer de compte",
   "c4ef799443971ddd": "Mouvements",
@@ -18580,6 +18594,13 @@
   ],
   "c79b18d50cc65904": "Fermer avec un commentaire",
   "c79c264491fe6fdf": "Nom d’utilisateur",
+  "c79d5f96d23c9764": [
+    "Déplacements confirmés : ",
+    ["confirmed"],
+    ". Déplacements avec erreur : ",
+    ["unconfirmed"],
+    ". Vérifiez les fils avant de réessayer."
+  ],
   "c7a96a282279387e": "mettez à jour T3 Code sur cette machine",
   "c7ad0565a997b609": "Vérification nocturne des dépendances",
   "c7b337b413a0b228": "Aperçu fermé.",
@@ -19970,6 +19991,7 @@
   ],
   "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
   "d4e4b2126eba7df0": "Utiliser une expression régulière",
+  "d4e5136b8f10e51e": ["Aucun fil déplacé. Impossible de déplacer ", ["title"], " pour le moment."],
   "d4e97aac7756bb9e": ["Valeur hexadécimale du sélecteur ", ["label"]],
   "d4eb1f779523e500": "Arrêtée",
   "d4ed9b258c52c74c": ["Associer à ", ["target"]],
@@ -22369,6 +22391,7 @@
   "ee3a7b625ec7399d": "Cette connexion n’est pas autorisée à modifier les paramètres de l’environnement principal.",
   "ee3d9f83f7b1f447": "Copier le chemin du fichier",
   "ee478f4526b4ca8f": "Fil",
+  "ee4c0457920cddb7": "Espace de travail du groupe mis à jour",
   "ee4d104c54e60bd3": "Agents",
   "ee4e0ab2332a0cc5": "Créer des terminaux et envoyer des saisies aux shells en cours d’exécution.",
   "ee5965c6551e270b": "Aller au passage en cours",

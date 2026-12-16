@@ -3287,6 +3287,7 @@
   "246f4ced8ab2303e": "Pobieranie gałęzi bazowej",
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
   "24894c6827082fb9": "Usuń gałąź",
+  "248c13843d858229": "Nie udało się potwierdzić aktualizacji obszaru roboczego.",
   "249c643b02ef3ea5": [
     "Wykonaj checkout tego",
     " ",
@@ -5187,6 +5188,7 @@
   "3792d438dd71b999": "pull request scalenie zamknięty automatycznie panel boczny",
   "379879dcccc4b8de": "Zainstaluj, zaloguj się, wklej kod.",
   "379d3b980dbe461c": "Uwzględniaj tekst aplikacji w snapshotach",
+  "37a767042792de9f": "Przenieś do projektu…",
   "37c2334897cd002b": ["Faza ", ["number"]],
   "37c363ef09a08a15": ["usunął etykietę ", ["label"]],
   "37c5c772522019f5": [
@@ -7584,6 +7586,7 @@
   "4cd47a014ad813a1": "Czcionka terminala",
   "4cd9e3c9e76dcc21": "Nie udało się zaimportować działania.",
   "4cdbd7e464b7ab7b": "Clipboard API jest niedostępne podczas kopiowania kodu logowania.",
+  "4cdebbee52ef20fa": "Żaden członek grupy nie wymaga przeniesienia",
   "4ce02140c8e4c830": "Instrukcje czyszczenia",
   "4ce0ed431793c08c": "Zaloguj się przez Google",
   "4ce53b9fc5d1a8ac": [
@@ -10301,6 +10304,7 @@
     "\\\". Możesz kontynuować na tym refie lub utworzyć ref funkcjonalności i wykonać to samo działanie tam."
   ],
   "699cbc0e36dd2d82": [["host"], " nie mógł nawiązać połączenia WebSocket."],
+  "699f60bf006fb397": "Poczekaj na ponowne połączenie listy wątków i spróbuj ponownie.",
   "69a369f4b19909de": "Nagrywanie ekranu",
   "69ab232e17f6e4b2": "Wyrejestruj",
   "69ac8e85cf38f12f": "Przejdź do najnowszych",
@@ -12613,6 +12617,7 @@
     ["environment"],
     "; jego użycie jest wyłączone z sum."
   ],
+  "7d868b8e4dde2eec": "Przenieś grupę",
   "7d86ce2f9b8d5ef9": "Podłącz Magic Keyboard",
   "7d87cf28496f22d7": "Jedna linia",
   "7d8c4fc69eb08bd8": "agenci cli codex claude cursor grok fx kiro opencode antigravity google zaloguj się wyloguj się instalacja subskrypcja instancje uwierzytelnianie klucz api modele konfiguracja ścieżka binarna katalog konfiguracji codex_home shadow home punkt końcowy argumenty zmienne środowiskowe nazwa wyświetlana kolor akcentu własne ulubione ukryte auto compact natywne sesje import wznów",
@@ -12673,6 +12678,7 @@
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " więcej"],
   "7e2cba596d81ca14": "Wątek nadrzędny został usunięty",
+  "7e344372272a2cc8": "Przenosi niezarchiwizowane wątki tej grupy w tym środowisku, niezależnie od projektu i sekcji. Rozmowy i przynależność do grupy pozostają bez zmian. Pliki pozostają na miejscu.",
   "7e36fa960692e061": "Edytuj hosta Simlock",
   "7e3fe38a53ce718a": ["Podaj pełne minuty od 1 do ", ["max"], " albo zostaw puste."],
   "7e478f4c3717ea92": ["Zbyt wiele kopii „", ["label"], "”."],
@@ -14463,6 +14469,7 @@
   "924d45f1b5ad9588": [["error"], " Zapisz go, aby otworzyć w innej aplikacji."],
   "924e0352121dc0b3": "Odwiąż",
   "924e03e2b25540c1": "Zresetuj szczegóły wątku do domyślnych",
+  "9257716cbbf41869": "Przenieś grupę do projektu",
   "925784e5630d12ab": "Ta aplikacja nie jest z nią połączona",
   "9258c0e31a62c306": "Zresetuj skrót wysyłania do domyślnego",
   "92628396c558d315": "Przygotowywanie",
@@ -14547,6 +14554,11 @@
   "93669c27085bcbad": "Użyj opcji Skonfiguruj w inny sposób.",
   "9368ba432b822921": "Nie udało się skonfigurować rozszerzenia",
   "936b24e87270b744": "Nightly",
+  "93778e270575cf6e": [
+    "Nie przeniesiono żadnych wątków. Poczekaj, aż ",
+    ["title"],
+    " zakończy bieżącą pracę."
+  ],
   "9381a2b46133f58b": "Wysokość viewportu",
   "9381c8db61c7b0d4": ["Zatrzymano ", ["program"]],
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
@@ -19384,6 +19396,7 @@
   "c346cb0e2efc48cc": ["Puste placeholdery: ", ["fields"]],
   "c34f8115de17cf4b": "Przesłany plik wygasł. Usuń go i załącz ponownie.",
   "c357fbf49a743a2a": ["Ładowanie hooków ", ["provider"]],
+  "c35882268e443ba5": "Nie udało się wczytać wszystkich członków grupy.",
   "c35917685da189ed": [["item"], " jest nad ", ["target"], "."],
   "c35ff689e28afdcf": "Tura",
   "c3634a39f8c033a6": "Unieważnij",
@@ -19580,6 +19593,7 @@
   ],
   "c4d98b8e8539d89c": "Panel wątków: Przełącz",
   "c4da46c1c7f9360f": "Wymagany przegląd",
+  "c4dfd5698213cfb3": "To miejsce docelowe nie jest już dostępne.",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "c4e68ca143d1cb28": "Zmień konto",
   "c4ef799443971ddd": "Ruch",
@@ -19833,6 +19847,13 @@
   ],
   "c79b18d50cc65904": "Zamknij z komentarzem",
   "c79c264491fe6fdf": "Nazwa użytkownika",
+  "c79d5f96d23c9764": [
+    "Potwierdzone przeniesienia: ",
+    ["confirmed"],
+    ". Przeniesienia z błędami: ",
+    ["unconfirmed"],
+    ". Sprawdź wątki przed ponowną próbą."
+  ],
   "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
   "c7ad0565a997b609": "Nocne sprawdzanie zależności",
   "c7b337b413a0b228": "Podgląd zamknięty.",
@@ -21344,6 +21365,11 @@
   ],
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
   "d4e4b2126eba7df0": "Użyj wyrażenia regularnego",
+  "d4e5136b8f10e51e": [
+    "Nie przeniesiono żadnych wątków. Nie można teraz przenieść wątku ",
+    ["title"],
+    "."
+  ],
   "d4e97aac7756bb9e": ["Wartość hex selektora ", ["label"]],
   "d4eb1f779523e500": "Zatrzymano",
   "d4ed9b258c52c74c": ["Powiąż z ", ["target"]],
@@ -23866,6 +23892,7 @@
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "ee3d9f83f7b1f447": "Skopiuj ścieżkę pliku",
   "ee478f4526b4ca8f": "Wątek",
+  "ee4c0457920cddb7": "Zaktualizowano obszar roboczy grupy",
   "ee4d104c54e60bd3": "Agenci",
   "ee4e0ab2332a0cc5": "Tworzenie terminali i wysyłanie danych wejściowych do działających powłok.",
   "ee5965c6551e270b": "Przejdź do bieżącego miejsca",

@@ -1,12 +1,15 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadWorkspaceDestination,
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadGroup,
+  type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
+import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import { Atom } from "effect/reactivity";
 
 import {
@@ -15,6 +18,9 @@ import {
   useCommandPaletteStore,
 } from "../commandPaletteStore";
 import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
+import { environmentCatalog } from "../connection/catalog";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";
 import { serverEnvironment } from "./server";
@@ -28,7 +34,23 @@ export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: Environmen
   ),
 );
 
-export interface ThreadWorkspaceDialogRequest {
+export const canMoveGroupWorkspaceAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const target = get(environmentCatalog.catalogValueAtom).entries.get(environmentId)?.target;
+    return (
+      target !== undefined &&
+      (target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target)) &&
+      get(canMoveThreadWorkspaceAtom(environmentId))
+    );
+  }),
+);
+
+export const readOlderSettledPage = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:thread-group:older-members",
+  tag: ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads,
+});
+
+interface SingleThreadWorkspaceDialogRequest {
   readonly id: number;
   readonly thread: ScopedThreadRef;
   readonly mode: "project" | "scratch";
@@ -36,13 +58,22 @@ export interface ThreadWorkspaceDialogRequest {
   readonly projectId?: ProjectId;
 }
 
+export type ThreadWorkspaceDialogRequest =
+  | SingleThreadWorkspaceDialogRequest
+  | {
+      readonly id: number;
+      readonly mode: "group";
+      readonly environmentId: EnvironmentId;
+      readonly group: ThreadGroup;
+    };
+
 export const threadWorkspaceDialogAtom = Atom.make<ThreadWorkspaceDialogRequest | null>(null).pipe(
   Atom.keepAlive,
 );
 
 registerThreadOverlay((shown) => {
   const current = appAtomRegistry.get(threadWorkspaceDialogAtom);
-  if (current !== null && !shown(scopedThreadKey(current.thread))) {
+  if (current !== null && current.mode !== "group" && !shown(scopedThreadKey(current.thread))) {
     appAtomRegistry.set(threadWorkspaceDialogAtom, null);
   }
   const palette = useCommandPaletteStore.getState();
@@ -56,6 +87,16 @@ registerThreadOverlay((shown) => {
 });
 
 let nextRequestId = 0;
+
+export function openGroupWorkspaceDialog(environmentId: EnvironmentId, group: ThreadGroup) {
+  if (!appAtomRegistry.get(canMoveGroupWorkspaceAtom(environmentId))) return;
+  appAtomRegistry.set(threadWorkspaceDialogAtom, {
+    id: ++nextRequestId,
+    mode: "group",
+    environmentId,
+    group,
+  });
+}
 
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,
