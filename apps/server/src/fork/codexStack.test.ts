@@ -77,6 +77,8 @@ describe("codexStack", () => {
       const codexStack = yield* makeCodexStack;
       const accepts = codexStack(options)?.acceptsConfig;
       const config = {
+        cli_auth_credentials_store: "file",
+        forced_login_method: "chatgpt",
         model_catalog_json: settings.homePath + "/catalog.json",
         model_instructions_file: settings.homePath + "/instructions.md",
         web_search: "disabled",
@@ -96,6 +98,8 @@ describe("codexStack", () => {
       expect(accepts?.(config)).toBe(true);
       expect(accepts?.({ ...config, mcp_servers: {} })).toBe(true);
       for (const patch of [
+        { cli_auth_credentials_store: "keyring" },
+        { forced_login_method: "api" },
         { mcp_servers: { "dotted.name": {} } },
         { model_catalog_json: "other" },
         { model_instructions_file: "other" },

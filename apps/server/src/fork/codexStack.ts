@@ -17,6 +17,8 @@ interface ThreadInput {
 
 const isIsolated = Schema.is(
   Schema.Struct({
+    cli_auth_credentials_store: Schema.Literal("file"),
+    forced_login_method: Schema.Literal("chatgpt"),
     model_catalog_json: Schema.String,
     model_instructions_file: Schema.String,
     web_search: Schema.Literal("disabled"),

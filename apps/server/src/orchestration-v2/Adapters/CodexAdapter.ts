@@ -4506,7 +4506,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             for (const pendingTurn of pendingTurns) {
               yield* emitSubagentProviderTurnStarted(subagent, pendingTurn);
             }
-            if (task.model === null) {
+            if (task.model === null && !stack) {
               yield* client.raw
                 .request("thread/read", { threadId: input.nativeThreadId, includeTurns: false })
                 .pipe(
@@ -11281,7 +11281,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           : Effect.fail(cause),
                     }),
                     Effect.tap((forked) =>
-                      stack && (forked.thread.id === threadId || loadedConfig.has(forked.thread.id))
+                      stack &&
+                      (forked.thread.id === threadId ||
+                        appThreadByNativeThread.has(forked.thread.id) ||
+                        loadedConfig.has(forked.thread.id))
                         ? Effect.fail(
                             toProtocolError(
                               "Codex Stack fork did not return a fresh native thread.",
