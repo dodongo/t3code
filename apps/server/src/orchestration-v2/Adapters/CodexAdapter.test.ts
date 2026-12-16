@@ -53,6 +53,7 @@ import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -60,6 +61,9 @@ import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/pro
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { ForkReadModel } from "../../fork/ReadModel.ts";
+import { layerWithReadModel } from "../../fork/live.ts";
+import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
@@ -658,6 +662,12 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly runtime?: Pick<
+      CodexAdapter.CodexAdapterOptions,
+      "instanceId" | "settings" | "environment"
+    > & {
+      readonly modelSelection: ModelSelection;
+    };
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -672,10 +682,11 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const serverConfig = options.attachmentsDir
     ? { ...baseServerConfig, attachmentsDir: options.attachmentsDir }
     : baseServerConfig;
+  const modelSelection = options.runtime?.modelSelection ?? CODEX_TEST_MODEL_SELECTION;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
-    instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
-    settings: DEFAULT_CODEX_SETTINGS,
-    environment: {},
+    instanceId: options.runtime?.instanceId ?? CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+    settings: options.runtime?.settings ?? DEFAULT_CODEX_SETTINGS,
+    environment: options.runtime?.environment ?? {},
     clientFactory: {
       open: () =>
         Effect.succeed(
@@ -711,7 +722,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const harness = yield* AdapterHarness.open(adapter, {
     threadId: ThreadId.make(`thread-${scenario}`),
     providerSessionId: ProviderSessionId.make(`provider-session-${scenario}`),
-    modelSelection: CODEX_TEST_MODEL_SELECTION,
+    modelSelection,
     runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
     promptSuggestions: options.promptSuggestions ?? Effect.succeed(false),
     backgroundCompaction: options.backgroundCompaction ?? Effect.succeed(false),
@@ -721,7 +732,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
       ? undefined
       : yield* harness.ensureThread({
           threadId: harness.defaultThreadId,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          modelSelection,
           runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, ...options.runtimePolicy },
         });
   const hasPendingBackgroundWork =
@@ -739,6 +750,288 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     nativeThreadId: () =>
       thread?.currentProviderThread().nativeThreadRef?.nativeId ?? "fake-codex-thread-1",
   };
+});
+
+describe("CodexAdapter Stack lifecycle", () => {
+  const home = "/home/stack-test";
+  const codexHome = `${home}/.local/state/t3-codex`;
+  const instanceId = ProviderInstanceId.make("codex-stack");
+  const modelSelection = { instanceId, model: "gpt-6.3-astra" } satisfies ModelSelection;
+  const runtimePolicy = CODEX_TEST_RUNTIME_POLICY;
+  const runtime = {
+    instanceId,
+    settings: {
+      ...DEFAULT_CODEX_SETTINGS,
+      homePath: codexHome,
+      binaryPath: `${home}/.codex/packages/standalone/current/bin/codex`,
+    },
+    environment: { HOME: home },
+    modelSelection,
+  };
+  const readyConfig = {
+    cli_auth_credentials_store: "file",
+    forced_login_method: "chatgpt",
+    model_catalog_json: `${codexHome}/catalog.json`,
+    model_instructions_file: `${codexHome}/instructions.md`,
+    web_search: "disabled",
+    features: {
+      shell_tool: false,
+      unified_exec: false,
+      apps: false,
+      code_mode: false,
+      code_mode_only: false,
+      multi_agent: false,
+      multi_agent_v2: false,
+      view_image: false,
+      image_generation: false,
+      skip_host_skill_discovery: true,
+    },
+  };
+  const layerStackTest = Layer.merge(
+    layerAdapterTest,
+    layerWithReadModel.pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.succeed(ForkReadModel, mockReadModel({ runs: [] })),
+          ServerSettings.layerTest(),
+        ),
+      ),
+    ),
+  );
+  const codemodeKey = "mcp_servers.codemode";
+  const loadMethods = ["thread/start", "thread/resume", "thread/fork"];
+  const codemodeBindingOf = (params: unknown) =>
+    Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, codemodeKey)
+      ? params.config[codemodeKey]
+      : undefined;
+  const credential = (threadId: ThreadId, bearer: string, port = 43123) => ({
+    environmentId: EnvironmentId.make("local"),
+    threadId,
+    providerSessionId: `session-${bearer}`,
+    providerInstanceId: instanceId,
+    endpoint: `http://127.0.0.1:${port}/mcp`,
+    authorizationHeader: `Bearer ${bearer}`,
+    browserToolsAvailable: false,
+    tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  });
+
+  it.effect.each(
+    (["thread/start", "thread/resume", "thread/fork"] as const).flatMap((method) =>
+      (["missing session", "wrong instance", "invalid thread ID", "unready config"] as const).map(
+        (reason) => ({ method, reason }),
+      ),
+    ),
+  )("withholds $method for Stack with $reason", ({ method, reason }) =>
+    Effect.gen(function* () {
+      const scenario = `stack-${method.slice(7)}-${reason.replaceAll(" ", "-")}`;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const sourceId = ThreadId.make(`thread-${scenario}`);
+      yield* sessions.set(credential(sourceId, "synthetic-source"));
+      let configReady = true;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario,
+        runtime,
+        client: {
+          onRequest: (rpc, _params, _controller, fallback) =>
+            rpc === "config/read"
+              ? Effect.succeed({
+                  config: configReady
+                    ? readyConfig
+                    : { ...readyConfig, mcp_servers: { unexpected: { command: "unexpected" } } },
+                  origins: {},
+                })
+              : fallback(),
+        },
+      });
+      const start = controller.requests().find((request) => request.method === "thread/start");
+      assert.isDefined(codemodeBindingOf(start?.params));
+      const threadId =
+        reason === "invalid thread ID"
+          ? ThreadId.make("slow-commands")
+          : method === "thread/resume"
+            ? sourceId
+            : ThreadId.make(`${sourceId}-target`);
+      const providerThread = thread.currentProviderThread();
+      yield* sessions.clear(threadId);
+      if (reason !== "missing session") {
+        yield* sessions.set({
+          ...credential(threadId, "synthetic-binding"),
+          ...(reason === "wrong instance"
+            ? { providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID }
+            : {}),
+        });
+      }
+      configReady = reason !== "unready config";
+      const firstRequest = controller.requests().length;
+      const result = yield* (
+        method === "thread/start"
+          ? harness.session.ensureThread({ threadId, modelSelection, runtimePolicy })
+          : method === "thread/resume"
+            ? harness.session.resumeThread({
+                threadId,
+                providerThread,
+                modelSelection,
+                runtimePolicy,
+              })
+            : harness.session.forkThread({
+                sourceProviderThread: providerThread,
+                targetThreadId: threadId,
+                modelSelection,
+                runtimePolicy,
+              })
+      ).pipe(Effect.exit);
+      const sent = controller
+        .requests()
+        .slice(firstRequest)
+        .map((request) => request.method);
+      assert.deepEqual(
+        sent.filter((rpc) => loadMethods.includes(rpc)),
+        [],
+      );
+      assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect("retries an archived Stack fork with only the target binding", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      let forkAttempts = 0;
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "stack-valid-fork",
+        runtime,
+        ensureThread: false,
+        client: {
+          onRequest: (method, params, _controller, fallback) => {
+            if (method === "config/read")
+              return Effect.succeed({ config: readyConfig, origins: {} });
+            if (method === "thread/fork" && forkAttempts++ === 0) {
+              const id = Predicate.hasProperty(params, "threadId") ? params.threadId : undefined;
+              assert.isString(id);
+              return Effect.fail(codexRpcError(method, -32600, `session ${id} is archived`));
+            }
+            return fallback();
+          },
+        },
+      });
+      const sourceId = harness.defaultThreadId;
+      const targetId = ThreadId.make(`${sourceId}-target`);
+      const sourceCredential = credential(sourceId, "synthetic-source");
+      const targetCredential = credential(targetId, "synthetic-target", 43124);
+      yield* sessions.set(sourceCredential);
+      yield* sessions.set(targetCredential);
+      const thread = yield* harness.ensureThread();
+      const source = thread.currentProviderThread();
+      const fork = yield* harness.session.forkThread({
+        sourceProviderThread: source,
+        targetThreadId: targetId,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.equal(fork.appThreadId, targetId);
+      assert.isString(fork.nativeThreadRef?.nativeId);
+      assert.notEqual(fork.nativeThreadRef?.nativeId, source.nativeThreadRef?.nativeId);
+      const historyRequests = controller
+        .requests()
+        .filter((request) => ["thread/fork", "thread/unarchive"].includes(request.method));
+      assert.deepEqual(
+        historyRequests.map((request) => request.method),
+        ["thread/fork", "thread/unarchive", "thread/fork"],
+      );
+      assert.deepEqual(historyRequests[0]?.params, historyRequests[2]?.params);
+      const forkParams = historyRequests[0]?.params;
+      assert.deepInclude(forkParams, { threadId: source.nativeThreadRef?.nativeId });
+      assert.equal(threadEnvOf(forkParams), targetId);
+      assert.deepNestedInclude(codemodeBindingOf(forkParams), {
+        "env.T3CODE_THREAD_ID": targetId,
+        "env.CODEX_AGENT_STACK_SESSION_ID": targetId,
+        "env.T3_MCP_URL": targetCredential.endpoint,
+        "env.T3_MCP_BEARER_TOKEN": "synthetic-target",
+      });
+      assert.notInclude(JSON.stringify(forkParams), "synthetic-source");
+      assert.notInclude(JSON.stringify(forkParams), sourceCredential.endpoint);
+
+      yield* harness.session.resumeThread({
+        providerThread: source,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* harness.session.resumeThread({ providerThread: fork, modelSelection, runtimePolicy });
+      const resume = controller.requests().filter((request) => request.method === "thread/resume");
+      assert.deepEqual(
+        resume.map((request) => threadEnvOf(request.params)),
+        [sourceId, targetId],
+      );
+      assert.deepNestedInclude(codemodeBindingOf(resume[0]?.params), {
+        "env.T3_MCP_URL": sourceCredential.endpoint,
+        "env.T3_MCP_BEARER_TOKEN": "synthetic-source",
+      });
+      assert.deepEqual(codemodeBindingOf(resume[1]?.params), codemodeBindingOf(forkParams));
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect("does not cold-resume Stack for an MCP app after its binding is revoked", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      let reads = 0;
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "stack-revoked-auxiliary-resume",
+        runtime,
+        ensureThread: false,
+        client: {
+          onRequest: (method, params, _controller, fallback) => {
+            if (method === "config/read")
+              return Effect.succeed({ config: readyConfig, origins: {} });
+            if (method === "mcpServer/resource/read") {
+              const id = Predicate.hasProperty(params, "threadId") ? params.threadId : undefined;
+              assert.isString(id);
+              return ++reads === 1
+                ? Effect.fail(codexRpcError(method, -32600, `thread not found: ${id}`))
+                : Effect.succeed({ contents: [] });
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* sessions.set(credential(harness.defaultThreadId, "synthetic-source"));
+      const thread = yield* harness.ensureThread();
+      const start = controller.requests().find((request) => request.method === "thread/start");
+      assert.isDefined(codemodeBindingOf(start?.params));
+      yield* sessions.clear(harness.defaultThreadId);
+      const result = yield* harness.session
+        .mcpApps!.readResource({
+          providerThread: thread.currentProviderThread(),
+          server: "codemode",
+          uri: "ui://codemode/example",
+        })
+        .pipe(Effect.exit);
+      assert.notInclude(
+        controller.requests().map((request) => request.method),
+        "thread/resume",
+      );
+      assert.equal(reads, 1);
+      assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect("still starts, resumes and forks ordinary Codex without a Stack binding", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "ordinary-with-stack-hook",
+      });
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.resumeThread({ providerThread });
+      yield* harness.session.forkThread({
+        sourceProviderThread: providerThread,
+        targetThreadId: ThreadId.make("ordinary-with-stack-hook-target"),
+      });
+      const loads = controller.requests().filter((request) => loadMethods.includes(request.method));
+      assert.deepEqual(
+        loads.map((request) => request.method),
+        ["thread/start", "thread/resume", "thread/fork"],
+      );
+      for (const load of loads) assert.isUndefined(codemodeBindingOf(load.params));
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
