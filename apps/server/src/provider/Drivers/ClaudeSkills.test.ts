@@ -28,6 +28,26 @@ const writeSkill = Effect.fn(function* (
 });
 
 it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
+  it.effect("skips native inventory for the exact stack launcher from a nested cwd", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-stack-" });
+      const homePath = path.join(root, "home");
+      const cwd = path.join(root, "repo", "nested");
+      yield* writeSkill(path.join(homePath, "skills"), "user-skill", "# User");
+      yield* writeSkill(path.join(cwd, ".claude", "skills"), "project-skill", "# Project");
+      const config = { homePath, binaryPath: path.join(root, "bin", "claude-agent-stack") };
+      assert.deepEqual(yield* discoverClaudeSkills(config, cwd), []);
+      assert.deepEqual(yield* discoverClaudeSkills(config), []);
+      const stock = { ...config, binaryPath: config.binaryPath + "-stock" };
+      assert.deepEqual(
+        (yield* discoverClaudeSkills(stock, cwd)).map((skill) => skill.name),
+        ["project-skill", "user-skill"],
+      );
+    }),
+  );
+
   it.effect("discovers the signed-in account's synced org skills under anthropic-skills", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

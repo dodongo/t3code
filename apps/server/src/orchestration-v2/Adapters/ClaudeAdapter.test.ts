@@ -3486,6 +3486,139 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
 });
 
 describe("ClaudeAdapter skills, steering & model/selection updates", () => {
+  it.effect("keeps native skill content out of stack turns", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-stack-skill-" });
+      const cwd = path.join(root, "repo", "nested");
+      const dir = path.join(cwd, ".claude", "skills", "review");
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(path.join(dir, "SKILL.md"), "# Review");
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude-agent-stack", homePath: root },
+        runtimePolicy: { cwd },
+      });
+      yield* h.startTurn("$review the changes");
+      assert.equal(h.claude.offers()[0]?.message.content, "Ultrathink:\n$review the changes");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("ignores nested and checkout-local settings env but keeps explicit stack flags", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-stack-env-" });
+      const repo = path.join(root, "repo");
+      const cwd = path.join(repo, "nested");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      for (const [directory, filename] of [
+        [repo, "settings.local.json"],
+        [cwd, "settings.local.json"],
+        [cwd, "settings.json"],
+      ] as const) {
+        const settingsDir = path.join(directory, ".claude");
+        yield* fs.makeDirectory(settingsDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(settingsDir, filename),
+          encodeJsonString({ env: { ENABLE_TOOL_SEARCH: "auto" } }),
+        );
+      }
+      const cases = [
+        ["claude-agent-stack", "", undefined],
+        ["claude-agent-stack", `--settings '{"env":{"ENABLE_TOOL_SEARCH":"auto"}}'`, "true"],
+        ["claude-agent-stack-stock", "", "true"],
+      ] as const;
+      for (const [binaryPath, launchArgs, expected] of cases) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness({
+              settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath, launchArgs, homePath: root },
+              runtimePolicy: { cwd },
+            });
+            yield* h.startTurn("Review the changes.");
+            const settings = h.claude.latestOptions()?.settings;
+            assert.equal(
+              typeof settings === "object" ? settings.env?.ENABLE_TOOL_SEARCH : undefined,
+              expected,
+            );
+          }),
+        );
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    ["claude-agent-stack", undefined, undefined],
+    ["claude-agent-stack", "5m", "5m"],
+    ["claude-agent-stack-stock", undefined, "1h"],
+  ] as const)(
+    "filters repo prompt cache settings for %s with env %s",
+    ([binaryPath, envTtl, ttl]) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-stack-cache-" });
+        const cwd = path.join(root, "repo", "nested");
+        yield* fs.makeDirectory(cwd, { recursive: true });
+        const h = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath, homePath: root },
+          environment: { CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: envTtl },
+          runtimePolicy: { cwd },
+          resolveSettings: async (opts) => ({
+            effective: opts?.settingSources?.includes("local")
+              ? { subagentPromptCacheTtl: "1h" }
+              : {},
+            provenance: {},
+            sources: [],
+          }),
+        });
+        const parentThreadId = ThreadId.make("thread-claude-cache-parent");
+        yield* h.startTurn("Review the changes.", {
+          appThread: {
+            lineage: {
+              parentThreadId,
+              relationshipToParent: "subagent",
+              rootThreadId: parentThreadId,
+            },
+          },
+        });
+        assert.equal(h.claude.latestOptions()?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL, ttl);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps managed and explicit stack permission limits without loading repo sources", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-stack-mode-" });
+      const cwd = path.join(root, "repo", "nested");
+      yield* fs.makeDirectory(cwd, { recursive: true });
+      const resolved = yield* ClaudeAdapter.resolveClaudeModeAvailability({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          binaryPath: "claude-agent-stack",
+          launchArgs: `--settings '{"permissions":{"disableBypassPermissionsMode":"disable"}}'`,
+        },
+        homePath: root,
+        customHome: true,
+        cwd,
+        fileSystem: fs,
+        path,
+        resolveSettings: async (opts) => {
+          const settings = { disableAutoMode: "disable" } as const;
+          const source = opts?.settingSources?.includes("project") ? "project" : "managed";
+          return { effective: settings, provenance: {}, sources: [{ source, settings }] };
+        },
+      });
+      assert.deepEqual(resolved, {
+        bypassDisabled: true,
+        autoDisabled: true,
+        autoDisabledBy: "managed-settings",
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("carries earlier user-only skill instructions on sends with attachments", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
