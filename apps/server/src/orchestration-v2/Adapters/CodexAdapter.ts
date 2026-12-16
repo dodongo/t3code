@@ -1024,28 +1024,13 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
-// Without an explicit effort Codex falls back to config.toml, which may name one the model rejects.
-function codexReasoningEffort(
-  models: ReadonlyArray<ServerProviderModel>,
-  modelSelection: ModelSelection,
-): string | undefined {
-  const descriptor = models
-    .find((candidate) => candidate.slug === modelSelection.model)
-    ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === "reasoningEffort");
-  return (
-    getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
-    (descriptor?.type === "select" ? descriptor.currentValue : undefined) ??
-    codexDefaultReasoningEffortOverride(modelSelection.model)
-  );
-}
-
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
     readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly modelSelection: ModelSelection;
-    readonly models?: ReadonlyArray<ServerProviderModel>;
+    readonly reasoningEffort?: string | undefined;
     readonly hasT3Mcp?: boolean;
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
@@ -1061,9 +1046,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
     );
-    const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
     const effort =
-      selectedEffort === undefined ? undefined : yield* decodeTurnReasoningEffort(selectedEffort);
+      input.reasoningEffort === undefined
+        ? undefined
+        : yield* decodeTurnReasoningEffort(input.reasoningEffort);
     // ChatGPT subscription sharing rejects service tiers.
     const serviceTier =
       input.subscriptionSharing === true
@@ -2504,6 +2490,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           environment,
         });
         const threadRuntimeParams = stack?.params ?? codexThreadRuntimeParams;
+        const codexReasoningEffort = (
+          models: ReadonlyArray<ServerProviderModel>,
+          selection: ModelSelection,
+        ): string | undefined => {
+          const descriptor = models
+            .find((candidate) => candidate.slug === selection.model)
+            ?.capabilities?.optionDescriptors?.find((option) => option.id === "reasoningEffort");
+          return (
+            getModelSelectionStringOptionValue(selection, "reasoningEffort") ??
+            (descriptor?.type === "select" ? descriptor.currentValue : undefined) ??
+            (stack ? undefined : codexDefaultReasoningEffortOverride(selection.model))
+          );
+        };
         const invalidStackBinding = () =>
           toProtocolError(
             "Codex Stack requires an isolated session in Full access and Default mode with only codemode enabled.",
@@ -9117,13 +9116,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : configuredServers(config);
             const pinned = loadedConfig.get(threadId);
+            const reasoningEffort = codexReasoningEffort(models, turnInput.modelSelection);
             const profile = stack?.params({
               threadId: turnInput.threadId,
               mcpSession,
               ...(mcpServerNames === undefined ? {} : { mcpServerNames }),
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
-              reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
+              reasoningEffort,
               backgroundCompaction: false,
             });
             if (profile) {
@@ -9151,13 +9151,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadId: turnInput.threadId,
                     mcpSession,
                     mcpServerNames,
-                    reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
+                    reasoningEffort,
                   })),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
-              models,
+              reasoningEffort,
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,

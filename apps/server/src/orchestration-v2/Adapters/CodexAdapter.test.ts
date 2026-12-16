@@ -197,10 +197,8 @@ describe("CodexAdapter runtime policy", () => {
               modelSelection: {
                 instanceId: ProviderInstanceId.make("codex"),
                 model: "gpt-5.4",
-                ...(reasoningEffort === undefined
-                  ? {}
-                  : { options: [{ id: "reasoningEffort", value: reasoningEffort }] }),
               },
+              reasoningEffort,
               ...(hasT3Mcp === undefined ? {} : { hasT3Mcp }),
             });
 
@@ -1101,6 +1099,73 @@ describe("CodexAdapter Stack lifecycle", () => {
       );
       assert.equal(reads, 1);
       assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect.each([
+    { case: "catalog default", effort: "low" },
+    { case: "no catalog default", effort: undefined },
+  ])("starts and turns with the Stack $case", ({ case: name, effort }) =>
+    Effect.gen(function* () {
+      const scenario = `stack-reasoning-${name.replaceAll(" ", "-")}`;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set(credential(ThreadId.make(`thread-${scenario}`), "synthetic-source"));
+      const slug = "gpt-6-astra";
+      const { controller, thread } = yield* openCodexHarness({
+        scenario,
+        runtime: { ...runtime, modelSelection: { instanceId, model: slug } },
+        models: Effect.succeed(
+          effort === undefined
+            ? []
+            : [
+                {
+                  slug,
+                  name: slug,
+                  isCustom: false,
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "reasoningEffort",
+                        label: "Reasoning",
+                        type: "select",
+                        currentValue: effort,
+                        options: [
+                          { id: "low", label: "Low", isDefault: true },
+                          { id: "medium", label: "Medium" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+        ),
+        client: {
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({ config: readyConfig, origins: {} })
+              : fallback(),
+        },
+      });
+      const load = controller.requests().find(({ method }) => method === "thread/start");
+      const loadParams = load?.params as {
+        readonly model?: string;
+        readonly config?: Record<string, unknown>;
+      };
+      assert.equal(loadParams.model, slug);
+      assert.strictEqual(loadParams.config?.model_reasoning_effort, effort);
+
+      yield* thread.turn("work");
+      const turn = controller.requests().find(({ method }) => method === "turn/start");
+      const turnParams = turn?.params as {
+        readonly model?: string;
+        readonly effort?: string;
+        readonly collaborationMode?: {
+          readonly settings?: { readonly reasoning_effort?: string };
+        };
+      };
+      assert.equal(turnParams.model, slug);
+      assert.strictEqual(turnParams.effort, effort);
+      assert.strictEqual(turnParams.collaborationMode?.settings?.reasoning_effort, effort);
     }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
   );
 

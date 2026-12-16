@@ -333,7 +333,9 @@ export const CodexDriver: ProviderDriver<
       settings: effectiveConfig,
       environment: processEnv,
     })?.catalogPath;
-    const checkStatus = checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+    const checkStatus = checkCodexProviderStatus(effectiveConfig, undefined, processEnv, {
+      useCatalogReasoningDefault: stackCatalog !== undefined,
+    }).pipe(
       Effect.provideService(Scope.Scope, providerScope),
       Effect.flatMap((draft) =>
         Effect.gen(function* () {
