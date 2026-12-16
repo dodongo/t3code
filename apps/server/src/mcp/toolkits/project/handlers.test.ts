@@ -16,6 +16,7 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -285,10 +286,17 @@ const clientLaunchHarness = (input: {
     const call = <Name extends keyof typeof ProjectToolkit.tools>(
       name: Name,
       params: Parameters<typeof toolkit.handle<Name>>[1],
+      workspacePolicy?: ForkHooks["Service"],
     ) =>
       toolkit
         .handle(name, params)
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provideContext(built));
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideContext(
+            workspacePolicy === undefined ? built : Context.add(built, ForkHooks, workspacePolicy),
+          ),
+        );
     return { projectId, modelSelection, built, call };
   });
 };
@@ -706,6 +714,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     yield* fileSystem.makeDirectory(repo);
     yield* fileSystem.makeDirectory(outside);
 
+    const restricted = yield* ForkHooks.pipe(Effect.provide(rootOnly));
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const { projectId, modelSelection, built, call } = yield* clientLaunchHarness({
       runtimeModeCeiling: "auto",
@@ -730,13 +739,21 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     ]) {
       yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
     }
-    const launchInto = (worktreePath: string, clientRequestId?: string) =>
-      call("t3_thread_launch", {
-        title: "Fix",
-        projectId,
-        ...(clientRequestId === undefined ? {} : { clientRequestId }),
-        workspaceStrategy: { type: "existing_worktree", worktreePath },
-      });
+    const launchInto = (
+      worktreePath: string,
+      clientRequestId?: string,
+      workspacePolicy?: ForkHooks["Service"],
+    ) =>
+      call(
+        "t3_thread_launch",
+        {
+          title: "Fix",
+          projectId,
+          ...(clientRequestId === undefined ? {} : { clientRequestId }),
+          workspaceStrategy: { type: "existing_worktree", worktreePath },
+        },
+        workspacePolicy,
+      );
 
     expect((yield* launchInto(worktree, "existing-checkout")).at(-1)?.result).toMatchObject({
       projectId,
@@ -760,34 +777,41 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     ]);
 
     for (const key of [undefined, "existing-checkout"]) {
-      const refused = yield* launchInto(alias, key).pipe(Effect.provide(rootOnly));
+      const refused = yield* launchInto(alias, key, restricted);
       expect
         .soft(refused.at(-1)?.result)
         .toMatchObject({ code: "invalid_request", message: "Use git-repo." });
     }
     expect.soft(launched).toHaveLength(3);
 
-    const move = (workspace: Pick<OrchestratorMcpThreadImportInput, "worktreePath" | "bundle">) =>
-      call("t3_thread_import", {
-        source: {
-          environmentId: EnvironmentId.make("elsewhere"),
-          threadId: ThreadId.make("thread-there"),
-          handoffId: "handoff-alias",
+    const move = (
+      workspace: Pick<OrchestratorMcpThreadImportInput, "worktreePath" | "bundle">,
+      workspacePolicy?: ForkHooks["Service"],
+    ) =>
+      call(
+        "t3_thread_import",
+        {
+          source: {
+            environmentId: EnvironmentId.make("elsewhere"),
+            threadId: ThreadId.make("thread-there"),
+            handoffId: "handoff-alias",
+          },
+          projectId,
+          title: "Moved",
+          modelSelection,
+          messages: [],
+          ...(workspace.worktreePath === undefined ? {} : { worktreePath: workspace.worktreePath }),
+          ...(workspace.bundle === undefined ? {} : { bundle: workspace.bundle }),
         },
-        projectId,
-        title: "Moved",
-        modelSelection,
-        messages: [],
-        ...(workspace.worktreePath === undefined ? {} : { worktreePath: workspace.worktreePath }),
-        ...(workspace.bundle === undefined ? {} : { bundle: workspace.bundle }),
-      });
+        workspacePolicy,
+      );
     const imported = yield* move({ worktreePath: alias });
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
     for (const workspace of [
       { worktreePath: alias },
       { bundle: { attachmentId: "upload", branch: null, tip: "tip", snapshot: "snapshot" } },
     ]) {
-      const refused = yield* move(workspace).pipe(Effect.provide(rootOnly));
+      const refused = yield* move(workspace, restricted);
       expect
         .soft(refused.at(-1)?.result)
         .toMatchObject({ code: "invalid_request", message: "Use git-repo." });
