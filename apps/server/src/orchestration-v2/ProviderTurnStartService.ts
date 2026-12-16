@@ -54,6 +54,7 @@ import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -497,6 +498,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1192,6 +1194,16 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const compactError = hooks?.compactCommandError?.(run.providerInstanceId, providerMessage);
+      if (compactError !== undefined) {
+        yield* settleStartFailure({
+          signal: "unsupported-compact-command",
+          title: "Cannot compact context",
+          error: compactError,
+          message: compactError.message,
+        });
+        return;
+      }
       const skillPolicy = yield* RuntimePolicy.requireSkillDenyListSupport(
         providerAdapters,
         run.providerInstanceId,

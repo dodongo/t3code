@@ -34,6 +34,8 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import { compactCommandError } from "../fork/compactCommand.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -266,6 +268,7 @@ function startWithMissingWorktree(
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly instanceId?: string;
   readonly skillPolicy?: {
     readonly driver: "codex" | "antigravity";
     readonly supported?: boolean;
@@ -337,7 +340,7 @@ function makeLocalCommandHarness(input: {
   const providerSessionId = ProviderSessionId.make("new-provider-session");
   const oldProviderThreadId = ProviderThreadId.make("existing-native-provider-thread");
   const oldInstanceId = ProviderInstanceId.make("antigravity-personal");
-  const newInstanceId = ProviderInstanceId.make("codex-personal");
+  const newInstanceId = ProviderInstanceId.make(input.instanceId ?? "codex-personal");
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
   const messageId = MessageId.make("message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
@@ -1349,6 +1352,38 @@ it("leaves a missing worktree missing while T3 worktrees are off", async () => {
   await harness.start;
   expect(harness.createWorktree).not.toHaveBeenCalled();
   expect(harness.pruneWorktrees).not.toHaveBeenCalled();
+});
+
+effectIt.effect.each([
+  { instanceId: "codex-stack", text: "/compact keep:1", refused: true },
+  { instanceId: "codex-stack", text: " /compact\ncontinue", refused: true },
+  { instanceId: "claudeAgent", text: "/compact keep:1 continue", refused: true },
+  { instanceId: "claudeAgent", text: "/compact keep:0", refused: false },
+  { instanceId: "pi", text: "/compact keep:1 continue", refused: false },
+  { instanceId: "antigravity", text: "/compact continue", refused: false },
+  { instanceId: "codex-personal", text: "/compact keep:1", refused: false },
+  { instanceId: "codex-stack", text: "/compaction details", refused: false },
+])("checks $instanceId command $text before opening a session", ({ instanceId, text, refused }) => {
+  const harness = makeLocalCommandHarness({
+    instanceId,
+    text,
+    openFailure: "stop at session open",
+  });
+  harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+  const hooks = Layer.effect(
+    ForkHooks,
+    Effect.map(ForkHooks, (noop) => ({ ...noop, compactCommandError })),
+  ).pipe(Layer.provide(ForkHooks.noop));
+  return Effect.gen(function* () {
+    yield* harness.start.pipe(Effect.provide(hooks));
+    expect(harness.open).toHaveBeenCalledTimes(refused ? 0 : 1);
+    if (refused) {
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+      expect(harness.projection().turnItems).toContainEqual(
+        expect.objectContaining({ type: "error", title: "Cannot compact context" }),
+      );
+    }
+  });
 });
 
 effectIt.effect.each([

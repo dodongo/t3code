@@ -8,6 +8,7 @@ import type {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { compactCommandError } from "./compactCommand.ts";
 import type { makeCodexStack } from "./codexStack.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import type { InlineOutput } from "./mcp/inlineResults.ts";
@@ -28,6 +29,7 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
+  readonly compactCommandError?: typeof compactCommandError;
   readonly codexStack?: Effect.Success<typeof makeCodexStack>;
   readonly publishInlineResult?: (
     threadId: ThreadId,
