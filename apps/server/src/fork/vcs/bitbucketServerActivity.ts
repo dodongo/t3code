@@ -38,6 +38,7 @@ const decodeComment = Schema.decodeUnknownSync(
     id: positiveInt,
     text: Schema.optional(Schema.String),
     state: Schema.optional(Schema.String),
+    threadResolved: Schema.optional(Schema.Boolean),
     createdDate: Schema.optional(timestamp),
     updatedDate: Schema.optional(timestamp),
     author: Schema.optional(
@@ -60,6 +61,7 @@ interface CommentNode {
   readonly anchor: Anchor | null;
   readonly visible: PullRequestThreadComment | null;
   readonly version: number;
+  readonly resolved: boolean;
 }
 
 export function decodeServerActivity(
@@ -116,10 +118,14 @@ export function decodeServerActivity(
           : hidden
             ? -1
             : (comment.updatedDate ?? comment.createdDate ?? 0);
+      const stale = previous !== undefined && previous.version > version;
       nodes.set(comment.id, {
         parentId: parentId ?? previous?.parentId,
         anchor: (next.depth === 0 ? inline : null) ?? previous?.anchor ?? null,
-        visible: previous !== undefined && previous.version > version ? previous.visible : visible,
+        visible: stale ? previous.visible : visible,
+        resolved: stale
+          ? previous.resolved
+          : (comment.threadResolved ?? previous?.resolved ?? false),
         version: Math.max(previous?.version ?? -1, version),
       });
       const children = comment.comments ?? [];
@@ -154,7 +160,8 @@ export function decodeServerActivity(
   const overviewThreads: PullRequestOverviewThread[] = [];
   let commentCount = 0;
   for (const [id, members] of groups) {
-    const inline = nodes.get(id)?.anchor ?? null;
+    const root = nodes.get(id);
+    const inline = root?.anchor ?? null;
     const rootId = String(id);
     members.sort(
       (a, b) =>
@@ -163,7 +170,7 @@ export function decodeServerActivity(
     commentCount += members.length;
     const thread = {
       id: String(id),
-      isResolved: false,
+      isResolved: root?.resolved ?? false,
       isOutdated: inline?.orphaned ?? false,
       canResolve: false,
       comments: members,
@@ -176,7 +183,7 @@ export function decodeServerActivity(
         line: inline.line ?? null,
         side: inline.fileType === "FROM" || inline.lineType === "REMOVED" ? "left" : "right",
       });
-    } else if (members.length > 1) {
+    } else if (members.length > 1 || thread.isResolved) {
       overviewThreads.push({ ...thread, path: null, line: null, side: "right" });
     } else {
       const [comment] = members;

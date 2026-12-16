@@ -127,6 +127,28 @@ describe("decodeServerActivity", () => {
     ]);
   });
 
+  it("preserves root resolution for inline and overview threads despite stale events", () => {
+    const result = decode([
+      commented(comment(1, { threadResolved: true, updatedDate: createdDate + 10 })),
+      commented(comment(1, { threadResolved: false }), { commentAnchor: { path: "file.ts" } }),
+      commented(
+        comment(2, { threadResolved: true, comments: [comment(3, { threadResolved: false })] }),
+      ),
+      commented(comment(4, { threadResolved: true })),
+      commented(comment(5, { threadResolved: true }), { commentAnchor: { path: "file.ts" } }),
+      commented(comment(5, { threadResolved: false, updatedDate: createdDate + 20 })),
+    ]);
+    expect(decodeActivity(result)).toEqual(result);
+    expect(result.reviewThreads).toMatchObject([
+      { id: "1", isResolved: true, canResolve: false },
+      { id: "5", isResolved: false, canResolve: false },
+    ]);
+    expect(result.overviewThreads).toMatchObject([
+      { id: "2", isResolved: true, canResolve: false },
+      { id: "4", isResolved: true, canResolve: false },
+    ]);
+  });
+
   it("preserves overview conversations and visible replies to unavailable parents", () => {
     const result = decode([
       commented(comment(1, { comments: [comment(2, { author: { slug: "reader" } })] })),
