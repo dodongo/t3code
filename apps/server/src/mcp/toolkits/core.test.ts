@@ -623,12 +623,12 @@ it.effect(
         code: "runtime_mode_escalation_denied",
       });
 
-      const forked = yield* call(
-        "t3_thread_transfer",
-        { action: "fork", sourcePoint: { type: "latest_stable" } },
+      const submitOutput = yield* call(
+        "t3_submit_output",
+        { json: "{}" },
         clientScope("auto"),
-      );
-      expect(declaredFailure(forked)).toMatchObject({ code: "target_required" });
+      ).pipe(Effect.flip);
+      expect(submitOutput.message).toContain("Tool 't3_submit_output' not found");
     }).pipe(
       Effect.provide(
         layerThreadServer({
