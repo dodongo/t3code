@@ -8,8 +8,12 @@ import * as NodeReadline from "node:readline";
 import {
   CodexSettings,
   EnvironmentId,
+  MessageId,
+  NodeId,
   ProviderInstanceId,
   ProviderSessionId,
+  RunAttemptId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -39,6 +43,16 @@ const model = "gpt-6.3-astra";
 const code = 'return "T3_STACK_" + (6 * 7);';
 const receipt = "T3_STACK_42";
 const callId = "call_fixture";
+const mainInstructions = "T3_FIXTURE_MAIN_BASE";
+const delegatedInstructions = "T3_FIXTURE_DELEGATED_BASE";
+const childRole = "T3_FIXTURE_CHILD_ROLE_INITIAL";
+const updatedChildRole = "T3_FIXTURE_CHILD_ROLE_CURRENT";
+const forkRole = "T3_FIXTURE_FORK_ROLE";
+const mainPrompt = "Run the scripted arithmetic fixture.";
+const childPrompt = "T3_FIXTURE_CHILD_START";
+const resumePrompt = "T3_FIXTURE_CHILD_RESUME";
+const forkPrompt = "T3_FIXTURE_CHILD_FORK";
+const controlPrompt = "Show the baseline model tool catalog.";
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const decodeMcpConfig = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
 const isJsonObject = Schema.is(Schema.JsonObject);
@@ -65,7 +79,22 @@ interface WireItem {
   call_id?: string;
   output?: unknown;
   tools?: WireItem[];
+  role?: string;
+  content?: Array<{ text?: string }>;
+  internal_chat_message_metadata_passthrough?: { content_item_kinds?: string[] };
 }
+
+const baseInstructions = (input: WireItem[] | undefined) =>
+  input
+    ?.find(
+      (item) =>
+        item.role === "developer" &&
+        item.internal_chat_message_metadata_passthrough?.content_item_kinds?.includes(
+          "model.base_instructions",
+        ),
+    )
+    ?.content?.map(({ text }) => text)
+    .join("\n");
 
 interface AppMessage {
   id?: number;
@@ -74,6 +103,9 @@ interface AppMessage {
   result?: { thread?: { id: string }; config?: unknown };
   params?: {
     threadId?: string;
+    baseInstructions?: string;
+    developerInstructions?: string;
+    config?: Record<string, unknown>;
     name?: string;
     status?: string;
     turn?: { status: string };
@@ -91,7 +123,7 @@ interface AppMessage {
 }
 
 it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
-  "stock Codex Stack normalizes the direct turn in T3 and passes the required-child and no-omit controls",
+  "stock Codex Stack normalizes the direct turn in T3 and keeps current role and scope across child start, cold resume and fork",
   () =>
     Effect.gen(function* () {
       yield* fixtureIO("Codex or codemode executable is missing", async () => {
@@ -110,16 +142,20 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
       const instructions = NodePath.join(codexHome, "instructions.md");
       const observed: AppMessage[] = [];
       const adapterObserved: AppMessage[] = [];
+      const adapterLoads: AppMessage[] = [];
       let normalizedTranscript = "";
       const requests: Array<{ input: WireItem[]; tools?: WireItem[] }> = [];
       const fixtureErrors: unknown[] = [];
-      const scopedCalls: Array<{ name: string; arguments?: unknown }> = [];
+      const scopedCalls: Array<{ authorization: string; name: string; arguments?: unknown }> = [];
+      const allowedAuthorizations = new Set<string>();
       const authorizationHeader = "Bearer synthetic-fixture";
+      allowedAuthorizations.add(authorizationHeader);
       const stderr: string[] = [];
       const server = NodeHttp.createServer(async (req, res) => {
         try {
+          const authorization = req.headers.authorization ?? "";
           if (req.url === "/mcp") {
-            expect(req.headers.authorization).toBe(authorizationHeader);
+            expect(allowedAuthorizations.has(authorization)).toBe(true);
             if (req.method === "GET") {
               res.writeHead(405).end();
               return;
@@ -159,7 +195,11 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
                 break;
               case "tools/call":
                 expect(message.params).toMatchObject({ name: "t3_task_time", arguments: {} });
-                scopedCalls.push({ name: "t3_task_time", arguments: message.params?.arguments });
+                scopedCalls.push({
+                  authorization,
+                  name: "t3_task_time",
+                  arguments: message.params?.arguments,
+                });
                 result = { content: [], structuredContent: { task: null } };
                 break;
               default:
@@ -175,14 +215,25 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
           expect(req.headers.authorization).toBeUndefined();
           const payload = JSON.parse(body) as (typeof requests)[number];
           requests.push(payload);
-          const output = payload.input.find((item) => item.type === "function_call_output");
+          const prompt = payload.input.findLast((item) => item.role === "user")?.content?.[0]?.text;
+          const isControl = prompt === controlPrompt;
+          const phaseCallId = prompt === mainPrompt ? callId : `call_${prompt}`;
+          const output = payload.input.find(
+            (item) => item.type === "function_call_output" && item.call_id === phaseCallId,
+          );
           const tools = [
             ...(payload.tools ?? []),
             ...payload.input
               .filter((item) => item.type === "additional_tools")
               .flatMap((item) => item.tools ?? []),
           ];
-          if (requests.length === 1) {
+          if (isControl) {
+            expect(tools.some((tool) => tool.name === namespace)).toBe(false);
+            expect(output).toBeUndefined();
+          } else if (output !== undefined) {
+            expect(output.output).toContainEqual({ type: "input_text", text: receipt });
+          } else {
+            expect([mainPrompt, childPrompt, resumePrompt, forkPrompt]).toContain(prompt);
             expect(tools.filter((tool) => tool.name === namespace)).toMatchObject([
               { type: "namespace", tools: [{ type: "function", name: "codemode" }] },
             ]);
@@ -191,20 +242,18 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
                 .flatMap((tool) => (tool.name === namespace ? [] : [tool, ...(tool.tools ?? [])]))
                 .filter((tool) => tool.name?.includes("codemode")),
             ).toEqual([]);
-            expect(output).toBeUndefined();
-          } else if (requests.length === 2) {
-            expect(output?.call_id).toBe(callId);
-            expect(output?.output).toContainEqual({ type: "input_text", text: receipt });
-          } else {
-            expect(requests).toHaveLength(3);
-            expect(tools.some((tool) => tool.name === namespace)).toBe(false);
-            expect(output).toBeUndefined();
+            expect(
+              tools
+                .flatMap((tool) => [tool, ...(tool.tools ?? [])])
+                .map((tool) => tool.name)
+                .filter((name) => name && /shell|exec_command|web_search|spawn_agent/i.test(name)),
+            ).toEqual([]);
           }
           const item =
-            output || requests.length === 3
+            output || isControl
               ? {
                   type: "message",
-                  id: "msg_fixture",
+                  id: `msg_fixture_${requests.length}`,
                   role: "assistant",
                   status: "completed",
                   content: [
@@ -217,8 +266,8 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
                 }
               : {
                   type: "function_call",
-                  id: "fc_fixture",
-                  call_id: callId,
+                  id: `fc_fixture_${requests.length}`,
+                  call_id: phaseCallId,
                   namespace,
                   name: "codemode",
                   status: "completed",
@@ -270,7 +319,11 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
             new URL("./testkit/codex-stack-catalog.json", import.meta.url),
             catalog,
           );
-          await NodeFSP.writeFile(instructions, "Return the scripted fixture result.\n");
+          await NodeFSP.writeFile(instructions, mainInstructions);
+          await NodeFSP.writeFile(
+            NodePath.join(codexHome, "delegated-instructions.md"),
+            delegatedInstructions,
+          );
           await NodeFSP.symlink(NodePath.resolve(binary), fixtureBinary);
           await NodeFSP.symlink(NodePath.resolve(bridge), fixtureBridge);
           await NodeFSP.symlink(
@@ -359,90 +412,139 @@ skip_host_skill_discovery = true
           backgroundCompaction: false,
         });
         expect(params?.config["mcp_servers.codemode"]).toBeDefined();
-        const nativeId = yield* Effect.gen(function* () {
-          const serverConfig = yield* makeReplayServerConfig("codex-stack");
-          const hooks = yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop));
-          const registry = yield* McpProviderSessions.McpProviderSessions;
-          yield* registry.set(mcpSession);
-          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const adapter = yield* makeCodexAdapter({
-            instanceId,
-            settings,
-            environment,
-            clientFactory: {
-              open: ({ settings, environment }) =>
-                Effect.gen(function* () {
-                  const handle = yield* spawner.spawn(
-                    ChildProcess.make(settings.binaryPath, ["app-server"], {
-                      cwd: project,
-                      env: environment,
-                      extendEnv: false,
-                      forceKillAfter: "1 second",
-                    }),
-                  );
-                  const context = yield* Layer.build(
-                    CodexClient.layerChildProcess(handle, {
-                      logIncoming: true,
-                      logger: ({ stage, payload }) =>
-                        Effect.sync(() => {
-                          if (
-                            stage === "decoded" &&
-                            typeof payload === "object" &&
-                            payload !== null
-                          ) {
-                            const message = payload as AppMessage;
+        const serverConfig = yield* makeReplayServerConfig("codex-stack");
+        const hooks = yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop));
+        const registry = yield* McpProviderSessions.McpProviderSessions;
+        yield* registry.set(mcpSession);
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const adapter = yield* makeCodexAdapter({
+          instanceId,
+          settings,
+          environment,
+          clientFactory: {
+            open: ({ settings, environment }) =>
+              Effect.gen(function* () {
+                const handle = yield* spawner.spawn(
+                  ChildProcess.make(settings.binaryPath, ["app-server"], {
+                    cwd: project,
+                    env: environment,
+                    extendEnv: false,
+                    forceKillAfter: "1 second",
+                  }),
+                );
+                const context = yield* Layer.build(
+                  CodexClient.layerChildProcess(handle, {
+                    logIncoming: true,
+                    logOutgoing: true,
+                    logger: ({ direction, stage, payload }) =>
+                      Effect.sync(() => {
+                        if (
+                          stage === "decoded" &&
+                          typeof payload === "object" &&
+                          payload !== null
+                        ) {
+                          const message = payload as AppMessage;
+                          if (direction === "outgoing") {
                             if (
                               message.method &&
-                              [
-                                "mcpServer/startupStatus/updated",
-                                "item/completed",
-                                "turn/completed",
-                              ].includes(message.method)
+                              ["thread/start", "thread/resume", "thread/fork"].includes(
+                                message.method,
+                              )
                             ) {
-                              adapterObserved.push(message);
+                              adapterLoads.push(message);
                             }
+                            return;
                           }
-                        }),
-                    }),
-                  );
-                  return yield* CodexClient.CodexAppServerClient.pipe(Effect.provide(context));
-                }).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderAdapter.ProviderAdapterOpenSessionError({
-                        driver: CODEX_DRIVER_KIND,
-                        providerSessionId,
-                        cause,
+                          if (
+                            message.method &&
+                            [
+                              "mcpServer/startupStatus/updated",
+                              "item/completed",
+                              "turn/completed",
+                            ].includes(message.method)
+                          ) {
+                            adapterObserved.push(message);
+                          }
+                        }
                       }),
-                  ),
+                  }),
+                );
+                return yield* CodexClient.CodexAppServerClient.pipe(Effect.provide(context));
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterOpenSessionError({
+                      driver: CODEX_DRIVER_KIND,
+                      providerSessionId,
+                      cause,
+                    }),
                 ),
-            },
-            digest: yield* Digest.Digest,
-            fileSystem: yield* FileSystem.FileSystem,
-            idAllocator: yield* IdAllocator.IdAllocatorV2,
-            sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
-              Effect.provide(CodexSampleUsage.layer),
-              Effect.provideService(ServerConfig, serverConfig),
-            ),
-            serverConfig,
-          }).pipe(
-            Effect.provideService(ForkHooks, {
-              ...hooks,
-              codexStack: () => ({ ...stack, acceptsConfig: acceptsLoopbackConfig }),
-            }),
+              ),
+          },
+          digest: yield* Digest.Digest,
+          fileSystem: yield* FileSystem.FileSystem,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+            Effect.provideService(ServerConfig, serverConfig),
+          ),
+          serverConfig,
+        }).pipe(
+          Effect.provideService(ForkHooks, {
+            ...hooks,
+            codexStack: () => ({ ...stack, acceptsConfig: acceptsLoopbackConfig }),
+          }),
+        );
+        const harnessOptions = {
+          providerSessionId,
+          cwd: project,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          modelSelection: { instanceId, model },
+        } as const;
+        const assertLoad = (
+          method: string,
+          threadId: ThreadId,
+          authorization: string,
+          role?: string,
+          sourceNativeId?: string,
+        ) => {
+          const load = adapterLoads.at(-1);
+          expect(load?.method).toBe(method);
+          expect(load?.params?.threadId).toBe(sourceNativeId);
+          expect(load?.params?.developerInstructions).toBeUndefined();
+          expect(load?.params?.baseInstructions).toBe(
+            role === undefined ? undefined : `${delegatedInstructions}\n\n${role}`,
           );
-          const harness = yield* AdapterHarness.open(adapter, {
-            threadId,
-            providerSessionId,
-            cwd: project,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            modelSelection: { instanceId, model },
+          const bridge = load?.params?.config?.["mcp_servers.codemode"];
+          expect(bridge).toMatchObject({
+            required: true,
+            enabled_tools: ["codemode"],
+            env: {
+              T3CODE_THREAD_ID: threadId,
+              CODEX_AGENT_STACK_SESSION_ID: threadId,
+              T3_MCP_URL: mcpSession.endpoint,
+              T3_MCP_BEARER_TOKEN: authorization.slice(7),
+              ...(role === undefined
+                ? {}
+                : {
+                    PI_SUBAGENT_PROFILE: "coworker",
+                    PI_SUBAGENT_DENIED_SKILLS: '["slack"]',
+                    GIT_REPO_DELEGATE: "1",
+                    T3_PI_SKILL_POLICY:
+                      '{"deniedNames":["slack"],"deniedRoots":[],"deniedFiles":[]}',
+                  }),
+            },
           });
+          if (role === undefined) expect(bridge).not.toHaveProperty("env.PI_SUBAGENT_PROFILE");
+        };
+        const nativeId = yield* Effect.gen(function* () {
+          const harness = yield* AdapterHarness.open(adapter, { ...harnessOptions, threadId });
           const thread = yield* harness.ensureThread();
+          assertLoad("thread/start", threadId, authorizationHeader);
           const nativeId = thread.currentProviderThread().nativeThreadRef?.nativeId;
           expect(nativeId).toBeTruthy();
-          const { turn, terminal } = yield* thread.turn("Run the scripted arithmetic fixture.");
+          const { turn, terminal } = yield* thread.turn(mainPrompt);
           normalizedTranscript = harness.formatEventLog();
           expect(terminal.status).toBe("completed");
           expect(harness.assistantText(turn)).toBe(receipt);
@@ -483,13 +585,23 @@ skip_host_skill_discovery = true
           ]);
           expect(upstreamItems.filter((item) => item?.type === "commandExecution")).toEqual([]);
           expect(requests).toHaveLength(2);
-          expect(scopedCalls).toEqual([{ name: "t3_task_time", arguments: {} }]);
+          expect(scopedCalls).toEqual([
+            { authorization: authorizationHeader, name: "t3_task_time", arguments: {} },
+          ]);
+          expect(baseInstructions(requests[0]?.input)).toContain(mainInstructions);
+          for (const request of requests) {
+            for (const instruction of [
+              delegatedInstructions,
+              childRole,
+              updatedChildRole,
+              forkRole,
+            ]) {
+              expect(JSON.stringify(request.input)).not.toContain(instruction);
+            }
+          }
+          expect(JSON.stringify(requests[0]?.input)).toContain(mainPrompt);
           return nativeId;
-        }).pipe(
-          Effect.provide(Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest())),
-          Effect.scoped,
-          Effect.timeout("20 seconds"),
-        );
+        }).pipe(Effect.scoped, Effect.timeout("20 seconds"));
         yield* fixtureIO("Raw app-server control failed", async () => {
           const app = NodeChildProcess.spawn(fixtureBinary, ["app-server"], {
             cwd: project,
@@ -622,9 +734,7 @@ skip_host_skill_discovery = true
             "turn/start",
             {
               threadId: controlId,
-              input: [
-                { type: "text", text: "Show the baseline model tool catalog.", text_elements: [] },
-              ],
+              input: [{ type: "text", text: controlPrompt, text_elements: [] }],
             },
             8,
           );
@@ -638,11 +748,158 @@ skip_host_skill_discovery = true
           expect(requests).toHaveLength(3);
           expect(scopedCalls).toHaveLength(1);
         });
+        const childId = ThreadId.make("02dabe20-9f22-4544-9a61-f282adca226f");
+        const forkId = ThreadId.make("cc592698-7441-4afc-97c7-a8f280d6f7ab");
+        const bindScope = (threadId: ThreadId, token: string) =>
+          Effect.gen(function* () {
+            const authorizationHeader = `Bearer ${token}`;
+            allowedAuthorizations.add(authorizationHeader);
+            yield* registry.set({ ...mcpSession, threadId, authorizationHeader });
+            return authorizationHeader;
+          });
+        const assertScopeCalls = (...authorizations: string[]) =>
+          expect(scopedCalls).toEqual(
+            [authorizationHeader, ...authorizations].map((authorization) => ({
+              authorization,
+              name: "t3_task_time",
+              arguments: {},
+            })),
+          );
+        const rolePolicy = (instructions: string) => ({
+          delegationProfile: "coworker-technical",
+          environment: {
+            PI_SUBAGENT_PROFILE: "coworker",
+            PI_SUBAGENT_DENIED_SKILLS: '["slack"]',
+            GIT_REPO_DELEGATE: "1",
+          },
+          deniedSkills: ["slack"],
+          instructions,
+        });
+        const assertRoleRequest = (requestIndex: number, role: string, ...prompts: string[]) => {
+          const request = requests[requestIndex];
+          expect(baseInstructions(request?.input)).toContain(delegatedInstructions);
+          expect(baseInstructions(request?.input)).toContain(role);
+          expect(baseInstructions(request?.input)).not.toContain(mainInstructions);
+          for (const otherRole of [childRole, updatedChildRole, forkRole]) {
+            if (otherRole !== role)
+              expect(baseInstructions(request?.input)).not.toContain(otherRole);
+          }
+          const input = JSON.stringify(request?.input);
+          expect(input).not.toContain(mainPrompt);
+          for (const prompt of prompts) expect(input).toContain(prompt);
+        };
+        const childAuthorization = yield* bindScope(childId, "synthetic-child-start");
+        const source = yield* Effect.gen(function* () {
+          const harness = yield* AdapterHarness.open(adapter, {
+            ...harnessOptions,
+            threadId: childId,
+            runtimePolicy: rolePolicy(childRole),
+          });
+          const thread = yield* harness.ensureThread();
+          assertLoad("thread/start", childId, childAuthorization, childRole);
+          const { turn, terminal } = yield* thread.turn(childPrompt);
+          expect(terminal.status).toBe("completed");
+          expect(thread.currentProviderThread().nativeThreadRef?.nativeId).toBeTruthy();
+          expect(thread.currentProviderThread().nativeThreadRef?.nativeId).not.toBe(nativeId);
+          assertRoleRequest(3, childRole, childPrompt);
+          assertScopeCalls(childAuthorization);
+          return {
+            thread: thread.currentProviderThread(),
+            turns: harness.providerTurns(),
+            turnInput: turn.input,
+          };
+        }).pipe(Effect.scoped);
+        const resumeAuthorization = yield* bindScope(childId, "synthetic-child-resume");
+        const forkAuthorization = yield* bindScope(forkId, "synthetic-child-fork");
+        yield* Effect.gen(function* () {
+          const harness = yield* AdapterHarness.open(adapter, {
+            ...harnessOptions,
+            threadId: childId,
+            runtimePolicy: rolePolicy(updatedChildRole),
+          });
+          const resumed = yield* harness.session.resumeThread({
+            providerThread: source.thread,
+            threadId: childId,
+            modelSelection: harnessOptions.modelSelection,
+            runtimePolicy: harness.defaultRuntimePolicy,
+          });
+          expect(resumed.nativeThreadRef?.nativeId).toBe(source.thread.nativeThreadRef?.nativeId);
+          assertLoad(
+            "thread/resume",
+            childId,
+            resumeAuthorization,
+            updatedChildRole,
+            source.thread.nativeThreadRef?.nativeId ?? undefined,
+          );
+          const startTurn = (
+            providerThread: typeof resumed,
+            threadId: ThreadId,
+            prompt: string,
+            runtimePolicy: typeof harness.defaultRuntimePolicy,
+            runOrdinal: number,
+          ) =>
+            Effect.gen(function* () {
+              const input = {
+                ...source.turnInput,
+                threadId,
+                providerThread,
+                appThread: {
+                  ...source.turnInput.appThread,
+                  id: threadId,
+                  activeProviderThreadId: providerThread.id,
+                },
+                runId: RunId.make(`run:${threadId}:${runOrdinal}`),
+                attemptId: RunAttemptId.make(`attempt:${threadId}:${runOrdinal}`),
+                rootNodeId: NodeId.make(`node:${threadId}:${runOrdinal}`),
+                message: {
+                  ...source.turnInput.message,
+                  messageId: MessageId.make(`message:${threadId}:${runOrdinal}`),
+                  text: prompt,
+                },
+                runtimePolicy,
+                runOrdinal,
+                providerTurnOrdinal: runOrdinal,
+                nativeThreadHasTurns: true,
+              };
+              yield* harness.session.startTurn(input);
+              const terminal = yield* harness.awaitTerminal(input);
+              expect(terminal.status).toBe("completed");
+            });
+          yield* startTurn(resumed, childId, resumePrompt, harness.defaultRuntimePolicy, 2);
+          assertRoleRequest(5, updatedChildRole, childPrompt, resumePrompt);
+          assertScopeCalls(childAuthorization, resumeAuthorization);
+          const forkPolicy = ProviderAdapterRuntimePolicy.make({
+            ...harness.defaultRuntimePolicy,
+            ...rolePolicy(forkRole),
+          });
+          const fork = yield* harness.session.forkThread({
+            sourceProviderThread: resumed,
+            sourceProviderTurns: [...source.turns, ...harness.providerTurns()],
+            targetThreadId: forkId,
+            modelSelection: harnessOptions.modelSelection,
+            runtimePolicy: forkPolicy,
+          });
+          assertLoad(
+            "thread/fork",
+            forkId,
+            forkAuthorization,
+            forkRole,
+            resumed.nativeThreadRef?.nativeId ?? undefined,
+          );
+          expect(fork.nativeThreadRef?.nativeId).toBeTruthy();
+          expect(fork.nativeThreadRef?.nativeId).not.toBe(resumed.nativeThreadRef?.nativeId);
+          expect(fork.nativeThreadRef?.nativeId).not.toBe(nativeId);
+          yield* startTurn(fork, forkId, forkPrompt, forkPolicy, 3);
+          assertRoleRequest(7, forkRole, childPrompt, resumePrompt, forkPrompt);
+          assertScopeCalls(childAuthorization, resumeAuthorization, forkAuthorization);
+          expect(requests).toHaveLength(9);
+        }).pipe(Effect.scoped);
       }).pipe(
+        Effect.provide(Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest())),
         Effect.catchCause((cause) =>
           Effect.fail(
             new FixtureError({
-              message: `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), adapterObserved, normalizedTranscript, scopedCalls, stderr, fixtureErrors: fixtureErrors.map((error) => (error instanceof Error ? error.message : error)), requests: requests.map(({ input, tools }) => ({ tools, input: input.filter(({ type }) => type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
+              message: `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), adapterObserved, adapterLoads, normalizedTranscript, scopedCalls, stderr, fixtureErrors: fixtureErrors.map((error) => (error instanceof Error ? error.message : error)), requests: requests.map(({ input, tools }) => ({ tools, baseInstructions: baseInstructions(input), input: input.filter(({ type, role }) => role === "user" || type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
               cause,
             }),
           ),
