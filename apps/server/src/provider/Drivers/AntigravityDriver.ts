@@ -638,6 +638,17 @@ export const AntigravityDriver: ProviderDriver<
         }),
       );
 
+    const validateExecutable = (executable: AntigravityInstallation.AntigravityExecutable) =>
+      !configuredStack && isStack(executable.executablePath)
+        ? Effect.fail(
+            new ProviderSetupError({
+              instanceId,
+              operation: "configure",
+              detail:
+                "Set the Antigravity binary path to agy-agent-stack to use its isolated profile.",
+            }),
+          )
+        : Effect.void;
     const stackLoginUnavailable = () =>
       new ProviderSetupError({
         instanceId,
@@ -678,13 +689,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      if (!configuredStack && isStack(executable.executablePath)) {
-        return yield* new ProviderSetupError({
-          instanceId,
-          operation: "configure",
-          detail: "Set the Antigravity binary path to agy-agent-stack to use its isolated profile.",
-        });
-      }
+      yield* validateExecutable(executable);
       if (configuredStack && login) return yield* stackLoginUnavailable();
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
@@ -1058,6 +1063,7 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      yield* validateExecutable(executable);
       const pathMaintenance =
         executable.source === "path"
           ? yield* resolveAntigravityPathMaintenance({
@@ -1130,10 +1136,7 @@ export const AntigravityDriver: ProviderDriver<
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
           sessionCapabilities: { list: {}, resume: {} },
         },
-        authMethods:
-          configuredStack || isStack(executable.executablePath)
-            ? []
-            : [{ id: "oauth-personal", name: "Log in with Google" }],
+        authMethods: configuredStack ? [] : [{ id: "oauth-personal", name: "Log in with Google" }],
         agentInfo: {
           name: "antigravity-acp",
           title: "Google Antigravity",
@@ -1365,7 +1368,7 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : configuredStack || isStack(activeObservation?.executable.executablePath ?? "")
+          : configuredStack
             ? provider.snapshotForCwd(cwd, [])
             : discoverAntigravitySkills({
                 cwd,
@@ -1395,7 +1398,7 @@ export const AntigravityDriver: ProviderDriver<
       auth: {
         ...authFlow.controller,
         start: (...args) =>
-          configuredStack || isStack(activeObservation?.executable.executablePath ?? "")
+          configuredStack
             ? Effect.fail(stackLoginUnavailable())
             : authFlow.controller.start(...args),
       },

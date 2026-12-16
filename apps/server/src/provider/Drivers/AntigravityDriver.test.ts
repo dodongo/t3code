@@ -1124,7 +1124,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             source: "override",
             version: "1.5.30",
           };
-          expect(yield* listsHomeSkill, executablePath).toBe(false);
+          yield* h.instance.snapshot.refresh;
+          const snapshot = yield* h.instance.snapshot.getSnapshot;
+          expect(snapshot.status, executablePath).toBe("error");
+          expect(snapshot.message).toContain("Set the Antigravity binary path to agy-agent-stack");
         }
         // A replacement that reports no version is not the 1.5.30 the status still shows.
         h.controls.selected = { ...h.second, source: "override", version: null };
