@@ -11,11 +11,7 @@ import {
   ANTIGRAVITY_PROFILE_THINKING_OPTION,
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
-import {
-  profileProviderInstance,
-  resolveDelegationModel,
-  resolveDelegationRoute,
-} from "./delegationProfiles.ts";
+import { resolveDelegationModel, resolveDelegationRoute } from "./delegationProfiles.ts";
 
 const antigravityId = ProviderInstanceId.make("agy-work");
 const gemini = {
@@ -59,17 +55,30 @@ const profile = {
   checkout: "shared",
 } as const satisfies DelegationSettings["profiles"][string];
 
-describe("profileProviderInstance", () => {
-  it("keeps the profile's provider for its own vendor and leaves another vendor to its route", () => {
-    const pinned = { ...profile, providerInstanceId: antigravityId };
-    assert.equal(profileProviderInstance(pinned, undefined), antigravityId);
-    assert.equal(profileProviderInstance(pinned, "google:gemini-alias"), antigravityId);
-    assert.isUndefined(profileProviderInstance(pinned, "anthropic:claude-test"));
-    assert.isUndefined(profileProviderInstance(pinned, "not-a-reference"));
-  });
-});
-
 describe("resolveDelegationRoute", () => {
+  it.effect("uses the profile pin only for its own vendor and rejects malformed overrides", () =>
+    Effect.gen(function* () {
+      const claude = ProviderInstanceId.make("claude-work");
+      const routes = { anthropic: claude };
+      for (const override of [undefined, "google:gemini-alias"]) {
+        const route = yield* resolveDelegationRoute(routes, profile.model, antigravityId, override);
+        assert.equal(route.instanceId, antigravityId);
+        assert.equal(route.model, override === undefined ? "gemini-test" : "gemini-alias");
+      }
+      const crossVendor = yield* resolveDelegationRoute(
+        routes,
+        profile.model,
+        antigravityId,
+        "anthropic:claude-test",
+      );
+      assert.equal(crossVendor.instanceId, claude);
+      const malformed = yield* Effect.flip(
+        resolveDelegationRoute(routes, profile.model, antigravityId, "not-a-reference"),
+      );
+      assert.equal(malformed.code, "invalid_request");
+    }),
+  );
+
   it.effect.each([
     ["openai:openai-codex/gpt-5.4", undefined, "gpt-5.4"],
     ["openai:openai-codex/gpt-5.4", "openai:openai-codex/gpt-5.5", "gpt-5.5"],

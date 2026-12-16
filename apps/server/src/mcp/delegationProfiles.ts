@@ -77,45 +77,30 @@ export function resolveDelegationRoute(
       instanceId: providerInstanceId,
     });
   }
-  if (override !== undefined) {
-    providerInstanceId = profileProviderInstance(
-      { model, ...(providerInstanceId === undefined ? {} : { providerInstanceId }) },
-      override,
-    );
-    model = override;
-  }
-  const reference = parseModelReference(model);
+  const effectiveModel = override ?? model;
+  const reference = parseModelReference(effectiveModel);
   if (reference._tag === "None") {
     return Effect.fail(
       new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `Model ${model} must use openai:<model>, anthropic:<model> or google:<model>.`,
+        message: `Model ${effectiveModel} must use openai:<model>, anthropic:<model> or google:<model>.`,
       }),
     );
   }
   const [vendor, , nativeModel] = reference.value;
+  const authored = override === undefined ? reference : parseModelReference(model);
+  const pinned =
+    authored._tag === "Some" && authored.value[0] === vendor ? providerInstanceId : undefined;
   return Effect.succeed({
     vendor,
     model: nativeModel,
     driver: driverByVendor[vendor],
     instanceId:
-      providerInstanceId ??
+      pinned ??
       (providerByVendor[vendor] === CODEX_STACK_PROFILE_INSTANCE
         ? null
         : (providerByVendor[vendor] ?? null)),
   });
-}
-
-export function profileProviderInstance(
-  profile: { readonly model: string; readonly providerInstanceId?: ProviderInstanceId },
-  override: string | undefined,
-): ProviderInstanceId | undefined {
-  if (override === undefined) return profile.providerInstanceId;
-  const own = parseModelReference(profile.model);
-  const next = parseModelReference(override);
-  return own._tag === "Some" && next._tag === "Some" && own.value[0] === next.value[0]
-    ? profile.providerInstanceId
-    : undefined;
 }
 
 export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(function* (input: {
