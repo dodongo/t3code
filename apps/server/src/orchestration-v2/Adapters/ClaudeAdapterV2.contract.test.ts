@@ -11,7 +11,7 @@ import * as Path from "effect/Path";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { CLAUDE_DEFAULT_INSTANCE_ID, makeClaudeQueryOptions } from "./ClaudeAdapterV2.ts";
+import { CLAUDE_DEFAULT_INSTANCE_ID, makeClaudeQueryOptions } from "./ClaudeAdapter.ts";
 
 it.effect(
   "Claude SDK hides a denied skill, blocks slash and Skill invocation, and denies Read",

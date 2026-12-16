@@ -1,6 +1,5 @@
 import * as NodeZlib from "node:zlib";
 
-import { vite as gtCompiler } from "@generaltranslation/compiler";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import compression from "compression";
@@ -90,6 +89,7 @@ const buildSourcemap: boolean | "hidden" =
 
 const unitTestProject = {
   extends: true,
+  resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
@@ -97,6 +97,7 @@ const unitTestProject = {
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: [
+      "./test/i18n.ts",
       "../../packages/shared/src/testing/longTempDir.ts",
       "../../packages/shared/src/testing/providerEnv.ts",
       "../../packages/shared/src/testing/gitEnv.ts",
@@ -122,6 +123,31 @@ const browserTestProject = {
       "vite-plus/test/browser",
       "@t3tools/contracts > @dotfiles/device/schemas",
       "@base-ui/react/autocomplete",
+      "@base-ui/react/separator",
+      "@base-ui/react/toolbar",
+      "@pierre/diffs/worker",
+      "@pierre/trees/react",
+      "@tiptap/core",
+      "@tiptap/extension-blockquote",
+      "@tiptap/extension-bold",
+      "@tiptap/extension-code-block",
+      "@tiptap/extension-code",
+      "@tiptap/extension-heading",
+      "@tiptap/extension-horizontal-rule",
+      "@tiptap/extension-italic",
+      "@tiptap/extension-list",
+      "@tiptap/extension-paragraph",
+      "@tiptap/extension-strike",
+      "@tiptap/extension-task-item",
+      "@tiptap/extension-task-list",
+      "@tiptap/pm/commands",
+      "@tiptap/pm/history",
+      "@tiptap/pm/model",
+      "@tiptap/pm/state",
+      "@tiptap/pm/transform",
+      "@tiptap/pm/view",
+      "@tiptap/react",
+      "@tiptap/starter-kit",
       "@effect/vitest",
       "@pierre/diffs/ssr",
       "effect/testing",
@@ -427,8 +453,10 @@ export default defineConfig(({ command, mode }) => {
             ],
           }),
       tanstackRouter({ autoCodeSplitting: true }),
-      // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
-      { ...gtCompiler(), apply: "build" },
+      // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
+      command === "build"
+        ? import("@generaltranslation/compiler").then(({ vite }) => vite())
+        : undefined,
       react({ compiler: true }),
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),

@@ -29,6 +29,7 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   ],
 })
   .annotate(Tool.Title, "Send a message to the user")
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)

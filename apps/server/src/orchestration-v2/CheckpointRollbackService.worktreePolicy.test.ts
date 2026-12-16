@@ -31,7 +31,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import { WorktreeCreationRefusal } from "../fork/agentWorktrees/creation.ts";
 
 it.effect("refuses rollback worktree creation while worktrees are off", () =>

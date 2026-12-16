@@ -31,7 +31,10 @@ type FieldName = string | undefined;
 const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
   item.fields?.map((field) => field.name) ?? [undefined];
 
-/** The answer's value per field, or undefined when it does not answer exactly those fields. */
+/**
+ * The answer's value per answered field, or undefined unless it answers every required field,
+ * no unknown ones, and at least one.
+ */
 function answerValues(
   item: SecretRequestItem,
   answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
@@ -40,14 +43,13 @@ function answerValues(
     return "secret" in answer ? [[undefined, answer.secret]] : undefined;
   if (!("values" in answer)) return undefined;
   const { values } = answer;
-  if (Object.keys(values).length !== item.fields.length) return undefined;
   const entries: Array<readonly [string, string]> = [];
   for (const field of item.fields) {
     const value = Object.hasOwn(values, field.name) ? values[field.name] : undefined;
-    if (value === undefined) return undefined;
-    entries.push([field.name, value]);
+    if (value !== undefined) entries.push([field.name, value]);
+    else if (field.optional !== true) return undefined;
   }
-  return entries;
+  return entries.length > 0 && entries.length === Object.keys(values).length ? entries : undefined;
 }
 
 export class SecretRequests extends Context.Service<
@@ -239,16 +241,20 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new SecretRequestError({ reason: "not_a_file_request" });
     }
-    const files = yield* Effect.forEach(fieldNames(item), (field) =>
-      Effect.gen(function* () {
-        const ref = yield* refFor(input.threadId, item.id, field);
-        return [field, yield* delivery.deliverFile(ref)] as const;
-      }),
-    );
-    const single = files[0];
-    return single?.[0] === undefined && single !== undefined
-      ? { file: single[1] }
-      : { files: Object.fromEntries(files) };
+    const deliver = (field: FieldName) =>
+      refFor(input.threadId, item.id, field).pipe(Effect.flatMap(delivery.deliverFile));
+    if (item.fields === undefined) return { file: yield* deliver(undefined) };
+    const files: Array<readonly [string, string]> = [];
+    for (const field of item.fields) {
+      const file = yield* deliver(field.name).pipe(
+        Effect.catchIf(
+          (error) => field.optional === true && error.reason === "ref_unavailable",
+          () => Effect.undefined,
+        ),
+      );
+      if (file !== undefined) files.push([field.name, file]);
+    }
+    return { files: Object.fromEntries(files) };
   }, answerLock.withPermits(1));
 
   return SecretRequests.of({

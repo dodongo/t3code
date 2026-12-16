@@ -21,7 +21,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, Var } from "gt-react";
+import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -35,7 +35,6 @@ import { isElectron } from "~/env";
 import { mcpAppPopoverSupported, useMcpAppPresentation } from "~/fork/mcpApps/mcpAppPanel";
 import { McpAppModeBar, McpAppModeChrome } from "~/fork/mcpApps/McpAppPresentation";
 import { isActivatedVoiceLaunch } from "~/fork/mcpApps/voiceLaunch";
-import { m } from "~/i18n/messages";
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
@@ -98,6 +97,7 @@ export function McpAppFrame(props: {
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
   readonly onPipChange?: (pip: boolean) => void;
 }) {
+  const m = useMessages();
   const { app } = props;
   const gt = useGT();
   const theme = useHtmlRenderTheme();

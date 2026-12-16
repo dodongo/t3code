@@ -28,7 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
 import * as CommandPolicy from "../../orchestration-v2/CommandPolicy.ts";
@@ -37,6 +37,7 @@ import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffSer
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundCompactionService.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -66,10 +67,10 @@ import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
 import { undeliveredSteerEvents } from "../undeliveredSteer.ts";
 
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test-model" };
-const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId: modelSelection.instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("Queue planning must not open a provider session"),
 };
@@ -85,6 +86,7 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
   ).pipe(Layer.provide(Digest.layerWebCrypto), Layer.provide(Sqlite.layerMemory));
   const dependencies = Layer.mergeAll(
     stores,
+    BackgroundCompactionService.layer,
     ThreadCommandExecutor.layer,
     hooks,
     FileSystem.layerNoop({}),

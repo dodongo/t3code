@@ -1,3 +1,7 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FileSystem from "effect/FileSystem";
+import * as SecretPipe from "./secretPipe.ts";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -229,4 +233,35 @@ it.effect("a secret the card promised to keep from the agent is never served to 
       assert.isTrue(Option.isSome(yield* service.savedRef({ threadId, turnItemId })));
     }),
   ),
+);
+
+it.effect("omits unanswered optional fields from the secret pipe result", () =>
+  Effect.gen(function* () {
+    if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const fields = [
+      { name: "token", label: "Token" },
+      { name: "host", label: "Host", optional: true },
+    ] as const;
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          const answer = (values: Record<string, string>) =>
+            service.answer({ threadId, turnItemId, answer: { type: "save", values } });
+          assert.equal(
+            (yield* answer({ host: "example.test" }).pipe(Effect.flip)).reason,
+            "fields_mismatch",
+          );
+          assert.equal(
+            (yield* answer({ token: "example-token", unknown: "x" }).pipe(Effect.flip)).reason,
+            "fields_mismatch",
+          );
+          yield* answer({ token: "example-token" });
+          const result = yield* service.saveToFile({ threadId, turnItemId });
+          assert.deepEqual("files" in result ? Object.keys(result.files) : [], ["token"]);
+        }),
+      { fields, delivery: "file", directory },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

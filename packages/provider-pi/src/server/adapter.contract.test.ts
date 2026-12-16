@@ -17,7 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { makePiAdapterV2 } from "./adapter.ts";
+import { makePiAdapter } from "./adapter.ts";
 import { parsePiDiscoveredCommands } from "./commands.ts";
 import { makePiRpcConnection, type PiRpcSpawnOptions } from "./rpc.ts";
 
@@ -136,7 +136,7 @@ it.live("Pi 1.10.0 projects, expands, and reads only allowed skills in a delegat
     });
     const instanceId = ProviderInstanceId.make("pi");
     yield* Effect.gen(function* () {
-      const adapter = yield* makePiAdapterV2({
+      const adapter = yield* makePiAdapter({
         instanceId,
         settings: {
           enabled: true,

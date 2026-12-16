@@ -142,12 +142,12 @@ const forkPromptDeviations: ReadonlyArray<{
     upstreamText: "upstreamPrompts/PULL_REQUEST_LINKING_INSTRUCTIONS.txt",
   },
   {
-    path: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+    path: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
     declaration: "CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS",
     upstreamText: "upstreamPrompts/CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS.txt",
   },
   {
-    path: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+    path: "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
     declaration: "CLAUDE_SEND_TO_USER_INSTRUCTIONS",
     upstreamText: "upstreamPrompts/CLAUDE_SEND_TO_USER_INSTRUCTIONS.txt",
   },

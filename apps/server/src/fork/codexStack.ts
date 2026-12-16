@@ -1,7 +1,7 @@
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import type { CodexSettings, ThreadId } from "@t3tools/contracts";
-import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
 
@@ -10,7 +10,7 @@ interface ThreadInput {
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly mcpServerNames?: { readonly stackReady?: boolean };
   readonly modelSelection?: { readonly model: string };
-  readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy?: ProviderAdapterRuntimePolicy;
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
 }

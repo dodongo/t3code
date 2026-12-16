@@ -689,6 +689,9 @@ describe("planComposerTurn", () => {
       planComposerTurn({ ...base, activeThreadBranch: null, projectIsGitRepo: false }),
     ).toMatchObject({ missingWorktreeBaseBranch: false, baseBranchForWorktree: "HEAD" });
     expect(
+      planComposerTurn({ ...base, activeThreadBranch: null, projectIsGitRepo: undefined }),
+    ).toMatchObject({ missingWorktreeBaseBranch: false, baseBranchForWorktree: undefined });
+    expect(
       planComposerTurn({ ...base, activeThreadBranch: null, isScratchProject: true }),
     ).toMatchObject({
       missingWorktreeBaseBranch: false,
@@ -724,6 +727,10 @@ describe("planComposerTurn", () => {
     expect(planComposerTurn({ ...running, dispatchMode: "queue" }).shouldQueueBehindActiveRun).toBe(
       true,
     );
+    expect(
+      planComposerTurn({ ...running, phase: "connecting", dispatchMode: "queue" })
+        .shouldQueueBehindActiveRun,
+    ).toBe(true);
     expect(planComposerTurn({ ...running, dispatchMode: "steer" })).toMatchObject({
       shouldQueueBehindActiveRun: false,
       baseBranchForWorktree: null,

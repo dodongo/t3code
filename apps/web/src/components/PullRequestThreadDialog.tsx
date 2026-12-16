@@ -9,10 +9,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "../i18n/messages";
+
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useRef, useState } from "react";
-import { T, useGT, Var, select, part } from "gt-react";
+import { T, useGT, Var, select, part, useMessages } from "gt-react";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 
 import {
@@ -82,6 +82,7 @@ export function PullRequestThreadDialog({
   onOpenChange,
   onPrepared,
 }: PullRequestThreadDialogProps) {
+  const m = useMessages();
   const gt = useGT();
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const [reference, setReference] = useState(initialReference ?? "");
@@ -198,7 +199,7 @@ export function PullRequestThreadDialog({
       pullRequestUrl: result.value.pullRequest.url,
     });
     if (!result.value.isOnPullRequestHead) {
-      toastManager.add(offHeadPullRequestCheckoutToast(terminology));
+      toastManager.add(offHeadPullRequestCheckoutToast(terminology, m));
     }
     onOpenChange(false);
   };

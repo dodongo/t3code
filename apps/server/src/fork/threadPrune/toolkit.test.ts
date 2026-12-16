@@ -19,7 +19,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
+import * as Clock from "effect/Clock";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
@@ -28,9 +28,9 @@ import {
   ProjectionStoreV2,
   layer as projectionLayer,
 } from "../../orchestration-v2/ProjectionStore.ts";
-import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import { layerFromAdapters } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import { pruneClientLabel } from "./protocol.ts";
 import { handlers, toolkit } from "./toolkit.ts";
@@ -51,7 +51,7 @@ const layer = Layer.mergeAll(
       {
         instanceId,
         driver: ProviderDriverKind.make("codex"),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: () => Effect.die("Prune does not start provider sessions"),
       },
@@ -73,8 +73,12 @@ const callPrune = (apply: boolean, caller: McpInvocationScope = clientScope, day
 
 it.effect(
   "t3_thread_prune previews and deletes only an idle family through the real orchestrator",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    let now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const clock = Clock.Clock.defaultValue();
+    const currentTimeMillisUnsafe = () => DateTime.toEpochMillis(now);
+    const currentTimeNanosUnsafe = () => BigInt(currentTimeMillisUnsafe()) * 1_000_000n;
+    return Effect.gen(function* () {
       const orchestrator = yield* OrchestratorV2;
       const projection = yield* ProjectionStoreV2;
       const create = (id: string) =>
@@ -183,7 +187,7 @@ it.effect(
           });
       }
 
-      yield* TestClock.adjust("100 days");
+      now = DateTime.add(now, { days: 100 });
       yield* create("recent");
       yield* fork("protected", "recent-child");
       const sql = yield* SqlClient;
@@ -239,7 +243,19 @@ it.effect(
       ]) {
         expect((yield* projection.findThread(ThreadId.make(id)))?.deletedAt).toBeNull();
       }
-    }).pipe(Effect.provide(layer)),
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(Clock.Clock, {
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: (duration) => clock.sleep(duration),
+        currentTimeMillisUnsafe,
+        currentTimeMillis: Effect.sync(currentTimeMillisUnsafe),
+        currentTimeNanosUnsafe,
+        currentTimeNanos: Effect.sync(currentTimeNanosUnsafe),
+      }),
+    );
+  },
 );
 
 it.effect("t3_thread_prune refuses an agent thread and a different client label", () =>

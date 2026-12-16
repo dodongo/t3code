@@ -1,7 +1,7 @@
 {
   "cu": {
     "paths": ["apps/server/src/mcp/toolkits/cu"],
-    "reviewed": "12b85feed0ca0ed922b433599cbdb60f08a69703"
+    "reviewed": "a8a907d3ccfb06ed5375665732719f8460ad44cb"
   },
   "device": {
     "paths": [
@@ -14,11 +14,11 @@
   },
   "prompts": {
     "paths": [
-      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
       "packages/provider-core/src/server/orchestrationInstructions.ts",
       "packages/provider-core/src/server/runtimeInstructions.ts",
       "packages/provider-cursor/src/server/adapter.ts"
     ],
-    "reviewed": "12b85feed0ca0ed922b433599cbdb60f08a69703"
+    "reviewed": "a8a907d3ccfb06ed5375665732719f8460ad44cb"
   }
 }

@@ -1,6 +1,6 @@
 import type { OrchestrationV2AppThread, ProviderInstanceId } from "@t3tools/contracts";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
-import type { ProviderAdapterV2 } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -14,7 +14,7 @@ export const makeProviderSessionSelection = (
   providerSessions: ProviderSessionManagerV2Shape,
 ) =>
   Effect.fn("Orchestrator.providerSessionIdFor")(function* (input: {
-    readonly adapter: ProviderAdapterV2["Service"];
+    readonly adapter: ProviderAdapter["Service"];
     readonly providerInstanceId: ProviderInstanceId;
     readonly thread: OrchestrationV2AppThread;
   }) {

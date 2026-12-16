@@ -1,4 +1,5 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -28,33 +29,18 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { buildDelegatedFirstMessage } from "./delegatedContext.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-
-const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-);
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -91,19 +77,19 @@ const cancelBackgroundOnlyTask = (
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace(`task-cancel-background-${background}`);
       const turns: Array<{
-        readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+        readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
       }> = [];
       const interrupted: Array<ReadonlyArray<string> | undefined> = [];
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId,
         driver,
-        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
         openSession: (input) =>
           Effect.gen(function* () {
             const now = yield* DateTime.now;
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             return {
               instanceId,
               driver,
@@ -115,7 +101,7 @@ const cancelBackgroundOnlyTask = (
                 status: "ready",
                 cwd,
                 model: modelSelection.model,
-                capabilities: ClaudeProviderCapabilitiesV2,
+                capabilities: ClaudeProviderCapabilities,
                 createdAt: now,
                 updatedAt: now,
                 lastError: null,
@@ -182,68 +168,36 @@ const cancelBackgroundOnlyTask = (
       yield* Effect.provide(Effect.void, databaseLayer);
       // Each build is a server on the same database; the second runs startup recovery.
       let restarted = false;
-      const layerOrchestrator = Layer.suspend(() =>
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "task-cancel-native-subagent" },
-          layerAdapters,
-          restarted
-            ? { databaseLayer, recoverOnStartup: true }
-            : { databaseLayer, runEffectWorker: false },
+      const layerSupport = Layer.suspend(() =>
+        McpToolkitSupport.makeMcpTestBaseLayer({
+          name: "task-cancel-native-subagent",
+          adapterRegistry: layerAdapters,
+          providerRegistry: ProviderRegistryMock.layer([provider]),
+          databaseLayer,
+          recoverOnStartup: restarted,
+        }),
+      );
+      const layerThreads = Layer.effect(
+        ThreadManagementService.ThreadManagementService,
+        Effect.map(ThreadManagementService.ThreadManagementService, (service) =>
+          cancelAt === "refused"
+            ? {
+                ...service,
+                stopDelegatedTasks: () =>
+                  Effect.fail(
+                    new Orchestrator.OrchestratorDispatchError({
+                      commandId: CommandId.make("refused-descendant-stop"),
+                      commandType: "thread.stop",
+                      cause: "descendant refused stop",
+                    }),
+                  ),
+              }
+            : service,
         ),
       );
-      const layerOrchestration = Layer.merge(
-        layerOrchestrator,
-        Layer.effect(
-          ThreadManagementService.ThreadManagementService,
-          Effect.map(ThreadManagementService.ThreadManagementService, (service) =>
-            cancelAt === "refused"
-              ? {
-                  ...service,
-                  stopDelegatedTasks: () =>
-                    Effect.fail(
-                      new Orchestrator.OrchestratorDispatchError({
-                        commandId: CommandId.make("refused-descendant-stop"),
-                        commandType: "thread.stop",
-                        cause: "descendant refused stop",
-                      }),
-                    ),
-                }
-              : service,
-          ),
-        ).pipe(
-          Layer.provide(
-            ThreadManagementService.layer.pipe(
-              Layer.provide(layerOrchestrator),
-              Layer.provide(ServerSettings.layerTest()),
-              Layer.provide(
-                CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-              ),
-            ),
-          ),
-          Layer.provide(layerOrchestrator),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(
-            CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-          ),
-        ),
-      );
-      const layerTest = layerOrchestratorService.pipe(
-        Layer.provideMerge(layerOrchestration),
-        Layer.provide(
-          Layer.mergeAll(
-            layerAdapters,
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed([provider]),
-            }),
-            Layer.mock(ProjectService.ProjectService)({}),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            ServerSettings.layerTest(),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
+      const layerTest = OrchestratorMcpService.layer.pipe(
+        Layer.provide(layerThreads),
+        Layer.provideMerge(layerSupport),
       );
 
       const stopped = yield* Effect.gen(function* () {
@@ -442,7 +396,7 @@ const cancelBackgroundOnlyTask = (
               subagentId,
             },
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const shellEvents = [
           {
             type: "provider_thread.updated",
@@ -456,7 +410,7 @@ const cancelBackgroundOnlyTask = (
               updatedAt: now,
             },
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const started = yield* watch((event) =>
           background === "subagent"
             ? event.type === "subagent.updated" && event.payload.id === subagentId
@@ -480,7 +434,7 @@ const cancelBackgroundOnlyTask = (
               createdAt: now,
               resolvedAt: null,
             },
-          }) satisfies ProviderAdapter.ProviderAdapterV2Event;
+          }) satisfies ProviderAdapter.ProviderAdapterEvent;
         for (const event of [
           question("request:owned", child.turn.rootNodeId),
           question("request:unrelated", NodeId.make("node:unrelated")),
@@ -522,7 +476,7 @@ const cancelBackgroundOnlyTask = (
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const endTurn = Effect.gen(function* () {
           for (const event of turnEndEvents) yield* Queue.offer(child.events, event);
           yield* Fiber.join(waiting);

@@ -15,8 +15,18 @@ export interface CodexRuntimeInfo {
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
+  homeWidgets = false,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   return {
+    ...(homeWidgets
+      ? {
+          t3_code_home_widgets: {
+            kind: "application" as const,
+            value:
+              "For a widget on the user's phone Home Screen, use t3_widget_set. Edit code only for a widget the project ships.",
+          },
+        }
+      : {}),
     t3_code_runtime: {
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),

@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -46,10 +47,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
-import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
@@ -115,7 +113,7 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
 }
 
 function persistedLink(
-  state: "open" | null,
+  state: "open" | "merged" | null,
   linkedAt: DateTime.Utc,
 ): NonNullable<SettlementShell["pullRequests"]>[number] {
   return {
@@ -136,6 +134,7 @@ function persistedLink(
             isDraft: false,
             updatedAt: DateTime.formatIso(linkedAt),
             syncedAt: DateTime.formatIso(linkedAt),
+            ...(state === "merged" && { mergedAt: DateTime.formatIso(at(-1_000)) }),
           },
     stack: null,
   };
@@ -203,6 +202,33 @@ describe("isAutoSettlementCandidate", () => {
 });
 
 describe("resolveAutoSettlementAt", () => {
+  it("keeps a planning thread active when the agent merges a PR from another checkout", () => {
+    const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
+    const thread = shell({
+      branch: "planning",
+      latestUserMessageAt: at(-6 * 60_000),
+      latestRunCompletedAt: at(-100),
+      pullRequests: [link],
+    });
+    const input = {
+      thread,
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 7,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+
+    // A checked-out fork can have a different local branch name.
+    const branchPullRequest = { ...link, projectId: thread.projectId };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...thread, branchPullRequest },
+      }),
+    ).toEqual(thread.latestRunCompletedAt);
+  });
+
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
       thread: shell({
@@ -239,7 +265,7 @@ describe("resolveAutoSettlementAt", () => {
     const input = {
       thread: shell({
         latestUserMessageAt: at(-4 * DAY_MS),
-        pullRequests: [persistedLink("open", at(-5 * DAY_MS))],
+        pullRequests: [{ ...persistedLink("open", at(-5 * DAY_MS)), source: "agent" }],
       }),
       pullRequest: null,
       nowMs: NOW_MS,
@@ -254,7 +280,7 @@ describe("resolveAutoSettlementAt", () => {
         autoSettleKeepPullRequests: true,
       }),
     ).toBeNull();
-    // The open link outranks a merged lookup, so only inactivity can settle it.
+    // Even a PR from another checkout keeps the thread's own merge from settling it.
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
@@ -370,6 +396,10 @@ const NOW = "2026-08-28T12:00:00.000Z";
 const PROJECT_ID = ProjectId.make("settlement-project");
 
 type AutoSettleCommand = Extract<OrchestrationV2Command, { readonly type: "thread.auto-settle" }>;
+
+const SettlementWorker = Context.Service<Effect.Success<typeof ThreadSettlementService.make>>(
+  "test/ThreadSettlementService/SettlementWorker",
+);
 
 const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(1));
 
@@ -560,28 +590,16 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     );
   };
 
-  const serverSettings = ServerSettings.ServerSettingsService.of({
-    start: Effect.void,
-    ready: Effect.void,
-    getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
-      Effect.andThen(Ref.get(settings)),
-    ),
-    getSettingsSnapshot: Ref.get(settings).pipe(
-      Effect.map((settings) => ({ settings, problem: Option.none() })),
-    ),
-    updateSettings,
-    updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
-    updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
-    withSettingsSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
-    streamChanges: Stream.fromPubSub(settingsChanges),
-    subscribeChanges: PubSub.subscribe(settingsChanges).pipe(
-      Effect.map((subscription) => Stream.fromSubscription(subscription)),
-    ),
-  });
-
-  const layerDependencies = Layer.mergeAll(
-    PendingSettleScripts.layer,
-    Layer.mock(ProjectStore.ProjectStoreV2)({
+  const makeWorker = ThreadSettlementService.makeWithDependencies({
+    settingsService: {
+      getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
+        Effect.andThen(Ref.get(settings)),
+      ),
+      subscribeChanges: PubSub.subscribe(settingsChanges).pipe(
+        Effect.map((subscription) => Stream.fromSubscription(subscription)),
+      ),
+    },
+    projectStore: {
       listShells: () => Ref.get(snapshots).pipe(Effect.map((snapshot) => snapshot.projects)),
       getShell: (projectId) =>
         Ref.get(snapshots).pipe(
@@ -589,75 +607,87 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
             Option.fromNullishOr(snapshot.projects.find((project) => project.id === projectId)),
           ),
         ),
-    }),
-    Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getThreadsWithPullRequests: (_threadId, readOptions) =>
-        Ref.get(snapshots).pipe(
-          Effect.map((snapshot) =>
-            snapshot.threads
-              .filter(
-                (thread) => readOptions?.includeArchived === true || thread.archivedAt === null,
-              )
-              .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
-          ),
-        ),
-      ...options.projections,
-      getSettlementCandidates: (threadId) =>
-        Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
-          Effect.andThen(Ref.updateAndGet(snapshotReadCount, (count) => count + 1)),
-          Effect.tap((count) => Queue.offer(snapshotReads, count)),
-          Effect.andThen(
-            options.projections?.getSettlementCandidates(threadId) ??
-              Ref.get(snapshots).pipe(
-                Effect.map((snapshot) =>
-                  threadId === undefined
-                    ? snapshot.threads
-                    : snapshot.threads.filter((thread) => thread.id === threadId),
-                ),
-              ),
-          ),
-        ),
-      getThread: (threadId) => {
-        if (options.projections) return options.projections.getThread(threadId);
-        const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
-        return thread
-          ? Effect.succeed(thread)
-          : Effect.die(new Error(`Unexpected thread read: ${threadId}`));
-      },
-    }),
-    Layer.mock(Orchestrator.OrchestratorV2)({
+    },
+    orchestrator: {
       streamDomainEvents: Stream.fromPubSub(domainEvents).pipe(
         Stream.tap((event) => Queue.offer(observedEvents, event.id)),
       ),
       dispatch,
-    }),
-    Layer.mock(TerminalManager.TerminalManager)({
+    },
+    terminals: {
       closeOnSettle: (input) =>
         Queue.offer(closedIdle, input).pipe(Effect.andThen(options.onCloseIdle?.() ?? Effect.void)),
       hasActiveSubprocess: (input) => options.hasActiveSubprocess?.(input) ?? Effect.succeed(false),
-    }),
-    Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+    },
+    projectScripts: {
       runForThread: (input) =>
         Queue.offer(scriptRuns, input).pipe(
           Effect.andThen(options.onScriptRun?.(input) ?? Effect.void),
           Effect.map((result) => result ?? ({ status: "no-script" } as const)),
         ),
-    }),
-    Layer.mock(GitManager.GitManager)({
+    },
+    git: {
       branchPullRequest,
       invalidateStatus: (cwd) => Ref.update(invalidatedCwds, (cwds) => [...cwds, cwd]),
-    }),
-    Layer.mock(PullRequestService.PullRequestService)({
+    },
+    pullRequests: {
       summary: pullRequestSummary,
       subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
         Effect.map((subscription) => Stream.fromSubscription(subscription)),
       ),
       subscribeRefreshes: Stream.fromPubSub(pullRequestRefreshes),
-    }),
-    Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+    },
+    repositoryIdentities: {
       resolve: options.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
-    }),
-    Layer.succeed(ServerSettings.ServerSettingsService, serverSettings),
+    },
+  });
+
+  const layerDependencies = Layer.mergeAll(
+    PendingSettleScripts.layer,
+    Layer.effect(
+      ProjectionStore.ProjectionStoreV2,
+      Effect.gen(function* () {
+        const projections = options.projections ?? (yield* ProjectionStore.ProjectionStoreV2);
+        return {
+          ...projections,
+          getThreadsWithPullRequests: (_threadId, readOptions) =>
+            Ref.get(snapshots).pipe(
+              Effect.map((snapshot) =>
+                snapshot.threads
+                  .filter(
+                    (thread) => readOptions?.includeArchived === true || thread.archivedAt === null,
+                  )
+                  .map((thread) => ({ ...thread, pullRequests: thread.pullRequests ?? [] })),
+              ),
+            ),
+          ...(options.projections
+            ? { getThreadsWithPullRequests: projections.getThreadsWithPullRequests }
+            : {}),
+          getSettlementCandidates: (threadId) =>
+            Ref.update(candidateReads, (reads) => [...reads, threadId]).pipe(
+              Effect.andThen(Ref.updateAndGet(snapshotReadCount, (count) => count + 1)),
+              Effect.tap((count) => Queue.offer(snapshotReads, count)),
+              Effect.andThen(
+                options.projections?.getSettlementCandidates(threadId) ??
+                  Ref.get(snapshots).pipe(
+                    Effect.map((snapshot) =>
+                      threadId === undefined
+                        ? snapshot.threads
+                        : snapshot.threads.filter((thread) => thread.id === threadId),
+                    ),
+                  ),
+              ),
+            ),
+          getThread: (threadId) => {
+            if (options.projections) return options.projections.getThread(threadId);
+            const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
+            return thread
+              ? Effect.succeed(thread)
+              : Effect.die(new Error(`Unexpected thread read: ${threadId}`));
+          },
+        };
+      }),
+    ).pipe(Layer.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)))),
     Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     FileSystem.layerNoop({
@@ -708,7 +738,14 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     closedIdle,
     scriptRuns,
     observedEvents,
-    publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
+    publishEvent: (event: OrchestrationV2DomainEvent) =>
+      Effect.gen(function* () {
+        if (event.type === "thread.settled" && !options.projections) {
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          yield* projections.apply(event);
+        }
+        yield* PubSub.publish(domainEvents, event);
+      }),
     updateSettings,
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
     publishMerge: PubSub.publish(mergedPullRequests, {
@@ -717,15 +754,12 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       number: 42,
       mergedAt: NOW,
     }),
-    layer: Layer.effect(
-      ThreadSettlementService.ThreadSettlementServiceV2,
-      ThreadSettlementService.make,
-    ).pipe(Layer.provideMerge(layerDependencies)),
+    layer: Layer.effect(SettlementWorker, makeWorker).pipe(Layer.provideMerge(layerDependencies)),
   };
 });
 
 const startHarness = Effect.fn("startThreadSettlementHarness")(function* (
-  reactor: ThreadSettlementService.ThreadSettlementServiceV2["Service"],
+  reactor: Effect.Success<typeof ThreadSettlementService.make>,
   activation: Deferred.Deferred<void>,
   snapshotReads: Queue.Queue<number>,
 ) {
@@ -811,7 +845,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
 
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
           thread.id,
@@ -872,7 +906,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
                   : Effect.succeed(null),
       });
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         expect(
           (yield* Ref.get(fixture.commands)).map((command) => command.threadId).toSorted(),
@@ -894,7 +928,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         hasActiveSubprocess: ({ threadId }) => Effect.succeed(threadId === thread.id),
       });
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([]);
       }).pipe(Effect.provide(fixture.layer));
@@ -918,7 +952,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         },
       });
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         const commands = yield* Ref.get(fixture.commands);
         expect(commands.map((command) => command.threadId)).toEqual([thread.id]);
@@ -1009,7 +1043,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
             ),
         });
         yield* Effect.gen(function* () {
-          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          const service = yield* SettlementWorker;
           yield* startHarness(service, fixture.activation, fixture.snapshotReads);
           const commands = yield* Ref.get(fixture.commands);
           expect(commands.map((command) => command.threadId).toSorted()).toEqual([
@@ -1096,7 +1130,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 2 },
       });
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         yield* service.drain;
         expect(yield* Ref.get(fixture.commands)).toEqual([
@@ -1151,7 +1185,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
             ),
         });
         yield* Effect.gen(function* () {
-          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          const service = yield* SettlementWorker;
           yield* startHarness(service, fixture.activation, fixture.snapshotReads);
           expect(yield* Ref.get(fixture.commands)).toEqual([]);
           expect(yield* Ref.get(fixture.branchCalls)).toEqual([]);
@@ -1223,7 +1257,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
 
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const reactor = yield* SettlementWorker;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         yield* fixture.updateSettings({ sidebarAutoSettleAfterDays: 4 });
         yield* Deferred.await(periodicLookupStarted);
@@ -1260,7 +1294,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         });
 
         yield* Effect.gen(function* () {
-          const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          const reactor = yield* SettlementWorker;
           yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
           assert.deepStrictEqual(yield* Ref.get(fixture.commands), []);
           assert.deepStrictEqual(yield* Ref.get(fixture.invalidatedCwds), []);
@@ -1306,7 +1340,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
 
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const reactor = yield* SettlementWorker;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
 
@@ -1352,7 +1386,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       );
 
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const reactor = yield* SettlementWorker;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         for (let minute = 1; minute <= 29; minute += 1) {
           yield* TestClock.adjust("1 minute");
@@ -1404,7 +1438,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
 
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const reactor = yield* SettlementWorker;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         assert.deepStrictEqual(yield* Ref.get(fixture.commands), []);
 
@@ -1461,7 +1495,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
 
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const reactor = yield* SettlementWorker;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         assert.deepStrictEqual(yield* Ref.get(fixture.commands), []);
 
@@ -1530,7 +1564,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
       });
 
       yield* Effect.gen(function* () {
-        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const reactor = yield* SettlementWorker;
         yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
         yield* fixture.publishMerge;
         yield* Queue.take(fixture.snapshotReads);
@@ -1608,7 +1642,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         });
 
         yield* Effect.gen(function* () {
-          const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          const reactor = yield* SettlementWorker;
           yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
           expect(
             (yield* Ref.get(fixture.commands)).map((command) => command.threadId).toSorted(),
@@ -1636,7 +1670,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         });
 
         yield* Effect.gen(function* () {
-          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          const service = yield* SettlementWorker;
           yield* startHarness(service, fixture.activation, fixture.snapshotReads);
           yield* fixture.publishEvent(settledEvent(settled));
           yield* fixture.publishEvent(settledEvent(marker));
@@ -1675,7 +1709,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       });
 
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         yield* fixture.publishEvent(settledEvent(shared));
         yield* fixture.publishEvent(settledEvent(missing));
@@ -1719,7 +1753,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       });
 
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         // Events run in order, so the first run belongs to the second event
         // only if the shared-worktree child was skipped. Both still close.
@@ -1759,7 +1793,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       });
 
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         yield* fixture.publishEvent(settledEvent(first));
         yield* fixture.publishEvent(settledEvent(second));
@@ -1840,7 +1874,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       } satisfies HarnessOptions;
       const beforeRestart = yield* makeHarness(options);
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, beforeRestart.activation, beforeRestart.snapshotReads);
         for (const thread of [first, second, marker]) {
           const event = settledEvent(thread);
@@ -1857,7 +1891,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
 
       const afterRestart = yield* makeHarness(options);
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         yield* startHarness(service, afterRestart.activation, afterRestart.snapshotReads);
         yield* TestClock.adjust("0 seconds");
         assert.equal((yield* projections.getThread(second.id)).settledOverride, "settled");
@@ -1883,7 +1917,7 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       });
 
       yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const service = yield* SettlementWorker;
         const pending = yield* PendingSettleScripts.PendingSettleScripts;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         yield* fixture.publishEvent(settledEvent(failing));
@@ -1959,5 +1993,31 @@ describe("isSnoozed", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
+  });
+});
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const childOf = (parentThreadId: ThreadId) =>
+      sibling("child", {
+        lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
+      });
+    const used = (
+      others: ReadonlyArray<SettlementShell>,
+      archivedThreads: ReadonlyArray<SettlementShell> = [],
+    ) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, {
+        threads: [shell(), ...others],
+        archivedThreads,
+      });
+
+    expect(used([sibling("open")])).toBe(true);
+    expect(used([sibling("settled", { settledOverride: "settled" })])).toBe(false);
+    expect(used([childOf(settling)])).toBe(false);
+    const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
+    expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
 });

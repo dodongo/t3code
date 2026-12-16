@@ -27,7 +27,7 @@ import {
 export const DELEGATED_CHILD_RUN_WINDOW = 20;
 
 export type DelegatedChildControls = ProjectionRecords<
-  "runs" | "messages" | "subagents" | "providerThreads"
+  "runs" | "messages" | "subagents" | "providerThreads" | "turnItems"
 > & {
   /** Set when `runs` holds only what ran since this run, plus older unfinished and task runs. */
   readonly runsFloor?: OrchestrationV2Run | undefined;
@@ -75,7 +75,8 @@ export const followupAwaitsWork = (
 
 export const makeDelegatedTaskHoldsCompletion = <E>(
   awaitsRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<boolean, E>,
-  childAwaitsRestartContinuation: (
+  childAwaitsFollowUp: (
+    child: Pick<DelegatedChildControls, "turnItems">,
     runs: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
     settledContinuationOf?: RunId,
@@ -103,7 +104,8 @@ export const makeDelegatedTaskHoldsCompletion = <E>(
     );
     return (
       inheritedRestart.includes(true) ||
-      (yield* childAwaitsRestartContinuation(
+      (yield* childAwaitsFollowUp(
+        childControls,
         taskRuns.length === 0 ? childControls.runs : taskRuns,
         childRun,
         settledContinuationOf,

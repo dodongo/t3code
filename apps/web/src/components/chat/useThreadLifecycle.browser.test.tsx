@@ -34,7 +34,7 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadActions: (() => state.threadActions) as never,
-  useAcknowledgeThreadWoke: (() => () => undefined) as never,
+  useMarkThreadVisited: (() => () => undefined) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -128,9 +128,10 @@ it("opens a live delegated child without enabling background Stop", async () => 
   await expect.element(stop).toBeDisabled();
   await page.getByRole("button", { name: "Details", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Background work" });
-  await expect.element(dialog.getByRole("heading", { name: "Codemode" })).toBeVisible();
-  await expect.element(dialog.getByRole("heading", { name: "Review" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Open subagent" }).click();
+  const commands = dialog.getByRole("region", { name: "Commands" });
+  await expect.element(commands.getByText("Codemode", { exact: true })).toBeVisible();
+  const subagents = dialog.getByRole("region", { name: "Subagents" });
+  await subagents.getByRole("button", { name: /Review/ }).click();
   await vi.waitFor(() =>
     expect(
       selectThreadRightPanelState(

@@ -27,8 +27,13 @@ const forwardCompatibleKeybindingCommands = [
   "composer.sendAndNextThread",
   "thread.popout",
   "chat.citeSelection",
+  "thread.recent.next",
+  "thread.recent.previous",
+  "thread.toggleRead",
 ];
 const elevenLabsOnly = ["elevenlabs"];
+const previewOpenFailure = ["preview_open_failed"];
+const optInProjectCheckStage = ["check-project"];
 const httpOnlyInvalidRequestReasons = ["session_key_required", "project_not_empty"];
 
 const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
@@ -37,6 +42,12 @@ const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
   "index.VoiceTranscriptionDestination[1].provider": elevenLabsOnly,
   "index.EnvironmentHttpCommonError[0].reason": httpOnlyInvalidRequestReasons,
   "index.EnvironmentRequestInvalidError.reason": httpOnlyInvalidRequestReasons,
+  "index.EnvironmentHttpCommonError[5].reason": previewOpenFailure,
+  "index.EnvironmentInternalError.reason": previewOpenFailure,
+  "index.WorktreeSetupSnapshot.stages[0].id": optInProjectCheckStage,
+  "index.WorktreeSetupStage.id": optInProjectCheckStage,
+  "index.WorktreeSetupStageId": optInProjectCheckStage,
+  "subscribeWorktreeSetup stream item[0].stages[0].id": optInProjectCheckStage,
   "index.OrchestrationV2DomainEvent[18].payload[21].delivery": ["browser"],
   "index.ServerConfig.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
   "index.OrchestrationV2ProjectedTurnItem.item[21].delivery": ["browser"],
@@ -187,7 +198,12 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
         differences.add(`${path}: ${before.value ?? before.kind} → ${after.value ?? after.kind}`);
         return;
       }
-      if (before.optional !== after.optional) differences.add(`${path}: key optionality changed`);
+      const acceptsOmittedWorktreeBaseRef =
+        path === "orchestration.launchThread request.workspaceStrategy[2].baseRef" &&
+        !before.optional &&
+        after.optional;
+      if (before.optional !== after.optional && !acceptsOmittedWorktreeBaseRef)
+        differences.add(`${path}: key optionality changed`);
       for (const [field, id] of Object.entries(before.fields ?? {})) {
         const next = after.fields?.[field];
         if (next === undefined) differences.add(`${path}.${field}: removed`);
@@ -418,10 +434,15 @@ it("lets stable mobile drop unknown keybinding commands without rejecting config
     { command: "composer.sendAndNextThread", shortcut },
     { command: "thread.popout", shortcut },
     { command: "chat.citeSelection", shortcut },
+    { command: "thread.recent.next", shortcut },
+    { command: "thread.recent.previous", shortcut },
+    { command: "thread.toggleRead", shortcut },
     { command: "composer.sendAlternate", shortcut },
   ] as const;
   const encoded = encodeKeybindings(rules);
-  expect(decodePinnedKeybindings(encoded)).toEqual([rules[5]]);
+  expect(decodePinnedKeybindings(encoded)).toEqual([
+    { command: "composer.sendAlternate", shortcut },
+  ]);
 });
 
 it("accepts a stable mobile secret request answer", () => {

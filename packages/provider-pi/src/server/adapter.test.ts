@@ -57,12 +57,7 @@ import {
   mcpAppFromToolItem,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
-import {
-  makePiAdapterV2,
-  PiAdapterV2Driver,
-  PI_PROVIDER,
-  type PiAdapterV2Options,
-} from "./adapter.ts";
+import { makePiAdapter, PiAdapterDriver, PI_PROVIDER, type PiAdapterOptions } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
@@ -161,7 +156,7 @@ function uncapturedTurns(
   ];
 }
 
-const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: null,
@@ -622,7 +617,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   fake: FakePi,
   launchArgs = "",
   forkFake?: FakePi,
-  continuationRequests?: PiAdapterV2Options["continuationRequests"],
+  continuationRequests?: PiAdapterOptions["continuationRequests"],
   discoveryFake?: FakePi,
 ) {
   const spawner = ChildProcessSpawner.make((command) => {
@@ -635,7 +630,7 @@ const makeAdapter = Effect.fnUntraced(function* (
     return fake.spawner.spawn(command);
   });
   if (continuationRequests !== undefined) {
-    return yield* PiAdapterV2Driver.create({
+    return yield* PiAdapterDriver.create({
       instanceId: PI_INSTANCE_ID,
       displayName: undefined,
       enabled: true,
@@ -650,7 +645,7 @@ const makeAdapter = Effect.fnUntraced(function* (
       }),
     );
   }
-  return yield* makePiAdapterV2({
+  return yield* makePiAdapter({
     instanceId: PI_INSTANCE_ID,
     settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
     environment: {},
@@ -663,13 +658,10 @@ const openRuntime = Effect.fnUntraced(function* (
   threadId = THREAD_ID,
   providerSessionId = SESSION_ID,
   forkFake?: FakePi,
-  continuationRequests?: PiAdapterV2Options["continuationRequests"],
+  continuationRequests?: PiAdapterOptions["continuationRequests"],
   initialNativeThreadId?: string,
   session: Partial<
-    Pick<
-      ProviderAdapter.ProviderAdapterV2OpenSessionInput,
-      "runtimePolicy" | "backgroundCompaction"
-    >
+    Pick<ProviderAdapter.ProviderAdapterOpenSessionInput, "runtimePolicy" | "backgroundCompaction">
   > = {},
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
@@ -681,12 +673,12 @@ const openRuntime = Effect.fnUntraced(function* (
     ...session,
     ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
   });
-  const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(emitted, event)),
     Effect.forkScoped,
   );
-  const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+  const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(emitted);
@@ -724,7 +716,7 @@ const makeAppThread = Effect.fnUntraced(function* (model: string, threadId = THR
 });
 
 const startTurn = Effect.fnUntraced(function* (
-  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
   providerThread: OrchestrationV2ProviderThread,
   model = "default",
   attachments: ReadonlyArray<ChatAttachment> = [],
@@ -758,7 +750,7 @@ const startTurn = Effect.fnUntraced(function* (
   });
 });
 
-describe("PiAdapterV2", () => {
+describe("PiAdapter", () => {
   it.effect("applies the discovered skill allowlist to startup, native resume, and fork", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1106,7 +1098,7 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       const adapter = yield* makeAdapter(fake);
-      const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const planPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         ...runtimePolicy,
         interactionMode: "plan",
       });
@@ -1171,7 +1163,7 @@ describe("PiAdapterV2", () => {
           method: "input",
           title: "Continue?",
         });
-        const observed: ProviderAdapter.ProviderAdapterV2Event[] = [];
+        const observed: ProviderAdapter.ProviderAdapterEvent[] = [];
         yield* takeEvent((event) => {
           observed.push(event);
           return event.type === "runtime_request.updated";
@@ -3995,7 +3987,7 @@ describe("PiAdapterV2", () => {
 
   const settleAsyncRunAfterTurn = Effect.fnUntraced(function* (
     fake: FakePi,
-    continuationRequests?: PiAdapterV2Options["continuationRequests"],
+    continuationRequests?: PiAdapterOptions["continuationRequests"],
   ) {
     const { runtime, takeEvent } = yield* openRuntime(
       fake,
@@ -5396,7 +5388,7 @@ describe("PiAdapterV2", () => {
           },
         });
         const chunks: Array<string> = [];
-        let completed: ProviderAdapter.ProviderAdapterV2Event;
+        let completed: ProviderAdapter.ProviderAdapterEvent;
         while (true) {
           completed = yield* takeEvent(
             (event) =>
@@ -6273,6 +6265,7 @@ describe("PiAdapterV2", () => {
           providerThread,
           modelSelection: modelSelection("default"),
         });
+        if (prepared === null) return assert.fail("Expected prepared compaction");
         assert.isTrue(prepared.isInstalled?.());
         assert.deepInclude(prepared, {
           nativeThreadId: sessionFile,
@@ -6284,7 +6277,8 @@ describe("PiAdapterV2", () => {
         assert.equal(forkFake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
         const copyArgs = forkFake.lastSpawn().args;
         assert.notEqual(copyArgs[copyArgs.indexOf("--fork") + 1], sessionFile);
-        assert.isTrue(copyArgs.includes("--session-dir") && copyArgs.includes("--no-extensions"));
+        assert.includeMembers([...copyArgs], ["--session-dir", "--no-extensions", "--extension"]);
+        assert.match(String(copyArgs[copyArgs.indexOf("--extension") + 1]), /compaction\.ts$/);
         assert.deepEqual(
           forkFake.allRequests().map((request) => request["type"]),
           ["set_model", "set_thinking_level", "compact"],
@@ -6365,6 +6359,7 @@ describe("PiAdapterV2", () => {
           providerThread,
           modelSelection: modelSelection("default"),
         });
+        if (installed === null) return assert.fail("Expected prepared compaction");
         yield* reportPoint({ model: "extension/model-x", tokens: 32_000 - 16_384, cleared: true });
         yield* reportUsage(12_000);
         assert.isFalse(installed.isInstalled?.());
@@ -7156,7 +7151,7 @@ describe("PiAdapterV2", () => {
             createdBy: "user",
             creationSource: "web",
           },
-        } satisfies ProviderAdapter.ProviderAdapterV2SteerInput;
+        } satisfies ProviderAdapter.ProviderAdapterSteerInput;
         yield* runtime.steerTurn(steerInput);
         const steeredPrompt = yield* fake.takeRequest(compact ? "compact" : "prompt");
         yield* fake.resolveDeferredState({

@@ -232,8 +232,9 @@ it.effect.each(["race", "ui", "system", "agent"] as const)(
           expect(result.structuredContent).toMatchObject({
             threadId,
             runCount: 1,
-            lastRunStatus: "succeeded",
+            lastRunStatus: "running",
           });
+          expect(current?.lastRunInProgress).toBe(true);
           expect(yield* Ref.get(launches)).toEqual([{ type: "root" }]);
         } else {
           expect(declaredFailure(result)).toMatchObject({

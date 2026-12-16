@@ -1,4 +1,4 @@
-import type { ProviderAdapterV2McpTool } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterMcpTool } from "@t3tools/provider-core/server/ProviderAdapter";
 import { mcpAppToolResourceUri, type McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Predicate from "effect/Predicate";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ export const makeMcpAppServerAllowed =
 
 const allow = () => Effect.succeed(true);
 
-function toolNames(tool: ProviderAdapterV2McpTool | undefined) {
+function toolNames(tool: ProviderAdapterMcpTool | undefined) {
   const meta = tool?._meta;
   const names = Predicate.isObject(meta) ? meta["codemode/appToolNames"] : undefined;
   return Predicate.isObject(names) ? names : undefined;
@@ -44,7 +44,7 @@ export const mcpAppRouting = Effect.serviceOption(ForkHooks).pipe(
       },
       find(
         app: McpAppReference,
-        tools: readonly ProviderAdapterV2McpTool[],
+        tools: readonly ProviderAdapterMcpTool[],
         name: string | undefined,
       ) {
         if (app.server !== "codemode")

@@ -35,7 +35,7 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
     "@breezystack/lamejs": "1.2.7",
     "@cursor/sdk": "1.5.5",
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#d9eefbb2491be716a8dc38d536689270dac89d86",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#83788d0939107579ad5c6a838e9925cbc364b121",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",

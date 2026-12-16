@@ -11,11 +11,10 @@ import {
 } from "@t3tools/contracts";
 import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
 import { getClientSettings } from "../hooks/useSettings";
-import { m } from "../i18n/messages";
 import { environmentSummaries } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
 import { environmentThreadDetails } from "../state/threads";
@@ -76,7 +75,10 @@ export async function setVoiceThread(
     }),
   );
   const saved = results.every((result) => result === undefined || result._tag === "Success");
-  if (!saved) toastManager.add({ type: "error", title: m(msg("Voice mode could not be saved")) });
+  if (!saved) {
+    const m = await getMessages();
+    toastManager.add({ type: "error", title: m(msg("Voice mode could not be saved")) });
+  }
   return saved;
 }
 
@@ -97,7 +99,10 @@ export function threadVoiceMode(
   return voiceThread?.threadId === thread.threadId ? voiceThread.mode : "off";
 }
 
-function reportVoiceFailure(error: unknown) {
+async function reportVoiceFailure(error: unknown, signal: AbortSignal) {
+  if (signal.aborted) return;
+  const m = await getMessages();
+  if (signal.aborted) return;
   toastManager.add({
     type: "error",
     title: m(msg("Voice replies failed")),
@@ -234,9 +239,7 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
               outgoing.stop();
               await playVoiceReplyCue(controller.signal);
             })()
-              .catch((error: unknown) => {
-                if (!controller.signal.aborted) reportVoiceFailure(error);
-              })
+              .catch((error: unknown) => reportVoiceFailure(error, controller.signal))
               .finally(() => {
                 transition = null;
               });
@@ -248,7 +251,7 @@ export function startVoiceReplies(registry: AtomRegistry.AtomRegistry): () => vo
           try {
             await readAloud(thread.environmentId, reply.text, signal, controller.signal, track);
           } catch (error) {
-            if (!signal.aborted) reportVoiceFailure(error);
+            await reportVoiceFailure(error, signal);
           } finally {
             if (!signal.aborted) {
               activeReply = null;

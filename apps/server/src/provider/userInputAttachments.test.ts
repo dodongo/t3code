@@ -1,6 +1,10 @@
-// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk and spies on the real execFile probe
+// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk and writes a child preload probe
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
+import * as DeviceEnvironment from "../device/DeviceEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceClient from "../device/DeviceClient.ts";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,7 +15,6 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
@@ -21,16 +24,38 @@ import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
 import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as PreviewManager from "../preview/Manager.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as NodeZlib from "node:zlib";
 import { appendUserInputAttachmentPaths } from "./userInputAttachments.ts";
-
-vi.mock("node:child_process", { spy: true });
 
 const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-answer-paths-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
+const layerCleanup = Cleanup.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      PreviewManager.layer,
+      Layer.effect(
+        TerminalManager.TerminalManager,
+        Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+          TerminalManager.makeWithOptions({
+            logsDir: config.terminalLogsDir,
+            ptyAdapter: { spawn: () => Effect.die("Attachment cleanup must not spawn a PTY") },
+          }),
+        ),
+      ),
+      DeviceClient.layerLocal.pipe(
+        Layer.provide(
+          Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())),
+        ),
+        Layer.provide(DeviceEnvironment.layer),
+      ),
+    ),
+  ),
+  Layer.provide(makeScheduledTaskServiceLayer()),
+  Layer.provide(Layer.merge(ProcessRunner.layer, ServerSettings.layerTest())),
+  Layer.provide(NodeCrypto.layer),
+);
 const attachment = {
   type: "file" as const,
   id: "thread-1-00000000-0000-4000-8000-0000000000aa-txt",
@@ -187,55 +212,32 @@ describe("question answer paths", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect.each([false])("limits the child heap for standalone=%s", (standalone) =>
-    Effect.acquireUseRelease(
-      Effect.promise(async () => {
-        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
-        const probe = vi.spyOn(NodeChildProcess, "execFile");
-        probe.mockImplementation(((
-          file: string,
-          _args: readonly string[],
-          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
-          callback: (
-            error: NodeChildProcess.ExecFileException | null,
-            stdout: string,
-            stderr: string,
-          ) => void,
-        ) =>
-          execFile(
-            file,
-            [
-              "-e",
-              'process.stdout.write(String(require("node:v8").getHeapStatistics().heap_size_limit))',
-            ],
-            options,
-            callback,
-          )) as typeof NodeChildProcess.execFile);
-        return probe;
-      }),
-      () =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, "heap.rtf");
-          NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
-          const extracted = yield* Effect.gen(function* () {
-            return yield* (yield* DocumentText.DocumentText).ensure(path);
-          }).pipe(
-            Effect.provide(Layer.fresh(DocumentText.layer)),
-            Effect.provideService(HostProcess.IsExecutable, standalone),
-            Effect.provideService(HostProcess.Environment, {
-              ...process.env,
-              NODE_OPTIONS: "--max-old-space-size=1024",
-            }),
-          );
-          expect(extracted).toBe(extractedTextPath(path));
-          const heapLimit = Number(NodeFS.readFileSync(extractedTextPath(path), "utf8"));
-          expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
-          // Newer V8 versions reserve up to 192 MiB for the young generation as well.
-          expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
-        }).pipe(Effect.provide(layer)),
-      (probe) => Effect.sync(() => probe.mockRestore()),
-    ),
+  it.effect("caps the extraction child heap despite NODE_OPTIONS", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "heap.rtf");
+      NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
+      const preload = NodePath.join(config.attachmentsDir, "heap-probe.cjs");
+      NodeFS.writeFileSync(
+        preload,
+        'process.stdout.write(String(require("node:v8").getHeapStatistics().heap_size_limit), () => process.exit(0));',
+      );
+      const extracted = yield* Effect.gen(function* () {
+        return yield* (yield* DocumentText.DocumentText).ensure(path);
+      }).pipe(
+        Effect.provide(Layer.fresh(DocumentText.layer)),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          NODE_OPTIONS: `--max-old-space-size=1024 --require ${JSON.stringify(preload)}`,
+        }),
+      );
+      expect(extracted).toBe(extractedTextPath(path));
+      const heapLimit = Number(NodeFS.readFileSync(extractedTextPath(path), "utf8"));
+      expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
+      // Newer V8 versions reserve up to 192 MiB for the young generation as well.
+      expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("extracts notebook cells and outputs once and keeps both readable paths", () =>
@@ -345,9 +347,9 @@ describe("question answer paths", () => {
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
-      const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(extractedTextPath(path))}`);
+      expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toContain("Vessel: Larkspur");
+      const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
       expect(extracted).toContain(
         `## Cell 2 (code)\n${code.join("")}\nOutput:\n301\n${record}\nStatus: Done\nFinished\n`,
       );
@@ -371,40 +373,23 @@ describe("question answer paths", () => {
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
-      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      const before = NodeFS.statSync(extractedTextPath(path)).mtimeMs;
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const documents = yield* DocumentText.DocumentText;
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
-      expect(results).toEqual([path + ".txt", path + ".txt"]);
-      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
-      yield* Effect.gen(function* () {
-        const cleanup = yield* Cleanup.ResourceCleanupService;
-        yield* cleanup.cleanupAttachments([file.id]);
-        expect(NodeFS.existsSync(path)).toBe(false);
-        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
-        NodeFS.writeFileSync(path + ".txt", "orphaned extraction");
-        yield* cleanup.cleanupAttachments([file.id]);
-        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
-      }).pipe(
-        Effect.provide(
-          Cleanup.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.mock(TerminalManager.TerminalManager)({}),
-                Layer.mock(PreviewManager.PreviewManager)({}),
-                DeviceClient.layerLocal.pipe(
-                  Layer.provideMerge(Layer.mock(DeviceService.DeviceService)({})),
-                ),
-                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-              ),
-            ),
-          ),
-        ),
-      );
-    }).pipe(Effect.provide(layer)),
+      expect(results).toEqual([extractedTextPath(path), extractedTextPath(path)]);
+      expect(NodeFS.statSync(extractedTextPath(path)).mtimeMs).toBe(before);
+      const cleanup = yield* Cleanup.ResourceCleanupService;
+      yield* cleanup.cleanupAttachments([file.id]);
+      expect(NodeFS.existsSync(path)).toBe(false);
+      expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
+      NodeFS.writeFileSync(extractedTextPath(path), "orphaned extraction");
+      yield* cleanup.cleanupAttachments([file.id]);
+      expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
+    }).pipe(Effect.provide(layerCleanup.pipe(Layer.provideMerge(layer)))),
   );
 
   it.effect(
@@ -2683,8 +2668,8 @@ describe("question answer paths", () => {
             1,
           );
           const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);
@@ -2749,9 +2734,9 @@ describe("question answer paths", () => {
       expect(notebookLimited).not.toContain("## Cell 10001");
       expect(notebookLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
       expect(yield* (yield* DocumentText.DocumentText).ensure(notebookPath)).toBe(
-        notebookPath + ".txt",
+        extractedTextPath(notebookPath),
       );
-      expect(NodeFS.readFileSync(notebookPath + ".txt", "utf8")).toBe(notebookLimited);
+      expect(NodeFS.readFileSync(extractedTextPath(notebookPath), "utf8")).toBe(notebookLimited);
       const progressPath = NodePath.join(config.attachmentsDir, "progress.ipynb");
       NodeFS.writeFileSync(
         progressPath,
@@ -2870,5 +2855,58 @@ describe("question answer paths", () => {
       expect(Object.keys(specialKey)).toEqual(["__proto__"]);
       expect(specialKey["__proto__"]).toContain(JSON.stringify(path));
     }).pipe(Effect.provide(layer)),
+  );
+  it.effect("extracts supported documents and appends both original and extracted paths", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const file = {
+        ...attachment,
+        id: attachment.id.replace(/txt$/, "ipynb"),
+        name: "survey.ipynb",
+        mimeType: "application/x-ipynb+json",
+      };
+      const path = NodePath.join(config.attachmentsDir, `${file.id}.ipynb`);
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({
+          cells: [{ cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] }],
+        }),
+      );
+      const answers = yield* appendUserInputAttachmentPaths({
+        answers: { q: "Read this" },
+        attachmentsDir: config.attachmentsDir,
+        attachmentsByQuestionId: { q: [file] },
+      });
+      expect(answers.q).toContain(JSON.stringify(path));
+      const sidecar = extractedTextPath(path);
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(sidecar)}`);
+      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Vessel: Larkspur");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "preserves corrupt documents, PDFs and unknown binaries without an extracted path",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        for (const extension of ["docx", "ipynb", "zip", "pdf"]) {
+          const file = {
+            ...attachment,
+            id: attachment.id.replace(/txt$/, extension),
+            name: `broken.${extension}`,
+          };
+          const path = NodePath.join(config.attachmentsDir, `${file.id}.${extension}`);
+          NodeFS.writeFileSync(path, "invalid document");
+          const answers = yield* appendUserInputAttachmentPaths({
+            answers: {},
+            attachmentsDir: config.attachmentsDir,
+            attachmentsByQuestionId: { q: [file] },
+          });
+          expect(answers.q).toContain(JSON.stringify(path));
+          expect(answers.q).not.toContain("text extracted");
+          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
+          expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
+        }
+      }).pipe(Effect.provide(layer)),
   );
 });

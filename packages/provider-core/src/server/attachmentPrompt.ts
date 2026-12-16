@@ -161,6 +161,18 @@ const VOICE_PREFIX = /^\s*(🎙|🔊)/u;
 const VOICE_REPLY_NOTE =
   "[Voice: your reply is read aloud. Answer in 2-3 short sentences unless asked for detail, with no code, paths, lists or tables. A 🎙 message is a speech transcript: infer intent from misheard words. Never write 🎙 or 🔊 yourself.]";
 
+export function hasWavHeader(bytes: Buffer, size: number): boolean {
+  if (
+    size <= 44 ||
+    bytes.toString("latin1", 0, 4) !== "RIFF" ||
+    bytes.toString("latin1", 8, 12) !== "WAVE"
+  )
+    return false;
+  // Streaming encoders can leave the RIFF length unknown.
+  const length = bytes.readUInt32LE(4);
+  return length === 0xffffffff || length + 8 <= size;
+}
+
 export const providerMessageTextWithAttachmentPaths = Effect.fn(
   "providerMessageTextWithAttachmentPaths",
 )(function* (input: {

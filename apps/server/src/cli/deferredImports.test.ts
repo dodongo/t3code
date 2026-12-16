@@ -1,80 +1,101 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as NetService from "@t3tools/shared/Net";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { cli } from "../binCli.ts";
+const PROBE_SCRIPT = `
+import * as NodeFs from "node:fs/promises";
+import * as NodeModule from "node:module";
+import * as NodeOs from "node:os";
+import * as NodePath from "node:path";
+import * as NodeUrl from "node:url";
 
-const hooks = vi.hoisted(() => ({
-  importsAttempted: [] as string[],
-  historyImportStarted: Promise.withResolvers<void>(),
-  releaseHistoryImport: Promise.withResolvers<void>(),
-  runClaudeHistoryWorker: vi.fn(async () => {}),
-}));
+const binCliUrl = NodeUrl.pathToFileURL("src/binCli.ts").href;
+const deviceServer = import.meta.resolve("@dotfiles/device/DeviceServer");
+const deferred = new Set([
+  deviceServer,
+  import.meta.resolve("@dotfiles/device/DeviceService"),
+  NodeUrl.pathToFileURL("src/mcp/McpHttpServer.ts").href,
+  NodeUrl.pathToFileURL("src/server.ts").href,
+  NodeUrl.pathToFileURL("src/orchestration-v2/runtimeLayer.ts").href,
+  NodeUrl.pathToFileURL("src/claudeHistoryWorker.ts").href,
+]);
 
-vi.mock("../server.ts", () => {
-  hooks.importsAttempted.push("server");
-  throw new Error("server import failed");
-});
-vi.mock("@dotfiles/device/DeviceService", () => {
-  hooks.importsAttempted.push("DeviceService");
-  throw new Error("Device service import failed");
-});
-vi.mock("@dotfiles/device/DeviceServer", () => {
-  hooks.importsAttempted.push("deviceServe");
-  throw new Error("Device server import failed");
-});
-vi.mock("../mcp/McpHttpServer.ts", () => {
-  hooks.importsAttempted.push("McpHttpServer");
-  throw new Error("MCP server import failed");
-});
-vi.mock("../orchestration-v2/runtimeLayer.ts", () => {
-  hooks.importsAttempted.push("runtimeLayer");
-  throw new Error("runtime import failed");
-});
-vi.mock("../claudeHistoryWorker.ts", async () => {
-  hooks.importsAttempted.push("claudeHistoryWorker");
-  hooks.historyImportStarted.resolve();
-  await hooks.releaseHistoryImport.promise;
-  return { runClaudeHistoryWorker: hooks.runClaudeHistoryWorker };
+let binCliLoaded = false;
+const deferredLoaded = [];
+
+NodeModule.registerHooks({
+  load(url, context, nextLoad) {
+    if (url === binCliUrl) binCliLoaded = true;
+    if (deferred.has(url)) deferredLoaded.push(url);
+    if (url === deviceServer) throw new Error("intercepted device server import");
+    return nextLoad(url, context);
+  },
 });
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
-const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+const [NodeServices, NodeCrypto, NetService, Effect, Exit, Layer, FetchHttpClient, { Command }, { cli }] =
+  await Promise.all([
+    import("@effect/platform-node/NodeServices"),
+    import("@effect/platform-node/NodeCrypto"),
+    import("@t3tools/shared/Net"),
+    import("effect/Effect"),
+    import("effect/Exit"),
+    import("effect/Layer"),
+    import("effect/http/FetchHttpClient"),
+    import("effect/cli"),
+    import("./src/binCli.ts"),
+  ]);
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imports", (it) => {
-  it.effect("runs commands that do not need them without loading them", () =>
-    Effect.gen(function* () {
-      hooks.importsAttempted.length = 0;
-      for (const args of [
-        ["--version"],
-        ["--help"],
-        ["project", "--help"],
-        ["thread", "--help"],
-        ["device", "serve", "--help"],
-      ]) {
-        yield* runCli(args);
-      }
-      assert.deepEqual(hooks.importsAttempted, []);
-    }),
+const layer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer);
+for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"], ["device", "serve", "--help"]]) {
+  await Effect.runPromise(
+    Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layer)),
   );
+}
 
-  it.effect("loads the shared device server only when device serve runs", () =>
-    Effect.gen(function* () {
-      hooks.importsAttempted.length = 0;
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped();
-      const exit = yield* runCli(["device", "serve", "--base-dir", baseDir]).pipe(Effect.exit);
-      assert.isTrue(Exit.hasDies(exit));
-      assert.deepEqual(hooks.importsAttempted, ["deviceServe"]);
-    }),
+const helpImports = deferredLoaded.splice(0);
+const baseDir = await NodeFs.mkdtemp(NodePath.join(NodeOs.tmpdir(), "t3-cli-device-"));
+let deviceImportDied;
+try {
+  const exit = await Effect.runPromiseExit(
+    Command.runWith(cli, { version: "0.0.0" })(["device", "serve", "--base-dir", baseDir])
+      .pipe(Effect.provide(layer)),
   );
-});
+  deviceImportDied = Exit.hasDies(exit);
+} finally {
+  await NodeFs.rm(baseDir, { recursive: true, force: true });
+}
+process.stdout.write("\\nRESULT:" + JSON.stringify({ binCliLoaded, helpImports, deviceImports: deferredLoaded, deviceServer, deviceImportDied }) + "\\n");
+`;
+
+it.live("CLI deferred imports: loads heavyweight modules only for commands that need them", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const execPath = yield* HostProcess.ExecutablePath;
+    const serverDir = path.resolve(import.meta.dirname, "../..");
+
+    const stdout = yield* spawner.string(
+      ChildProcess.make(execPath, ["--input-type=module", "-e", PROBE_SCRIPT], {
+        cwd: serverDir,
+      }),
+    );
+    const resultLine = stdout.split(/\r?\n/).findLast((line) => line.startsWith("RESULT:"));
+    assert.isDefined(resultLine, `Expected probe result in stdout:\n${stdout}`);
+    const result = JSON.parse(resultLine.slice("RESULT:".length)) as {
+      readonly binCliLoaded: boolean;
+      readonly helpImports: ReadonlyArray<string>;
+      readonly deviceImports: ReadonlyArray<string>;
+      readonly deviceServer: string;
+      readonly deviceImportDied: boolean;
+    };
+
+    assert.isTrue(result.binCliLoaded);
+    assert.deepStrictEqual(result.helpImports, []);
+    assert.isTrue(result.deviceImportDied);
+    assert.deepStrictEqual(result.deviceImports, [result.deviceServer]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

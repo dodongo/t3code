@@ -141,5 +141,5 @@ function evictOldestPendingRpcRequestIfNeeded(): void {
 export function subscribeSlowRpcAckRequests(
   listener: (requests: ReadonlyArray<SlowRpcAckRequest>) => void,
 ): () => void {
-  return appAtomRegistry.subscribe(slowRpcAckRequestsAtom, listener);
+  return appAtomRegistry.subscribe(slowRpcAckRequestsAtom, listener, { immediate: true });
 }

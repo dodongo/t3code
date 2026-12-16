@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CodexSettings, EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -21,7 +21,7 @@ const settings = Schema.decodeSync(CodexSettings)({
 });
 const options = { instanceId, settings, environment: { HOME: home } };
 const threadId = ThreadId.make("0bf43c28-05ff-474e-b104-b5652a85afba");
-const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+const runtimePolicy = ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/project",

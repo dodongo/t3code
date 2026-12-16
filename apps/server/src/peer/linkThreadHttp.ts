@@ -24,6 +24,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
+import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 
 /** How soon an open stream ends after its link is revoked here. */
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
@@ -99,12 +100,17 @@ const streamRoute = HttpRouter.add(
   Effect.gen(function* () {
     const admitted = yield* admitLink;
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const ifSnapshotMatches = admitted.params.get("ifSnapshotMatches");
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
       acceptBoundedSnapshot: true,
       ...(admitted.params.get("compactTurnItems") === "1" ? { acceptCompactTurnItems: true } : {}),
       ...(admitted.params.get("dedupeBodies") === "1" ? { acceptDedupedBodies: true } : {}),
       ...(admitted.params.get("compactIds") === "1" ? { acceptCompactIds: true } : {}),
+      ...(admitted.params.get("textDeltas") === "1" ? { acceptTextDeltas: true } : {}),
+      ...(admitted.params.get("compactItemBodies") === "1"
+        ? { acceptCompactItemBodies: true }
+        : {}),
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
@@ -114,7 +120,17 @@ const streamRoute = HttpRouter.add(
           Stream.catchCause(() => Stream.empty),
           Stream.interruptWhen(admitted.revoked),
         ),
-        (item) => encodeStreamItem(item).pipe(preservePeerDelivery),
+        (item) => {
+          const encoded = encodeStreamItem(item).pipe(preservePeerDelivery);
+          if (!ifSnapshotMatches || item.kind !== "snapshot") return encoded;
+          // Compare after the owner's normal projection, compaction and delta seeding.
+          return encoded.pipe(
+            Effect.filterOrElse(
+              (json) => linkedSnapshotHash(json) !== ifSnapshotMatches,
+              () => encodeStreamItem({ kind: "synchronized" }),
+            ),
+          );
+        },
       ),
       admitted.linkExpiresAt,
     );

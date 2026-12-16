@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { claudeMcpQueryOverrides } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { claudeMcpQueryOverrides } from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { claudeMcpEnvironment } from "./mcpEnvironment.ts";
 
 it("gives the agent's commands the t3-code endpoint and bearer token", () => {

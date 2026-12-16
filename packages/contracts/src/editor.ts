@@ -320,6 +320,18 @@ export class ExternalLauncherRevealTargetMissingError extends Schema.TaggedError
   }
 }
 
+export class ExternalLauncherNoDesktopSessionError extends Schema.TaggedError<ExternalLauncherNoDesktopSessionError>()(
+  "ExternalLauncherNoDesktopSessionError",
+  {
+    editor: EditorId,
+    target: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "File Explorer cannot open because the T3 Code server runs outside the Windows desktop session";
+  }
+}
+
 const ExternalLauncherSpawnFields = {
   command: Schema.String,
   args: Schema.Array(Schema.String),
@@ -344,14 +356,18 @@ export class ExternalLauncherEditorSpawnError extends Schema.TaggedError<Externa
     ...ExternalLauncherSpawnFields,
     editor: EditorId,
     target: Schema.String,
+    detail: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return `Failed to launch '${this.target}' in ${this.editor} with '${[this.command, ...this.args].join(" ")}'`;
+    return (
+      this.detail ??
+      `Failed to launch '${this.target}' in ${this.editor} with '${[this.command, ...this.args].join(" ")}'`
+    );
   }
 }
 
-export const ExternalLauncherError = Schema.Union([
+export const OpenInEditorError = Schema.Union([
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherCommandNotFoundError,
@@ -359,5 +375,9 @@ export const ExternalLauncherError = Schema.Union([
   ExternalLauncherRevealTargetMissingError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherEditorSpawnError,
+]);
+export const ExternalLauncherError = Schema.Union([
+  ...OpenInEditorError.members,
+  ExternalLauncherNoDesktopSessionError,
 ]);
 export type ExternalLauncherError = typeof ExternalLauncherError.Type;

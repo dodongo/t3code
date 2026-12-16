@@ -20,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import type { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -101,7 +101,7 @@ export const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstance
                 instanceId === antigravityInstanceId ? "antigravity" : "codex",
               ),
               supportsSkillDenyList: instanceId === antigravityInstanceId,
-            } as unknown as ProviderAdapter.ProviderAdapterV2["Service"])
+            } as unknown as ProviderAdapter.ProviderAdapter["Service"])
           : Effect.fail(
               new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
             );
@@ -247,14 +247,14 @@ const codex = { instanceId, driver };
 export const liveAdapter = ({
   instanceId,
   driver,
-} = codex): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+} = codex): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: Effect.fnUntraced(function* (input) {
     const now = yield* DateTime.now;
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     return {
       instanceId,
       driver,
@@ -266,7 +266,7 @@ export const liveAdapter = ({
         status: "ready",
         cwd: input.runtimePolicy.cwd ?? process.cwd(),
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
