@@ -33,6 +33,9 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import * as Ref from "effect/Ref";
+import { DispatchModeLimit } from "../../../orchestration-v2/DispatchModeLimit.ts";
+import { ThreadWorkspaceService } from "../../../project/ThreadWorkspaceService.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -454,6 +457,52 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
       }),
     ),
+  ),
+  t3_move_threads_to_project: McpToolAccess.writesThreads(
+    (input) => [...new Set(input.threadIds)],
+    (input) =>
+      Effect.gen(function* () {
+        const { scope, caller } = yield* readCaller();
+        if (scope.thread === undefined || caller === undefined) return yield* unavailable();
+        const callerId = scope.thread.threadId;
+        const workspace = yield* ThreadWorkspaceService;
+        const limit = yield* DispatchModeLimit;
+        const results = yield* Effect.forEach(
+          [...new Set(input.threadIds ?? [callerId])],
+          (threadId) => {
+            const runId = threadId === callerId ? caller.activeRunId : null;
+            const move =
+              runId === null
+                ? workspace
+                    .moveWorkspace({
+                      threadId,
+                      target: { type: "project", projectId: input.projectId },
+                    })
+                    .pipe(Effect.as("moved" as const))
+                : workspace
+                    .moveToProjectAfterRun({ threadId, runId, projectId: input.projectId })
+                    .pipe(Effect.as("queued" as const));
+            return move.pipe(
+              Effect.map((status) => ({ threadId, status })),
+              Effect.catch((error) =>
+                Effect.gen(function* () {
+                  if (
+                    limit?.refused !== undefined &&
+                    (yield* Ref.get(limit.refused)) !== undefined
+                  ) {
+                    return yield* new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: error.message,
+                    });
+                  }
+                  return { threadId, status: "failed" as const, message: error.message };
+                }),
+              ),
+            );
+          },
+        );
+        return { results };
+      }),
   ),
   t3_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
