@@ -213,6 +213,79 @@ describe("codexStack", () => {
     }),
   );
   it.effect(
+    "uses the shared profile policy only inside the delegated thread's codemode process",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      const stack = codexStack(options);
+      const environment = {
+        PI_SUBAGENT_PROFILE: "reviewer",
+        PI_SUBAGENT_DENIED_SKILLS: '["beta"]',
+        GIT_REPO_DELEGATE: "1",
+      };
+      const delegated = {
+        ...runtimePolicy,
+        delegationProfile: "reviewer-technical-security",
+        environment,
+      };
+      const delegatedInstructions = "delegated Stack opening";
+      const child = stack?.params({ ...input, runtimePolicy: delegated, delegatedInstructions });
+      expect(stack?.delegatedInstructionsPath).toBe(
+        settings.homePath + "/delegated-instructions.md",
+      );
+      expect(child).not.toHaveProperty("developerInstructions");
+      expect(child).toMatchObject({
+        baseInstructions: `${delegatedInstructions}\n\n${runtimePolicy.instructions}`,
+        config: {
+          [server]: {
+            env: {
+              ...environment,
+              T3_MCP_BEARER_TOKEN: "synthetic",
+              T3_PI_SKILL_POLICY:
+                '{"deniedNames":["alpha","beta"],"deniedRoots":[],"deniedFiles":[]}',
+            },
+          },
+        },
+      });
+      const main = stack?.params(input);
+      expect(main).not.toHaveProperty("baseInstructions");
+      expect(main?.config[server]).not.toHaveProperty("env.PI_SUBAGENT_PROFILE");
+      expect(child && main && stack?.needsReload(main, child)).toBe(true);
+      expect(
+        child &&
+          stack?.needsReload(
+            child,
+            stack.params({ ...input, runtimePolicy: delegated, delegatedInstructions: "updated" }),
+          ),
+      ).toBe(true);
+      expect(stack?.params({ ...input, runtimePolicy: delegated }).config[server]).toBeUndefined();
+      expect(
+        stack?.params({
+          ...input,
+          runtimePolicy: { ...delegated, deniedSkills: ["inherited", "beta"] },
+          delegatedInstructions,
+        }).config[server],
+      ).toBeDefined();
+      for (const patch of [
+        { environment: undefined },
+        { environment: { ...environment, OTHER: "1" } },
+        { environment: { ...environment, PI_SUBAGENT_DENIED_SKILLS: '["different"]' } },
+        { environment: { ...environment, PI_SUBAGENT_DENIED_SKILLS: "not JSON" } },
+        { environment: { ...environment, PI_SUBAGENT_PROFILE: "coworker" } },
+        { environment: { ...environment, GIT_REPO_DELEGATE: "0" } },
+        { delegationProfile: "other" },
+        { delegationProfile: undefined },
+      ]) {
+        expect(
+          stack?.params({
+            ...input,
+            runtimePolicy: { ...delegated, ...patch },
+            delegatedInstructions,
+          }).config[server],
+        ).toBeUndefined();
+      }
+    }),
+  );
+  it.effect(
     "withholds unrestricted tools on restricted modes or mismatched sessions",
     Effect.fnUntraced(function* () {
       const codexStack = yield* makeCodexStack;

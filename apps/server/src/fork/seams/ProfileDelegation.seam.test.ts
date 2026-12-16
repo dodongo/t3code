@@ -685,8 +685,17 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         }
         assert.lengthOf(dispatched, 15);
 
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [pi]: { enabled: true } } },
+          },
+        });
         const stack = ProviderInstanceId.make("codex-stack");
-        const authored = { ...worker, providerInstanceId: stack, fallbacks: [worker] };
+        const authored = {
+          ...worker,
+          providerInstanceId: stack,
+          fallbacks: [{ model: worker.model, options: worker.options }],
+        };
         yield* settings.updateSettings({
           delegation: {
             ...delegation,

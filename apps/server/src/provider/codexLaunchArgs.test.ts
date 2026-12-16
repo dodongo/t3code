@@ -7,11 +7,29 @@ import { describe, it } from "vite-plus/test";
 import {
   codexAppServerArgs,
   codexExecLaunchArgs,
+  codexInstanceLaunchEnvironment,
   codexModelCatalogOverrides,
   resolveCodexLaunchArgs,
 } from "./codexLaunchArgs.ts";
 
 const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
+
+describe("codexInstanceLaunchEnvironment", () => {
+  it("keeps delegated environment out of the shared Stack app-server only", () => {
+    const environment = {
+      HOME: "/home/test",
+      PI_SUBAGENT_PROFILE: "reviewer",
+      PI_SUBAGENT_DENIED_SKILLS: '["test"]',
+      GIT_REPO_DELEGATE: "1",
+      T3CODE_CODEX_LAUNCH_ARGS: "--oss",
+    };
+    NodeAssert.deepEqual(codexInstanceLaunchEnvironment("codex-stack", environment), {
+      HOME: environment.HOME,
+      T3CODE_CODEX_LAUNCH_ARGS: "",
+    });
+    NodeAssert.equal(codexInstanceLaunchEnvironment("codex", environment), environment);
+  });
+});
 
 describe("codexAppServerArgs", () => {
   it.each([

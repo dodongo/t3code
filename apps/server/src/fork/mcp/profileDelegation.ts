@@ -58,6 +58,7 @@ import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks } from "../ForkHooks.ts";
+import { codexStackRoleEnvironment } from "../codexStack.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
 import type { makeWorkspaceModels } from "./workspaceModels.ts";
@@ -263,15 +264,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
           );
         }
-        if (
-          instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-          provider.auth.status !== "authenticated"
-        ) {
-          return yield* failure(
-            "provider_unavailable",
-            "Codex Stack authentication is not confirmed.",
-          );
-        }
         const modelSelection = yield* resolveDelegationModel({
           provider,
           model,
@@ -393,6 +385,16 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             return yield* failure(
               "provider_unavailable",
               "Codex Stack delegation requires full-access runtime and default interaction mode.",
+            );
+          }
+          if (
+            instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+            codexStackRoleEnvironment(profileName, profile.environment, profile.deniedSkills) ===
+              undefined
+          ) {
+            return yield* failure(
+              "provider_unavailable",
+              "Codex Stack delegation requires supported role and skill settings.",
             );
           }
           yield* requireSkillDenyListSupport(providerAdapters, instanceId, {
@@ -760,16 +762,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                 function* (current, dispatch) {
                   const limits = yield* authorizePersistentChild(current);
                   const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                  if (
-                    instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-                    (runtimeMode !== "full-access" ||
-                      (parent !== undefined && parent.thread.interactionMode !== "default"))
-                  ) {
-                    return yield* failure(
-                      "provider_unavailable",
-                      "Codex Stack delegation requires full-access runtime and default interaction mode.",
-                    );
-                  }
                   yield* requireSkillDenyListSupport(providerAdapters, selection.instanceId, {
                     deniedSkills: thread.deniedSkills,
                     delegationProfile: childProfileName,
@@ -924,7 +916,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     const timeLimitSeconds =
       input.timeLimitSeconds ??
       (parentSend && profile !== undefined
-        ? taskTimeLimitSeconds(delegation?.profiles[profile], target.thread.modelSelection.model)
+        ? taskTimeLimitSeconds(delegation?.profiles[profile], target.thread.modelSelection)
         : undefined);
     const notices: Array<string> = [];
     if (
