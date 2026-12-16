@@ -150,6 +150,7 @@ describe("codexStack", () => {
           models: [
             {
               slug: model,
+              default_reasoning_level: "high",
               context_window: 101_053,
               max_context_window: max,
               effective_context_window_percent: 95,
@@ -158,7 +159,19 @@ describe("codexStack", () => {
           ],
         });
         const window = yield* stack.readWindow(() => Effect.succeed(catalog));
-        expect(window?.(model, "high", policy)).toEqual({ maxTokens, autoCompactThreshold });
+        expect(window?.(model, "high", policy)).toMatchObject({ maxTokens, autoCompactThreshold });
+        expect(window?.(model, undefined, policy)).toMatchObject({
+          maxTokens,
+          autoCompactThreshold,
+        });
+        const params = stack.params(
+          { ...input, modelSelection: { model }, runtimePolicy: policy },
+          window?.(model, "high", policy),
+        );
+        expect(params.config).toMatchObject({
+          model_context_window: max,
+          model_auto_compact_token_limit: autoCompactThreshold,
+        });
         expect(window?.(model, "medium", policy)).toEqual({
           maxTokens: 96_000,
           autoCompactThreshold: 83_713,
@@ -168,36 +181,21 @@ describe("codexStack", () => {
           autoCompactThreshold: 83_713,
         });
         expect(window?.("other", "high", policy)).toBeUndefined();
-      }
-    }),
-  );
-  it.effect("limits the longer Terra High window to the designated main thread", () =>
-    Effect.gen(function* () {
-      const stack = (yield* makeCodexStack)(options);
-      if (!stack) throw new Error("missing profile");
-      const target = {
-        ...input,
-        modelSelection: { model: "gpt-6.1-terra" },
-        runtimePolicy: { ...runtimePolicy, mainOrchestrator: true as const },
-      };
-      const extended = stack.params(target);
-      expect(extended.config).toMatchObject({
-        model_reasoning_effort: "high",
-        model_context_window: 286_316,
-        model_auto_compact_token_limit: 257_684,
-      });
-      for (const patch of [
-        { runtimePolicy },
-        { runtimePolicy: { ...target.runtimePolicy, delegationProfile: "reviewer" } },
-        { modelSelection: input.modelSelection },
-        { reasoningEffort: "medium" },
-        { reasoningEffort: undefined },
-      ]) {
-        const ordinary = stack.params({ ...target, ...patch });
-        expect(ordinary.config).not.toHaveProperty("model_context_window");
-        expect(ordinary.config).not.toHaveProperty("model_auto_compact_token_limit");
-        expect(stack.needsReload(extended, ordinary, true)).toBe(true);
-        expect(stack.needsReload(ordinary, extended, true)).toBe(true);
+        for (const ordinaryWindow of [
+          window?.(model, "medium", policy),
+          window?.(model, "high", runtimePolicy),
+          window?.(model, "high", { ...policy, delegationProfile: "reviewer" }),
+          window?.("other", "high", policy),
+        ]) {
+          const ordinary = stack.params(
+            { ...input, modelSelection: { model }, runtimePolicy: policy },
+            ordinaryWindow,
+          );
+          expect(ordinary.config).not.toHaveProperty("model_context_window");
+          expect(ordinary.config).not.toHaveProperty("model_auto_compact_token_limit");
+          expect(stack.needsReload(params, ordinary, true)).toBe(true);
+          expect(stack.needsReload(ordinary, params, true)).toBe(true);
+        }
       }
     }),
   );

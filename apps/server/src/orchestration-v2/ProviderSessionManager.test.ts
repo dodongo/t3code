@@ -2825,6 +2825,22 @@ it.effect.each(["runtime background work", "live request", "pending task"] as co
         assert.strictEqual(yield* open, runtime);
         yield* resume;
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+        const coordinated = runtime.resumeThread({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, mainOrchestrator: true },
+        });
+        const before = (yield* Ref.get(state)).resumeCount;
+        yield* Ref.set(runtimeWork, true);
+        assert.equal((yield* Effect.flip(coordinated))._tag, "ProviderAdapterThreadInUseError");
+        assert.equal((yield* Ref.get(state)).resumeCount, before);
+        yield* Ref.set(runtimeWork, false);
+        yield* coordinated;
+        yield* coordinated;
+        yield* resume;
+        assert.equal((yield* Ref.get(state)).resumeCount, before + 2);
+        assert.lengthOf((yield* Ref.get(state)).unloadedNativeThreadIds, 3);
         const designated = runtime.resumeThread({
           threadId,
           providerThread,
@@ -2833,14 +2849,11 @@ it.effect.each(["runtime background work", "live request", "pending task"] as co
         });
         yield* Ref.set(runtimeWork, true);
         yield* designated;
-        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+        assert.lengthOf((yield* Ref.get(state)).unloadedNativeThreadIds, 3);
         yield* Ref.set(runtimeWork, false);
         yield* designated;
         yield* designated;
-        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
-          "native-thread",
-          "native-thread",
-        ]);
+        assert.lengthOf((yield* Ref.get(state)).unloadedNativeThreadIds, 4);
         assert.equal((yield* Ref.get(state)).openCount, 1);
       }).pipe(
         Effect.provide(

@@ -16,6 +16,7 @@ const catalogWindows = Schema.fromJsonString(
     models: Schema.Array(
       Schema.Struct({
         slug: Schema.String,
+        default_reasoning_level: Schema.optional(Schema.NullOr(Schema.String)),
         context_window: Schema.optional(Schema.NullOr(Schema.Int)),
         max_context_window: Schema.optional(Schema.NullOr(Schema.Int)),
         effective_context_window_percent: Schema.optional(Schema.NullOr(Schema.Int)),
@@ -212,7 +213,10 @@ export const makeCodexStack = Path.Path.pipe(
       value.model_instructions_file === profile.instructionsPath &&
       Object.keys(value.mcp_servers ?? {}).length === 0 &&
       Object.keys(value.model_providers ?? {}).length === 0;
-    const params = (input: ThreadInput) => {
+    const params = (
+      input: ThreadInput,
+      window?: { readonly extendedRaw?: number; readonly autoCompactThreshold: number },
+    ) => {
       const { threadId, runtimePolicy: policy, mcpSession: session } = input;
       const tools = session?.tools;
       const structuredId = threadId !== null && /^(?:mcp|thread):[\w.:%!~*'()-]+$/.test(threadId);
@@ -231,14 +235,9 @@ export const makeCodexStack = Path.Path.pipe(
           : { model_reasoning_effort: input.reasoningEffort }),
         ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
       };
-      if (
-        policy?.mainOrchestrator &&
-        policy.delegationProfile === undefined &&
-        input.modelSelection?.model === terra &&
-        input.reasoningEffort === "high"
-      ) {
-        config.model_context_window = rawWindow;
-        config.model_auto_compact_token_limit = Math.floor(rawWindow * 0.9);
+      if (window?.extendedRaw !== undefined) {
+        config.model_context_window = window.extendedRaw;
+        config.model_auto_compact_token_limit = window.autoCompactThreshold;
       }
       if (
         profile !== undefined &&
@@ -331,11 +330,12 @@ export const makeCodexStack = Path.Path.pipe(
                   const extended =
                     policy?.mainOrchestrator &&
                     policy.delegationProfile === undefined &&
-                    effort === "high";
+                    (effort ?? target.default_reasoning_level) === "high";
                   const raw = extended
                     ? Math.min(rawWindow, max_context_window ?? context_window)
                     : context_window;
                   return {
+                    ...(extended ? { extendedRaw: raw } : {}),
                     maxTokens: Math.floor((raw * effective_context_window_percent) / 100),
                     autoCompactThreshold: extended
                       ? Math.floor(raw * 0.9)

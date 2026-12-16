@@ -337,6 +337,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface SessionConfiguration {
+  readonly mainOrchestrator: true | undefined;
   readonly agentConfigRevision: string | undefined | null;
   readonly instructions: string | undefined;
 }
@@ -346,6 +347,7 @@ function sessionConfigurationChanged(
   current: SessionConfiguration,
 ): boolean {
   return (
+    current.mainOrchestrator !== previous.mainOrchestrator ||
     current.instructions !== previous.instructions ||
     (current.agentConfigRevision !== null &&
       current.agentConfigRevision !== (previous.agentConfigRevision ?? undefined))
@@ -716,14 +718,14 @@ export const layerWithOptions = (
         },
       );
       const readSessionConfiguration = Effect.fn("ProviderSessionManager.readSessionConfiguration")(
-        function* (instructions: string | undefined) {
+        function* (instructions: string | undefined, mainOrchestrator?: true) {
           const agentConfigRevision = Option.isNone(serverSettings)
             ? null
             : yield* serverSettings.value.getSettings.pipe(
                 Effect.map((settings) => settings.agentConfigRevision),
                 Effect.orElseSucceed(() => null),
               );
-          return { agentConfigRevision, instructions };
+          return { agentConfigRevision, instructions, mainOrchestrator };
         },
       );
       const layerScope = yield* Effect.scope;
@@ -2290,7 +2292,10 @@ export const layerWithOptions = (
         readonly modelSelection?: ModelSelection;
         readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
       }) =>
-        readSessionConfiguration(input.runtimePolicy?.instructions).pipe(
+        readSessionConfiguration(
+          input.runtimePolicy?.instructions,
+          input.runtimePolicy?.mainOrchestrator,
+        ).pipe(
           Effect.zipWith(input.load, (configuration, providerThread) => ({
             configuration,
             providerThread,
@@ -2918,7 +2923,7 @@ export const layerWithOptions = (
         readonly threadId: ThreadId;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly providerThread: OrchestrationV2ProviderThread;
-        readonly instructions: string | undefined;
+        readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
       }) {
         const key = sessionKey(input.providerSessionId);
         const entry = (yield* Ref.get(sessions)).get(key);
@@ -2933,9 +2938,24 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const configuration = yield* readSessionConfiguration(input.instructions);
+        const configuration = yield* readSessionConfiguration(
+          input.runtimePolicy?.instructions,
+          input.runtimePolicy?.mainOrchestrator,
+        );
         if (!sessionConfigurationChanged(loadedWith, configuration)) return;
-        if (hasBusyTurn(entry, input.providerThread.id)) return;
+        const designationChanged = loadedWith.mainOrchestrator !== configuration.mainOrchestrator;
+        const deferReload = designationChanged
+          ? Effect.fail(
+              new ProviderAdapter.ProviderAdapterThreadInUseError({
+                driver: input.runtime.driver,
+                providerThreadId: input.providerThread.id,
+                detail:
+                  "This thread needs to reload its coordinator settings. Retry when background work finishes.",
+                cause: "Coordinator designation changed while the native thread is still loaded.",
+              }),
+            )
+          : Effect.void;
+        if (hasBusyTurn(entry, input.providerThread.id)) return yield* deferReload;
         // Unloading ends the thread's background work; a failed probe keeps it loaded too.
         // The thread probe can miss a native child that outlives its turn, so any runtime work keeps it.
         const hasPendingWork =
@@ -2946,7 +2966,7 @@ export const layerWithOptions = (
             }),
           ));
         if (hasPendingWork || (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
-          return;
+          return yield* deferReload;
         // Forget the load first so a timed-out unload still resumes natively next turn.
         const forgetLoad = Ref.modify(sessions, (current) => {
           const latest = current.get(key);
@@ -2971,8 +2991,11 @@ export const layerWithOptions = (
           Effect.flatMap((unfinished) => (unfinished ? Effect.succeed(false) : forgetLoad)),
           entry.requestEventPermit.withPermits(1),
         );
-        if (!unloading) return;
-        yield* unloadThread({ providerThread: input.providerThread }).pipe(
+        if (!unloading) return yield* deferReload;
+        yield* unloadThread({
+          providerThread: input.providerThread,
+          awaitClosed: designationChanged,
+        }).pipe(
           Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
           Effect.tap(() =>
             Ref.update(sessions, (current) => {
@@ -2988,7 +3011,7 @@ export const layerWithOptions = (
               providerSessionId: input.providerSessionId,
               threadId: input.threadId,
               cause,
-            }),
+            }).pipe(Effect.andThen(deferReload)),
           ),
         );
       });
@@ -3243,7 +3266,7 @@ export const layerWithOptions = (
                 threadAttachment.withLock(
                   threadAttachmentKey({ providerSessionId, threadId }),
                   unloadForConfigurationChange({
-                    instructions: input.runtimePolicy?.instructions,
+                    runtimePolicy: input.runtimePolicy,
                     providerSessionId,
                     threadId,
                     runtime,

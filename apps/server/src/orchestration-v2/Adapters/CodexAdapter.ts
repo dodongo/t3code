@@ -2515,7 +2515,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       ).pipe(Effect.as(undefined)),
                     ),
                   );
-          return stack.params({ ...params, delegatedInstructions });
+          return stack.params(
+            { ...params, delegatedInstructions },
+            params.modelSelection === undefined
+              ? undefined
+              : stackWindow?.(
+                  params.modelSelection.model,
+                  params.reasoningEffort,
+                  params.runtimePolicy,
+                ),
+          );
         });
         const codexReasoningEffort = (
           models: ReadonlyArray<ServerProviderModel>,
