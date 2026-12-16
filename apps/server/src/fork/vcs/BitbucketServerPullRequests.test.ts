@@ -4,8 +4,10 @@ import { definition } from "@t3tools/source-control-bitbucket/shared/definition"
 import {
   ProcessRunner,
   ProcessSpawnError,
+  ProcessTimeoutError,
   type ProcessRunOutput,
 } from "@t3tools/shared/processRunner";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -109,11 +111,18 @@ it.effect(
         assert.isUndefined(Registry.findProvider(registry.loaded(), definition.kind, host));
         assert.strictEqual(probes, i + 1);
         yield* TestClock.adjust("1 minute");
+        if (i < 4) {
+          assert.isNull(yield* registry.get(definition.kind, host));
+          assert.strictEqual(probes, i + 1);
+          yield* TestClock.adjust("5 minutes");
+        }
       }
-      assert.isNotNull(yield* registry.get(definition.kind, host));
+      const selected = yield* registry.get(definition.kind, host);
+      assert.isNotNull(selected);
       assert.strictEqual(probes, 6);
       yield* TestClock.adjust("1 minute");
       assert.isNull(yield* registry.get(definition.kind, host));
+      assert.isTrue(selected?.servesHost?.(host));
       const { service } = yield* makePullRequestServiceHarness({
         providers: registry.loaded(),
         projects: [project],
@@ -146,14 +155,25 @@ it.effect(
 it.effect("reads personal repositories with the original user slug", () =>
   Effect.gen(function* () {
     const api = yield* getApi;
-    const result = yield* api.getChangeRequest({ ...ref, repository: "scm/~Reader.One/widgets" });
+    const personal = { ...ref, repository: "scm/~Reader.One/widgets" };
+    const result = yield* api.getChangeRequest(personal);
+    const activity = yield* api.getChangeRequestActivity(personal);
+    assert.strictEqual(activity.comments[0]?.url, result.url + "?commentId=4");
     assert.strictEqual(
       result.url,
-      `https://${host}/projects/~Reader.One/repos/widgets/pull-requests/17`,
+      `https://${host}/users/Reader.One/repos/widgets/pull-requests/17`,
     );
   }).pipe(
     provide(async (input) => {
-      assert.strictEqual(input, `projects/~Reader.One/repos/widgets/pull-requests/17`);
+      const path = "projects/~Reader.One/repos/widgets/pull-requests/17";
+      if (input === path + "/activities?limit=100")
+        return success({
+          isLastPage: true,
+          values: [
+            { action: "COMMENTED", comment: { id: 4, createdDate: 1700000000010, text: "ok" } },
+          ],
+        });
+      assert.strictEqual(input, path);
       return { status: 200, body: pull };
     }),
   ),
@@ -181,6 +201,77 @@ it.effect("admits four concurrent reads and drains queued requests", () => {
     }),
   );
 });
+
+it.effect("applies the CLI timeout after admission and reports actual process timeouts", () => {
+  let calls = 0;
+  return Effect.gen(function* () {
+    const api = yield* getApi;
+    const reads = yield* Effect.forEach(
+      Array.from({ length: 12 }),
+      () => api.getChangeRequest(ref),
+      {
+        concurrency: "unbounded",
+      },
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("34 seconds");
+    assert.strictEqual((yield* Fiber.join(reads)).length, 12);
+    const timeout = yield* Effect.flip(api.getChangeRequest(ref));
+    assert.strictEqual(timeout.detail, "Bitbucket Server timed out.");
+  }).pipe(
+    Effect.provide(registryLayer),
+    Effect.provideService(ProcessRunner, {
+      run: ({ command, args, timeout }) => {
+        if (args.length === 1) return Effect.succeed(output({ version: 1, host }));
+        assert.strictEqual(timeout, "30 seconds");
+        if (++calls > 12)
+          return Effect.fail(
+            new ProcessTimeoutError({ command, argumentCount: args.length, timeoutMs: 30000 }),
+          );
+        return Effect.succeed(output(success(pull))).pipe(Effect.delay("11 seconds"));
+      },
+    }),
+  );
+});
+
+it.effect("uses the Cloud sign-in hint even if the Server provider was loaded first", () =>
+  Effect.gen(function* () {
+    const api = yield* getApi;
+    const cloud = {
+      ...api,
+      servesHost: (name: string) => name === "bitbucket.org",
+      unavailableRequirement: { missing: "Cloud", unauthenticated: "Cloud auth" },
+      getViewer: () =>
+        Effect.fail(
+          new PullRequestProviderError({
+            provider: definition.kind,
+            operation: "getViewer",
+            reason: "unauthenticated",
+            detail: "sign in",
+          }),
+        ),
+    };
+    const { service } = yield* makePullRequestServiceHarness({
+      providers: [api, cloud],
+      projects: [
+        {
+          ...project,
+          repositoryIdentity: {
+            ...project.repositoryIdentity,
+            canonicalKey: `bitbucket.org/${repository}`,
+            locator: {
+              ...project.repositoryIdentity.locator,
+              remoteUrl: `https://bitbucket.org/${repository}.git`,
+            },
+          },
+        },
+      ],
+    });
+    const error = yield* Effect.flip(service.list({ state: "open" }));
+    assert.strictEqual(error._tag, "PullRequestUnavailableError");
+    if (error._tag === "PullRequestUnavailableError")
+      assert.strictEqual(error.requirement, "Cloud auth");
+  }).pipe(provide(async () => assert.fail("unexpected CLI read"))),
+);
 
 it.effect("shares a cold viewer lookup across workspace and project lists", () => {
   const release = Promise.withResolvers<void>();

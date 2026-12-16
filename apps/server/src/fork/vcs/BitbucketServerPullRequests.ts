@@ -8,6 +8,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Clock from "effect/Clock";
+import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -92,11 +93,13 @@ function actor({ name, displayName }: typeof user.Type) {
   return { login: name, name: displayName ?? null, avatarUrl: null };
 }
 
-function pullRequestPath(repository: string, number: number): string | null {
-  const path = serverRepository(repository)?.path;
-  return path && Number.isSafeInteger(number) && number > 0
-    ? `${path}/pull-requests/${number}`
-    : null;
+function pullRequestPath(repository: string, number: number) {
+  const target = serverRepository(repository);
+  if (!target || !Number.isSafeInteger(number) || number < 1) return null;
+  return {
+    apiPath: `${target.apiPath}/pull-requests/${number}`,
+    webPath: `${target.webPath}/pull-requests/${number}`,
+  };
 }
 
 function detail(pr: typeof pull.Type, url: string): ProviderChangeRequestDetail {
@@ -156,7 +159,7 @@ const make = Effect.gen(function* () {
   const runner = yield* ProcessRunner;
   const cwd = yield* HostProcess.HomeDirectory;
   const slots = yield* Semaphore.make(4);
-  let availableHost: string | undefined;
+  let available: PullRequestProviderApi | undefined;
   const probe = yield* Effect.gen(function* () {
     const result = yield* runner.run({
       command: "bitbucket-cli",
@@ -166,24 +169,15 @@ const make = Effect.gen(function* () {
       maxOutputBytes: 4096,
     });
     if (result.code !== 0 || result.stdoutInvalidUtf8 || result.stdoutTruncated) return undefined;
-    const { host } = yield* decodeProbe(result.stdout);
-    return isServerHost(host) ? host : undefined;
-  }).pipe(
-    Effect.catch(() => Effect.undefined),
-    Effect.tap((host) =>
-      Effect.sync(() => {
-        availableHost = host;
-      }),
-    ),
-    Effect.cachedWithTTL("30 seconds"),
-  );
-  const read = Effect.fn("BitbucketServer.read")(
-    function* <A>(
+    const { host: configuredHost } = yield* decodeProbe(result.stdout);
+    if (!isServerHost(configuredHost)) return undefined;
+    if (available?.servesHost?.(configuredHost)) return available;
+    const read = Effect.fn("BitbucketServer.read")(function* <A>(
       host: string | undefined,
       path: string,
       decode: (value: unknown, viewer: string | undefined) => A,
     ) {
-      if (!host || host !== availableHost) return yield* failure("Invalid Bitbucket Server host.");
+      if (!host || host !== configuredHost) return yield* failure("Invalid Bitbucket Server host.");
       const malformed = () => failure("Invalid or incomplete Bitbucket Server response.");
       const request = yield* encodeRead({ host, path }).pipe(
         Effect.mapError(() => failure("Invalid Bitbucket Server request.")),
@@ -200,7 +194,9 @@ const make = Effect.gen(function* () {
           Effect.mapError((error) =>
             error._tag === "ProcessSpawnError"
               ? failure(missing, "missing-tool", { host })
-              : failure("Bitbucket CLI read failed."),
+              : error._tag === "ProcessTimeoutError"
+                ? failure("Bitbucket Server timed out.")
+                : failure("Bitbucket CLI read failed."),
           ),
         );
       if (result.code !== 0)
@@ -229,103 +225,109 @@ const make = Effect.gen(function* () {
         );
       }
       return yield* Effect.try({ try: () => decode(body, user), catch: malformed });
-    },
-    slots.withPermit,
-    Effect.timeoutOrElse({
-      duration: "30 seconds",
-      orElse: () => Effect.fail(failure("Bitbucket Server timed out.")),
-    }),
-  );
+    }, slots.withPermit);
 
-  const provider: PullRequestProviderApi = {
-    kind: definition.kind,
-    servesHost: (host) => host === availableHost,
-    unavailableRequirement: { missing },
-    repositoryKey: ({ canonicalKey }) =>
-      definition.canonicalRepositoryKey(canonicalKey) ?? canonicalKey,
-    capabilities: {
-      diff: false,
-      comment: false,
-      actions: [],
-      mergeMethods: [],
-      search: false,
-      reactions: false,
-      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
-      reviewers: { request: false, listCandidates: false, searchCandidates: false },
-      edit: { changeRequest: false, comment: false },
-    },
-    viewerByHost: true,
-    getViewer: ({ host }) =>
-      read(host, "application-properties", (_, viewer) => {
-        if (!viewer?.trim() || viewer === "anonymous") throw new Error("Missing viewer");
-        return viewer;
+    const provider: PullRequestProviderApi = {
+      kind: definition.kind,
+      servesHost: (host) => host === configuredHost,
+      unavailableRequirement: { missing },
+      repositoryKey: ({ canonicalKey }) =>
+        definition.canonicalRepositoryKey(canonicalKey) ?? canonicalKey,
+      capabilities: {
+        diff: false,
+        comment: false,
+        actions: [],
+        mergeMethods: [],
+        search: false,
+        reactions: false,
+        review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+        reviewers: { request: false, listCandidates: false, searchCandidates: false },
+        edit: { changeRequest: false, comment: false },
+      },
+      viewerByHost: true,
+      getViewer: ({ host }) =>
+        read(host, "application-properties", (_, viewer) => {
+          if (!viewer?.trim() || viewer === "anonymous") throw new Error("Missing viewer");
+          return viewer;
+        }),
+      listChangeRequests: ({ host, repository, state, cursor, limit }) => {
+        const target = serverRepository(repository);
+        const start = cursor?.delivered ?? 0;
+        if (
+          !target ||
+          !Number.isSafeInteger(start) ||
+          start < 0 ||
+          !Number.isSafeInteger(limit) ||
+          limit < 1
+        )
+          return Effect.fail(failure("Invalid Bitbucket Server listing."));
+        const query = new URLSearchParams({
+          state: states[state],
+          order: "NEWEST",
+          start: String(start),
+          limit: String(Math.min(limit, 100)),
+        });
+        return read(host, `${target.apiPath}/pull-requests?${query}`, (value) => {
+          const page = decodePage(value);
+          const next = page.isLastPage ? start + page.values.length : page.nextPageStart;
+          if (next === undefined || (!page.isLastPage && next <= start))
+            throw new Error("Invalid page");
+          return {
+            items: page.values.map((pr) =>
+              detail(pr, `https://${host}/${target.webPath}/pull-requests/${pr.id}`),
+            ),
+            truncated: !page.isLastPage,
+            continues: true,
+            cursorAdvance: next - start,
+          };
+        });
+      },
+      getChangeRequest: ({ host, repository, number }) => {
+        const target = pullRequestPath(repository, number);
+        if (!target) return Effect.fail(failure("Invalid Bitbucket Server pull request."));
+        return read(host, target.apiPath, (value) => {
+          const pr = decodePull(value);
+          if (pr.id !== number) throw new Error("Unexpected pull request");
+          return detail(pr, `https://${host}/${target.webPath}`);
+        });
+      },
+      getChangeRequestActivity: ({ host, repository, number }) => {
+        const target = pullRequestPath(repository, number);
+        if (!target) return Effect.fail(failure("Invalid Bitbucket Server pull request."));
+        return read(host, `${target.apiPath}/activities?limit=100`, (value) =>
+          decodeServerActivity(value, `https://${host}/${target.webPath}`),
+        );
+      },
+      getViewerPermissions: () => Effect.succeed(viewerPermissions),
+      getDiff: unsupported,
+      runAction: unsupported,
+      comment: unsupported,
+      submitReview: unsupported,
+      listReviewerCandidates: unsupported,
+      setReviewerRequest: unsupported,
+      replyToThread: unsupported,
+      setReaction: unsupported,
+      setThreadResolution: unsupported,
+    };
+    return provider;
+  }).pipe(
+    Effect.catch(() => Effect.undefined),
+    Effect.tap((provider) =>
+      Effect.sync(() => {
+        available = provider;
       }),
-    listChangeRequests: ({ host, repository, state, cursor, limit }) => {
-      const path = serverRepository(repository)?.path;
-      const start = cursor?.delivered ?? 0;
-      if (
-        !path ||
-        !Number.isSafeInteger(start) ||
-        start < 0 ||
-        !Number.isSafeInteger(limit) ||
-        limit < 1
-      )
-        return Effect.fail(failure("Invalid Bitbucket Server listing."));
-      const query = new URLSearchParams({
-        state: states[state],
-        order: "NEWEST",
-        start: String(start),
-        limit: String(Math.min(limit, 100)),
-      });
-      return read(host, `${path}/pull-requests?${query}`, (value) => {
-        const page = decodePage(value);
-        const next = page.isLastPage ? start + page.values.length : page.nextPageStart;
-        if (next === undefined || (!page.isLastPage && next <= start))
-          throw new Error("Invalid page");
-        return {
-          items: page.values.map((pr) =>
-            detail(pr, `https://${host}/${path}/pull-requests/${pr.id}`),
-          ),
-          truncated: !page.isLastPage,
-          continues: true,
-          cursorAdvance: next - start,
-        };
-      });
-    },
-    getChangeRequest: ({ host, repository, number }) => {
-      const target = pullRequestPath(repository, number);
-      if (!target) return Effect.fail(failure("Invalid Bitbucket Server pull request."));
-      return read(host, target, (value) => {
-        const pr = decodePull(value);
-        if (pr.id !== number) throw new Error("Unexpected pull request");
-        return detail(pr, `https://${host}/${target}`);
-      });
-    },
-    getChangeRequestActivity: ({ host, repository, number }) => {
-      const target = pullRequestPath(repository, number);
-      if (!target) return Effect.fail(failure("Invalid Bitbucket Server pull request."));
-      return read(host, `${target}/activities?limit=100`, (value) =>
-        decodeServerActivity(value, `https://${host}/${target}`),
-      );
-    },
-    getViewerPermissions: () => Effect.succeed(viewerPermissions),
-    getDiff: unsupported,
-    runAction: unsupported,
-    comment: unsupported,
-    submitReview: unsupported,
-    listReviewerCandidates: unsupported,
-    setReviewerRequest: unsupported,
-    replyToThread: unsupported,
-    setReaction: unsupported,
-    setThreadResolution: unsupported,
-  };
+    ),
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value ? "30 seconds" : "5 minutes",
+    ),
+  );
   return PullRequestHooks.of({
     get: Effect.fn("PullRequestHooks.get")((kind, host) =>
-      kind === provider.kind && isServerHost(host)
-        ? Effect.map(probe, (configured) => (configured === host ? provider : null))
+      kind === definition.kind && isServerHost(host)
+        ? Effect.map(probe, (provider) => (provider?.servesHost?.(host) ? provider : null))
         : Effect.succeed(null),
     ),
-    loaded: () => (availableHost ? [provider] : []),
+    loaded: () => (available ? [available] : []),
   });
 });
 

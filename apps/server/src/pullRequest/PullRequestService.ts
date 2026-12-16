@@ -617,6 +617,11 @@ function withRateLimitBackoff(
           Effect.flatMap((lease) =>
             effect.pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
+              Effect.mapError((error) =>
+                error.host === undefined && isProviderUnusable(error)
+                  ? new PullRequestProviderError({ ...error, host })
+                  : error,
+              ),
               Effect.tap(() => limits.recordSuccess({ ...key, lease })),
               Effect.tapError((error) =>
                 error.reason === "rate-limited" && error.rateLimitResource === undefined
@@ -1389,8 +1394,9 @@ const make = Effect.gen(function* () {
             if (route === undefined) {
               return Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
-                const api =
-                  publicHost === undefined ? null : yield* registry.get(publicHost.kind, host);
+                const owner =
+                  publicHost ?? sourceControlDefinitions.findByRepositoryKey(referenceKey);
+                const api = owner === undefined ? null : yield* registry.get(owner.kind, host);
                 if (publicHost !== undefined && api?.readsPublicHostWithoutCheckout) {
                   const selected = yield* projects.getShell(ref.projectId).pipe(
                     Effect.mapError(
@@ -1417,17 +1423,10 @@ const make = Effect.gen(function* () {
                     };
                   }
                 }
-                const owner =
-                  publicHost ?? sourceControlDefinitions.findByRepositoryKey(referenceKey);
-                const readable = owner === undefined ? null : yield* registry.get(owner.kind, host);
-                if (
-                  readable !== null &&
-                  !readable.readsPublicHostWithoutCheckout &&
-                  readable.servesHost?.(host) !== false
-                ) {
+                if (api !== null && !api.readsPublicHostWithoutCheckout) {
                   // Without repository keys, any checkout on the host routes the read.
                   return yield* new PullRequestUnavailableError(
-                    readable.repositoryKey === undefined
+                    api.repositoryKey === undefined
                       ? { reason: "repository-without-project", host }
                       : { reason: "repository-without-project", repository },
                   );

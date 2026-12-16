@@ -50,20 +50,22 @@ export function serverRepository(repository: string) {
   const project = match[1]!;
   const personal = project.startsWith("~");
   const slug = match[2]!;
+  const apiPath = `projects/${personal ? project : project.toUpperCase()}/repos/${slug}`;
   return {
     repository: `${personal ? project : project.toLowerCase()}/${slug.toLowerCase()}`,
-    path: `projects/${personal ? project : project.toUpperCase()}/repos/${slug}`,
+    apiPath,
+    webPath: personal ? `users/${project.slice(1)}/repos/${slug}` : apiPath,
   };
 }
 
 function parsePullRequest(url: URL) {
   if (!isBitbucketHost(url.hostname)) return null;
-  const match = /^\/projects\/([^/]+)\/repos\/([^/]+)\/pull-requests\/(\d+)(?:\/|$)/u.exec(
+  const match = /^\/(projects|users)\/([^/]+)\/repos\/([^/]+)\/pull-requests\/(\d+)(?:\/|$)/u.exec(
     url.pathname,
   );
   if (!match) return parseChangeRequestPath(url, CHANGE_REQUEST_PATH);
-  const target = serverRepository(`${match[1]}/${match[2]}`);
-  const number = Number(match[3]);
+  const target = serverRepository(`${match[1] === "users" ? "~" : ""}${match[2]}/${match[3]}`);
+  const number = Number(match[4]);
   if (
     !isServerHost(url.host) ||
     url.protocol !== "https:" ||
@@ -79,7 +81,7 @@ function parsePullRequest(url: URL) {
     authority: url.host,
     repository: target.repository,
     number,
-    repositoryUrl: `${url.origin}/${target.path}`,
+    repositoryUrl: `${url.origin}/${target.webPath}`,
   };
 }
 
@@ -203,7 +205,7 @@ export const definition = defineSourceControl({
   defaultCloneTransport: "ssh",
   changeRequestUrl: ({ host, repository, number, webUrl }) => {
     if (isServerHost(host)) {
-      const path = serverRepository(repository)?.path;
+      const path = serverRepository(repository)?.webPath;
       return path ? `https://${host}/${path}/pull-requests/${number}` : null;
     }
     return webUrl
