@@ -1,4 +1,7 @@
+import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { ServerConfig } from "../config.ts";
+import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.ts";
 import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { makeCodexStack } from "./codexStack.ts";
@@ -21,46 +24,55 @@ export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";
 export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 
-export const layerWithReadModel = Layer.effect(
-  ForkHooks,
-  Effect.gen(function* () {
-    const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
-    const cooldown = yield* makeProfileCooldownHooks;
-    const { getSettings } = yield* ServerSettingsService;
-    return {
-      codexStack: yield* makeCodexStack,
-      automaticCheckpoints: false,
-      startReactors: (engine, projections) =>
-        DeviceClient.pipe(
-          Effect.flatMap((devices) =>
-            forkParked(DeviceThreadActivity.run(engine, projections, devices)),
+const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
+  Layer.effect(
+    ForkHooks,
+    Effect.gen(function* () {
+      const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
+      const cooldown = yield* makeProfileCooldownHooks;
+      const { getSettings } = yield* ServerSettingsService;
+      return {
+        codexStack: yield* makeCodexStack,
+        automaticCheckpoints: false,
+        startReactors: (engine, projections) =>
+          DeviceClient.pipe(
+            Effect.flatMap((devices) =>
+              forkParked(DeviceThreadActivity.run(engine, projections, devices)),
+            ),
           ),
-        ),
-      piUsageLimits: piCodexLimits,
-      agentWorkspace,
-      mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
-      beforeAgentRun: (input) =>
-        cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),
-      threadSendNotice: review.threadSendNotice,
-      beforeQueuedDelivery,
-      profileUnavailable: cooldown.profileUnavailable,
-      runtimeInstructions: makeRuntimeInstructions(getSettings),
-      profileEnvironment: (profile) =>
-        getSettings.pipe(
-          Effect.map(({ delegation }) =>
-            Object.hasOwn(delegation.profiles, profile)
-              ? delegation.profiles[profile]?.environment
-              : undefined,
+        piUsageLimits: piCodexLimits,
+        agentWorkspace,
+        mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
+        beforeAgentRun: (input) =>
+          cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),
+        threadSendNotice: review.threadSendNotice,
+        beforeQueuedDelivery,
+        profileUnavailable: cooldown.profileUnavailable,
+        runtimeInstructions: makeRuntimeInstructions(getSettings, mainOrchestrator),
+        profileEnvironment: (profile) =>
+          getSettings.pipe(
+            Effect.map(({ delegation }) =>
+              Object.hasOwn(delegation.profiles, profile)
+                ? delegation.profiles[profile]?.environment
+                : undefined,
+            ),
+            Effect.mapError(
+              (error) =>
+                new ForkRefusal({
+                  message: `Could not load delegation profile ${profile}: ${error.message}`,
+                }),
+            ),
           ),
-          Effect.mapError(
-            (error) =>
-              new ForkRefusal({
-                message: `Could not load delegation profile ${profile}: ${error.message}`,
-              }),
-          ),
-        ),
-    } satisfies ForkHooks["Service"];
-  }),
-);
+      } satisfies ForkHooks["Service"];
+    }),
+  );
 
-export const layer = layerWithReadModel.pipe(Layer.provide(ForkReadModel.layer));
+export const layerWithReadModel = makeLayer(Effect.undefined);
+
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig;
+    const { current } = yield* makeMainOrchestrator(stateDir);
+    return makeLayer(current);
+  }),
+).pipe(Layer.provide(ForkReadModel.layer));

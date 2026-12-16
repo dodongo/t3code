@@ -101,6 +101,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("fork settings", 
       const fs = yield* FileSystem.FileSystem;
       const delegation = {
         instructions: "Keep changes focused.",
+        mainOrchestratorInstructions: "Track follow-ups.",
         providerByVendor: {},
         profiles: {},
       };

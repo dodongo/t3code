@@ -41,6 +41,7 @@ import * as ProcessRunner from "@t3tools/shared/processRunner";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { makeMainOrchestrator } from "../fork/delegationInstructions/mainOrchestrator.ts";
 import { threadPruneCommand } from "../fork/threadPrune/cli.ts";
 
 /**
@@ -269,7 +270,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly json: boolean;
     readonly clientLabel?: string;
   },
-  run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
+  run: (tools: ThreadTools, stateDir: string) => Effect.Effect<A, E, R>,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
@@ -299,7 +300,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
+    return yield* run(makeThreadTools(session, origin), config.stateDir);
   }).pipe(
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
@@ -1334,6 +1335,28 @@ const threadShowCommand = Command.make("show", {
 const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
 const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
 
+const threadOrchestratorCommand = Command.make("orchestrator", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+}).pipe(
+  Command.withDescription(
+    "Designate one existing top-level thread as this machine's main-orchestrator.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools({ ...flags, json: false }, (tools, stateDir) =>
+      Effect.gen(function* () {
+        const threadId = yield* decodeThreadId(flags.thread);
+        const { thread } = yield* readLatestMessages(tools, threadId, 0);
+        const { designate } = yield* makeMainOrchestrator(stateDir);
+        yield* designate(thread).pipe(
+          Effect.mapError((cause) => new ThreadUsageError({ detail: cause.message, cause })),
+        );
+        yield* Console.log(`main-orchestrator: ${thread.threadId} (from the next turn)`);
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 const threadConfigureCommand = Command.make("configure", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1391,6 +1414,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadPruneCommand,
+    threadOrchestratorCommand,
     threadConfigureCommand,
   ]),
 );

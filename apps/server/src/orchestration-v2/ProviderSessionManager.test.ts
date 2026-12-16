@@ -2999,9 +2999,23 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).openCount, 2);
         assert.equal((yield* Ref.get(state)).closeCount, 1);
         yield* settings.updateSettings({ agentConfigRevision: "deploy-2" });
-        assert.notStrictEqual(yield* open, refreshed);
+        const redeployed = yield* open;
+        assert.notStrictEqual(redeployed, refreshed);
         assert.equal((yield* Ref.get(state)).openCount, 3);
         assert.equal((yield* Ref.get(state)).closeCount, 2);
+        const designated = manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, instructions: "Coordinate" },
+        });
+        yield* Ref.set(pendingWork, true);
+        assert.strictEqual(yield* designated, redeployed);
+        yield* Ref.set(pendingWork, false);
+        const coordinator = yield* designated;
+        assert.notStrictEqual(coordinator, redeployed);
+        assert.strictEqual(yield* designated, coordinator);
+        assert.equal((yield* Ref.get(state)).openCount, 4);
       }).pipe(
         Effect.provide(
           layerTest({

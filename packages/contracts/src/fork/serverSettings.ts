@@ -132,6 +132,7 @@ const TimeLimit = Schema.Struct({
 export const DelegationSettings = Schema.Struct({
   ...agentWorktreeFields,
   ...delegationInstructionFields,
+  mainOrchestratorInstructions: delegationInstructionFields.instructions,
   timeLimit: Schema.optionalKey(TimeLimit),
   providerByVendor: DelegationProviderByVendor,
   profiles: Schema.Record(Schema.String, DelegationProfile).check(

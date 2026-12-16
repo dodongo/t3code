@@ -1,4 +1,4 @@
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { ForkHooks } from "../ForkHooks.ts";
 import type { ServerSettingsService } from "../../serverSettings.ts";
@@ -6,18 +6,28 @@ import type { ServerSettingsService } from "../../serverSettings.ts";
 export const makeRuntimeInstructions =
   (
     getSettings: ServerSettingsService["Service"]["getSettings"],
+    mainOrchestrator: Effect.Effect<ThreadId | undefined> = Effect.undefined,
   ): ForkHooks["Service"]["runtimeInstructions"] =>
-  ({ delegationProfile, lineage }) =>
+  ({ threadId, delegationProfile, lineage }) =>
     lineage.sideChat === true ||
     lineage.workflowStep === true ||
     (delegationProfile === undefined && !isListedThreadLineage(lineage))
       ? Effect.undefined
       : getSettings.pipe(
-          Effect.map(({ delegation }) =>
-            delegationProfile === undefined
-              ? delegation.instructions
-              : delegation.profiles[delegationProfile]?.instructions,
-          ),
+          Effect.flatMap(({ delegation }) => {
+            if (delegationProfile !== undefined) {
+              return Effect.succeed(delegation.profiles[delegationProfile]?.instructions);
+            }
+            const { instructions, mainOrchestratorInstructions } = delegation;
+            if (!mainOrchestratorInstructions || lineage.parentThreadId !== null) {
+              return Effect.succeed(instructions);
+            }
+            return Effect.map(mainOrchestrator, (selected) =>
+              selected === threadId
+                ? [instructions, mainOrchestratorInstructions].filter(Boolean).join("\n\n")
+                : instructions,
+            );
+          }),
           Effect.catch((error) =>
             Effect.logWarning("Could not load delegation instructions.", error).pipe(
               Effect.as(undefined),

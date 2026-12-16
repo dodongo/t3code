@@ -351,6 +351,7 @@ interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   readonly openedWithConfiguration: SessionConfiguration | null;
+  readonly openedWithInstructions: string | undefined;
   readonly loadedConfigurationByThread: ReadonlyMap<ThreadId, SessionConfiguration | null>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
@@ -2987,7 +2988,7 @@ export const layerWithOptions = (
 
       const releaseForConfigurationChange = Effect.fn(
         "ProviderSessionManager.releaseForConfigurationChange",
-      )(function* (entry: LiveSessionEntry) {
+      )(function* (entry: LiveSessionEntry, instructions: string | undefined) {
         if (
           entry.supportsMultipleProviderThreads ||
           entry.runtime.canResumeAfterRestart === false ||
@@ -2996,7 +2997,11 @@ export const layerWithOptions = (
           return;
         }
         const configuration = yield* readSessionConfiguration;
-        if (!sessionConfigurationChanged(entry.openedWithConfiguration, configuration)) return;
+        if (
+          entry.openedWithInstructions === instructions &&
+          !sessionConfigurationChanged(entry.openedWithConfiguration, configuration)
+        )
+          return;
         const providerSessionId = entry.runtime.providerSessionId;
         const hasPendingWork = yield* probePendingWork(entry.runtime.hasPendingBackgroundWork);
         if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
@@ -3890,7 +3895,8 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForConfigurationChange(live);
+              if (live !== undefined)
+                yield* releaseForConfigurationChange(live, input.runtimePolicy.instructions);
               const deniedSkillsKey = input.runtimePolicy.deniedSkills?.join(",") ?? "";
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
@@ -4049,6 +4055,7 @@ export const layerWithOptions = (
                 deniedSkillsKey,
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithConfiguration,
+                openedWithInstructions: input.runtimePolicy.instructions,
                 loadedConfigurationByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined

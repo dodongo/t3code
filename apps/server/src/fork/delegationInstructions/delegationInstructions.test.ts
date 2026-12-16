@@ -13,6 +13,9 @@ it.each([undefined, "é".repeat(1_750), "é".repeat(1_750) + "a"])(
     const valid = instructions === undefined || instructions.length === 1_750;
     expect(isDelegationSettings({ ...main, ...optional })).toBe(valid);
     expect(
+      isDelegationSettings({ ...main, mainOrchestratorInstructions: instructions ?? "" }),
+    ).toBe(valid);
+    expect(
       isDelegationSettings({
         ...main,
         profiles: { reviewer: { ...reviewer, ...optional } },
