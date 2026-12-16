@@ -31,7 +31,7 @@ interface WireItem {
 interface AppMessage {
   id?: number;
   method?: string;
-  error?: unknown;
+  error?: { code: number; message: string };
   result?: { thread?: { id: string }; data?: Array<{ name: string; tools: object }> };
   params?: {
     threadId?: string;
@@ -52,7 +52,7 @@ interface AppMessage {
 }
 
 it.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
-  "stock Codex Stack dispatches direct codemode and completes with its exact receipt",
+  "stock Codex Stack dispatches directly, rejects a missing required bridge, and hides the direct route without omit",
   async () => {
     const binary =
       process.env.T3_TEST_CODEX_BINARY ??
@@ -103,28 +103,38 @@ it.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
               .filter((tool) => tool.name?.includes("codemode")),
           ).toEqual([]);
           expect(output).toBeUndefined();
-        } else {
-          expect(requests).toHaveLength(2);
+        } else if (requests.length === 2) {
           expect(output?.call_id).toBe(callId);
           expect(output?.output).toContainEqual({ type: "input_text", text: receipt });
+        } else {
+          expect(requests).toHaveLength(3);
+          expect(tools.some((tool) => tool.name === namespace)).toBe(false);
+          expect(output).toBeUndefined();
         }
-        const item = output
-          ? {
-              type: "message",
-              id: "msg_fixture",
-              role: "assistant",
-              status: "completed",
-              content: [{ type: "output_text", text: receipt, annotations: [] }],
-            }
-          : {
-              type: "function_call",
-              id: "fc_fixture",
-              call_id: callId,
-              namespace,
-              name: "codemode",
-              status: "completed",
-              arguments: JSON.stringify({ code }),
-            };
+        const item =
+          output || requests.length === 3
+            ? {
+                type: "message",
+                id: "msg_fixture",
+                role: "assistant",
+                status: "completed",
+                content: [
+                  {
+                    type: "output_text",
+                    text: output ? receipt : "No direct codemode",
+                    annotations: [],
+                  },
+                ],
+              }
+            : {
+                type: "function_call",
+                id: "fc_fixture",
+                call_id: callId,
+                namespace,
+                name: "codemode",
+                status: "completed",
+                arguments: JSON.stringify({ code }),
+              };
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         for (const event of [
           { type: "response.output_item.added", output_index: 0, item },
@@ -186,6 +196,8 @@ model_provider = "fixture"
 model_catalog_json = ${JSON.stringify(catalog)}
 model_instructions_file = ${JSON.stringify(instructions)}
 web_search = "disabled"
+cli_auth_credentials_store = "file"
+forced_login_method = "chatgpt"
 check_for_update_on_startup = false
 [model_providers.fixture]
 name = "Offline fixture"
@@ -261,7 +273,11 @@ skip_host_skill_discovery = true
           fixtureErrors.push(error);
         }
       });
-      const waitFor = async (label: string, matches: (message: AppMessage) => boolean) => {
+      const waitFor = async (
+        label: string,
+        matches: (message: AppMessage) => boolean,
+        allowError = false,
+      ) => {
         let found: AppMessage | undefined;
         await expect
           .poll(
@@ -275,7 +291,7 @@ skip_host_skill_discovery = true
           .toBe(true);
         if (fixtureErrors.length > 0) throw fixtureErrors[0];
         if (!found) throw new Error(`Codex exited before ${label}: ${app.exitCode}`);
-        expect(found.error, label).toBeUndefined();
+        if (!allowError) expect(found.error, label).toBeUndefined();
         return found;
       };
       const send = (method: string, params?: object, id?: number) => {
@@ -349,6 +365,90 @@ skip_host_skill_discovery = true
       expect(
         items.filter((item) => item?.type === "agentMessage").map((item) => item?.text),
       ).toEqual([receipt]);
+      const readyCount = observed.filter(
+        (message) =>
+          message.method === "mcpServer/startupStatus/updated" &&
+          message.params?.name === "codemode" &&
+          message.params.status === "ready",
+      ).length;
+      const serverConfig = params?.config["mcp_servers.codemode"];
+      if (!serverConfig || typeof serverConfig !== "object" || Array.isArray(serverConfig)) {
+        throw new Error("Missing required codemode configuration");
+      }
+      send(
+        "thread/start",
+        {
+          ...params,
+          ephemeral: true,
+          approvalPolicy: "never",
+          sandbox: "danger-full-access",
+          config: {
+            ...params?.config,
+            "mcp_servers.codemode": { ...serverConfig, command: join(home, "missing-codemode") },
+          },
+        },
+        6,
+      );
+      const failedStart = await waitFor(
+        "required child failure",
+        (message) => message.id === 6,
+        true,
+      );
+      expect(failedStart.result).toBeUndefined();
+      expect(failedStart.error?.message).toMatch(
+        /required MCP servers failed to initialize: codemode/,
+      );
+      expect(
+        observed.filter(
+          (message) =>
+            message.method === "mcpServer/startupStatus/updated" &&
+            message.params?.name === "codemode" &&
+            message.params.status === "ready",
+        ),
+      ).toHaveLength(readyCount);
+      expect(requests).toHaveLength(2);
+      const { omit_tools_from: omittedRoutes, ...noOmit } = serverConfig;
+      expect(omittedRoutes).toEqual(["deferred", "code_mode"]);
+      send(
+        "thread/start",
+        {
+          ...params,
+          ephemeral: true,
+          approvalPolicy: "never",
+          sandbox: "danger-full-access",
+          config: { ...params?.config, "mcp_servers.codemode": noOmit },
+        },
+        7,
+      );
+      const controlId = (await waitFor("no-omit thread/start", (message) => message.id === 7))
+        .result?.thread?.id;
+      expect(controlId).toBeTruthy();
+      expect(controlId).not.toBe(nativeId);
+      await waitFor(
+        "no-omit codemode remains ready",
+        (message) =>
+          message.method === "mcpServer/startupStatus/updated" &&
+          message.params?.threadId === controlId &&
+          message.params?.name === "codemode" &&
+          message.params?.status === "ready",
+      );
+      send(
+        "turn/start",
+        {
+          threadId: controlId,
+          input: [
+            { type: "text", text: "Show the baseline model tool catalog.", text_elements: [] },
+          ],
+        },
+        8,
+      );
+      await waitFor("no-omit turn/start", (message) => message.id === 8);
+      const controlTurn = await waitFor(
+        "no-omit turn/completed",
+        (message) => message.method === "turn/completed" && message.params?.threadId === controlId,
+      );
+      expect(controlTurn.params?.turn?.status).toBe("completed");
+      expect(requests).toHaveLength(3);
     } catch (cause) {
       throw new Error(
         `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), stderr, requests: requests.map(({ input, tools }) => ({ tools, input: input.filter(({ type }) => type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
