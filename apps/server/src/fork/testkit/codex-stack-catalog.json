@@ -1,0 +1,36 @@
+{
+  "models": [
+    {
+      "slug": "gpt-6.3-astra",
+      "display_name": "Offline Astra fixture",
+      "description": "Deterministic Responses SSE fixture",
+      "default_reasoning_level": "low",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Fixture"
+        }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "base_instructions": "Return the scripted fixture result.",
+      "default_reasoning_summary": "none",
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "context_window": 128000,
+      "experimental_supported_tools": [],
+      "input_modalities": ["text"],
+      "supports_search_tool": false,
+      "tool_mode": "code_mode_only",
+      "support_verbosity": false,
+      "apply_patch_tool_type": null,
+      "web_search_tool_type": "text",
+      "supports_image_detail_original": false,
+      "default_verbosity": "low"
+    }
+  ]
+}
