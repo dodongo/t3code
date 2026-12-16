@@ -684,6 +684,40 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           assert.include(invalidReviewer.message, constraints.join(""));
         }
         assert.lengthOf(dispatched, 15);
+
+        const stack = ProviderInstanceId.make("codex-stack");
+        const authored = { ...worker, providerInstanceId: stack, fallbacks: [worker] };
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: { ...delegation.profiles, worker: authored },
+          },
+        });
+        const invalidStack = yield* start({}).pipe(Effect.flip);
+        assert.equal(invalidStack.code, "invalid_request");
+        const invalidCapability = (yield* service.capabilities(caller, { profile: "worker" }))
+          .profiles?.[0];
+        assert.equal(invalidCapability?.providerInstanceId, stack);
+        assert.isFalse(invalidCapability?.canRunChildTask);
+        assert.deepEqual(invalidCapability?.constraints, [invalidStack.message]);
+
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              worker: { ...authored, model: "openai:openai-codex/gpt-5.4" },
+            },
+          },
+        });
+        const fallback = yield* start({});
+        assert.equal(fallback.providerInstanceId, pi);
+        assert.include(fallback.notice ?? "", "fallback 1");
+        const pinnedStack = yield* start({ target: { model: "openai:openai-codex/gpt-5.4" } }).pipe(
+          Effect.flip,
+        );
+        assert.equal(pinnedStack.code, "provider_unavailable");
+        assert.include(pinnedStack.message, "codex-stack is not registered");
       }).pipe(Effect.provide(serviceLayer));
     }),
   );

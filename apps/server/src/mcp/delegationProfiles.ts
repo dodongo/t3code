@@ -17,6 +17,9 @@ const driverByVendor = {
   google: "antigravity",
 } as const;
 
+export const CODEX_STACK_PROFILE_INSTANCE = "codex-stack";
+const stackReference = /^openai:openai-codex\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$/;
+
 const parseModelReference = Schema.decodeUnknownOption(DelegationModelReferenceParts);
 
 export const advertisedModel = (provider: ServerProvider, model: string) =>
@@ -45,7 +48,34 @@ export function resolveDelegationRoute(
   providerByVendor: DelegationSettings["providerByVendor"],
   model: string,
   providerInstanceId?: ProviderInstanceId,
+  override?: string,
 ) {
+  if (providerInstanceId === CODEX_STACK_PROFILE_INSTANCE) {
+    const authored = stackReference.exec(model)?.[1];
+    const selected = override === undefined ? authored : stackReference.exec(override)?.[1];
+    if (authored === undefined || selected === undefined) {
+      return Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "A codex-stack preference and its override must use openai:openai-codex/<native-slug>.",
+        }),
+      );
+    }
+    return Effect.succeed({
+      vendor: "openai" as const,
+      model: selected,
+      driver: "codex" as const,
+      instanceId: providerInstanceId,
+    });
+  }
+  if (override !== undefined) {
+    providerInstanceId = profileProviderInstance(
+      { model, ...(providerInstanceId === undefined ? {} : { providerInstanceId }) },
+      override,
+    );
+    model = override;
+  }
   const reference = parseModelReference(model);
   if (reference._tag === "None") {
     return Effect.fail(
@@ -60,7 +90,11 @@ export function resolveDelegationRoute(
     vendor,
     model: nativeModel,
     driver: driverByVendor[vendor],
-    instanceId: providerInstanceId ?? providerByVendor[vendor] ?? null,
+    instanceId:
+      providerInstanceId ??
+      (providerByVendor[vendor] === CODEX_STACK_PROFILE_INSTANCE
+        ? null
+        : (providerByVendor[vendor] ?? null)),
   });
 }
 
@@ -83,7 +117,7 @@ export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(functi
 }): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
   const { provider, profile } = input;
   const desired = profile.options?.thinking;
-  if (provider.models.length === 0) {
+  if (provider.models.length === 0 && provider.instanceId !== CODEX_STACK_PROFILE_INSTANCE) {
     const { model } = input;
     const { instanceId } = provider;
     if (desired === undefined) return { instanceId, model };
@@ -97,7 +131,10 @@ export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(functi
   }
   const legacy = antigravitySuffixedModel(provider, input.model);
   const model = legacy?.model ?? input.model;
-  const advertised = advertisedModel(provider, model);
+  const advertised =
+    provider.instanceId === CODEX_STACK_PROFILE_INSTANCE
+      ? provider.models.find((candidate) => candidate.slug === model)
+      : advertisedModel(provider, model);
   if (advertised === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "model_unavailable",

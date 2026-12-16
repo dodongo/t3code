@@ -70,6 +70,55 @@ describe("profileProviderInstance", () => {
 });
 
 describe("resolveDelegationRoute", () => {
+  it.effect.each([
+    ["openai:openai-codex/gpt-5.4", undefined, "gpt-5.4"],
+    ["openai:openai-codex/gpt-5.4", "openai:openai-codex/gpt-5.5", "gpt-5.5"],
+    ["openai:openai-codex/gpt-5.4", "openai:amazon-bedrock/gpt-5.4", undefined],
+    ["openai:amazon-bedrock/gpt-5.4", "openai:openai-codex/gpt-5.5", undefined],
+    ["openai:openai-codex/", undefined, undefined],
+  ] as const)("resolves or rejects explicit Stack: %s / %s", (model, override, expected) =>
+    Effect.gen(function* () {
+      const stack = ProviderInstanceId.make("codex-stack");
+      const route = resolveDelegationRoute({}, model, stack, override);
+      if (expected === undefined) {
+        assert.equal((yield* Effect.flip(route)).code, "invalid_request");
+      } else {
+        assert.deepEqual(yield* route, {
+          vendor: "openai",
+          driver: "codex",
+          instanceId: stack,
+          model: expected,
+        });
+      }
+    }),
+  );
+
+  it.effect(
+    "does not opt into Stack through the vendor route or accept an empty Stack catalog",
+    () =>
+      Effect.gen(function* () {
+        const stack = ProviderInstanceId.make("codex-stack");
+        const model = "openai:openai-codex/gpt-5.4";
+        const implicit = yield* resolveDelegationRoute({ openai: stack }, model);
+        assert.deepEqual(implicit, {
+          vendor: "openai",
+          driver: "pi",
+          instanceId: null,
+          model: "openai-codex/gpt-5.4",
+        });
+        const provider = {
+          ...antigravity,
+          instanceId: stack,
+          driver: ProviderDriverKind.make("codex"),
+          models: [],
+        };
+        const unavailable = yield* Effect.flip(
+          resolveDelegationModel({ provider, model: "gpt-5.4", profile: { model } }),
+        );
+        assert.equal(unavailable.code, "model_unavailable");
+      }),
+  );
+
   it.effect("uses the vendor before the first colon and the configured instance", () =>
     Effect.gen(function* () {
       const pi = ProviderInstanceId.make("pi-bedrock");
