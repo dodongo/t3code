@@ -15,6 +15,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  type AgentFeedbackMode,
   type ModelSelection,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
@@ -336,6 +337,7 @@ const dirModels = (dir: string) =>
   );
 const withInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
+  value = "<any>",
 ): ReadonlyArray<ProviderReplayEntry> => {
   const first = entries.findIndex(
     (e) =>
@@ -369,7 +371,7 @@ const withInstructions = (
         ...req("session.instructions.entry.put", {
           sessionID: SESSION,
           key: "t3-code",
-          value: "<any>",
+          value,
         }),
         ...entries.slice(at),
       ];
@@ -455,7 +457,9 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
   reason: "Checked proof.txt",
 });
 
-type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
+type ReplayOpts = NonNullable<Parameters<typeof openCode2ReplayAdapter>[1]> & {
+  readonly agentFeedback?: AgentFeedbackMode;
+};
 type ResumedOpts = ReplayOpts & {
   readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
@@ -463,6 +467,7 @@ type ResumedOpts = ReplayOpts & {
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   readonly goal?: OrchestrationV2ProviderThread["goal"];
   readonly supervised?: boolean;
+  readonly initialInstructions?: string;
 };
 
 const openHarness = Effect.fn("openHarness")(function* (
@@ -470,12 +475,27 @@ const openHarness = Effect.fn("openHarness")(function* (
   opts?: ReplayOpts,
 ) {
   const adapter = yield* openCode2ReplayAdapter(entries, opts);
-  return yield* AdapterHarness.open(adapter, {
-    threadId,
-    providerSessionId,
-    modelSelection: bigPickle,
-    runtimePolicy: policy(),
-  });
+  const agentFeedback = opts?.agentFeedback;
+  return yield* AdapterHarness.open(
+    agentFeedback === undefined
+      ? adapter
+      : {
+          ...adapter,
+          openSession: (input) =>
+            adapter.openSession(input).pipe(
+              Effect.map((session) => ({
+                ...session,
+                startTurn: (turn) => session.startTurn({ ...turn, agentFeedback }),
+              })),
+            ),
+        },
+    {
+      threadId,
+      providerSessionId,
+      modelSelection: bigPickle,
+      runtimePolicy: policy(),
+    },
+  );
 });
 
 const openResumed = Effect.fn("openResumed")(function* (
@@ -496,15 +516,18 @@ const openResumed = Effect.fn("openResumed")(function* (
           : opts.version === "2.2.6"
             ? req("job.list", { kind: "shell" }, { data: [] })
             : emptyShells)),
-      ...withInstructions([
-        ...(opts?.supervised
-          ? [
-              ...req("agent.list", "<any>", agentList),
-              ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
-            ]
-          : []),
-        ...entries,
-      ]),
+      ...withInstructions(
+        [
+          ...(opts?.supervised
+            ? [
+                ...req("agent.list", "<any>", agentList),
+                ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+              ]
+            : []),
+          ...entries,
+        ],
+        opts?.initialInstructions,
+      ),
     ],
     opts,
   );
@@ -2744,7 +2767,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...req("mcp.remove", { server, "location[directory]": WORK }),
           ],
-          { onPrompt: (i) => prompts.push(i) },
+          {
+            agentFeedback: "on-request",
+            initialInstructions: buildRuntimeInstructions({
+              harness: "OpenCode",
+              model: bigPickle.model,
+              agentFeedback: "on-request",
+            }),
+            onPrompt: (i) => prompts.push(i),
+          },
         );
         for (let i = 0; i < 2; i++) {
           const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
