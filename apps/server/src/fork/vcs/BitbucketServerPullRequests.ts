@@ -24,7 +24,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import {
   definition,
   isServerHost,
-  serverRepositoryPath,
+  serverRepository,
   settings,
 } from "@t3tools/source-control-bitbucket/shared/definition";
 import { PullRequestHooks } from "../ForkHooks.ts";
@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
         return viewer;
       }),
     listChangeRequests: ({ host, repository, state, cursor, limit }) => {
-      const path = serverRepositoryPath(repository);
+      const path = serverRepository(repository)?.path;
       const start = cursor?.delivered ?? 0;
       if (
         !path ||
@@ -255,7 +255,7 @@ const make = Effect.gen(function* () {
       });
     },
     getChangeRequest: ({ host, repository, number }) => {
-      const path = serverRepositoryPath(repository);
+      const path = serverRepository(repository)?.path;
       if (!path || !Number.isSafeInteger(number) || number < 1)
         return Effect.fail(failure("Invalid Bitbucket Server pull request."));
       return read(host, `${path}/pull-requests/${number}`, (value) => {
@@ -265,7 +265,7 @@ const make = Effect.gen(function* () {
       });
     },
     getChangeRequestActivity: ({ host, repository, number }) => {
-      const path = serverRepositoryPath(repository);
+      const path = serverRepository(repository)?.path;
       if (!path || !Number.isSafeInteger(number) || number < 1)
         return Effect.fail(failure("Invalid Bitbucket Server pull request."));
       const target = `${path}/pull-requests/${number}`;

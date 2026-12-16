@@ -85,16 +85,16 @@ const project = {
 it.effect("reads personal repositories with the original user slug", () =>
   Effect.gen(function* () {
     const api = yield* PullRequestHooks;
-    const result = yield* api.getChangeRequest({ ...ref, repository: "scm/~reader.one/widgets" });
+    const result = yield* api.getChangeRequest({ ...ref, repository: "scm/~Reader.One/widgets" });
     assert.strictEqual(
       result.url,
-      `https://${host}/projects/~reader.one/repos/widgets/pull-requests/17`,
+      `https://${host}/projects/~Reader.One/repos/widgets/pull-requests/17`,
     );
   }).pipe(
     provide(async (input) => {
       assert.strictEqual(
         new Request(input).url,
-        `${base}projects/~reader.one/repos/widgets/pull-requests/17`,
+        `${base}projects/~Reader.One/repos/widgets/pull-requests/17`,
       );
       return Response.json(pull);
     }),

@@ -41,14 +41,19 @@ export function isServerHost(host: string): boolean {
   );
 }
 
-export function serverRepositoryPath(repository: string): string | null {
+export function serverRepository(repository: string) {
   const match =
     /^(?:scm\/)?([a-z0-9][a-z0-9_-]*|~[a-z0-9_-][a-z0-9._-]*)\/([a-z0-9_-][a-z0-9._-]*)$/iu.exec(
       repository,
     );
   if (!match) return null;
   const project = match[1]!;
-  return `projects/${project.startsWith("~") ? project : project.toUpperCase()}/repos/${match[2]}`;
+  const personal = project.startsWith("~");
+  const slug = match[2]!;
+  return {
+    repository: `${personal ? project : project.toLowerCase()}/${slug.toLowerCase()}`,
+    path: `projects/${personal ? project : project.toUpperCase()}/repos/${slug}`,
+  };
 }
 
 function parsePullRequest(url: URL) {
@@ -57,15 +62,14 @@ function parsePullRequest(url: URL) {
     url.pathname,
   );
   if (!match) return parseChangeRequestPath(url, CHANGE_REQUEST_PATH);
-  const repository = `${match[1]}/${match[2]}`.toLowerCase();
+  const target = serverRepository(`${match[1]}/${match[2]}`);
   const number = Number(match[3]);
-  const path = serverRepositoryPath(repository);
   if (
     !isServerHost(url.host) ||
     url.protocol !== "https:" ||
     url.username ||
     url.password ||
-    !path ||
+    !target ||
     !Number.isSafeInteger(number) ||
     number < 1
   )
@@ -73,9 +77,9 @@ function parsePullRequest(url: URL) {
   return {
     host: url.host,
     authority: url.host,
-    repository,
+    repository: target.repository,
     number,
-    repositoryUrl: `${url.origin}/${path}`,
+    repositoryUrl: `${url.origin}/${target.path}`,
   };
 }
 
@@ -204,7 +208,7 @@ export const definition = defineSourceControl({
   defaultCloneTransport: "ssh",
   changeRequestUrl: ({ host, repository, number, webUrl }) => {
     if (isServerHost(host)) {
-      const path = serverRepositoryPath(repository);
+      const path = serverRepository(repository)?.path;
       return path ? `https://${host}/${path}/pull-requests/${number}` : null;
     }
     return webUrl

@@ -73,9 +73,9 @@ it("matches personal Server projects to HTTPS clones without uppercasing user sl
   const remoteUrl = `https://${host}/scm/~reader.one/widgets.git`;
   const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
   expect(canonicalKey).toBe(`${host}/~reader.one/widgets`);
-  const url = `https://${host}/projects/~reader.one/repos/widgets/pull-requests/17`;
+  const url = `https://${host}/projects/~Reader.One/repos/widgets/pull-requests/17`;
   const link = parse(url)!;
-  expect(link).toMatchObject({ host, repository: "~reader.one/widgets", number: 17 });
+  expect(link).toMatchObject({ host, repository: "~Reader.One/widgets", number: 17 });
   expect(definition.changeRequestUrl(link)).toBe(url);
   expect(
     definition.isChangeRequestInRepository(
