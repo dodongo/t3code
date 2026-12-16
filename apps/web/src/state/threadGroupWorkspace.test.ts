@@ -76,7 +76,7 @@ describe("group workspace move", () => {
         createdAt: now,
       },
     },
-  ] as const)("rejects a known busy member before moving any thread: %j", async (activity) => {
+  ] as const)("moves a busy member through the same move command: %j", async (activity) => {
     const busy = { ...second, ...activity };
     const move = vi.fn(async () => null);
     expect(
@@ -86,27 +86,57 @@ describe("group workspace move", () => {
         threads: [first, busy],
         move,
       }),
-    ).toEqual({ _tag: "Busy", thread: busy });
-    expect(move).not.toHaveBeenCalled();
+    ).toEqual({ _tag: "Complete", moved: 2, failures: [] });
+    expect(move.mock.calls).toEqual([[first], [busy]]);
   });
 
-  it("reports a partial result and still attempts later members", async () => {
-    const third = member("third");
-    const move = vi.fn(async (thread: typeof first) =>
-      thread.id === second.id ? "Thread became busy" : null,
-    );
+  it("preflights every mover before calling move, even with an active earlier member", async () => {
+    const active = { ...first, status: "running" } as const;
+    const subagent = {
+      ...second,
+      lineage: {
+        parentThreadId: first.id,
+        rootThreadId: first.id,
+        relationshipToParent: "subagent",
+      },
+    } as const;
+    const move = vi.fn(async () => null);
     const result = await moveThreadGroup({
       groupId: group.id,
       projectId: destination,
-      threads: [first, second, third],
+      threads: [active, subagent],
       move,
     });
-    expect(move.mock.calls).toEqual([[first], [second], [third]]);
-    expect(result).toEqual({
-      _tag: "Complete",
-      moved: 2,
-      failures: [{ thread: second, error: "Thread became busy" }],
+    expect(result).toEqual({ _tag: "Unavailable", thread: subagent });
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it("limits concurrent moves and reports failures in member order", async () => {
+    const threads = [first, second, member("third"), member("fourth"), member("fifth")];
+    const pending = threads.map(() => Promise.withResolvers<string | null>());
+    const move = vi.fn((thread: typeof first) => pending[threads.indexOf(thread)]!.promise);
+    const result = moveThreadGroup({
+      groupId: group.id,
+      projectId: destination,
+      threads,
+      move,
     });
+    try {
+      expect(move.mock.calls).toEqual(threads.slice(0, 4).map((thread) => [thread]));
+    } finally {
+      for (const index of [4, 3, 2, 1, 0]) {
+        pending[index]!.resolve(index === 1 || index === 3 ? `Failed ${index}` : null);
+      }
+    }
+    await expect(result).resolves.toEqual({
+      _tag: "Complete",
+      moved: 3,
+      failures: [
+        { thread: threads[1], error: "Failed 1" },
+        { thread: threads[3], error: "Failed 3" },
+      ],
+    });
+    expect(move.mock.calls).toEqual(threads.map((thread) => [thread]));
   });
 
   it("lists distinct plain project roots only in the selected environment", () => {

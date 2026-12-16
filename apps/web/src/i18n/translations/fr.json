@@ -13743,11 +13743,6 @@
   "93669c27085bcbad": "Utilisez Configurer autrement.",
   "9368ba432b822921": "Impossible de configurer l’extension",
   "936b24e87270b744": "Nightly",
-  "93778e270575cf6e": [
-    "Aucun fil déplacé. Attendez que ",
-    ["title"],
-    " termine le travail en cours."
-  ],
   "9381a2b46133f58b": "Hauteur de la fenêtre d’affichage",
   "9381c8db61c7b0d4": [["program"], " arrêté"],
   "93a0de7f3ff8287b": "Rechercher des mises à jour",
@@ -22610,6 +22605,7 @@
   "f0f10661820bdfea": "Copié",
   "f0f60d747f7bcd07": "Le ticket n’a pas pu être mis à jour",
   "f1002e7e5d33605c": "Utiliser plutôt un code de connexion",
+  "f1014059f64041ef": "Le déplacement interrompt les tâches en cours si nécessaire.",
   "f1026d907399cab9": "Ouvrir le sous-agent",
   "f1057208d1899124": "reporter préréglages heures plus tard ce soir demain semaine prochaine rappel",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",

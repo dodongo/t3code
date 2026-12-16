@@ -2,6 +2,7 @@ import {
   CommandId,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  type RunId,
   type ThreadId,
   type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
@@ -74,6 +75,7 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
+      readonly afterRunId?: RunId;
       readonly expectedWorkspace?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath">;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
@@ -205,7 +207,7 @@ const make = Effect.gen(function* () {
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
-    function* ({ threadId, target, expectedWorkspace }) {
+    function* ({ threadId, target, expectedWorkspace, afterRunId }) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
@@ -220,22 +222,6 @@ const make = Effect.gen(function* () {
           thread.worktreePath !== expectedWorkspace.worktreePath)
       ) {
         return yield* new ThreadWorkspaceError({ reason: "The thread's workspace changed." });
-      }
-      const blocker = yield* threads
-        .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
-          turnItemTypes: [],
-        })
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail("Could not read the thread's activity.")),
-        );
-      if (blocker !== null) {
-        return yield* new ThreadWorkspaceError({
-          reason:
-            blocker === "unfinished-work"
-              ? "Finish or stop the thread's current work before moving it."
-              : "This thread is still saving a checkpoint. Try again after it finishes.",
-        });
       }
       const projectId =
         target.type === "scratch"
@@ -272,6 +258,22 @@ const make = Effect.gen(function* () {
         if (isScratch || thread.worktreePath !== null) {
           return yield* new ThreadWorkspaceError({
             reason: "This thread does not use the project directory.",
+          });
+        }
+        const blocker = yield* threads
+          .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
+            turnItemTypes: [],
+          })
+          .pipe(
+            Effect.flatMap(threads.getWorkspaceMoveBlocker),
+            Effect.mapError(fail("Could not read the thread's activity.")),
+          );
+        if (blocker !== null) {
+          return yield* new ThreadWorkspaceError({
+            reason:
+              blocker === "unfinished-work"
+                ? "Finish or stop the thread's current work before moving it."
+                : "This thread is still saving a checkpoint. Try again after it finishes.",
           });
         }
         // A capture can still read the project's tracked folders after its thread is archived.
@@ -388,6 +390,8 @@ const make = Effect.gen(function* () {
               worktreePath,
               expectedProjectId: thread.projectId,
               expectedWorktreePath: thread.worktreePath,
+              stopIfBusy: true,
+              ...(afterRunId === undefined ? {} : { afterRunId }),
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           yield* scheduledTasks

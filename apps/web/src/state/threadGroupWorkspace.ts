@@ -26,12 +26,6 @@ type GroupThread = Pick<
   | "worktreePath"
   | "archivedAt"
   | "deletedAt"
-  | "status"
-  | "activeRunId"
-  | "activityRunStatus"
-  | "pendingRuntimeRequest"
-  | "pendingBackgroundTasks"
-  | "runningSubagentCount"
   | "lineage"
   | "handoff"
 >;
@@ -106,20 +100,6 @@ export async function moveThreadGroup<T extends GroupThread>(input: {
       thread.deletedAt === null &&
       (thread.projectId !== input.projectId || thread.worktreePath !== null),
   );
-  const busy = movers.find(
-    (thread) =>
-      thread.pendingRuntimeRequest !== null ||
-      (thread.pendingBackgroundTasks?.length ?? 0) > 0 ||
-      (thread.runningSubagentCount ?? 0) > 0 ||
-      thread.activeRunId !== null ||
-      thread.activityRunStatus != null ||
-      thread.status === "preparing" ||
-      thread.status === "queued" ||
-      thread.status === "starting" ||
-      thread.status === "running" ||
-      thread.status === "waiting",
-  );
-  if (busy) return { _tag: "Busy", thread: busy } as const;
   const unavailable = movers.find(
     (thread) =>
       thread.lineage.relationshipToParent === "subagent" || !threadCanStartHandoff(thread.handoff),
@@ -128,10 +108,18 @@ export async function moveThreadGroup<T extends GroupThread>(input: {
 
   const failures: Array<{ readonly thread: T; readonly error: string }> = [];
   let moved = 0;
-  for (const thread of movers) {
-    const error = await input.move(thread);
-    if (error === null) moved++;
-    else failures.push({ thread, error });
+  const batchSize = 4;
+  for (let start = 0; start < movers.length; start += batchSize) {
+    const results = await Promise.all(
+      movers.slice(start, start + batchSize).map(async (thread) => ({
+        thread,
+        error: await input.move(thread),
+      })),
+    );
+    for (const { thread, error } of results) {
+      if (error === null) moved++;
+      else failures.push({ thread, error });
+    }
   }
   return { _tag: "Complete", moved, failures } as const;
 }

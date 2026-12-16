@@ -224,13 +224,9 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
         },
       });
       setPending(false);
-      if (result._tag !== "Complete") {
+      if (result._tag === "Unavailable") {
         const title = result.thread.title;
-        setError(
-          result._tag === "Busy"
-            ? gt`No threads moved. Wait for ${{ title }} to finish its active work.`
-            : gt`No threads moved. ${{ title }} cannot move right now.`,
-        );
+        setError(gt`No threads moved. ${{ title }} cannot move right now.`);
         return;
       }
       if (result.failures.length > 0) {
@@ -312,7 +308,8 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
               <T>This thread will continue in an empty folder. Its conversation stays here.</T>
             ) : (
               <T>The conversation stays with the thread. Files stay in their current folder.</T>
-            )}
+            )}{" "}
+            <T>Moving stops active work when needed.</T>
           </DialogDescription>
           {mode !== "scratch" ? (
             <InputGroup>

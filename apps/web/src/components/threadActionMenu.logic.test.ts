@@ -71,13 +71,16 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
-  it("disables archive, moving and turning into a project while the thread is running", () => {
+  it("allows a workspace move but disables archive, handoff and conversion while running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
+      canMoveWorkspace: true,
       canTurnIntoProject: true,
       canContinueElsewhere: true,
     });
+    expect(items).toContainEqual(expect.objectContaining({ id: "move-workspace" }));
+    expect(items.find((item) => item.id === "move-workspace")?.disabled).not.toBe(true);
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
@@ -85,6 +88,22 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  it("enables a workspace move while the thread is running", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      isRunning: true,
+      canMoveWorkspace: true,
+      grouped: false,
+      projectFilter: null,
+      confirmsDelete: true,
+    });
+    const organize = items.find((item) => item.id === "organize");
+    expect(organize?.children).toContainEqual(expect.objectContaining({ id: "move-workspace" }));
+    expect(organize?.children?.find((item) => item.id === "move-workspace")?.disabled).not.toBe(
+      true,
+    );
+  });
+
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,

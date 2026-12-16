@@ -22,7 +22,7 @@ import {
 export const toolkit = Toolkit.make(
   Tool.make("t3_move_threads_to_project", {
     description:
-      "Move threads to a project on this machine. Omit threadIds for this thread. Moving multiple threads preserves their organization and is not atomic. Source files stay where they are; the next run uses the project root. An active caller can queue its move for after the turn. Verify queued moves after the turn ends.",
+      "Move threads to a project on this machine. Omit threadIds for this thread. Moving multiple threads preserves their organization and is not atomic. Source files stay where they are; the next run uses the project root. Moving stops any work still running in the thread. An active caller queues its own move for after the turn. Verify queued moves after the turn ends.",
     parameters: Schema.Struct({
       projectId: ProjectId,
       threadIds: Schema.optional(Schema.NonEmptyArray(ThreadId).check(Schema.isMaxLength(50))),
@@ -132,8 +132,12 @@ export const handlers = McpToolAccess.toLayer(
                       timeoutMs: 24 * 60 * 60 * 1_000,
                     });
                     if (timedOut || run?.id !== runId || run.status !== "completed") return;
-                    yield* threads.awaitLatestRunCapture(threadId);
-                    yield* workspace.moveWorkspace({ threadId, target, expectedWorkspace });
+                    yield* workspace.moveWorkspace({
+                      threadId,
+                      target,
+                      expectedWorkspace,
+                      afterRunId: runId,
+                    });
                   });
                   yield* move.pipe(
                     Effect.annotateLogs({ threadId, projectId, runId }),
@@ -157,6 +161,7 @@ export const handlers = McpToolAccess.toLayer(
                     }),
                   ),
                 ),
+              { concurrency: 4 },
             );
             return { results };
           }),
