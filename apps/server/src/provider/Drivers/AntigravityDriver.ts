@@ -415,14 +415,30 @@ export const AntigravityDriver: ProviderDriver<
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const settings = { ...config, enabled } satisfies AntigravitySettings;
-    const auth: AntigravityAuthConfig = {
-      authMethod: settings.authMethod,
-      // The instance registry has already read a referenced key from its secret provider.
-      apiKey: settingsSecretLiteral(settings.apiKey),
-      gcpProject: settings.gcpProject,
-      gcpLocation: settings.gcpLocation,
+    const isStack = (binary: string) => {
+      const executable = binary.trim().replaceAll("\\", "/");
+      return (
+        executable.endsWith("/capabilities/tools/antigravity-cli/t3/agy") ||
+        executable.split("/").at(-1) === "agy-agent-stack"
+      );
     };
-    const authConfigIssue = antigravityAuthConfigIssue(auth);
+    const configuredStack = isStack(settings.binaryPath);
+    const stackAuth = {
+      authMethod: "gemini-api-key",
+      apiKey: "",
+      gcpProject: "",
+      gcpLocation: "",
+    } satisfies AntigravityAuthConfig;
+    const auth: AntigravityAuthConfig = configuredStack
+      ? stackAuth
+      : {
+          authMethod: settings.authMethod,
+          // The instance registry has already read a referenced key from its secret provider.
+          apiKey: settingsSecretLiteral(settings.apiKey),
+          gcpProject: settings.gcpProject,
+          gcpLocation: settings.gcpLocation,
+        };
+    const authConfigIssue = configuredStack ? null : antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
@@ -620,14 +636,22 @@ export const AntigravityDriver: ProviderDriver<
         }),
       );
 
+    const stackLoginUnavailable = () =>
+      new ProviderSetupError({
+        instanceId,
+        operation: "start",
+        detail: "Google sign-in is unavailable for the Antigravity agent stack.",
+      });
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      login = false,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+        readonly authMethod: AntigravityAuthConfig["authMethod"];
         readonly profileMcpNames: ReadonlyArray<string>;
       },
       AcpErrors.AcpError | ProviderSetupError,
@@ -652,11 +676,15 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const stack = configuredStack || isStack(executable.executablePath);
+      if (stack && login) return yield* stackLoginUnavailable();
+      const runtimeAuth = stack ? stackAuth : auth;
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
-        auth,
+        auth: runtimeAuth,
         userHome,
+        isolateUserConfig: stack,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -689,13 +717,14 @@ export const AntigravityDriver: ProviderDriver<
               );
       return {
         executable,
+        authMethod: runtimeAuth.authMethod,
         profileMcpNames,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
           cwd,
           baseEnv,
-          auth,
+          auth: runtimeAuth,
           logFile,
         }),
       };
@@ -764,14 +793,14 @@ export const AntigravityDriver: ProviderDriver<
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
       const sessionEnvironment: NodeJS.ProcessEnv = { ...processEnvironment };
       delete sessionEnvironment.T3_PI_SKILL_POLICY;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+      const { executable, spawn, profileMcpNames, authMethod } = yield* prepareSpawn(
         runtimeInput.cwd,
         { ...sessionEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
-        authMethod: auth.authMethod,
+        authMethod,
         childProcessSpawner: spawner,
         spawn,
         profileMcpNames,
@@ -879,7 +908,7 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, true);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
@@ -1094,7 +1123,10 @@ export const AntigravityDriver: ProviderDriver<
           promptCapabilities: { image: true, audio: true, embeddedContext: true },
           sessionCapabilities: { list: {}, resume: {} },
         },
-        authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
+        authMethods:
+          configuredStack || isStack(executable.executablePath)
+            ? []
+            : [{ id: "oauth-personal", name: "Log in with Google" }],
         agentInfo: {
           name: "antigravity-acp",
           title: "Google Antigravity",
@@ -1326,32 +1358,40 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({
-              cwd,
-              userHome,
-              profileDirectory,
-              // Only the version the last health check read from this executable counts: the
-              // cached status may describe a binary that has since been replaced.
-              expandsHome: antigravityExpandsSkillsConfigHome(
-                activeObservation?.executable.version,
+          : configuredStack || isStack(activeObservation?.executable.executablePath ?? "")
+            ? provider.snapshotForCwd(cwd, [])
+            : discoverAntigravitySkills({
+                cwd,
+                userHome,
+                profileDirectory,
+                // Only the version the last health check read from this executable counts: the
+                // cached status may describe a binary that has since been replaced.
+                expandsHome: antigravityExpandsSkillsConfigHome(
+                  activeObservation?.executable.version,
+                ),
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderDriverError({
+                      driver: DRIVER,
+                      instanceId,
+                      detail: "Could not read Antigravity workspace skills.",
+                      cause,
+                    }),
+                ),
               ),
-            }).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-              Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderDriverError({
-                    driver: DRIVER,
-                    instanceId,
-                    detail: "Could not read Antigravity workspace skills.",
-                    cause,
-                  }),
-              ),
-            ),
       orchestrationAdapter,
       textGeneration,
-      auth: authFlow.controller,
+      auth: {
+        ...authFlow.controller,
+        start: (...args) =>
+          configuredStack || isStack(activeObservation?.executable.executablePath ?? "")
+            ? Effect.fail(stackLoginUnavailable())
+            : authFlow.controller.start(...args),
+      },
       invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;

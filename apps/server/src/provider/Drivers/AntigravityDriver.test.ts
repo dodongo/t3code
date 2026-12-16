@@ -1095,6 +1095,18 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(yield* listsHomeSkill).toBe(false);
         h.controls.selected = { ...h.first, version: "1.5.30" };
         expect(yield* listsHomeSkill).toBe(true);
+        for (const executablePath of [
+          "/dotfiles/capabilities/tools/antigravity-cli/t3/agy",
+          "/bin/agy-agent-stack",
+        ]) {
+          h.controls.selected = {
+            ...h.first,
+            executablePath,
+            source: "override",
+            version: "1.5.30",
+          };
+          expect(yield* listsHomeSkill, executablePath).toBe(false);
+        }
         // A replacement that reports no version is not the 1.5.30 the status still shows.
         h.controls.selected = { ...h.second, source: "override", version: null };
         expect(yield* listsHomeSkill).toBe(false);
