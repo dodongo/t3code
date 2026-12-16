@@ -168,7 +168,10 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import {
+  codexInstanceLaunchEnvironment,
+  resolveCodexLaunchArgs,
+} from "../../provider/codexLaunchArgs.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2491,7 +2494,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
         const settings = resolvedRuntime?.config ?? adapterOptions.settings;
-        const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        const environment = codexInstanceLaunchEnvironment(
+          adapterOptions.instanceId,
+          resolvedRuntime?.environment ?? adapterOptions.environment,
+        );
         const stack = codexStack?.({
           instanceId: adapterOptions.instanceId,
           settings,

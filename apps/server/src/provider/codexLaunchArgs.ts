@@ -3,6 +3,14 @@ import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 const T3CODE_CODEX_LAUNCH_ARGS_ENV = "T3CODE_CODEX_LAUNCH_ARGS";
 
+export const codexInstanceLaunchEnvironment = (
+  instanceId: string,
+  environment: NodeJS.ProcessEnv,
+) =>
+  instanceId === "codex-stack"
+    ? { ...environment, [T3CODE_CODEX_LAUNCH_ARGS_ENV]: "" }
+    : environment;
+
 export const resolveCodexLaunchArgs = (
   launchArgs?: string,
   environment: NodeJS.ProcessEnv = process.env,

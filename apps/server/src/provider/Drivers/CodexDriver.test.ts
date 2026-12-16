@@ -155,7 +155,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
           const code = ChildProcessSpawner.ExitCode(1);
           const output = yield* Queue.unbounded<Uint8Array>();
           const app = command._tag === "StandardCommand" && command.command === binary;
-          if (app) expect(command.options.env?.CODEX_HOME).toBe(codexHome);
+          if (app) {
+            expect(command.options.env?.CODEX_HOME).toBe(codexHome);
+            expect(command.options.env?.T3CODE_CODEX_LAUNCH_ARGS).toBe(
+              scenario.ordinary ? "--oss" : "",
+            );
+            expect(command.args.includes("--oss")).toBe(scenario.ordinary === true);
+          }
           const responses = {
             initialize: {
               codexHome,
@@ -237,7 +243,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
             : "-c 'model_catalog_json=" + JSON.stringify(catalog) + "'",
         },
       }).pipe(
-        Effect.provideService(HostProcess.Environment, { HOME: home, XDG_STATE_HOME: home }),
+        Effect.provideService(HostProcess.Environment, {
+          HOME: home,
+          XDG_STATE_HOME: home,
+          T3CODE_CODEX_LAUNCH_ARGS: "--oss",
+        }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
       );

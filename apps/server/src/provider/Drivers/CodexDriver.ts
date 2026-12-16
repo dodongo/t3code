@@ -41,7 +41,11 @@ import {
   probeCodexUsageLimits,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
-import { codexExecLaunchArgs, resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import {
+  codexExecLaunchArgs,
+  codexInstanceLaunchEnvironment,
+  resolveCodexLaunchArgs,
+} from "../codexLaunchArgs.ts";
 import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
@@ -83,6 +87,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+const encodeCatalogPath = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
@@ -227,8 +232,11 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* withVendorCliInstallPath(
-      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
+    const processEnv = codexInstanceLaunchEnvironment(
+      instanceId,
+      yield* withVendorCliInstallPath(
+        yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
+      ),
     );
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig =
@@ -357,11 +365,9 @@ export const CodexDriver: ProviderDriver<
             return value && /^model_catalog_json\s*=/u.test(value) ? [value] : [];
           });
           const catalogReady =
-            !processEnv.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
             overrides.length === 1 &&
             overrides[0] ===
-              `model_catalog_json=` +
-                Schema.encodeSync(Schema.fromJsonString(Schema.String))(stackCatalog) &&
+              `model_catalog_json=${yield* encodeCatalogPath(stackCatalog).pipe(Effect.orDie)}` &&
             (yield* fileSystem.stat(stackCatalog).pipe(Effect.option)).pipe(
               Option.exists((info) => info.type === "File" && info.size > 0),
             );
@@ -369,7 +375,7 @@ export const CodexDriver: ProviderDriver<
             (model) => !model.isCustom && model.slug === "gpt-6.3-astra",
           );
           const message = !catalogReady
-            ? "Codex Stack's isolated model catalog is not ready. Run Codex Stack setup and remove any T3CODE_CODEX_LAUNCH_ARGS override."
+            ? "Codex Stack's isolated model catalog is not ready. Run Codex Stack setup after signing in."
             : astra.length !== 1 ||
                 !astra[0]?.capabilities?.optionDescriptors?.some(
                   (descriptor) =>
