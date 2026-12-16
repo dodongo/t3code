@@ -3977,7 +3977,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             liveLike: true,
             environment: {
               ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: guard } : {}),
-              ...(liveSessionId === undefined ? {} : { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId }),
+              ...(liveSessionId === undefined
+                ? {}
+                : { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId }),
             },
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
