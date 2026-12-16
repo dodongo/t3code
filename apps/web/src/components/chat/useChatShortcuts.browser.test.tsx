@@ -16,7 +16,6 @@ import { userEvent } from "vite-plus/test/browser";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
-  isMacPlatform,
 } from "@t3tools/shared/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, OwnerWindowContext } from "~/lib/ownerWindow";
@@ -566,7 +565,6 @@ it("consumes bare Escape when dismissing a live citation before stopping the run
 });
 
 it("steps find matches with Mod+G and Mod+Shift+G from the find input", async () => {
-  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
   const steps: number[] = [];
   await using screen = await render(
     <ThreadFindBar
@@ -588,8 +586,8 @@ it("steps find matches with Mod+G and Mod+Shift+G from the find input", async ()
   );
   await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
 
-  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
-  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  await userEvent.keyboard("{Control>}g{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
 
   expect(steps).toEqual([1, -1]);
 });
@@ -597,9 +595,7 @@ it("steps find matches with Mod+G and Mod+Shift+G from the find input", async ()
 function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
   useChatShortcuts({
     enabled: true,
-    keybindings: compileResolvedKeybindingsConfig([
-      { key: "mod+shift+g", command: "composer.branch" },
-    ]),
+    keybindings: [ctrl("g", "composer.branch", true)],
     scriptKeybindings: [],
     getShortcutContext: () => shortcutContext,
     threadFindActive: true,
@@ -638,24 +634,23 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
 
 it("lets the find input take Mod+Shift+G before the branch picker binding", async () => {
   const branchOpens: string[] = [];
-  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
   const steps: number[] = [];
   await using screen = await render(
     <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,
     options,
   );
   await userEvent.click(screen.getByRole("searchbox", { name: "Find in thread" }));
-  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   expect(steps).toEqual([-1]);
   expect(branchOpens).toEqual([]);
 
   await userEvent.click(screen.getByRole("button", { name: "Previous match" }));
   steps.length = 0;
-  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   expect(branchOpens).toEqual(["open"]);
 
   await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
-  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   expect(steps).toEqual([]);
   expect(branchOpens).toEqual(["open", "open"]);
 });

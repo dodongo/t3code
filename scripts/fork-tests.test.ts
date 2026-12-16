@@ -87,7 +87,9 @@ describe("skipPattern", () => {
       skipPattern([{ file: "a.test.ts", test: "fails (on macOS)", reason: "upstream" }]),
     );
     assert.isFalse(pattern.test("suite fails (on macOS)"));
+    assert.isFalse(pattern.test("suite\nwith a multiline name fails (on macOS)"));
     assert.isTrue(pattern.test("suite passes"));
+    assert.isTrue(pattern.test("suite\nwith a multiline name passes"));
   });
 });
 

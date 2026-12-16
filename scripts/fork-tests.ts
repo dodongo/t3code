@@ -100,7 +100,7 @@ function escapeRegExp(text: string): string {
 
 /** A vitest `-t` pattern that matches every test except the skipped ones. */
 export function skipPattern(skips: ReadonlyArray<SyncSkip>): string {
-  return `^(?!.*(?:${skips.map((skip) => escapeRegExp(skip.test)).join("|")})).*$`;
+  return `^(?![\\s\\S]*(?:${skips.map((skip) => escapeRegExp(skip.test)).join("|")}))[\\s\\S]*$`;
 }
 
 /** The environment for the test run, without ambient GitHub credentials. */

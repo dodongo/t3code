@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "file": "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx",
+    "test": "steps find matches with Mod+G and Mod+Shift+G from the find input",
+    "reason": "Fails unchanged on the clean v0.1.17-nightly.20261216.6316 tag on macOS: the test sends Control, but thread-find shortcuts use Meta on macOS."
+  },
+  {
+    "file": "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx",
+    "test": "lets the find input take Mod+Shift+G before the branch picker binding",
+    "reason": "Fails unchanged on the clean v0.1.17-nightly.20261216.6316 tag on macOS: the test sends Control, but thread-find shortcuts use Meta on macOS."
+  }
+]
