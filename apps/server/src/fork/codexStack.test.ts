@@ -127,6 +127,31 @@ describe("codexStack", () => {
       if (!stack) throw new Error("missing profile");
       const loaded = stack.params(input);
       expect(stack.needsReload(loaded, stack.params(input))).toBe(false);
+      const explicit = stack.params({
+        ...input,
+        modelSelection: { model: "gpt-6-astra" },
+        reasoningEffort: "medium",
+      });
+      expect(stack.needsReload(loaded, explicit, true)).toBe(false);
+      expect(stack.needsReload(undefined, explicit, true)).toBe(true);
+      const omitted = stack.params({ ...input, reasoningEffort: undefined });
+      expect(stack.needsReload(explicit, omitted)).toBe(true);
+      expect(stack.needsReload(explicit, omitted, true)).toBe(true);
+      for (const patch of [
+        { mcpSession: undefined },
+        { mcpSession: { ...mcpSession, endpoint: "http://127.0.0.1:1234/other" } },
+        { mcpSession: { ...mcpSession, authorizationHeader: "Bearer rotated" } },
+        { runtimePolicy: { ...runtimePolicy, instructions: "changed" } },
+        { runtimePolicy: { ...runtimePolicy, cwd: "/other" } },
+        { runtimePolicy: { ...runtimePolicy, deniedSkills: ["new"] } },
+      ])
+        expect(
+          stack.needsReload(
+            loaded,
+            stack.params({ ...input, reasoningEffort: "medium", ...patch }),
+            true,
+          ),
+        ).toBe(true);
       for (const patch of [
         { reasoningEffort: "medium" },
         { mcpSession: { ...mcpSession, authorizationHeader: "Bearer rotated" } },

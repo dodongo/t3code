@@ -49,11 +49,21 @@ interface Binding {
   readonly config: Readonly<Record<string, Schema.Json>>;
 }
 const sameConfig = Schema.toEquivalence(Schema.Json);
-const needsReload = (loaded: Binding | undefined, next: Binding) =>
-  !loaded ||
-  loaded.cwd !== next.cwd ||
-  loaded.developerInstructions !== next.developerInstructions ||
-  !sameConfig(loaded.config, next.config);
+const needsReload = (loaded: Binding | undefined, next: Binding, turnOverridesEffort = false) => {
+  if (
+    !loaded ||
+    loaded.cwd !== next.cwd ||
+    loaded.developerInstructions !== next.developerInstructions
+  ) {
+    return true;
+  }
+  if (!turnOverridesEffort || typeof next.config.model_reasoning_effort !== "string") {
+    return !sameConfig(loaded.config, next.config);
+  }
+  const { model_reasoning_effort: _loadedEffort, ...loadedConfig } = loaded.config;
+  const { model_reasoning_effort: _nextEffort, ...nextConfig } = next.config;
+  return !sameConfig(loadedConfig, nextConfig);
+};
 
 const sessionVariable = "CODEX_AGENT_STACK_SESSION_ID";
 const servers = JSON.stringify({

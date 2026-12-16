@@ -968,6 +968,39 @@ describe("CodexAdapter Stack lifecycle", () => {
         "env.T3_MCP_BEARER_TOKEN": "synthetic-source",
       });
       assert.deepEqual(codemodeBindingOf(resume[1]?.params), codemodeBindingOf(forkParams));
+
+      const resumedFork = { ...fork, appThreadId: targetId };
+      const beforeTurn = controller.requests().length;
+      yield* harness.session.startTurn({
+        appThread: { ...thread.appThread, id: targetId, activeProviderThreadId: fork.id },
+        threadId: targetId,
+        runId: RunId.make("run-stack-fork"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make("attempt-stack-fork"),
+        rootNodeId: NodeId.make("root-stack-fork"),
+        providerThread: resumedFork,
+        message: AdapterHarness.turnMessage("Forked work", {
+          messageId: MessageId.make("message-stack-fork"),
+        }),
+        modelSelection: { ...modelSelection, options: [{ id: "reasoningEffort", value: "high" }] },
+        runtimePolicy,
+      });
+      const forkTurn = controller
+        .requests()
+        .slice(beforeTurn)
+        .filter(({ method }) =>
+          [...loadMethods, "thread/unsubscribe", "turn/start"].includes(method),
+        );
+      assert.deepEqual(
+        forkTurn.map(({ method }) => method),
+        ["turn/start"],
+      );
+      assert.deepNestedInclude(forkTurn[0]?.params, {
+        threadId: fork.nativeThreadRef?.nativeId,
+        effort: "high",
+        "collaborationMode.settings.reasoning_effort": "high",
+      });
     }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
   );
 
@@ -1166,6 +1199,187 @@ describe("CodexAdapter Stack lifecycle", () => {
       assert.equal(turnParams.model, slug);
       assert.strictEqual(turnParams.effort, effort);
       assert.strictEqual(turnParams.collaborationMode?.settings?.reasoning_effort, effort);
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect.each([
+    { load: "start", loadedEffort: undefined },
+    { load: "start", loadedEffort: "low" },
+    { load: "resume", loadedEffort: "low" },
+  ] as const)(
+    "keeps the Stack MCP binding for explicit turns after $load with effort $loadedEffort",
+    ({ load, loadedEffort }) =>
+      Effect.gen(function* () {
+        const scenario = `stack-turn-effort-${load}-${loadedEffort ?? "omitted"}`;
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.set(credential(threadId, "synthetic-source"));
+        const select = (model: string, effort?: string): ModelSelection => ({
+          instanceId,
+          model,
+          ...(effort === undefined ? {} : { options: [{ id: "reasoningEffort", value: effort }] }),
+        });
+        let turnAttempts = 0;
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario,
+          runtime: { ...runtime, modelSelection: select("gpt-5.4", loadedEffort) },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (load === "resume" && turnAttempts++ === 0) {
+                  const error = {
+                    message: "Selected model is at capacity. Please try a different model.",
+                    codexErrorInfo: "serverOverloaded",
+                  };
+                  yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
+                  return yield* controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: "failed",
+                    error,
+                  });
+                }
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, _params, _controller, fallback) => {
+              if (method === "config/read")
+                return Effect.succeed({ config: readyConfig, origins: {} });
+              if (method === "thread/unsubscribe") return Effect.succeed({ status: "notLoaded" });
+              return fallback();
+            },
+          },
+        });
+        const lifecycle = () =>
+          controller
+            .requests()
+            .filter(({ method }) =>
+              [...loadMethods, "thread/unsubscribe", "turn/start"].includes(method),
+            );
+        if (load === "resume") {
+          yield* harness.session.unloadThread!({
+            providerThread: thread.currentProviderThread(),
+            awaitClosed: true,
+          });
+          yield* thread.resume();
+          assert.equal(lifecycle().at(-1)?.method, "thread/resume");
+        }
+        for (const [model, effort] of [
+          ["gpt-5.4", "high"],
+          ["gpt-6-astra", "medium"],
+        ] as const) {
+          const before = lifecycle().length;
+          const retries = load === "resume" && turnAttempts === 0;
+          const turn = yield* thread.startTurn("Explicit", {
+            modelSelection: select(model, effort),
+          });
+          if (retries) {
+            yield* harness.awaitEventOf(
+              "turn_item.updated",
+              (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
+            );
+            yield* TestClock.adjust("2 seconds");
+          }
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          const requests = lifecycle().slice(before);
+          assert.deepEqual(
+            requests.map(({ method }) => method),
+            retries ? ["turn/start", "turn/start"] : ["turn/start"],
+          );
+          for (const request of requests) {
+            assert.deepNestedInclude(request.params, {
+              model,
+              effort,
+              "collaborationMode.settings.model": model,
+              "collaborationMode.settings.reasoning_effort": effort,
+            });
+          }
+        }
+        const beforeOmitted = lifecycle().length;
+        yield* thread.turn("Omitted", { modelSelection: select("gpt-6-astra") });
+        const omitted = lifecycle().slice(beforeOmitted);
+        assert.deepEqual(
+          omitted.map(({ method }) => method),
+          ["thread/unsubscribe", "thread/resume", "turn/start"],
+        );
+        assert.deepEqual(
+          codemodeBindingOf(omitted[1]?.params),
+          codemodeBindingOf(lifecycle()[0]?.params),
+        );
+        assert.notNestedProperty(omitted[1]?.params, "config.model_reasoning_effort");
+        assert.notProperty(omitted[2]?.params, "effort");
+        assert.notNestedProperty(omitted[2]?.params, "collaborationMode.settings.reasoning_effort");
+
+        const beforeRepeatedOmitted = lifecycle().length;
+        yield* thread.turn("Still omitted", { modelSelection: select("gpt-6-astra") });
+        assert.deepEqual(
+          lifecycle()
+            .slice(beforeRepeatedOmitted)
+            .map(({ method }) => method),
+          ["turn/start"],
+        );
+
+        yield* sessions.set(credential(threadId, "rotated"));
+        const beforeRotated = lifecycle().length;
+        yield* thread.turn("Rotated", { modelSelection: select("gpt-6-astra", "high") });
+        const rotated = lifecycle().slice(beforeRotated);
+        assert.deepEqual(
+          rotated.map(({ method }) => method),
+          ["thread/unsubscribe", "thread/resume", "turn/start"],
+        );
+        assert.deepNestedInclude(codemodeBindingOf(rotated[1]?.params), {
+          "env.T3_MCP_BEARER_TOKEN": "rotated",
+        });
+
+        const beforePlan = lifecycle().length;
+        yield* thread
+          .turn("Plan must not receive scoped tools", {
+            modelSelection: select("gpt-6-astra", "medium"),
+            runtimePolicy: { interactionMode: "plan" },
+          })
+          .pipe(Effect.exit);
+        assert.lengthOf(lifecycle(), beforePlan);
+      }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect("reloads for an effort change when native Stack effort pinning is enabled", () =>
+    Effect.gen(function* () {
+      const scenario = "stack-turn-effort-pinned";
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set(credential(threadId, "synthetic-source"));
+      const { controller, thread } = yield* openCodexHarness({
+        scenario,
+        runtime,
+        client: {
+          onRequest: (method, _params, _controller, fallback) => {
+            if (method === "config/read") {
+              return Effect.succeed({
+                config: {
+                  ...readyConfig,
+                  features: { ...readyConfig.features, reasoning_effort_override: true },
+                },
+                origins: {},
+              });
+            }
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "notLoaded" });
+            return fallback();
+          },
+        },
+      });
+      const start = controller.requests().find(({ method }) => method === "thread/start");
+      const before = controller.requests().length;
+      yield* thread.turn("Pinned", {
+        modelSelection: { ...modelSelection, options: [{ id: "reasoningEffort", value: "high" }] },
+      });
+      const requests = controller.requests().slice(before);
+      const resume = requests.find(({ method }) => method === "thread/resume");
+      assert.deepEqual(codemodeBindingOf(resume?.params), codemodeBindingOf(start?.params));
+      assert.nestedPropertyVal(resume?.params, "config.model_reasoning_effort", "high");
+      assert.nestedPropertyVal(
+        requests.find(({ method }) => method === "turn/start")?.params,
+        "effort",
+        "high",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
   );
 
