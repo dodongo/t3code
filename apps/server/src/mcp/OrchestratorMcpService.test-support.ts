@@ -38,10 +38,10 @@ export const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
 export const parentThreadId = ThreadId.make("thread:mcp-providers-parent");
 export const childThreadId = ThreadId.make("thread:mcp-providers-child");
 export const parentRunId = RunId.make("run:mcp-providers-parent");
-export const parentNodeId = NodeId.make("node:mcp-providers-root");
+const parentNodeId = NodeId.make("node:mcp-providers-root");
 export const taskId = NodeId.make("node:mcp-providers-task");
 export const projectId = ProjectId.make("project:mcp-providers");
-export const codexInstanceId = ProviderInstanceId.make("codex");
+const codexInstanceId = ProviderInstanceId.make("codex");
 export const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 
 export const scope: McpInvocationScope = {

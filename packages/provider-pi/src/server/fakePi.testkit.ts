@@ -24,12 +24,12 @@ import type { PiRpcRecord } from "./rpc.ts";
 const decodeJsonLine = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonLine = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-export const PI_INSTANCE_ID = ProviderInstanceId.make("pi");
-export const FAKE_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/0001_abc.jsonl";
+const PI_INSTANCE_ID = ProviderInstanceId.make("pi");
+const FAKE_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/0001_abc.jsonl";
 /** Deliberately outside the valid pid range so a group-kill can never land. */
 const FAKE_PID = 999_999_999;
 /** Pi 1.4.0 rejects every prompt while compaction runs, including steers. */
-export const PI_COMPACTING_PROMPT_ERROR =
+const PI_COMPACTING_PROMPT_ERROR =
   "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.";
 
 export const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
@@ -61,7 +61,7 @@ export const sessionMessage = (
   message: { role, content: [] },
 });
 
-export const recordedIdleState = (sessionFile: string) => ({
+const recordedIdleState = (sessionFile: string) => ({
   thinkingLevel: "high",
   isStreaming: false,
   isCompacting: false,
@@ -74,7 +74,7 @@ export const recordedIdleState = (sessionFile: string) => ({
   pendingMessageCount: 0,
 });
 
-export const makeFakeChildHandle = (
+const makeFakeChildHandle = (
   overrides: Partial<Parameters<typeof ChildProcessSpawner.makeHandle>[0]> = {},
 ) =>
   ChildProcessSpawner.makeHandle({
@@ -95,11 +95,6 @@ export const makeFakeChildHandle = (
 
 const defined = (r: PiRpcRecord): PiRpcRecord =>
   Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined));
-
-export const textResult = (text: string, extra?: PiRpcRecord) => ({
-  content: [{ type: "text", text }],
-  ...extra,
-});
 
 const ui = (method: string, extra: PiRpcRecord): PiRpcRecord =>
   defined({ type: "extension_ui_request", method, ...extra });
