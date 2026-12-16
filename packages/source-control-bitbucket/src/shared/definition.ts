@@ -1,5 +1,6 @@
 import {
   makeProviderSettingsSchema,
+  type RepositoryIdentity,
   SettingsSecretValue,
   SourceControlProviderKind,
   TrimmedString,
@@ -29,10 +30,58 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/src\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
 
+export function isServerHost(host: string): boolean {
+  return (
+    host.length <= 253 &&
+    host !== "bitbucket.org" &&
+    !host.endsWith(".bitbucket.org") &&
+    host.split(".").includes("bitbucket") &&
+    host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label)) &&
+    URL.parse(`https://${host}/`)?.hostname === host
+  );
+}
+
+export function serverRepositoryPath(repository: string): string | null {
+  const match = /^(?:scm\/)?([a-z0-9][a-z0-9_-]*)\/([a-z0-9_-][a-z0-9._-]*)$/iu.exec(repository);
+  return match ? `projects/${match[1]!.toUpperCase()}/repos/${match[2]}` : null;
+}
+
+function parsePullRequest(url: URL) {
+  if (!isBitbucketHost(url.hostname)) return null;
+  const match = /^\/projects\/([^/]+)\/repos\/([^/]+)\/pull-requests\/(\d+)(?:\/|$)/u.exec(
+    url.pathname,
+  );
+  if (!match) return parseChangeRequestPath(url, CHANGE_REQUEST_PATH);
+  const repository = `${match[1]}/${match[2]}`.toLowerCase();
+  const number = Number(match[3]);
+  const path = serverRepositoryPath(repository);
+  if (
+    !isServerHost(url.host) ||
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    !path ||
+    !Number.isSafeInteger(number) ||
+    number < 1
+  )
+    return null;
+  return {
+    host: url.host,
+    authority: url.host,
+    repository,
+    number,
+    repositoryUrl: `${url.origin}/${path}`,
+  };
+}
+
 // Bitbucket Cloud clones over SSH from these hosts but names every repository on `bitbucket.org`.
 const CLOUD_SSH_HOST_KEY = /^(?:alt)?ssh\.bitbucket\.org\/([^/]+\/[^/]+)$/u;
 
 function canonicalRepositoryKey(key: string): string | null {
+  const [host, prefix, project, slug, extra] = key.split("/");
+  if (host && isServerHost(host) && prefix === "scm" && project && slug && !extra) {
+    return `${host}/${project}/${slug}`;
+  }
   const repository = CLOUD_SSH_HOST_KEY.exec(key)?.[1];
   return repository === undefined ? null : `bitbucket.org/${repository}`;
 }
@@ -47,6 +96,15 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
 ): Identity {
   const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
+}
+
+function repositorySelector({
+  displayName,
+  owner,
+  name,
+}: Pick<RepositoryIdentity, "displayName" | "owner" | "name">) {
+  const repository = displayName || (owner && name ? `${owner}/${name}` : null);
+  return repository?.replace(/^scm\/(?=[^/]+\/[^/]+$)/u, "") ?? null;
 }
 
 function isBitbucketHost(hostname: string): boolean {
@@ -94,6 +152,11 @@ const secret = (annotations: Schema.Annotations.Key<SettingsSecretValue>) =>
 
 export const settings = makeProviderSettingsSchema(
   {
+    serverCredential: secret({
+      title: "Bitbucket Server / Data Center (read only)",
+      description:
+        "Enter hostname:token, for example bitbucket.example.com:your-token. Use a personal HTTP access token with repository read access. HTTPS only.",
+    }),
     accessToken: secret({
       title: "Access token",
       description:
@@ -112,7 +175,7 @@ export const settings = makeProviderSettingsSchema(
       },
     }),
   },
-  { order: ["accessToken", "email", "apiToken"] },
+  { order: ["accessToken", "email", "apiToken", "serverCredential"] },
 );
 export type BitbucketSettings = typeof settings.Type;
 
@@ -134,12 +197,16 @@ export const definition = defineSourceControl({
   // The signed-in account does not identify a workspace.
   newRepositoryOwner: () => null,
   defaultCloneTransport: "ssh",
-  changeRequestUrl: ({ host, repository, number, webUrl }) =>
-    webUrl
+  changeRequestUrl: ({ host, repository, number, webUrl }) => {
+    if (isServerHost(host)) {
+      const path = serverRepositoryPath(repository);
+      return path ? `https://${host}/${path}/pull-requests/${number}` : null;
+    }
+    return webUrl
       ? changeRequestUrlBelow(webUrl, `pull-requests/${number}`)
-      : `https://${host}/${repository}/pull-requests/${number}`,
-  parseChangeRequestUrl: (url) =>
-    isBitbucketHost(url.hostname) ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH) : null,
+      : `https://${host}/${repository}/pull-requests/${number}`;
+  },
+  parseChangeRequestUrl: parsePullRequest,
   commitUrl: (input) => buildCommitUrl(input, "commits"),
   parseCommitUrl: (url) =>
     isBitbucketHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
@@ -161,11 +228,7 @@ export const definition = defineSourceControl({
   checkoutCommandArgument: () => null,
   isChangeRequestReference: (reference) => {
     const url = parseUrl(reference);
-    return (
-      url !== null &&
-      isBitbucketHost(url.hostname) &&
-      parseChangeRequestPath(url, CHANGE_REQUEST_PATH) !== null
-    );
+    return url !== null && parsePullRequest(url) !== null;
   },
   checkoutChangeRequestHost: () => null,
   // Cloud also clones from `ssh.bitbucket.org` and `altssh.bitbucket.org`.
@@ -177,11 +240,12 @@ export const definition = defineSourceControl({
         : null,
   repositoryKeyFromRemote,
   canonicalRepositoryKey,
+  repositorySelector,
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);
     return isChangeRequestInProjectRepository(
       projectChangeRequestHost(identity, KIND),
-      identity,
+      { ...identity, displayName: repositorySelector(identity) ?? "" },
       link,
     );
   },

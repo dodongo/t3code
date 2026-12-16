@@ -4,7 +4,8 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import { describe, expect, it } from "vite-plus/test";
 
-import { definition } from "./definition.ts";
+import { isSecretSetting } from "@t3tools/contracts";
+import { definition, settings } from "./definition.ts";
 
 const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
@@ -26,6 +27,44 @@ describe("Bitbucket change request URLs", () => {
       number: 6,
     });
   });
+});
+
+it("keeps the host binding and Server token together in a secret field", () => {
+  expect(isSecretSetting(settings.fields.serverCredential)).toBe(true);
+});
+
+it("matches Server links with SSH and HTTPS clone identities", () => {
+  const registry = makeSourceControlDefinitionRegistry([definition]);
+  const host = "bitbucket.example.test";
+  const url = `https://${host}/projects/TEAM/repos/widgets/pull-requests/17`;
+  const link = parse(`${url}/overview`)!;
+  expect(link).toMatchObject({ host, repository: "team/widgets", number: 17 });
+  expect(definition.changeRequestUrl(link)).toBe(url);
+  for (const remoteUrl of [
+    `ssh://${host}/team/widgets.git`,
+    `https://${host}/scm/team/widgets.git`,
+  ]) {
+    const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
+    expect(canonicalKey).toBe(`${host}/team/widgets`);
+    expect(
+      definition.isChangeRequestInRepository(
+        {
+          canonicalKey,
+          displayName: remoteUrl.startsWith("https:") ? "scm/team/widgets" : "team/widgets",
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+        },
+        link,
+      ),
+    ).toBe(true);
+  }
+  for (const origin of [
+    `http://${host}`,
+    `https://${host}:8443`,
+    `https://name@${host}`,
+    "https://bitbucket.org",
+  ]) {
+    expect(parse(`${origin}/projects/TEAM/repos/widgets/pull-requests/17`)).toBeNull();
+  }
 });
 
 describe("Bitbucket remotes", () => {

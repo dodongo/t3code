@@ -8,6 +8,7 @@ import type {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { compactCommandError } from "./compactCommand.ts";
 import type { makeCodexStack } from "./codexStack.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
@@ -27,6 +28,12 @@ import type { DeviceClient } from "../device/DeviceClient.ts";
 export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal", {
   message: Schema.String,
 }) {}
+
+export class PullRequestHooks extends Context.Service<PullRequestHooks, PullRequestProviderApi>()(
+  "t3/fork/ForkHooks/PullRequestHooks",
+) {
+  static readonly current = Effect.map(Effect.serviceOption(this), Option.getOrUndefined);
+}
 
 interface ForkHooksShape {
   readonly compactCommandError?: typeof compactCommandError;

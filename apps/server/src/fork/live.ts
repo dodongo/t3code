@@ -22,6 +22,7 @@ import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 export { layerInlineResults } from "./mcp/inlineResults.ts";
 export { layerVoice } from "./voice.ts";
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
+export { layer as layerHostPullRequests } from "./vcs/BitbucketServerPullRequests.ts";
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";
 export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 

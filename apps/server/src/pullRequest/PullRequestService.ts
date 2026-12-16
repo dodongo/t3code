@@ -1228,7 +1228,7 @@ const make = Effect.gen(function* () {
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
         else projectIds.push(project.id);
       }
-      const registered = yield* registry.get(kind);
+      const registered = yield* registry.get(kind, host);
       const api = registered?.servesHost?.(host) === false ? null : registered;
       if (api !== null) {
         const roots = viewerRoots.get(host);
@@ -1388,7 +1388,8 @@ const make = Effect.gen(function* () {
             if (route === undefined) {
               return Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
-                const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
+                const api =
+                  publicHost === undefined ? null : yield* registry.get(publicHost.kind, host);
                 if (publicHost !== undefined && api?.readsPublicHostWithoutCheckout) {
                   const selected = yield* projects.getShell(ref.projectId).pipe(
                     Effect.mapError(
@@ -1417,7 +1418,7 @@ const make = Effect.gen(function* () {
                 }
                 const owner =
                   publicHost ?? sourceControlDefinitions.findByRepositoryKey(referenceKey);
-                const readable = owner === undefined ? null : yield* registry.get(owner.kind);
+                const readable = owner === undefined ? null : yield* registry.get(owner.kind, host);
                 if (
                   readable !== null &&
                   !readable.readsPublicHostWithoutCheckout &&
@@ -1558,7 +1559,7 @@ const make = Effect.gen(function* () {
         ReadonlyArray<string>,
         boolean,
       ];
-      return registry.get(kind).pipe(
+      return registry.get(kind, host).pipe(
         Effect.flatMap((registered) => {
           if (registered === null) {
             return Effect.die(new Error(`Missing pull request provider: ${kind}`));
@@ -2075,7 +2076,7 @@ const make = Effect.gen(function* () {
     const host = input.host.toLowerCase();
     const { supported } = yield* listWorkspaceProjects({ host });
     const project = supported.find((candidate) => candidate.api.getRoutingIdentity !== undefined);
-    const api = project === undefined ? null : yield* registry.get(project.api.kind);
+    const api = project === undefined ? null : yield* registry.get(project.api.kind, host);
     if (project === undefined || api?.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }
@@ -2098,7 +2099,7 @@ const make = Effect.gen(function* () {
         detail: "The signed-in account could not be verified before starting the operation.",
       });
     const project = yield* requireProject(input).pipe(Effect.mapError(rejected));
-    const api = yield* registry.get(project.api.kind);
+    const api = yield* registry.get(project.api.kind, project.host);
     if (
       api?.withVerifiedCredential === undefined ||
       input.host?.toLowerCase() !== project.host.toLowerCase()
@@ -2119,7 +2120,7 @@ const make = Effect.gen(function* () {
 
   const routing = Effect.fn("PullRequestService.routing")(function* (input: PullRequestRef) {
     const project = yield* requireProject(input);
-    const api = yield* registry.get(project.api.kind);
+    const api = yield* registry.get(project.api.kind, project.host);
     if (api?.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }

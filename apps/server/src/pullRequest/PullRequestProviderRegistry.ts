@@ -3,13 +3,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { SourceControlProviderKind } from "@t3tools/contracts";
 
+import { PullRequestHooks } from "../fork/ForkHooks.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class PullRequestProviderRegistry extends Context.Service<
   PullRequestProviderRegistry,
   {
-    readonly get: (kind: SourceControlProviderKind) => Effect.Effect<PullRequestProviderApi | null>;
+    readonly get: (
+      kind: SourceControlProviderKind,
+      host: string,
+    ) => Effect.Effect<PullRequestProviderApi | null>;
     readonly loaded: () => ReadonlyArray<PullRequestProviderApi>;
   }
 >()("t3/pullRequest/PullRequestProviderRegistry") {}
@@ -27,11 +31,17 @@ export function fromProviders(
 /** @public */
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  const server = yield* PullRequestHooks.current;
   return PullRequestProviderRegistry.of({
-    get: Effect.fn("PullRequestProviderRegistry.get")((kind) =>
-      drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
+    get: Effect.fn("PullRequestProviderRegistry.get")((kind, host) =>
+      server?.kind === kind && server.servesHost?.(host)
+        ? Effect.succeed(server)
+        : drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
     ),
-    loaded: () => drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),
+    loaded: () => [
+      ...drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),
+      ...(server ? [server] : []),
+    ],
   });
 });
 
