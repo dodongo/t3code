@@ -1,5 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { CodexSettings, EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import {
+  CommandId,
+  CodexSettings,
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -180,6 +187,14 @@ describe("codexStack", () => {
     [
       "thread:delegated-task:command%3Amcp%3A0bf43c28-05ff-474e-b104-b5652a85afba%3Adelegate-task%3A02dabe20-9f22-4544-9a61-f282adca226f",
       "t3-b075a183c8300cc693ac934c1331b783e62af0f706e98b10ffbc87d6253f4449",
+    ],
+    [
+      derive.delegatedTaskThread({ commandId: CommandId.make("command:mcp:review~2") }),
+      "t3-e6c98baeb74054ae062f65df3324c8eb685085fefb5f6f00a6b1ba9d0fe7d6be",
+    ],
+    [
+      "thread:mcp:ns:!~*'()" + "x".repeat(530) + ":0",
+      "t3-77536ccdba32bc87ac214d33be9645c5244be013d806ffb43d601a0dc389d354",
     ],
     [
       "mcp:cc592698-7441-4afc-97c7-a8f280d6f7ab",

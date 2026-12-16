@@ -1,7 +1,8 @@
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import type { CodexSettings, ThreadId } from "@t3tools/contracts";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
 import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
@@ -197,8 +198,7 @@ export const makeCodexStack = Path.Path.pipe(
     const params = (input: ThreadInput) => {
       const { threadId, runtimePolicy: policy, mcpSession: session } = input;
       const tools = session?.tools;
-      const structuredId =
-        threadId !== null && /^(?:mcp:|thread:delegated-task:)[\w.:%-]{1,512}$/.test(threadId);
+      const structuredId = threadId !== null && /^(?:mcp|thread):[\w.:%!~*'()-]+$/.test(threadId);
       const scopedRole = codexStackRoleEnvironment(
         policy?.delegationProfile,
         policy?.environment,
@@ -245,7 +245,9 @@ export const makeCodexStack = Path.Path.pipe(
             ...scopedRole,
             HOME: profile.home,
             XDG_STATE_HOME: profile.stateHome,
-            [sessionVariable]: structuredId ? `t3-${hashTelemetryId(threadId)}` : threadId,
+            [sessionVariable]: structuredId
+              ? `t3-${Hex.encode(sha256(new TextEncoder().encode(threadId)))}`
+              : threadId,
             T3CODE_THREAD_ID: threadId,
             T3_MCP_URL: session.endpoint,
             T3_MCP_BEARER_TOKEN: session.authorizationHeader.slice(7),
