@@ -14556,11 +14556,6 @@
   "93669c27085bcbad": "Użyj opcji Skonfiguruj w inny sposób.",
   "9368ba432b822921": "Nie udało się skonfigurować rozszerzenia",
   "936b24e87270b744": "Nightly",
-  "93778e270575cf6e": [
-    "Nie przeniesiono żadnych wątków. Poczekaj, aż ",
-    ["title"],
-    " zakończy bieżącą pracę."
-  ],
   "9381a2b46133f58b": "Wysokość viewportu",
   "9381c8db61c7b0d4": ["Zatrzymano ", ["program"]],
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
@@ -24115,6 +24110,7 @@
   "f0f10661820bdfea": "Skopiowano",
   "f0f60d747f7bcd07": "Nie udało się zaktualizować zgłoszenia",
   "f1002e7e5d33605c": "Użyj zamiast tego kodu logowania",
+  "f1014059f64041ef": "Przeniesienie w razie potrzeby zatrzymuje trwającą pracę.",
   "f1026d907399cab9": "Otwórz subagenta",
   "f1057208d1899124": "uśpij gotowe ustawienia czasy później dziś wieczorem jutro w przyszłym tygodniu przypomnij",
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",

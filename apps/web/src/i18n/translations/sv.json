@@ -13589,11 +13589,6 @@
   "93669c27085bcbad": "Använd Konfigurera på annat sätt.",
   "9368ba432b822921": "Kunde inte konfigurera tillägget",
   "936b24e87270b744": "Nightly",
-  "93778e270575cf6e": [
-    "Inga trådar flyttades. Vänta tills ",
-    ["title"],
-    " har slutfört sitt pågående arbete."
-  ],
   "9381a2b46133f58b": "Visningsytans höjd",
   "9381c8db61c7b0d4": ["Stoppade ", ["program"]],
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
@@ -22361,6 +22356,7 @@
   "f0f10661820bdfea": "Kopierat",
   "f0f60d747f7bcd07": "Ärendet kunde inte uppdateras",
   "f1002e7e5d33605c": "Använd en inloggningskod i stället",
+  "f1014059f64041ef": "Flytten stoppar pågående arbete vid behov.",
   "f1026d907399cab9": "Öppna subagent",
   "f1057208d1899124": "snooza förval tider senare i kväll i morgon nästa vecka påminn snooze",
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",

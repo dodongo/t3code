@@ -26,12 +26,6 @@ type GroupThread = Pick<
   | "worktreePath"
   | "archivedAt"
   | "deletedAt"
-  | "status"
-  | "activeRunId"
-  | "activityRunStatus"
-  | "pendingRuntimeRequest"
-  | "pendingBackgroundTasks"
-  | "runningSubagentCount"
   | "lineage"
   | "handoff"
 >;
@@ -106,20 +100,6 @@ export async function moveThreadGroup<T extends GroupThread>(input: {
       thread.deletedAt === null &&
       (thread.projectId !== input.projectId || thread.worktreePath !== null),
   );
-  const busy = movers.find(
-    (thread) =>
-      thread.pendingRuntimeRequest !== null ||
-      (thread.pendingBackgroundTasks?.length ?? 0) > 0 ||
-      (thread.runningSubagentCount ?? 0) > 0 ||
-      thread.activeRunId !== null ||
-      thread.activityRunStatus != null ||
-      thread.status === "preparing" ||
-      thread.status === "queued" ||
-      thread.status === "starting" ||
-      thread.status === "running" ||
-      thread.status === "waiting",
-  );
-  if (busy) return { _tag: "Busy", thread: busy } as const;
   const unavailable = movers.find(
     (thread) =>
       thread.lineage.relationshipToParent === "subagent" || !threadCanStartHandoff(thread.handoff),

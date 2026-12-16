@@ -13699,11 +13699,6 @@
   "93669c27085bcbad": "Verwende „Anders einrichten“.",
   "9368ba432b822921": "Erweiterung konnte nicht eingerichtet werden",
   "936b24e87270b744": "Nightly",
-  "93778e270575cf6e": [
-    "Keine Threads verschoben. Warte, bis ",
-    ["title"],
-    " seine laufende Arbeit beendet hat."
-  ],
   "9381a2b46133f58b": "Viewport-Höhe",
   "9381c8db61c7b0d4": [["program"], " gestoppt"],
   "93a0de7f3ff8287b": "Nach Updates suchen",
@@ -22574,6 +22569,7 @@
   "f0f10661820bdfea": "Kopiert",
   "f0f60d747f7bcd07": "Das Issue konnte nicht aktualisiert werden",
   "f1002e7e5d33605c": "Stattdessen einen Anmeldecode verwenden",
+  "f1014059f64041ef": "Beim Verschieben werden laufende Vorgänge bei Bedarf gestoppt.",
   "f1026d907399cab9": "Subagent öffnen",
   "f1057208d1899124": "zurückstellen vorlagen zeiten später heute abend morgen nächste woche erinnern",
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",

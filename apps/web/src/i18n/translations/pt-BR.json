@@ -13686,11 +13686,6 @@
   "93669c27085bcbad": "Use Configurar de outra forma.",
   "9368ba432b822921": "Não foi possível configurar a extensão",
   "936b24e87270b744": "Nightly",
-  "93778e270575cf6e": [
-    "Nenhuma conversa foi movida. Aguarde ",
-    ["title"],
-    " terminar o trabalho em andamento."
-  ],
   "9381a2b46133f58b": "Altura da viewport",
   "9381c8db61c7b0d4": [["program"], " interrompido"],
   "93a0de7f3ff8287b": "Verificar atualizações",
@@ -22519,6 +22514,7 @@
   "f0f10661820bdfea": "Copiado",
   "f0f60d747f7bcd07": "Não foi possível atualizar a issue",
   "f1002e7e5d33605c": "Usar um código de login",
+  "f1014059f64041ef": "A movimentação interrompe as tarefas em andamento, se necessário.",
   "f1026d907399cab9": "Abrir subagente",
   "f1057208d1899124": "adiar predefinições horários mais tarde hoje à noite amanhã próxima semana lembrar",
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",

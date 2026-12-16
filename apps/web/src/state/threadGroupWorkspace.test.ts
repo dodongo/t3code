@@ -76,7 +76,7 @@ describe("group workspace move", () => {
         createdAt: now,
       },
     },
-  ] as const)("rejects a known busy member before moving any thread: %j", async (activity) => {
+  ] as const)("moves a busy member through the same move command: %j", async (activity) => {
     const busy = { ...second, ...activity };
     const move = vi.fn(async () => null);
     expect(
@@ -86,7 +86,28 @@ describe("group workspace move", () => {
         threads: [first, busy],
         move,
       }),
-    ).toEqual({ _tag: "Busy", thread: busy });
+    ).toEqual({ _tag: "Complete", moved: 2, failures: [] });
+    expect(move.mock.calls).toEqual([[first], [busy]]);
+  });
+
+  it("preflights every mover before calling move, even with an active earlier member", async () => {
+    const active = { ...first, status: "running" } as const;
+    const subagent = {
+      ...second,
+      lineage: {
+        parentThreadId: first.id,
+        rootThreadId: first.id,
+        relationshipToParent: "subagent",
+      },
+    } as const;
+    const move = vi.fn(async () => null);
+    const result = await moveThreadGroup({
+      groupId: group.id,
+      projectId: destination,
+      threads: [active, subagent],
+      move,
+    });
+    expect(result).toEqual({ _tag: "Unavailable", thread: subagent });
     expect(move).not.toHaveBeenCalled();
   });
 

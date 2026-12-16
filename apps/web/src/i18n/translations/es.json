@@ -13689,11 +13689,6 @@
   "93669c27085bcbad": "Usa Configurar de otra forma.",
   "9368ba432b822921": "No se pudo configurar la extensión",
   "936b24e87270b744": "Nightly",
-  "93778e270575cf6e": [
-    "No se movió ningún hilo. Espera a que ",
-    ["title"],
-    " termine su trabajo en curso."
-  ],
   "9381a2b46133f58b": "Alto del viewport",
   "9381c8db61c7b0d4": ["Se detuvo ", ["program"]],
   "93a0de7f3ff8287b": "Buscar actualizaciones",
@@ -22506,6 +22501,7 @@
   "f0f10661820bdfea": "Copiado",
   "f0f60d747f7bcd07": "No se pudo actualizar la issue",
   "f1002e7e5d33605c": "Usar un código de inicio de sesión",
+  "f1014059f64041ef": "Al mover, se detienen las tareas en curso si es necesario.",
   "f1026d907399cab9": "Abrir subagente",
   "f1057208d1899124": "posponer valores predefinidos horas más tarde esta noche mañana la próxima semana recordar",
   "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
