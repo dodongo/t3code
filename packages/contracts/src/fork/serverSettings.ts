@@ -109,7 +109,10 @@ const DelegationProfile = rejectUnknownProfileFields(
     ...reviewLoopFields,
     timeLimitMinutes: Schema.optional(timeLimitMinutes),
     timeLimitMinutesByModel: Schema.optionalKey(
-      Schema.Record(TrimmedNonEmptyString, timeLimitMinutes),
+      Schema.Record(TrimmedNonEmptyString, timeLimitMinutes).annotate({
+        description:
+          "Minutes by selected model ID, such as gpt-5.4 for openai:gpt-5.4. Omit the vendor prefix.",
+      }),
     ),
     allowedProfiles: Schema.optionalKey(
       Schema.Array(DelegationProfileName).check(Schema.isUnique(), Schema.isMaxLength(256)),

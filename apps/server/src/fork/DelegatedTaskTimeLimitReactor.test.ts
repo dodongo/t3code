@@ -16,6 +16,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderTurn,
@@ -297,6 +298,40 @@ it.effect.each([
           streaming: false,
           createdAt: at,
           updatedAt: at,
+        },
+      });
+      if (scenario === "parent-send") {
+        yield* TestClock.adjust("6 seconds");
+        assert.isEmpty(attempts);
+      }
+      const deliveredAt = yield* DateTime.now;
+      yield* publish({
+        type: "turn-item.updated",
+        ...base(childId),
+        occurredAt: deliveredAt,
+        payload: {
+          id: TurnItemId.make("delivered"),
+          type: "user_message",
+          threadId: childId,
+          runId: run.id,
+          nodeId: rootNodeId,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: deliveredAt,
+          completedAt: deliveredAt,
+          updatedAt: deliveredAt,
+          messageId: MessageId.make("message:mcp:session:thread-send:update"),
+          inputIntent: "queued_turn",
+          senderThreadId: scenario === "parent-send" ? parentId : ThreadId.make("sibling"),
+          createdBy: "agent",
+          creationSource: "mcp",
+          text: "Update the work.",
+          attachments: [],
         },
       });
       yield* TestClock.adjust("4 seconds");

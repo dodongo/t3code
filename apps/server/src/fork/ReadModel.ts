@@ -101,23 +101,28 @@ export class ForkReadModel extends Context.Service<
         latestParentAssignment: Effect.fn("ForkReadModel.latestParentAssignment")(
           function* (threadId, parentThreadId, startedAt) {
             const [message] = yield* sql<{
-              readonly created_at: string;
+              readonly delivered_at: string;
               readonly limitSeconds: number | null;
             }>`
-              SELECT created_at, json_extract(payload_json, '$.timeLimitSeconds') AS limitSeconds
-              FROM orchestration_v2_projection_messages
-              WHERE thread_id = ${threadId}
-                AND role = 'user' AND created_at >= ${DateTime.formatIso(startedAt)}
-                AND (message_id GLOB 'message:mcp:*:thread-send:*' OR message_id GLOB 'message:delegated-task:*')
-                AND json_extract(payload_json, '$.createdBy') = 'agent'
-                AND json_extract(payload_json, '$.creationSource') = 'mcp'
-                AND json_extract(payload_json, '$.senderThreadId') = ${parentThreadId}
-              ORDER BY created_at DESC, message_id DESC LIMIT 1
+              SELECT json_extract(i.payload_json, '$.startedAt') AS delivered_at,
+                     json_extract(m.payload_json, '$.timeLimitSeconds') AS limitSeconds
+              FROM orchestration_v2_projection_messages m
+              JOIN orchestration_v2_projection_turn_items i
+                ON i.thread_id = m.thread_id AND i.type IN ('user_message', 'assistant_message')
+                AND json_valid(i.payload_json) AND json_extract(i.payload_json, '$.messageId') = +m.message_id
+              WHERE m.thread_id = ${threadId}
+                AND m.role = 'user' AND m.created_at >= ${DateTime.formatIso(startedAt)}
+                AND (m.message_id GLOB 'message:mcp:*:thread-send:*' OR m.message_id GLOB 'message:delegated-task:*')
+                AND json_extract(m.payload_json, '$.createdBy') = 'agent'
+                AND json_extract(m.payload_json, '$.creationSource') = 'mcp'
+                AND json_extract(m.payload_json, '$.senderThreadId') = ${parentThreadId}
+                AND json_extract(i.payload_json, '$.startedAt') IS NOT NULL
+              ORDER BY delivered_at DESC, i.ordinal DESC LIMIT 1
             `.pipe(readOnly);
             return message === undefined
               ? null
               : {
-                  startedAt: DateTime.toEpochMillis(DateTime.makeUnsafe(message.created_at)),
+                  startedAt: DateTime.toEpochMillis(DateTime.makeUnsafe(message.delivered_at)),
                   limitSeconds: message.limitSeconds,
                 };
           },

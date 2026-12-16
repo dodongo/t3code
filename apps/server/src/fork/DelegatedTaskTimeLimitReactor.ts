@@ -54,9 +54,10 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
               return Queue.offer(updates, event.payload.childThreadId);
             }
             if (
-              event.type === "message.updated" &&
+              event.type === "turn-item.updated" &&
+              event.payload.type === "user_message" &&
               event.payload.senderThreadId !== undefined &&
-              (event.payload.timeLimitSeconds !== undefined || tracked.has(event.threadId))
+              event.payload.startedAt !== null
             ) {
               return Queue.offer(updates, event.threadId);
             }
