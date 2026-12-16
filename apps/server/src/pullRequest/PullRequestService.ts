@@ -660,6 +660,7 @@ function withRateLimitBackoff(
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
+    ...(api.viewerByHost === undefined ? {} : { viewerByHost: api.viewerByHost }),
     getViewer:
       options?.viewerAllowsPause === true
         ? interactive("getViewer", api.getViewer)
@@ -1568,7 +1569,7 @@ const make = Effect.gen(function* () {
           const api = withRateLimitBackoff(registered, host, rateLimits, {
             viewerAllowsPause: allowPaused,
           });
-          const attempts = registered.viewerByHost ? roots.slice(0, 1) : roots;
+          const attempts = api.viewerByHost ? roots.slice(0, 1) : roots;
           return Effect.firstSuccessOf(attempts.map((cwd) => api.getViewer({ cwd, host }))).pipe(
             Effect.map((viewer) => ({
               host,
