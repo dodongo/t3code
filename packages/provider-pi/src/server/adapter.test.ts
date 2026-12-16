@@ -816,6 +816,7 @@ describe("PiAdapter", () => {
           modelSelection: modelSelection("default"),
           runtimePolicy: policy,
           initialNativeThreadId: FAKE_SESSION_FILE,
+          backgroundCompaction: Effect.succeed(true),
         });
         if (managed) {
           assert.deepEqual(probe.allRequests(), []);
@@ -860,6 +861,13 @@ describe("PiAdapter", () => {
           modelSelection: modelSelection("default"),
           runtimePolicy: policy,
         });
+        if (managed) {
+          const disabled = yield* runtime.prepareCompaction!({
+            providerThread: source,
+            modelSelection: modelSelection("default"),
+          }).pipe(Effect.flip);
+          assert.deepInclude(disabled, { detail: "Background compaction is off" });
+        }
         const forkFile = "/fake/restricted-fork.jsonl";
         forkFake.queueState({ sessionFile: forkFile });
         fake.queueState({ sessionFile: forkFile });

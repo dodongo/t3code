@@ -591,6 +591,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const sessionEnvironment = {
         ...options.environment,
         ...input.runtimePolicy.environment,
+        ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: undefined } : {}),
         T3CODE_THREAD_ID: input.threadId,
       };
       const resolvedLaunchArgs = resolvePiLaunchArgs(
@@ -702,7 +703,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         };
       }
       const mcpSession = yield* mcpSessions.read(input.threadId);
-      const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+      const backgroundCompactionEnabled = managedPi
+        ? Effect.succeed(false)
+        : (input.backgroundCompaction ?? Effect.succeed(false));
       const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
@@ -3972,9 +3975,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             extensionArgs: ["--extension", guard],
             model,
             liveLike: true,
-            ...(liveSessionId === undefined
-              ? {}
-              : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
+            environment: {
+              ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: guard } : {}),
+              ...(liveSessionId === undefined ? {} : { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId }),
+            },
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
           const replyText = (yield* Deferred.await(reply)) ?? "";
