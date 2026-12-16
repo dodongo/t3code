@@ -8,6 +8,7 @@ import type {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import { codexStack } from "./codexStack.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import type { InlineOutput } from "./mcp/inlineResults.ts";
 import type { PiUsageLimits } from "@t3tools/provider-pi/server";
@@ -88,6 +89,7 @@ interface ForkHooksShape {
 }
 
 export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/fork/ForkHooks") {
+  static readonly codexStack = codexStack;
   static readonly inlinePublisher = Effect.fn("ForkHooks.inlinePublisher")(function* ({
     caller,
   }: Caller) {

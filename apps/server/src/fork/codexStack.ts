@@ -1,0 +1,141 @@
+import type { CodexSettings, ThreadId } from "@t3tools/contracts";
+import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import * as Schema from "effect/Schema";
+
+interface ThreadInput {
+  readonly threadId: ThreadId | null;
+  readonly mcpSession: McpProviderSessionConfig | undefined;
+  readonly mcpServerNames?: { readonly stackReady?: boolean };
+  readonly modelSelection?: { readonly model: string };
+  readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
+  readonly reasoningEffort?: string | undefined;
+  readonly backgroundCompaction: boolean;
+}
+
+const isIsolated = Schema.is(
+  Schema.Struct({
+    model_catalog_json: Schema.String,
+    model_instructions_file: Schema.String,
+    web_search: Schema.Literal("disabled"),
+    mcp_servers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    features: Schema.Struct({
+      shell_tool: Schema.Literal(false),
+      unified_exec: Schema.Literal(false),
+      apps: Schema.Literal(false),
+      code_mode: Schema.Literal(false),
+      code_mode_only: Schema.Literal(false),
+      multi_agent: Schema.Literal(false),
+      multi_agent_v2: Schema.Literal(false),
+      view_image: Schema.Literal(false),
+      image_generation: Schema.Literal(false),
+      skip_host_skill_discovery: Schema.Literal(true),
+    }),
+  }),
+);
+interface Binding {
+  readonly cwd?: string;
+  readonly developerInstructions?: string;
+  readonly config: Readonly<Record<string, Schema.Json>>;
+}
+const sameConfig = Schema.toEquivalence(Schema.Json);
+const needsReload = (loaded: Binding | undefined, next: Binding) =>
+  !loaded ||
+  loaded.cwd !== next.cwd ||
+  loaded.developerInstructions !== next.developerInstructions ||
+  !sameConfig(loaded.config, next.config);
+
+const sessionVariable = "CODEX_AGENT_STACK_SESSION_ID";
+const servers = JSON.stringify({
+  mcpServers: {
+    "t3-code": {
+      type: "http",
+      url: "${T3_MCP_URL}",
+      headers: { Authorization: "Bearer ${T3_MCP_BEARER_TOKEN}" },
+      timeout: 3900,
+    },
+  },
+});
+
+export function codexStack(options: {
+  readonly instanceId: string;
+  readonly settings: CodexSettings;
+  readonly environment: NodeJS.ProcessEnv;
+}) {
+  if (options.instanceId !== "codex-stack") return undefined;
+  const { settings, environment } = options;
+  const home = environment.HOME;
+  const state = environment.XDG_STATE_HOME || `${home}/.local/state`;
+  const acceptsConfig = (value: unknown) =>
+    isIsolated(value) &&
+    value.model_catalog_json === settings.homePath + "/catalog.json" &&
+    value.model_instructions_file === settings.homePath + "/instructions.md" &&
+    Object.keys(value.mcp_servers ?? {}).length === 0;
+  const params = (input: ThreadInput) => {
+    const { threadId, runtimePolicy: policy, mcpSession: session } = input;
+    const tools = session?.tools;
+    const config: Record<string, Schema.Json> = {
+      "features.async_compaction": false,
+      "tools.update_plan.enabled": false,
+      ...(input.reasoningEffort === undefined
+        ? {}
+        : { model_reasoning_effort: input.reasoningEffort }),
+      ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
+    };
+    if (
+      home?.startsWith("/") &&
+      state.startsWith("/") &&
+      settings.setupMode !== "managed" &&
+      !settings.shadowHomePath &&
+      settings.homePath === `${state}/t3-codex` &&
+      settings.binaryPath === `${home}/.codex/packages/standalone/current/bin/codex` &&
+      !environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
+      threadId !== null &&
+      /^(?!(?:\.{1,2}|slow-commands)$)[\w.-]{1,160}$/i.test(threadId) &&
+      session?.threadId === threadId &&
+      session.providerInstanceId === options.instanceId &&
+      /^Bearer \S+$/i.test(session.authorizationHeader) &&
+      policy?.runtimeMode === "full-access" &&
+      policy.interactionMode === "default" &&
+      policy.delegationProfile === undefined &&
+      policy.environment === undefined &&
+      policy.approvalPolicy === undefined &&
+      policy.sandboxPolicy === undefined &&
+      (policy.maxRuntimeMode === undefined || policy.maxRuntimeMode === "full-access") &&
+      input.mcpServerNames?.stackReady === true &&
+      !tools?.servers.length &&
+      !tools?.disabledAgentMcpServers?.length &&
+      input.modelSelection?.model === "gpt-6.3-astra"
+    ) {
+      const deniedNames = [
+        ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
+      ].sort();
+      config["mcp_servers.codemode"] = {
+        command: `${home}/.agents/core/bin/codemode-mcp`,
+        args: ["--session-env", sessionVariable, "--mcp-config", servers],
+        env: {
+          HOME: home,
+          XDG_STATE_HOME: state,
+          [sessionVariable]: threadId,
+          T3CODE_THREAD_ID: threadId,
+          T3_MCP_URL: session.endpoint,
+          T3_MCP_BEARER_TOKEN: session.authorizationHeader.slice(7),
+          T3_PI_SKILL_POLICY: JSON.stringify({ deniedNames, deniedRoots: [], deniedFiles: [] }),
+        },
+        required: true,
+        tool_timeout_sec: 3900,
+        enabled_tools: ["codemode"],
+        omit_tools_from: ["deferred", "code_mode"],
+        default_tools_approval_mode: "approve",
+      };
+    }
+    return {
+      allowProviderModelFallback: false,
+      ...(policy?.cwd == null ? {} : { cwd: policy.cwd }),
+      ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+      ...(policy?.instructions === undefined ? {} : { developerInstructions: policy.instructions }),
+      config,
+    };
+  };
+  return { params, acceptsConfig, needsReload };
+}
