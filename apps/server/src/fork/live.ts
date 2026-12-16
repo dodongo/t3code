@@ -1,9 +1,10 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";
 import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.ts";
-import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { compactCommandError } from "./compactCommand.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
@@ -33,6 +34,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
       const { getSettings } = yield* ServerSettingsService;
       return {
         codexStack: yield* makeCodexStack,
+        compactCommandError,
         automaticCheckpoints: false,
         startReactors: (engine, projections) =>
           DeviceClient.pipe(
