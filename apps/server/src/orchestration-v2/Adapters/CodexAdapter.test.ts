@@ -1028,7 +1028,10 @@ describe("CodexAdapter Stack lifecycle", () => {
             appRunOrdinal: 0,
           },
           providerThreadTurns: [turn],
-          modelSelection,
+          modelSelection: {
+            ...modelSelection,
+            options: [{ id: "reasoningEffort", value: "persistent" }],
+          },
           runtimePolicy,
         } as const;
         const result = yield* harness.session.rollbackThread(rollback).pipe(Effect.exit);
@@ -1046,6 +1049,10 @@ describe("CodexAdapter Stack lifecycle", () => {
           historyRequests.map(({ method }) => method),
           ["thread/resume", "thread/revert"],
         );
+        assert.deepNestedInclude(historyRequests[0]?.params, {
+          model: modelSelection.model,
+          "config.model_reasoning_effort": "persistent",
+        });
         assert.deepNestedInclude(codemodeBindingOf(historyRequests[0]?.params), {
           "env.T3CODE_THREAD_ID": threadId,
           "env.T3_MCP_BEARER_TOKEN": "synthetic-current",

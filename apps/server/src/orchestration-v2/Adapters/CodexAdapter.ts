@@ -9719,6 +9719,38 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
         });
 
+        const readThreadLoad = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          {
+            modelSelection,
+            runtimePolicy,
+          }: {
+            readonly modelSelection?: ModelSelection;
+            readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+          },
+          savedCwd?: string | null,
+        ) {
+          const mcpServerNames = yield* readMcpServerNames(runtimePolicy?.cwd ?? savedCwd);
+          const backgroundCompaction = yield* backgroundCompactionEnabled;
+          const params = threadRuntimeParams({
+            backgroundCompaction,
+            threadId,
+            mcpSession: yield* readMcpSession(threadId),
+            mcpServerNames,
+            ...(runtimePolicy === undefined ? {} : { runtimePolicy }),
+            ...(modelSelection === undefined
+              ? {}
+              : {
+                  modelSelection,
+                  reasoningEffort: codexReasoningEffort(
+                    adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                    modelSelection,
+                  ),
+                }),
+          });
+          return { mcpServerNames, backgroundCompaction, params };
+        });
+
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -9859,29 +9891,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
-              const asyncCompaction = yield* backgroundCompactionEnabled;
+              const { mcpServerNames, params } = yield* readThreadLoad(appThreadId, threadInput);
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
-                ...threadRuntimeParams({
-                  backgroundCompaction: asyncCompaction,
-                  threadId: appThreadId,
-                  mcpSession: yield* readMcpSession(appThreadId),
-                  mcpServerNames,
-                  ...(threadInput.modelSelection === undefined
-                    ? {}
-                    : {
-                        modelSelection: threadInput.modelSelection,
-                        // A loaded thread runs at its load effort; a higher turn/start effort is ignored.
-                        reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                          threadInput.modelSelection,
-                        ),
-                      }),
-                  ...(threadInput.runtimePolicy === undefined
-                    ? {}
-                    : { runtimePolicy: threadInput.runtimePolicy }),
-                }),
+                ...params,
                 ...(threadInput.restartContinuationRunId === undefined ||
                 threadInput.runtimePolicy === undefined
                   ? {}
@@ -11194,28 +11207,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
               if (!loaded) {
-                const policy = stack ? threadInput.runtimePolicy : undefined;
-                const selection = stack ? threadInput.modelSelection : undefined;
-                const mcpServerNames = yield* readMcpServerNames(policy?.cwd ?? cwd);
-                const asyncCompaction = yield* backgroundCompactionEnabled;
+                const { mcpServerNames, params } = yield* readThreadLoad(
+                  threadInput.providerThread.appThreadId,
+                  stack ? threadInput : {},
+                  cwd,
+                );
                 yield* resumeNativeThread(threadId, mcpServerNames, {
                   excludeTurns: true,
-                  ...threadRuntimeParams({
-                    backgroundCompaction: asyncCompaction,
-                    threadId: threadInput.providerThread.appThreadId,
-                    mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
-                    mcpServerNames,
-                    ...(policy === undefined ? {} : { runtimePolicy: policy }),
-                    ...(selection === undefined
-                      ? {}
-                      : {
-                          modelSelection: selection,
-                          reasoningEffort: codexReasoningEffort(
-                            adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                            selection,
-                          ),
-                        }),
-                  }),
+                  ...params,
                 });
               }
               const response = yield* ensureInitialized.pipe(
@@ -11259,26 +11258,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
-              const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
-              const params = threadRuntimeParams({
-                backgroundCompaction: forkBackgroundCompaction,
-                threadId: threadInput.targetThreadId,
-                mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
+              const {
                 mcpServerNames,
-                ...(threadInput.modelSelection === undefined
-                  ? {}
-                  : {
-                      modelSelection: threadInput.modelSelection,
-                      reasoningEffort: codexReasoningEffort(
-                        adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                        threadInput.modelSelection,
-                      ),
-                    }),
-                ...(threadInput.runtimePolicy === undefined
-                  ? {}
-                  : { runtimePolicy: threadInput.runtimePolicy }),
-              });
+                backgroundCompaction: forkBackgroundCompaction,
+                params,
+              } = yield* readThreadLoad(threadInput.targetThreadId, threadInput);
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
