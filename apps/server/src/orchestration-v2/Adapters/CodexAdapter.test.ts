@@ -774,7 +774,10 @@ describe("CodexAdapter Stack lifecycle", () => {
     model_catalog_json: `${codexHome}/catalog.json`,
     model_instructions_file: `${codexHome}/instructions.md`,
     web_search: "disabled",
+    project_doc_max_bytes: 0,
     features: {
+      hooks: true,
+      token_budget: true,
       shell_tool: false,
       unified_exec: false,
       apps: false,
@@ -787,6 +790,88 @@ describe("CodexAdapter Stack lifecycle", () => {
       view_image: false,
       image_generation: false,
       skip_host_skill_discovery: true,
+    },
+  };
+  const commonHook = {
+    handlerType: "command",
+    command: "~/.agents/core/bin/session-codex-compact",
+    async: false,
+    source: "sessionFlags",
+    sourcePath: "/<session-flags>/config.toml",
+    timeoutSec: 600,
+    enabled: true,
+    isManaged: false,
+    trustStatus: "trusted",
+  } as const;
+  const preCompact = {
+    ...commonHook,
+    key: "/<session-flags>/config.toml:pre_compact:0:0",
+    eventName: "preCompact",
+    matcher: "manual|auto",
+    currentHash: "sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9",
+    displayOrder: 0,
+    additionalContextLimit: null,
+  };
+  const sessionStart = {
+    ...commonHook,
+    key: "/<session-flags>/config.toml:session_start:0:0",
+    eventName: "sessionStart",
+    matcher: "compact|resume",
+    currentHash: "sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb",
+    displayOrder: 1,
+    additionalContextLimit: 65_536,
+  };
+  const readyHookEntry = {
+    cwd: runtimePolicy.cwd,
+    hooks: [sessionStart, { ...preCompact, enabled: false }, preCompact],
+    warnings: [],
+    errors: [],
+  };
+  const readyHooks = { data: [readyHookEntry] };
+  const rejectedHooks = {
+    "missing hook": { ...readyHookEntry, hooks: [preCompact] },
+    "extra hook": { ...readyHookEntry, hooks: [preCompact, sessionStart, preCompact] },
+    "duplicate event": { ...readyHookEntry, hooks: [preCompact, preCompact] },
+    "disabled hook": {
+      ...readyHookEntry,
+      hooks: [preCompact, { ...sessionStart, enabled: false }],
+    },
+    "untrusted hook": {
+      ...readyHookEntry,
+      hooks: [{ ...preCompact, trustStatus: "untrusted" }, sessionStart],
+    },
+    "wrong source": {
+      ...readyHookEntry,
+      hooks: [{ ...preCompact, source: "project" }, sessionStart],
+    },
+    "wrong command": {
+      ...readyHookEntry,
+      hooks: [{ ...preCompact, command: "unexpected" }, sessionStart],
+    },
+    "wrong matcher": {
+      ...readyHookEntry,
+      hooks: [{ ...preCompact, matcher: "auto" }, sessionStart],
+    },
+    "wrong hash": {
+      ...readyHookEntry,
+      hooks: [{ ...preCompact, currentHash: "sha256:wrong" }, sessionStart],
+    },
+    "wrong limit": {
+      ...readyHookEntry,
+      hooks: [preCompact, { ...sessionStart, additionalContextLimit: 1024 }],
+    },
+    "hook load error": {
+      ...readyHookEntry,
+      errors: [{ message: "Invalid hooks", path: "/workspace/hooks.json" }],
+    },
+    "wrong workspace": { ...readyHookEntry, cwd: "/other" },
+    "asynchronous hook": {
+      ...readyHookEntry,
+      hooks: [{ ...preCompact, async: true }, sessionStart],
+    },
+    "modified hook": {
+      ...readyHookEntry,
+      hooks: [preCompact, { ...sessionStart, trustStatus: "modified" }],
     },
   };
   const layerStackTest = Layer.merge(
@@ -817,11 +902,52 @@ describe("CodexAdapter Stack lifecycle", () => {
     tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   });
 
+  it.effect.each([
+    ...Object.entries(rejectedHooks).map(([reason, entry]) => ({ reason, data: [entry] })),
+    { reason: "empty listing", data: [] },
+    { reason: "multiple workspaces", data: [readyHookEntry, readyHookEntry] },
+    { reason: "RPC error", data: undefined },
+  ])("withholds an initial Stack load for $reason", ({ reason, data }) =>
+    Effect.gen(function* () {
+      const scenario = `stack-hooks-${reason.replaceAll(" ", "-")}`;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set(credential(ThreadId.make(`thread-${scenario}`), "synthetic-source"));
+      const loads: string[] = [];
+      const result = yield* openCodexHarness({
+        scenario,
+        runtime,
+        client: {
+          onRequest: (method, _params, _controller, fallback) => {
+            if (method === "hooks/list") {
+              return data === undefined
+                ? Effect.fail(codexRpcError(method, -32601, "Unknown method"))
+                : Effect.succeed({ data });
+            }
+            if (method === "config/read")
+              return Effect.succeed({ config: readyConfig, origins: {} });
+            if (loadMethods.includes(method)) loads.push(method);
+            return fallback();
+          },
+        },
+      }).pipe(Effect.exit);
+      assert.deepEqual(loads, []);
+      assert.isTrue(Exit.isFailure(result));
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
   it.effect.each(
-    (["thread/start", "thread/resume", "thread/fork"] as const).flatMap((method) =>
-      (["missing session", "wrong instance", "invalid thread ID", "unready config"] as const).map(
-        (reason) => ({ method, reason }),
-      ),
+    (["thread/start", "thread/resume", "thread/fork", "turn/start"] as const).flatMap((method) =>
+      (
+        [
+          "missing session",
+          "wrong instance",
+          "invalid thread ID",
+          "unready config",
+          "unready hooks",
+        ] as const
+      )
+        .filter((reason) => method !== "turn/start" || reason === "unready hooks")
+        .map((reason) => ({ method, reason })),
     ),
   )("withholds $method for Stack with $reason", ({ method, reason }) =>
     Effect.gen(function* () {
@@ -830,19 +956,27 @@ describe("CodexAdapter Stack lifecycle", () => {
       const sourceId = ThreadId.make(`thread-${scenario}`);
       yield* sessions.set(credential(sourceId, "synthetic-source"));
       let configReady = true;
+      let hooksReady = true;
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario,
         runtime,
         client: {
-          onRequest: (rpc, _params, _controller, fallback) =>
-            rpc === "config/read"
+          onRequest: (rpc, params, _controller, fallback) => {
+            if (rpc === "hooks/list") {
+              assert.deepEqual(params, { cwds: [runtimePolicy.cwd] });
+              return Effect.succeed(
+                hooksReady ? readyHooks : { data: [rejectedHooks["untrusted hook"]] },
+              );
+            }
+            return rpc === "config/read"
               ? Effect.succeed({
                   config: configReady
                     ? readyConfig
                     : { ...readyConfig, mcp_servers: { unexpected: { command: "unexpected" } } },
                   origins: {},
                 })
-              : fallback(),
+              : fallback();
+          },
         },
       });
       const start = controller.requests().find((request) => request.method === "thread/start");
@@ -857,37 +991,42 @@ describe("CodexAdapter Stack lifecycle", () => {
       yield* sessions.clear(threadId);
       if (reason !== "missing session") {
         yield* sessions.set({
-          ...credential(threadId, "synthetic-binding"),
+          ...credential(threadId, threadId === sourceId ? "synthetic-source" : "synthetic-binding"),
           ...(reason === "wrong instance"
             ? { providerInstanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID }
             : {}),
         });
       }
       configReady = reason !== "unready config";
+      hooksReady = reason !== "unready hooks";
       const firstRequest = controller.requests().length;
-      const result = yield* (
-        method === "thread/start"
-          ? harness.session.ensureThread({ threadId, modelSelection, runtimePolicy })
-          : method === "thread/resume"
-            ? harness.session.resumeThread({
-                threadId,
-                providerThread,
-                modelSelection,
-                runtimePolicy,
-              })
-            : harness.session.forkThread({
-                sourceProviderThread: providerThread,
-                targetThreadId: threadId,
-                modelSelection,
-                runtimePolicy,
-              })
-      ).pipe(Effect.exit);
+      const result = yield* Effect.gen(function* () {
+        if (method === "thread/start") {
+          yield* harness.session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        } else if (method === "thread/resume") {
+          yield* harness.session.resumeThread({
+            threadId,
+            providerThread,
+            modelSelection,
+            runtimePolicy,
+          });
+        } else if (method === "turn/start") {
+          yield* thread.startTurn("Do not send");
+        } else {
+          yield* harness.session.forkThread({
+            sourceProviderThread: providerThread,
+            targetThreadId: threadId,
+            modelSelection,
+            runtimePolicy,
+          });
+        }
+      }).pipe(Effect.exit);
       const sent = controller
         .requests()
         .slice(firstRequest)
         .map((request) => request.method);
       assert.deepEqual(
-        sent.filter((rpc) => loadMethods.includes(rpc)),
+        sent.filter((rpc) => loadMethods.includes(rpc) || rpc === "turn/start"),
         [],
       );
       assert.isTrue(Exit.isFailure(result));
@@ -904,6 +1043,7 @@ describe("CodexAdapter Stack lifecycle", () => {
         ensureThread: false,
         client: {
           onRequest: (method, params, _controller, fallback) => {
+            if (method === "hooks/list") return Effect.succeed(readyHooks);
             if (method === "config/read")
               return Effect.succeed({ config: readyConfig, origins: {} });
             if (method === "thread/fork" && forkAttempts++ === 0) {
@@ -1015,6 +1155,7 @@ describe("CodexAdapter Stack lifecycle", () => {
           ensureThread: false,
           client: {
             onRequest: (method, params, _controller, fallback) => {
+              if (method === "hooks/list") return Effect.succeed(readyHooks);
               if (method === "config/read")
                 return Effect.succeed({ config: readyConfig, origins: {} });
               if (method === "thread/read" && Predicate.hasProperty(params, "threadId")) {
@@ -1101,6 +1242,7 @@ describe("CodexAdapter Stack lifecycle", () => {
         ensureThread: false,
         client: {
           onRequest: (method, params, _controller, fallback) => {
+            if (method === "hooks/list") return Effect.succeed(readyHooks);
             if (method === "config/read")
               return Effect.succeed({ config: readyConfig, origins: {} });
             if (method === "mcpServer/resource/read") {
@@ -1174,9 +1316,11 @@ describe("CodexAdapter Stack lifecycle", () => {
         ),
         client: {
           onRequest: (method, _params, _controller, fallback) =>
-            method === "config/read"
-              ? Effect.succeed({ config: readyConfig, origins: {} })
-              : fallback(),
+            method === "hooks/list"
+              ? Effect.succeed(readyHooks)
+              : method === "config/read"
+                ? Effect.succeed({ config: readyConfig, origins: {} })
+                : fallback(),
         },
       });
       const load = controller.requests().find(({ method }) => method === "thread/start");
@@ -1242,6 +1386,7 @@ describe("CodexAdapter Stack lifecycle", () => {
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
             onRequest: (method, _params, _controller, fallback) => {
+              if (method === "hooks/list") return Effect.succeed(readyHooks);
               if (method === "config/read")
                 return Effect.succeed({ config: readyConfig, origins: {} });
               if (method === "thread/unsubscribe") return Effect.succeed({ status: "notLoaded" });
@@ -1352,6 +1497,7 @@ describe("CodexAdapter Stack lifecycle", () => {
         runtime,
         client: {
           onRequest: (method, _params, _controller, fallback) => {
+            if (method === "hooks/list") return Effect.succeed(readyHooks);
             if (method === "config/read") {
               return Effect.succeed({
                 config: {
@@ -1400,6 +1546,10 @@ describe("CodexAdapter Stack lifecycle", () => {
         ["thread/start", "thread/resume", "thread/fork"],
       );
       for (const load of loads) assert.isUndefined(codemodeBindingOf(load.params));
+      assert.notInclude(
+        controller.requests().map(({ method }) => method),
+        "hooks/list",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
   );
 });

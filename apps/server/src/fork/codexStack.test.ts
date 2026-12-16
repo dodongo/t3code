@@ -84,7 +84,10 @@ describe("codexStack", () => {
         model_catalog_json: settings.homePath + "/catalog.json",
         model_instructions_file: settings.homePath + "/instructions.md",
         web_search: "disabled",
+        project_doc_max_bytes: 0,
         features: {
+          hooks: true,
+          token_budget: true,
           shell_tool: false,
           unified_exec: false,
           apps: false,
@@ -114,6 +117,12 @@ describe("codexStack", () => {
         { model_catalog_json: "other" },
         { model_instructions_file: "other" },
         { web_search: "live" },
+        { project_doc_max_bytes: undefined },
+        { project_doc_max_bytes: 1 },
+        { features: { ...config.features, hooks: undefined } },
+        { features: { ...config.features, hooks: false } },
+        { features: { ...config.features, token_budget: undefined } },
+        { features: { ...config.features, token_budget: false } },
         { features: { ...config.features, shell_tool: true } },
       ])
         expect(accepts?.({ ...config, ...patch })).toBe(false);

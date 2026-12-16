@@ -2531,25 +2531,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         };
         const invalidStackBinding = () =>
           toProtocolError(
-            "Codex Stack requires an isolated session in Full access and Default mode with only codemode and supported profile settings.",
+            "Codex Stack requires an isolated session in Full access and Default mode with trusted compaction hooks, only codemode, and supported profile settings.",
           );
         const requireStackBinding = (params: ReturnType<typeof codexThreadRuntimeParams>) =>
           stack && !Object.hasOwn(params.config, "mcp_servers.codemode")
             ? Effect.fail(invalidStackBinding())
             : Effect.void;
-        const configuredServers = (
-          config: CodexSchema.V2ConfigReadResponse__Config,
-        ): CodexMcpServerNames => ({
-          ...codexMcpServerNames(config.mcp_servers),
-          ...(stack
-            ? {
-                stackReady: stack.acceptsConfig(config),
-                stackPinsReasoningEffort:
-                  Predicate.hasProperty(config.features, "reasoning_effort_override") &&
-                  config.features.reasoning_effort_override !== false,
-              }
-            : {}),
-        });
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -2715,6 +2702,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
+        const configuredServers = Effect.fnUntraced(function* (
+          config: CodexSchema.V2ConfigReadResponse__Config,
+          cwd: string | null | undefined,
+        ) {
+          const serverNames = codexMcpServerNames(config.mcp_servers);
+          if (!stack) return serverNames;
+          const stackReady =
+            stack.acceptsConfig(config) &&
+            (yield* client.request("hooks/list", cwd == null ? {} : { cwds: [cwd] }).pipe(
+              Effect.map((response) => stack.acceptsHooks(response, cwd)),
+              Effect.catch(() =>
+                Effect.logDebug("Codex hooks list failed.").pipe(Effect.as(false)),
+              ),
+              withAppServerDeadline("hooks/list"),
+            ));
+          return {
+            ...serverNames,
+            stackReady,
+            stackPinsReasoningEffort:
+              Predicate.hasProperty(config.features, "reasoning_effort_override") &&
+              config.features.reasoning_effort_override !== false,
+          } satisfies CodexMcpServerNames;
+        });
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2724,13 +2734,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => configuredServers(response.config)),
+            Effect.map((response) => response.config),
             Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as(NO_CODEX_MCP_SERVER_NAMES),
-              ),
+              Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
             ),
             withAppServerDeadline("config/read"),
+            Effect.flatMap((config) =>
+              config === undefined
+                ? Effect.succeed(NO_CODEX_MCP_SERVER_NAMES)
+                : configuredServers(config, cwd),
+            ),
           );
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -9152,7 +9165,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames = config === undefined ? undefined : configuredServers(config);
+            const mcpServerNames =
+              config === undefined
+                ? undefined
+                : yield* configuredServers(config, turnInput.runtimePolicy.cwd);
             const pinned = loadedConfig.get(threadId);
             const reasoningEffort = codexReasoningEffort(models, turnInput.modelSelection);
             const profile = stack
