@@ -14,7 +14,10 @@ import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
-import { ThreadWorkspaceService } from "../../project/ThreadWorkspaceService.ts";
+import {
+  ThreadWorkspaceService,
+  threadWorkspaceMoveRefusal,
+} from "../../project/ThreadWorkspaceService.ts";
 
 export const toolkit = Toolkit.make(
   Tool.make("t3_move_threads_to_project", {
@@ -113,17 +116,9 @@ export const handlers = McpToolAccess.toLayer(
                     yield* workspace.moveWorkspace({ threadId, target });
                     return { threadId, status: "moved" } as const;
                   }
-                  if (
-                    caller.lineage.relationshipToParent === "subagent" ||
-                    caller.handoff?.state === "pending" ||
-                    caller.handoff?.state === "departing" ||
-                    caller.handoff?.state === "departed"
-                  ) {
-                    return {
-                      threadId,
-                      status: "failed",
-                      message: "This thread cannot queue a move.",
-                    } as const;
+                  const refusal = threadWorkspaceMoveRefusal(caller);
+                  if (refusal !== null) {
+                    return { threadId, status: "failed", message: refusal } as const;
                   }
                   const expectedWorkspace = {
                     projectId: caller.projectId,

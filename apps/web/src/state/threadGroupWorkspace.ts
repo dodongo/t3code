@@ -30,6 +30,8 @@ type GroupThread = Pick<
   | "activeRunId"
   | "activityRunStatus"
   | "pendingRuntimeRequest"
+  | "pendingBackgroundTasks"
+  | "runningSubagentCount"
   | "lineage"
   | "handoff"
 >;
@@ -107,6 +109,8 @@ export async function moveThreadGroup<T extends GroupThread>(input: {
   const busy = movers.find(
     (thread) =>
       thread.pendingRuntimeRequest !== null ||
+      (thread.pendingBackgroundTasks?.length ?? 0) > 0 ||
+      (thread.runningSubagentCount ?? 0) > 0 ||
       thread.activeRunId !== null ||
       thread.activityRunStatus != null ||
       thread.status === "preparing" ||

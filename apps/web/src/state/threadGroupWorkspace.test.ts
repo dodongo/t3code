@@ -31,6 +31,7 @@ function member(
     status: "idle",
     activeRunId: null,
     pendingRuntimeRequest: null,
+    pendingBackgroundTasks: [],
     lineage: { parentThreadId: null, rootThreadId: threadId, relationshipToParent: null },
   } as const;
 }
@@ -66,6 +67,8 @@ describe("group workspace move", () => {
     { status: "waiting" },
     { activeRunId: RunId.make("active") },
     { activityRunStatus: "running" },
+    { status: "completed", pendingBackgroundTasks: [{ kind: "command", taskId: "background" }] },
+    { status: "completed", runningSubagentCount: 1 },
     {
       pendingRuntimeRequest: {
         id: RuntimeRequestId.make("request"),

@@ -53,6 +53,21 @@ const workspaceFailure = (fallback: string) => (cause: unknown) =>
     cause,
   });
 
+export function threadWorkspaceMoveRefusal(
+  thread: Pick<OrchestrationV2ThreadShell, "archivedAt" | "deletedAt" | "lineage" | "handoff">,
+): string | null {
+  if (thread.deletedAt !== null || thread.archivedAt !== null) return "Thread is unavailable.";
+  if (
+    thread.lineage.relationshipToParent === "subagent" ||
+    thread.handoff?.state === "pending" ||
+    thread.handoff?.state === "departing" ||
+    thread.handoff?.state === "departed"
+  ) {
+    return "This thread cannot change workspace.";
+  }
+  return null;
+}
+
 export class ThreadWorkspaceService extends Context.Service<
   ThreadWorkspaceService,
   {
@@ -194,19 +209,11 @@ const make = Effect.gen(function* () {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
-      if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
+      if (thread === null) {
         return yield* new ThreadWorkspaceError({ reason: "Thread is unavailable." });
       }
-      if (
-        thread.lineage.relationshipToParent === "subagent" ||
-        thread.handoff?.state === "pending" ||
-        thread.handoff?.state === "departing" ||
-        thread.handoff?.state === "departed"
-      ) {
-        return yield* new ThreadWorkspaceError({
-          reason: "This thread cannot change workspace.",
-        });
-      }
+      const refusal = threadWorkspaceMoveRefusal(thread);
+      if (refusal !== null) return yield* new ThreadWorkspaceError({ reason: refusal });
       if (
         expectedWorkspace !== undefined &&
         (thread.projectId !== expectedWorkspace.projectId ||
