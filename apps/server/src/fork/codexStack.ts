@@ -176,7 +176,6 @@ export const makeCodexStack = Path.Path.pipe(
         };
       }
       return {
-        allowProviderModelFallback: false,
         ...(policy?.cwd == null ? {} : { cwd: policy.cwd }),
         ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
         ...(policy?.instructions === undefined
