@@ -28,7 +28,7 @@ import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
   advertisedModel,
-  profileProviderInstance,
+  CODEX_STACK_PROFILE_INSTANCE,
   resolveDelegationModel,
   resolveDelegationRoute,
 } from "../../mcp/delegationProfiles.ts";
@@ -218,8 +218,9 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   }) {
     const { instanceId, driver, vendor, model } = yield* resolveDelegationRoute(
       input.settings.delegation.providerByVendor,
-      input.modelOverride ?? input.profile.model,
-      profileProviderInstance(input.profile, input.modelOverride),
+      input.profile.model,
+      input.profile.providerInstanceId,
+      input.modelOverride,
     );
     if (instanceId === null) {
       return yield* failure(
@@ -260,6 +261,15 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           return yield* failure(
             "provider_unavailable",
             `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
+          );
+        }
+        if (
+          instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+          provider.auth.status !== "authenticated"
+        ) {
+          return yield* failure(
+            "provider_unavailable",
+            "Codex Stack authentication is not confirmed.",
           );
         }
         const modelSelection = yield* resolveDelegationModel({
@@ -360,7 +370,12 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           if (
             profile.excludedModels?.some(
               (id) =>
-                id === model || id === slug || slug.endsWith(`/${id}`) || slug.endsWith(`.${id}`),
+                id === model ||
+                id === slug ||
+                slug.endsWith(`/${id}`) ||
+                slug.endsWith(`.${id}`) ||
+                (instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+                  (id === `openai:openai-codex/${slug}` || id === `openai-codex/${slug}`)),
             )
           ) {
             return yield* failure("model_unavailable", `Profile ${profileName} excludes ${slug}.`);
@@ -370,6 +385,16 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             input.requestedRuntimeMode,
             candidate,
           );
+          if (
+            instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+            (runtimeMode !== "full-access" ||
+              (parent !== undefined && parent.thread.interactionMode !== "default"))
+          ) {
+            return yield* failure(
+              "provider_unavailable",
+              "Codex Stack delegation requires full-access runtime and default interaction mode.",
+            );
+          }
           yield* requireSkillDenyListSupport(providerAdapters, instanceId, {
             deniedSkills: profile.deniedSkills,
             delegationProfile: profileName,
@@ -478,10 +503,12 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
               .toSorted(([left], [right]) => left.localeCompare(right)),
             ([name, profile]) =>
               Effect.gen(function* () {
-                const route = yield* resolveDelegationRoute(
-                  settings.delegation.providerByVendor,
-                  profile.model,
-                  profile.providerInstanceId,
+                const route = yield* Effect.result(
+                  resolveDelegationRoute(
+                    settings.delegation.providerByVendor,
+                    profile.model,
+                    profile.providerInstanceId,
+                  ),
                 );
                 const result = yield* resolvePreferences({
                   profileName: name,
@@ -508,7 +535,9 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                 return {
                   name,
                   model: profile.model,
-                  providerInstanceId: route.instanceId,
+                  providerInstanceId: Result.isSuccess(route)
+                    ? route.success.instanceId
+                    : (profile.providerInstanceId ?? null),
                   options: profile.options ?? {},
                   checkout: profile.checkout,
                   deniedSkillCount: profile.deniedSkills.length,
@@ -731,6 +760,16 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                 function* (current, dispatch) {
                   const limits = yield* authorizePersistentChild(current);
                   const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+                  if (
+                    instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+                    (runtimeMode !== "full-access" ||
+                      (parent !== undefined && parent.thread.interactionMode !== "default"))
+                  ) {
+                    return yield* failure(
+                      "provider_unavailable",
+                      "Codex Stack delegation requires full-access runtime and default interaction mode.",
+                    );
+                  }
                   yield* requireSkillDenyListSupport(providerAdapters, selection.instanceId, {
                     deniedSkills: thread.deniedSkills,
                     delegationProfile: childProfileName,
