@@ -1569,8 +1569,7 @@ const make = Effect.gen(function* () {
           const api = withRateLimitBackoff(registered, host, rateLimits, {
             viewerAllowsPause: allowPaused,
           });
-          const attempts = api.viewerByHost ? roots.slice(0, 1) : roots;
-          return Effect.firstSuccessOf(attempts.map((cwd) => api.getViewer({ cwd, host }))).pipe(
+          return Effect.firstSuccessOf(roots.map((cwd) => api.getViewer({ cwd, host }))).pipe(
             Effect.map((viewer) => ({
               host,
               kind,
@@ -1619,7 +1618,8 @@ const make = Effect.gen(function* () {
           const roots =
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
           const allowPaused = options?.allowPaused === true;
-          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort(), allowPaused]);
+          const checkouts = api.viewerByHost ? [""] : [...new Set(roots)].sort();
+          const key = JSON.stringify([host, api.kind, checkouts, allowPaused]);
           if (allowPaused) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(

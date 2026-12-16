@@ -124,6 +124,36 @@ it.effect("admits four concurrent reads and drains queued requests", () => {
   );
 });
 
+it.effect("shares a cold viewer lookup across workspace and project lists", () => {
+  const release = Promise.withResolvers<void>();
+  let viewers = 0;
+  return Effect.gen(function* () {
+    const api = yield* PullRequestHooks;
+    const { service } = yield* makePullRequestServiceHarness({
+      providers: [api],
+      projects: [project, { ...project, id: ProjectId.make("other"), workspaceRoot: "/other" }],
+    });
+    const lists = yield* Effect.all(
+      [service.list({ state: "open" }), service.list({ state: "open", projectId: project.id })],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    release.resolve();
+    const pages = yield* Fiber.join(lists);
+    for (const page of pages) assert.strictEqual(page.viewers[host], "me");
+    assert.strictEqual(viewers, 1);
+  }).pipe(
+    provide(async (input) => {
+      if (new Request(input).url === `${base}application-properties`) {
+        viewers++;
+        await release.promise;
+        return Response.json({}, { headers: { "X-AUSERNAME": "me" } });
+      }
+      return Response.json({ values: [], isLastPage: true });
+    }),
+  );
+});
+
 it.effect("checks a rejected host credential only once across multiple worktrees", () => {
   let calls = 0;
   return Effect.gen(function* () {
@@ -254,6 +284,11 @@ it.effect("rejects untrusted origins, paths and credentials before issuing a req
     }
     for (const invalid of ["team/..", "team/%2e%2e", "team/repo?token", "team/repo/path"]) {
       yield* Effect.flip(api.getChangeRequest({ ...ref, repository: invalid }));
+      yield* Effect.flip(api.getChangeRequestActivity({ ...ref, repository: invalid }));
+    }
+    for (const number of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      yield* Effect.flip(api.getChangeRequest({ ...ref, number }));
+      yield* Effect.flip(api.getChangeRequestActivity({ ...ref, number }));
     }
     for (const credential of [
       "",

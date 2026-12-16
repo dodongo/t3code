@@ -79,14 +79,21 @@ function actor({ name, displayName }: typeof user.Type) {
   return { login: name, name: displayName ?? null, avatarUrl: null };
 }
 
-function detail(pr: typeof pull.Type, base: string): ProviderChangeRequestDetail {
+function pullRequestPath(repository: string, number: number): string | null {
+  const path = serverRepository(repository)?.path;
+  return path && Number.isSafeInteger(number) && number > 0
+    ? `${path}/pull-requests/${number}`
+    : null;
+}
+
+function detail(pr: typeof pull.Type, url: string): ProviderChangeRequestDetail {
   const closed =
     pr.closedDate == null ? null : DateTime.formatIso(DateTime.makeUnsafe(pr.closedDate));
   return {
     number: pr.id,
     title: pr.title,
     body: pr.description ?? "",
-    url: `${base}/${pr.id}`,
+    url,
     state: pr.state === "OPEN" ? "open" : pr.state === "MERGED" ? "merged" : "closed",
     isDraft: pr.draft ?? false,
     createdAt: DateTime.formatIso(DateTime.makeUnsafe(pr.createdDate)),
@@ -247,7 +254,9 @@ const make = Effect.gen(function* () {
         if (next === undefined || (!page.isLastPage && next <= start))
           throw new Error("Invalid page");
         return {
-          items: page.values.map((pr) => detail(pr, `https://${host}/${path}/pull-requests`)),
+          items: page.values.map((pr) =>
+            detail(pr, `https://${host}/${path}/pull-requests/${pr.id}`),
+          ),
           truncated: !page.isLastPage,
           continues: true,
           cursorAdvance: next - start,
@@ -255,20 +264,17 @@ const make = Effect.gen(function* () {
       });
     },
     getChangeRequest: ({ host, repository, number }) => {
-      const path = serverRepository(repository)?.path;
-      if (!path || !Number.isSafeInteger(number) || number < 1)
-        return Effect.fail(failure("Invalid Bitbucket Server pull request."));
-      return read(host, `${path}/pull-requests/${number}`, (value) => {
+      const target = pullRequestPath(repository, number);
+      if (!target) return Effect.fail(failure("Invalid Bitbucket Server pull request."));
+      return read(host, target, (value) => {
         const pr = decodePull(value);
         if (pr.id !== number) throw new Error("Unexpected pull request");
-        return detail(pr, `https://${host}/${path}/pull-requests`);
+        return detail(pr, `https://${host}/${target}`);
       });
     },
     getChangeRequestActivity: ({ host, repository, number }) => {
-      const path = serverRepository(repository)?.path;
-      if (!path || !Number.isSafeInteger(number) || number < 1)
-        return Effect.fail(failure("Invalid Bitbucket Server pull request."));
-      const target = `${path}/pull-requests/${number}`;
+      const target = pullRequestPath(repository, number);
+      if (!target) return Effect.fail(failure("Invalid Bitbucket Server pull request."));
       return read(host, `${target}/activities?limit=100`, (value) =>
         decodeServerActivity(value, `https://${host}/${target}`),
       );

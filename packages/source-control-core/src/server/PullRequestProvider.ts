@@ -402,7 +402,7 @@ export interface PullRequestProviderApi {
    */
   readonly servesHost?: (host: string) => boolean;
 
-  /** The same host credential applies to every checkout. */
+  /** Viewer lookup ignores cwd and accepts an empty path for host-wide reads. */
   readonly viewerByHost?: boolean;
   readonly getViewer: (input: {
     readonly cwd: string;
