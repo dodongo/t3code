@@ -360,19 +360,10 @@ export const CodexDriver: ProviderDriver<
             (yield* fileSystem.stat(stackCatalog).pipe(Effect.option)).pipe(
               Option.exists((info) => info.type === "File" && info.size > 0),
             );
-          const astra = draft.models.filter(
-            (model) => !model.isCustom && model.slug === "gpt-6.3-astra",
-          );
           const message = !catalogReady
             ? "Codex Stack's isolated model catalog is not ready. Run Codex Stack setup after signing in."
-            : astra.length !== 1 ||
-                !astra[0]?.capabilities?.optionDescriptors?.some(
-                  (descriptor) =>
-                    descriptor.id === "reasoningEffort" &&
-                    descriptor.type === "select" &&
-                    descriptor.options.some((option) => option.id === "persistent"),
-                )
-              ? "Codex Stack did not report exactly one gpt-6.3-astra model with Persistent reasoning. Check model availability for this Codex login."
+            : !draft.models.some((model) => !model.isCustom)
+              ? "Codex Stack did not report any available models. Check model availability for this Codex login."
               : undefined;
           return message === undefined ? draft : { ...draft, status: "warning" as const, message };
         }),

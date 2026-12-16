@@ -2506,7 +2506,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const threadRuntimeParams = stack?.params ?? codexThreadRuntimeParams;
         const invalidStackBinding = () =>
           toProtocolError(
-            "Codex Stack requires an isolated Astra session in Full access and Default mode with only codemode enabled.",
+            "Codex Stack requires an isolated session in Full access and Default mode with only codemode enabled.",
           );
         const requireStackBinding = (params: ReturnType<typeof codexThreadRuntimeParams>) =>
           stack && !Object.hasOwn(params.config, "mcp_servers.codemode")

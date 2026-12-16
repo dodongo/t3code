@@ -756,7 +756,7 @@ describe("CodexAdapter Stack lifecycle", () => {
   const home = "/home/stack-test";
   const codexHome = `${home}/.local/state/t3-codex`;
   const instanceId = ProviderInstanceId.make("codex-stack");
-  const modelSelection = { instanceId, model: "gpt-6.3-astra" } satisfies ModelSelection;
+  const modelSelection = { instanceId, model: "gpt-5.4" } satisfies ModelSelection;
   const runtimePolicy = CODEX_TEST_RUNTIME_POLICY;
   const runtime = {
     instanceId,

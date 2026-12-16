@@ -141,7 +141,7 @@ export const makeCodexStack = Path.Path.pipe(
         input.mcpServerNames?.stackReady === true &&
         !tools?.servers.length &&
         !tools?.disabledAgentMcpServers?.length &&
-        input.modelSelection?.model === "gpt-6.3-astra"
+        input.modelSelection !== undefined
       ) {
         const deniedNames = [
           ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
