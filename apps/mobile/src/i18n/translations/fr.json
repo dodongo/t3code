@@ -4990,7 +4990,8 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
-  "ae5217891f33d8de": "Accès agent 24 h",
+  "1c129c9c9d26f265": "L’agent lit une seule fois",
+  "1a29174dd207ee11": "Visible sur la page",
   "e2e8254c030c566c": "Masqué pour l’agent",
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",

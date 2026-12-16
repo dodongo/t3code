@@ -2238,6 +2238,7 @@
   "1a1e09aebc2abf9c": "Objetivo pausado",
   "1a1f6c37865a03ce": "Build",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
+  "1a29174dd207ee11": "Visível na página",
   "1a3f40c2574ecb68": "Merge automático da pilha ativado",
   "1a4a339d41cca074": [
     "Não foi possível confirmar este checkout no commit mais recente ",
@@ -2406,6 +2407,7 @@
   "1beaf4a85c14844b": "Código de pareamento",
   "1c0b60942485e277": [["organization"], " gerencia as atualizações do T3 Code."],
   "1c0ea80db888744e": "Nenhum modelo encontrado",
+  "1c129c9c9d26f265": "O agente lê uma única vez",
   "1c17416799e52ded": "Escolher uma janela a cada vez",
   "1c1929d5704758d3": "Ambientes vinculados",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter sempre"],
@@ -16228,7 +16230,6 @@
   "ae45aa87831dc0de": ["Menu atual: ", ["options"]],
   "ae4761ddc038b102": "As máquinas em que você confia aqui podem ler dados de PRs pelo acesso ao controle de versão umas das outras. Ative nas duas máquinas. \"Ler e agir\" pode usar permissões mais amplas que as da máquina dona delas. Isso vale só para este dispositivo.",
   "ae51240f58f43cb1": "Roda por conta própria",
-  "ae5217891f33d8de": "Acesso do agente 24 h",
   "ae5369a4ed8ad286": "Carregando o arquivo",
   "ae6274867c074936": "Foguete",
   "ae659281075cedc6": "Nenhum computador conectado",

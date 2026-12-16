@@ -2235,6 +2235,7 @@
   "1a1e09aebc2abf9c": "Ziel pausiert",
   "1a1f6c37865a03ce": "Build",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
+  "1a29174dd207ee11": "Auf der Seite sichtbar",
   "1a3f40c2574ecb68": "Auto-Merge für den Stack aktiviert",
   "1a4a339d41cca074": [
     [
@@ -2400,6 +2401,7 @@
   "1beaf4a85c14844b": "Kopplungscode",
   "1c0b60942485e277": [["organization"], " verwaltet die Updates von T3 Code."],
   "1c0ea80db888744e": "Keine Modelle gefunden",
+  "1c129c9c9d26f265": "Agent liest einmal",
   "1c17416799e52ded": "Jedes Mal ein Fenster wählen",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "1c1ab7ec5097e10c": ["Immer ", ["modifierLabel"], " + Enter"],
@@ -16244,7 +16246,6 @@
   "ae45aa87831dc0de": ["Menü jetzt: ", ["options"]],
   "ae4761ddc038b102": "Rechner, denen du hier vertraust, können PR-Daten über den Versionskontrollzugriff des jeweils anderen lesen. Aktiviere es auf beiden Rechnern. „Lesen und handeln“ kann weitergehende Berechtigungen nutzen als der Rechner, dem sie gehören. Gilt nur für dieses Gerät.",
   "ae51240f58f43cb1": "Läuft eigenständig",
-  "ae5217891f33d8de": "24 Std. Agentenzugriff",
   "ae5369a4ed8ad286": "Datei wird geladen",
   "ae6274867c074936": "Rakete",
   "ae659281075cedc6": "Kein Computer verbunden",

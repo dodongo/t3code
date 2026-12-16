@@ -4949,7 +4949,8 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
-  "ae5217891f33d8de": "24 Std. Agentenzugriff",
+  "1c129c9c9d26f265": "Agent liest einmal",
+  "1a29174dd207ee11": "Auf der Seite sichtbar",
   "e2e8254c030c566c": "Vor Agent verborgen",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",

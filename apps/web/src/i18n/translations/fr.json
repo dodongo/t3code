@@ -2258,6 +2258,7 @@
   "1a1e09aebc2abf9c": "Objectif en pause",
   "1a1f6c37865a03ce": "Compiler",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
+  "1a29174dd207ee11": "Visible sur la page",
   "1a3f40c2574ecb68": "Fusion automatique de la pile activée",
   "1a4a339d41cca074": [
     "Cette extraction n’a pas pu être confirmée sur le dernier commit de la ",
@@ -2430,6 +2431,7 @@
   "1beaf4a85c14844b": "Code d’appairage",
   "1c0b60942485e277": [["organization"], " gère les mises à jour de T3 Code."],
   "1c0ea80db888744e": "Aucun modèle trouvé",
+  "1c129c9c9d26f265": "L’agent lit une seule fois",
   "1c17416799e52ded": "Choisir une fenêtre à chaque fois",
   "1c1929d5704758d3": "Environnements associés",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter toujours"],
@@ -16285,7 +16287,6 @@
   "ae45aa87831dc0de": ["Menu actuel : ", ["options"]],
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
   "ae51240f58f43cb1": "S’exécute de façon autonome",
-  "ae5217891f33d8de": "Accès agent 24 h",
   "ae5369a4ed8ad286": "Chargement du fichier",
   "ae6274867c074936": "Fusée",
   "ae659281075cedc6": "Aucun ordinateur connecté",

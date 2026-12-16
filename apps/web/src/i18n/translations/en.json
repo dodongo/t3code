@@ -2222,6 +2222,7 @@
   "1a1e09aebc2abf9c": "Goal paused",
   "1a1f6c37865a03ce": "Build",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
+  "1a29174dd207ee11": "Visible on the page",
   "1a3f40c2574ecb68": "Stack auto-merge enabled",
   "1a4a339d41cca074": [
     "This checkout could not be confirmed at the ",
@@ -2389,6 +2390,7 @@
   "1beaf4a85c14844b": "Pairing code",
   "1c0b60942485e277": [["organization"], " manages T3 Code updates."],
   "1c0ea80db888744e": "No models found",
+  "1c129c9c9d26f265": "Agent reads once",
   "1c17416799e52ded": "Choose a window each time",
   "1c1929d5704758d3": "Linked environments",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter always"],
@@ -16021,7 +16023,6 @@
   "ae45aa87831dc0de": ["Menu now: ", ["options"]],
   "ae4761ddc038b102": "Machines you trust here can read PR data through each other's source control access. Enable both machines. Read and act may use broader permissions than the machine that owns them. This applies only to this device.",
   "ae51240f58f43cb1": "Runs on its own",
-  "ae5217891f33d8de": "Agent access for 24h",
   "ae5369a4ed8ad286": "Loading file",
   "ae6274867c074936": "Rocket",
   "ae659281075cedc6": "No computer connected",
