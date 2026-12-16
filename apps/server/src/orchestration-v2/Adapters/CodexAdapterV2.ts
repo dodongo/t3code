@@ -2394,7 +2394,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ),
       );
   const appRouting = yield* mcpAppRouting;
-
+  const codexStack = yield* ForkHooks.codexStack;
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -2427,7 +2427,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
         const settings = resolvedRuntime?.config ?? adapterOptions.settings;
         const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
-        const stack = ForkHooks.codexStack({
+        const stack = codexStack?.({
           instanceId: adapterOptions.instanceId,
           settings,
           environment,

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CodexSettings, EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as ServerSettings from "../serverSettings.ts";
+import { ForkHooks } from "./ForkHooks.ts";
+import { ForkReadModel } from "./ReadModel.ts";
+import { layerWithReadModel } from "./live.ts";
+import { mockReadModel } from "./testkit/mock-read-model.ts";
 import { codexStack } from "./codexStack.ts";
 
 const home = "/home/agent";
@@ -44,6 +51,26 @@ const input = {
 const server = "mcp_servers.codemode";
 
 describe("codexStack", () => {
+  it.effect("selects Stack only with live fork hooks", () =>
+    Effect.gen(function* () {
+      const live = layerWithReadModel.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(ForkReadModel, mockReadModel({ runs: [] })),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+      const select = Effect.gen(function* () {
+        const build = yield* ForkHooks.codexStack;
+        return build?.(options);
+      });
+      expect(yield* select).toBeUndefined();
+      expect(yield* select.pipe(Effect.provide(ForkHooks.noop))).toBeUndefined();
+      const selected = yield* select.pipe(Effect.provide(live));
+      expect(selected?.params(input).config[server]).toBeDefined();
+    }),
+  );
   it("validates the effective project config, including dotted server names", () => {
     const accepts = codexStack(options)?.acceptsConfig;
     const config = {
