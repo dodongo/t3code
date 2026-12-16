@@ -320,8 +320,8 @@ describe("orchestrator MCP toolkit", () => {
             { inheritContext: undefined, timeLimitMinutes: 15 },
             {
               inheritContext: undefined,
-              timeLimitMinutes: 20,
-              firstMessageText: "Return your work within {minutes} minutes.",
+              timeLimitMinutes: 3,
+              firstMessageText: "Return your work within {seconds} seconds.",
             },
           ].entries()) {
             yield* settings.updateSettings({
@@ -332,13 +332,20 @@ describe("orchestrator MCP toolkit", () => {
                 profiles: {
                   reviewer: {
                     ...defaults,
+                    ...(firstMessageText === undefined
+                      ? {}
+                      : { timeLimitMinutesByModel: { [model]: 1.5 } }),
                     ...(inheritContext === undefined ? {} : { inheritContext }),
                     ...(timeLimitMinutes === undefined ? {} : { timeLimitMinutes }),
                   },
                 },
               },
             });
-            const taskOnlyRequest = { ...request, clientRequestId: `task-only-${index}` };
+            const taskOnlyRequest = {
+              ...request,
+              clientRequestId: `task-only-${index}`,
+              ...(firstMessageText === undefined ? {} : { timeLimitSeconds: 215 }),
+            };
             const taskOnly = yield* invoke("delegate_task", taskOnlyRequest);
             const spawned = yield* decodeDelegateTaskResult(taskOnly.structuredContent);
             const projection = yield* orchestrator.getThreadProjection(
@@ -349,7 +356,7 @@ describe("orchestrator MCP toolkit", () => {
                 ? `${userWordsSection}Task:\n${delegatedPrompt}`
                 : firstMessageText === undefined
                   ? `${userWordsSection}Task:\n${delegatedPrompt}\n\nTime limit: you have 15 minutes for this task. Plan to return your result before it runs out.`
-                  : `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 20 minutes.`,
+                  : `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 215 seconds.`,
             );
             if (firstMessageText !== undefined) {
               const childThreadId = localChild(spawned.childThreadId);
@@ -369,7 +376,7 @@ describe("orchestrator MCP toolkit", () => {
                 ).pipe(Effect.map((response) => response.structuredContent));
               yield* TestClock.adjust("11 seconds");
               expect(yield* readTime()).toEqual({
-                task: { elapsedSeconds: 11, limitSeconds: 1_200 },
+                task: { elapsedSeconds: 11, limitSeconds: 215 },
               });
               const followUp = {
                 threadId: childThreadId,
@@ -385,22 +392,30 @@ describe("orchestrator MCP toolkit", () => {
               );
               expect(queued?.senderThreadId).toBe(parentThreadId);
               expect(queued?.text).toBe(
-                `Return your work within 20 minutes.\n\n${followUp.message}`,
+                `Return your work within 90 seconds.\n\n${followUp.message}`,
               );
               yield* TestClock.adjust("3 seconds");
               expect(yield* readTime()).toEqual({
-                task: { elapsedSeconds: 3, limitSeconds: 1_200 },
+                task: { elapsedSeconds: 3, limitSeconds: 90 },
               });
-              const { delegation } = yield* settings.getSettings;
-              yield* settings.updateSettings({
-                delegation: { ...delegation, timeLimit: { firstMessageText: "Changed notice." } },
-              });
+
               const retriedSend = yield* invoke("t3_thread_send", followUp);
               expect(yield* decodeThreadSend(retriedSend.structuredContent)).toEqual(delivery);
               yield* TestClock.adjust("1 second");
               expect(yield* readTime()).toEqual({
-                task: { elapsedSeconds: 4, limitSeconds: 1_200 },
+                task: { elapsedSeconds: 4, limitSeconds: 90 },
               });
+              const extended = { ...followUp, clientRequestId: "extended", timeLimitSeconds: 240 };
+              const extension = yield* invoke("t3_thread_send", extended);
+              expect(extension.isError).not.toBe(true);
+              expect(yield* readTime()).toEqual({ task: { elapsedSeconds: 0, limitSeconds: 240 } });
+              const { delegation } = yield* settings.getSettings;
+              yield* settings.updateSettings({
+                delegation: { ...delegation, timeLimit: { firstMessageText: "Changed notice." } },
+              });
+              yield* TestClock.adjust("1 second");
+              yield* invoke("t3_thread_send", { ...extended, timeLimitSeconds: 300 });
+              expect(yield* readTime()).toEqual({ task: { elapsedSeconds: 1, limitSeconds: 240 } });
               const retried = yield* invoke("delegate_task", taskOnlyRequest);
               expect(yield* decodeDelegateTaskResult(retried.structuredContent)).toEqual({
                 ...spawned,
@@ -409,11 +424,14 @@ describe("orchestrator MCP toolkit", () => {
               const child = yield* orchestrator.getThreadProjection(
                 localChild(spawned.childThreadId),
               );
+              expect(child.messages.at(-1)?.text).toBe(
+                `Return your work within 240 seconds.\n\n${followUp.message}`,
+              );
               expect(child.messages.filter((message) => message.id === delivery.messageId)).toEqual(
                 [queued],
               );
               expect(child.messages.find((message) => message.role === "user")?.text).toBe(
-                `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 20 minutes.`,
+                `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 215 seconds.`,
               );
             }
           }

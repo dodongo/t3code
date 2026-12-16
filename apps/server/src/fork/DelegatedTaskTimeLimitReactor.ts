@@ -19,11 +19,14 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { delegatedTaskRuns } from "../orchestration-v2/RestartBackgroundNote.ts";
 import { getActiveTaskTime } from "./delegatedTaskTime.ts";
 
-export const timeLimitNotice = (minutes: number, { timeLimit }: DelegationSettings): string => {
+export const timeLimitNotice = (seconds: number, { timeLimit }: DelegationSettings) => {
   if (timeLimit?.firstMessageText !== undefined) {
-    return timeLimit.firstMessageText.replaceAll("{minutes}", String(minutes));
+    return timeLimit.firstMessageText
+      .replaceAll("{seconds}", String(seconds))
+      .replaceAll("{minutes}", String(seconds / 60));
   }
-  return `Time limit: you have ${minutes} minutes for this task. Plan to return your result before it runs out.`;
+  const duration = seconds % 60 === 0 ? `${seconds / 60} minutes` : `${seconds} seconds`;
+  return `Time limit: you have ${duration} for this task. Plan to return your result before it runs out.`;
 };
 
 export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* () {
@@ -49,6 +52,13 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
               event.payload.childThreadId !== null
             ) {
               return Queue.offer(updates, event.payload.childThreadId);
+            }
+            if (
+              event.type === "message.updated" &&
+              event.payload.senderThreadId !== undefined &&
+              (event.payload.timeLimitSeconds !== undefined || tracked.has(event.threadId))
+            ) {
+              return Queue.offer(updates, event.threadId);
             }
             if (
               (event.type === "run.updated" || event.type === "run.created") &&

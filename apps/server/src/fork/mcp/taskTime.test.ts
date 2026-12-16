@@ -103,7 +103,7 @@ const layer = ({
     }),
     Layer.mock(ForkReadModel)({
       latestHumanMessageAt: () => Effect.succeed(null),
-      latestParentThreadSendAt: () => Effect.succeed(null),
+      latestParentAssignment: () => Effect.succeed(null),
     }),
     Layer.mock(ProjectionStoreV2)({
       getThreadRecords: (_threadId, _fields, filter) =>
@@ -112,6 +112,7 @@ const layer = ({
         Effect.succeed({
           id,
           delegationProfile: "worker",
+          modelSelection: { model: "worker" },
           lineage: { parentThreadId: id === childId ? parentId : null },
           archivedAt: null,
           deletedAt: null,

@@ -129,11 +129,11 @@ const thread: OrchestrationV2AppThread = {
 it("timeLimitNotice: renders configured text and the default notice", () => {
   const defaultDelegation: DelegationSettings = { providerByVendor: {}, profiles: {} };
   assert.equal(
-    timeLimitNotice(17, defaultDelegation),
+    timeLimitNotice(17 * 60, defaultDelegation),
     "Time limit: you have 17 minutes for this task. Plan to return your result before it runs out.",
   );
   assert.equal(
-    timeLimitNotice(9, {
+    timeLimitNotice(9 * 60, {
       ...defaultDelegation,
       timeLimit: { firstMessageText: "Work for {minutes} minutes. Stop after {minutes}." },
     }),
@@ -275,7 +275,7 @@ it.effect.each([
     }
     yield* startReactor;
     if (scenario === "parent-send" || scenario === "other-send") {
-      yield* TestClock.adjust("55 seconds");
+      yield* TestClock.adjust(scenario === "parent-send" ? "20 seconds" : "55 seconds");
       assert.isEmpty(attempts);
       const at = yield* DateTime.now;
       yield* publish({
@@ -291,6 +291,7 @@ it.effect.each([
           createdBy: "agent",
           creationSource: "mcp",
           senderThreadId: scenario === "parent-send" ? parentId : ThreadId.make("sibling"),
+          timeLimitSeconds: 5,
           text: "Update the work.",
           attachments: [],
           streaming: false,
@@ -314,15 +315,13 @@ it.effect.each([
         }),
       );
       assert.deepEqual(read?.result, {
-        task: { elapsedSeconds: scenario === "parent-send" ? 4 : 59, limitSeconds: 60 },
+        task:
+          scenario === "parent-send"
+            ? { elapsedSeconds: 4, limitSeconds: 5 }
+            : { elapsedSeconds: 59, limitSeconds: 60 },
       });
+      assert.isEmpty(attempts);
       yield* TestClock.adjust("1 second");
-      if (scenario === "parent-send") {
-        assert.isEmpty(attempts);
-        yield* TestClock.adjust("54 seconds");
-        assert.isEmpty(attempts);
-        yield* TestClock.adjust("1 second");
-      }
       assert.deepEqual(
         attempts.map(({ type }) => type),
         ["run.interrupt"],

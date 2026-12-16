@@ -47,11 +47,11 @@ export class ForkReadModel extends Context.Service<
       },
       Error
     >;
-    readonly latestParentThreadSendAt: (
+    readonly latestParentAssignment: (
       threadId: ThreadId,
       parentThreadId: ThreadId,
       startedAt: DateTime.Utc,
-    ) => Effect.Effect<number | null, SqlError>;
+    ) => Effect.Effect<{ startedAt: number; limitSeconds: number | null } | null, SqlError>;
     readonly latestHumanMessageAt: (threadId: ThreadId) => Effect.Effect<number | null, SqlError>;
     readonly completedReviewRuns: (
       id: ThreadId,
@@ -98,13 +98,17 @@ export class ForkReadModel extends Context.Service<
             providerInstanceId: thread.modelSelection.instanceId,
           };
         }),
-        latestParentThreadSendAt: Effect.fn("ForkReadModel.latestParentThreadSendAt")(
+        latestParentAssignment: Effect.fn("ForkReadModel.latestParentAssignment")(
           function* (threadId, parentThreadId, startedAt) {
-            const [message] = yield* sql<{ readonly created_at: string }>`
-              SELECT created_at FROM orchestration_v2_projection_messages
+            const [message] = yield* sql<{
+              readonly created_at: string;
+              readonly limitSeconds: number | null;
+            }>`
+              SELECT created_at, json_extract(payload_json, '$.timeLimitSeconds') AS limitSeconds
+              FROM orchestration_v2_projection_messages
               WHERE thread_id = ${threadId}
                 AND role = 'user' AND created_at >= ${DateTime.formatIso(startedAt)}
-                AND message_id GLOB 'message:mcp:*:thread-send:*'
+                AND (message_id GLOB 'message:mcp:*:thread-send:*' OR message_id GLOB 'message:delegated-task:*')
                 AND json_extract(payload_json, '$.createdBy') = 'agent'
                 AND json_extract(payload_json, '$.creationSource') = 'mcp'
                 AND json_extract(payload_json, '$.senderThreadId') = ${parentThreadId}
@@ -112,7 +116,10 @@ export class ForkReadModel extends Context.Service<
             `.pipe(readOnly);
             return message === undefined
               ? null
-              : DateTime.toEpochMillis(DateTime.makeUnsafe(message.created_at));
+              : {
+                  startedAt: DateTime.toEpochMillis(DateTime.makeUnsafe(message.created_at)),
+                  limitSeconds: message.limitSeconds,
+                };
           },
         ),
         latestHumanMessageAt: Effect.fn("ForkReadModel.latestHumanMessageAt")(function* (threadId) {

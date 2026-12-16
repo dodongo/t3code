@@ -67,6 +67,7 @@ const modelPreference = Schema.Struct({
   options: Schema.optionalKey(DelegationProfileOptions),
 });
 
+const timeLimitMinutes = Schema.Finite.check(Schema.isGreaterThan(0), Schema.isMultipleOf(0.5));
 const DelegationProfile = rejectUnknownProfileFields(
   Schema.Struct({
     ...delegationInstructionFields,
@@ -106,7 +107,10 @@ const DelegationProfile = rejectUnknownProfileFields(
     persistent: Schema.optionalKey(Schema.Boolean),
     inheritContext: Schema.optionalKey(Schema.Boolean),
     ...reviewLoopFields,
-    timeLimitMinutes: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+    timeLimitMinutes: Schema.optional(timeLimitMinutes),
+    timeLimitMinutesByModel: Schema.optionalKey(
+      Schema.Record(TrimmedNonEmptyString, timeLimitMinutes),
+    ),
     allowedProfiles: Schema.optionalKey(
       Schema.Array(DelegationProfileName).check(Schema.isUnique(), Schema.isMaxLength(256)),
     ),
@@ -117,7 +121,7 @@ const TimeLimit = Schema.Struct({
   firstMessageText: Schema.optionalKey(
     PolicyInstructionText.annotate({
       description:
-        "Notice for a delegated task's first message and for new or updated tasks sent by its parent. Use {minutes} to insert the profile's time limit in minutes.",
+        "Notice for a delegated task's first message and for new or updated tasks sent by its parent. Use {seconds} or {minutes} for the effective limit.",
     }),
   ),
 });

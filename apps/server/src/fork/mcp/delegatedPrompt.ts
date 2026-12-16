@@ -148,13 +148,12 @@ export const delegatedPrompt = Effect.fnUntraced(function* (input: {
   readonly task: string;
   readonly userWords: ReadonlyArray<string>;
   readonly inheritContext: boolean;
-  readonly timeLimit: number | undefined;
+  readonly timeLimitSeconds: number | undefined;
   readonly delegation: DelegationSettings;
   readonly turnItemText: (item: OrchestrationV2TurnItem) => string | null;
   readonly threadManagementFailure: (error: unknown) => OrchestratorMcpFailure;
 }) {
-  const { callerThreadId, task, userWords, turnItemText, threadManagementFailure, timeLimit } =
-    input;
+  const { callerThreadId, task, userWords, turnItemText, threadManagementFailure } = input;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const newestFirst: string[] = [];
   let summary: string | null = null;
@@ -232,7 +231,9 @@ export const delegatedPrompt = Effect.fnUntraced(function* (input: {
     summary,
     newestFirst,
     timeLimitNotice:
-      timeLimit === undefined ? undefined : timeLimitNotice(timeLimit, input.delegation),
+      input.timeLimitSeconds === undefined
+        ? undefined
+        : timeLimitNotice(input.timeLimitSeconds, input.delegation),
   });
   if (firstMessage === null) {
     return yield* new OrchestratorMcpFailure({

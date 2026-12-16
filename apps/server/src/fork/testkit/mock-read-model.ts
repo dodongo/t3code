@@ -23,7 +23,7 @@ export function mockReadModel(input: {
         model: input.thread?.model ?? "test-model",
         providerInstanceId: input.thread?.providerInstanceId ?? ProviderInstanceId.make("pi"),
       }),
-    latestParentThreadSendAt: () => Effect.succeed(null),
+    latestParentAssignment: () => Effect.succeed(null),
     latestHumanMessageAt: () => Effect.succeed(null),
     completedReviewRuns: (_, limit) =>
       Effect.succeed(

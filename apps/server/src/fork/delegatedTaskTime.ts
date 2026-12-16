@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { DelegationSettings, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -6,6 +6,17 @@ import * as Effect from "effect/Effect";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ForkReadModel } from "./ReadModel.ts";
+
+export function taskTimeLimitSeconds(
+  profile: DelegationSettings["profiles"][string] | undefined,
+  model: string,
+) {
+  const byModel = profile?.timeLimitMinutesByModel;
+  const minutes =
+    byModel && Object.hasOwn(byModel, model) ? byModel[model] : profile?.timeLimitMinutes;
+  return minutes === undefined ? undefined : minutes * 60;
+}
+
 export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime")(function* (
   threadId: ThreadId,
 ) {
@@ -26,20 +37,24 @@ export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime"
   );
   if (task?.startedAt == null) return null;
 
-  const { delegation } = yield* (yield* ServerSettingsService).getSettings;
-  const profile = child.delegationProfile;
-  const profileLimit =
-    profile === undefined ? undefined : delegation.profiles[profile]?.timeLimitMinutes;
-  const sentAt = yield* (yield* ForkReadModel).latestParentThreadSendAt(
+  const assignment = yield* (yield* ForkReadModel).latestParentAssignment(
     threadId,
     parentThreadId,
     task.startedAt,
   );
+  let limitSeconds = assignment?.limitSeconds;
+  if (limitSeconds == null && child.delegationProfile !== undefined) {
+    const { delegation } = yield* (yield* ServerSettingsService).getSettings;
+    limitSeconds = taskTimeLimitSeconds(
+      delegation.profiles[child.delegationProfile],
+      child.modelSelection.model,
+    );
+  }
   return {
     child,
     task,
-    startedAt: sentAt ?? DateTime.toEpochMillis(task.startedAt),
-    limitSeconds: profileLimit === undefined ? null : profileLimit * 60,
+    startedAt: assignment?.startedAt ?? DateTime.toEpochMillis(task.startedAt),
+    limitSeconds: limitSeconds ?? null,
   };
 });
 

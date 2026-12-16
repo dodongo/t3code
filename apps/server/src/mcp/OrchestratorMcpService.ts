@@ -3,6 +3,7 @@ import { makeSecretTools, type SecretTools } from "../fork/mcp/secretTools.ts";
 import { cancelLocalTask } from "../fork/mcp/taskCancellation.ts";
 import { makeWorkspaceModels } from "../fork/mcp/workspaceModels.ts";
 import { makeDelegationWorkspace } from "../fork/mcp/delegationWorkspace.ts";
+import { taskTimeLimitSeconds } from "../fork/delegatedTaskTime.ts";
 import { delegatedPrompt, verifyDelegationUserWords } from "../fork/mcp/delegatedPrompt.ts";
 import { makeProfileDelegation, type ResolvedTarget } from "../fork/mcp/profileDelegation.ts";
 import {
@@ -3000,20 +3001,21 @@ const make = Effect.gen(function* () {
       const { settings, callerProfileName, callerProfile, profileName, profiled, isolation } =
         yield* profiles.plan(input, environmentId, loadCallerRecords(scope.thread.threadId, []));
       yield* delegationWorkspace.checkCwd(requestedCwd, isolation);
-      const buildFirstMessage = delegatedPrompt({
-        callerThreadId: scope.thread.threadId,
-        task: input.task,
-        userWords,
-        inheritContext:
-          environmentId === undefined &&
-          (profiled?.profile ?? callerProfile)?.inheritContext === true,
-        timeLimit: profiled?.profile.timeLimitMinutes,
-        delegation: settings.delegation,
-        turnItemText,
-        threadManagementFailure,
-      }).pipe(
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
-      );
+      const buildFirstMessage = (timeLimitSeconds?: number) =>
+        delegatedPrompt({
+          callerThreadId: scope.thread.threadId,
+          task: input.task,
+          userWords,
+          inheritContext:
+            environmentId === undefined &&
+            (profiled?.profile ?? callerProfile)?.inheritContext === true,
+          timeLimitSeconds,
+          delegation: settings.delegation,
+          turnItemText,
+          threadManagementFailure,
+        }).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+        );
       if (input.target !== undefined && environmentId !== undefined) {
         const parent = yield* loadCallerRecords(scope.thread.threadId, []);
         if (parent.thread.deniedSkills?.length) {
@@ -3030,7 +3032,7 @@ const make = Effect.gen(function* () {
             ...(title === undefined ? {} : { title }),
             target: { ...input.target, environmentId },
           },
-          yield* buildFirstMessage,
+          yield* buildFirstMessage(),
         );
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
@@ -3178,7 +3180,9 @@ const make = Effect.gen(function* () {
         };
       }
       const existingWorkspace = yield* delegationWorkspace.readCheckout(requestedCwd);
-      const delegatedFirstMessage = yield* buildFirstMessage;
+      const timeLimitSeconds =
+        input.timeLimitSeconds ?? taskTimeLimitSeconds(childProfile, modelSelection.model);
+      const delegatedFirstMessage = yield* buildFirstMessage(timeLimitSeconds);
       const response = yield* profiles.dispatchDelegation({
         scope,
         input,
@@ -3193,6 +3197,7 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: input.task,
+          timeLimitSeconds,
           ...(title === undefined ? {} : { title }),
           ...(profiled === undefined
             ? {}
@@ -3722,7 +3727,12 @@ const make = Effect.gen(function* () {
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
-      const text = yield* profiles.prepareThreadSend(target, input, commandId, parent?.thread.id);
+      const { text, timeLimitSeconds } = yield* profiles.prepareThreadSend(
+        target,
+        input,
+        commandId,
+        parent?.thread.id,
+      );
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
@@ -3750,6 +3760,7 @@ const make = Effect.gen(function* () {
           messageId,
           text,
           delegatedTaskTitle,
+          timeLimitSeconds,
           attachments: [],
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),

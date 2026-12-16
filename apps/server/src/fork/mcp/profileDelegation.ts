@@ -58,6 +58,7 @@ import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks } from "../ForkHooks.ts";
+import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
 import type { makeWorkspaceModels } from "./workspaceModels.ts";
 
@@ -526,6 +527,9 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     environmentId: EnvironmentId | undefined,
     caller: Effect.Effect<ThreadRecord, OrchestratorMcpFailure>,
   ) {
+    if (input.timeLimitSeconds !== undefined && environmentId !== undefined) {
+      return yield* failure("invalid_request", "timeLimitSeconds requires a local child task.");
+    }
     const remoteWithoutProfile = environmentId !== undefined && input.profile === undefined;
     const { settings, problem } = yield* remoteWithoutProfile
       ? readSettingsSnapshot
@@ -848,11 +852,20 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     commandId: CommandId,
     senderThreadId: ThreadId | undefined,
   ) {
-    const { delegationProfile: profile } = target.thread;
+    const { delegationProfile: profile, lineage } = target.thread;
+    const parentSend =
+      lineage.relationshipToParent === "subagent" && lineage.parentThreadId === senderThreadId;
+    if (input.timeLimitSeconds !== undefined && !parentSend) {
+      return yield* failure(
+        "invalid_request",
+        "Only the parent can set timeLimitSeconds for a local child.",
+      );
+    }
     const hasReceipt =
       input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
     const delegation =
-      profile === undefined || (yield* hasReceipt ?? Effect.succeed(false))
+      (profile === undefined && input.timeLimitSeconds === undefined) ||
+      (yield* hasReceipt ?? Effect.succeed(false))
         ? undefined
         : (yield* readDelegationSettings).settings.delegation;
     const run = {
@@ -869,19 +882,21 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             ),
           )
         : undefined;
+    const timeLimitSeconds =
+      input.timeLimitSeconds ??
+      (parentSend && profile !== undefined
+        ? taskTimeLimitSeconds(delegation?.profiles[profile], target.thread.modelSelection.model)
+        : undefined);
     const notices: Array<string> = [];
     if (
-      sendNotice === undefined &&
       delegation !== undefined &&
-      profile !== undefined &&
-      target.thread.lineage.relationshipToParent === "subagent" &&
-      target.thread.lineage.parentThreadId === senderThreadId
+      timeLimitSeconds !== undefined &&
+      (sendNotice === undefined || input.timeLimitSeconds !== undefined)
     ) {
-      const minutes = delegation.profiles[profile]?.timeLimitMinutes;
-      if (minutes !== undefined) notices.push(timeLimitNotice(minutes, delegation));
+      notices.push(timeLimitNotice(timeLimitSeconds, delegation));
     }
     if (sendNotice !== undefined) notices.push(sendNotice);
-    return [...notices, input.message].join("\n\n");
+    return { timeLimitSeconds, text: [...notices, input.message].join("\n\n") };
   });
 
   const finishDelegation = ({

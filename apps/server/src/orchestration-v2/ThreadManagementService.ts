@@ -169,6 +169,7 @@ export interface ThreadManagementSendInput {
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
   readonly delegatedTaskTitle?: string;
+  readonly timeLimitSeconds?: number | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
@@ -986,6 +987,7 @@ const make = Effect.gen(function* () {
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       text: input.text,
+      timeLimitSeconds: input.timeLimitSeconds,
       ...(input.delegatedTaskTitle === undefined
         ? {}
         : { delegatedTaskTitle: input.delegatedTaskTitle }),

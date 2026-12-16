@@ -1327,18 +1327,19 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     () =>
       Effect.gen(function* () {
         const unavailable = yield* Ref.make(["gpt-5.4"]);
-        const { service, scope, serverSettings, otherPi } = yield* delegationFixture.pipe(
-          Effect.provideService(ForkHooks, {
-            agentWorkspace: ForkHooks.keepAgentWorktree,
-            beforeAgentRun: ForkHooks.allowAgentRun,
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-            profileUnavailable: ({ model }) =>
-              Ref.get(unavailable).pipe(
-                Effect.map((models) => (models.includes(model) ? "Cooling down." : undefined)),
-              ),
-          }),
-        );
+        const { service, scope, serverSettings, otherPi, orchestration } =
+          yield* delegationFixture.pipe(
+            Effect.provideService(ForkHooks, {
+              agentWorkspace: ForkHooks.keepAgentWorktree,
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery: () => Effect.void,
+              runtimeInstructions: () => Effect.undefined,
+              profileUnavailable: ({ model }) =>
+                Ref.get(unavailable).pipe(
+                  Effect.map((models) => (models.includes(model) ? "Cooling down." : undefined)),
+                ),
+            }),
+          );
         const { delegation } = yield* serverSettings.getSettings;
         yield* serverSettings.updateSettings({
           delegation: {
@@ -1347,6 +1348,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               shared: {
                 ...delegation.profiles.shared!,
                 options: { thinking: "xhigh" },
+                timeLimitMinutes: 1.5,
+                timeLimitMinutesByModel: { "gpt-5.4": 3, "gpt-6-sol": 2 },
                 fallbacks: [
                   { model: "anthropic:not-mapped" },
                   { model: "openai:gpt-6-sol", options: { thinking: "medium" } },
@@ -1387,6 +1390,14 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const restored = yield* service.delegateTask(scope, request);
         assert.isUndefined(restored.notice);
         assert.deepEqual(restored.options, [{ id: "thinking", value: "xhigh" }]);
+        for (const [result, seconds] of [
+          [first, 120],
+          [next, 90],
+          [restored, 180],
+        ] as const) {
+          const child = yield* orchestration.getThreadProjection(result.childThreadId!);
+          assert.equal(child.messages[0]?.timeLimitSeconds, seconds);
+        }
       }),
   );
 

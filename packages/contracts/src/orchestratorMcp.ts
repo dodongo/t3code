@@ -191,7 +191,15 @@ const OrchestratorMcpDelegationTarget = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 
+const taskTimeLimitSeconds = Schema.optional(
+  PositiveInt.check(Schema.isLessThanOrEqualTo(900)).annotate({
+    description:
+      "Override this local child assignment's profile deadline in seconds. Only the parent can set it. Omit for the default.",
+  }),
+);
+
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
+  timeLimitSeconds: taskTimeLimitSeconds,
   task: OrchestratorMcpPrompt,
   userWords: Schema.Array(Schema.String.check(Schema.isPattern(/\S/u), Schema.isMaxLength(2_000)))
     .check(Schema.isMinLength(1), Schema.isMaxLength(8))
@@ -629,6 +637,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
+  timeLimitSeconds: taskTimeLimitSeconds,
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
