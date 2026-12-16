@@ -5,12 +5,34 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { CodexSettings, EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  CodexSettings,
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as CodexClient from "effect-codex-app-server/client";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vitest";
+import { expect, it } from "vite-plus/test";
+import { makeReplayServerConfig } from "../../testkit/ProviderReplayHarness.ts";
+import { ServerConfig } from "../config.ts";
+import { CODEX_DRIVER_KIND, makeCodexAdapter } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as CodexSampleUsage from "../usage/CodexSampleUsage.ts";
 import { makeCodexStack } from "./codexStack.ts";
+import { ForkHooks } from "./ForkHooks.ts";
 
 const namespace = "mcp__codemode";
 const model = "gpt-6.3-astra";
@@ -32,7 +54,7 @@ interface AppMessage {
   id?: number;
   method?: string;
   error?: { code: number; message: string };
-  result?: { thread?: { id: string }; data?: Array<{ name: string; tools: object }> };
+  result?: { thread?: { id: string }; config?: unknown };
   params?: {
     threadId?: string;
     name?: string;
@@ -52,7 +74,7 @@ interface AppMessage {
 }
 
 it.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
-  "stock Codex Stack dispatches directly, rejects a missing required bridge, and hides the direct route without omit",
+  "stock Codex Stack normalizes the direct turn in T3 and passes the required-child and no-omit controls",
   async () => {
     const binary =
       process.env.T3_TEST_CODEX_BINARY ??
@@ -69,22 +91,64 @@ it.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
     const catalog = join(codexHome, "catalog.json");
     const instructions = join(codexHome, "instructions.md");
     const observed: AppMessage[] = [];
+    const adapterObserved: AppMessage[] = [];
+    let normalizedTranscript = "";
     const requests: Array<{ input: WireItem[]; tools?: WireItem[] }> = [];
     const fixtureErrors: unknown[] = [];
+    const scopedCalls: Array<{ name: string; arguments?: unknown }> = [];
+    const authorizationHeader = "Bearer synthetic-fixture";
     const stderr: string[] = [];
     const server = createServer(async (req, res) => {
-      if (req.url === "/mcp") {
-        req.resume();
-        res.writeHead(404).end();
-        return;
-      }
       try {
+        if (req.url === "/mcp") {
+          expect(req.headers.authorization).toBe(authorizationHeader);
+          if (req.method === "GET") {
+            res.writeHead(405).end();
+            return;
+          }
+        }
         expect(req.method).toBe("POST");
-        expect(req.url).toBe("/v1/responses");
-        expect(req.headers.authorization).toBeUndefined();
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(chunk as Buffer);
-        const payload = JSON.parse(Buffer.concat(chunks).toString()) as (typeof requests)[number];
+        const body = Buffer.concat(chunks).toString();
+        if (req.url === "/mcp") {
+          const message = JSON.parse(body) as {
+            id?: number | string;
+            method: string;
+            params?: { protocolVersion?: string; name?: string; arguments?: unknown };
+          };
+          if (message.id === undefined) {
+            expect(message.method).toBe("notifications/initialized");
+            res.writeHead(202).end();
+            return;
+          }
+          let result: unknown;
+          switch (message.method) {
+            case "initialize":
+              result = {
+                protocolVersion: message.params?.protocolVersion,
+                serverInfo: { name: "t3-code-fixture", version: "1" },
+                capabilities: { tools: {} },
+              };
+              break;
+            case "tools/list":
+              result = { tools: [{ name: "t3_task_time", inputSchema: { type: "object" } }] };
+              break;
+            case "tools/call":
+              expect(message.params).toMatchObject({ name: "t3_task_time", arguments: {} });
+              scopedCalls.push({ name: "t3_task_time", arguments: message.params?.arguments });
+              result = { content: [], structuredContent: { task: null } };
+              break;
+            default:
+              throw new Error(`Unexpected scoped MCP method: ${message.method}`);
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+          return;
+        }
+        expect(req.url).toBe("/v1/responses");
+        expect(req.headers.authorization).toBeUndefined();
+        const payload = JSON.parse(body) as (typeof requests)[number];
         requests.push(payload);
         const output = payload.input.find((item) => item.type === "function_call_output");
         const tools = [
@@ -222,25 +286,33 @@ skip_host_skill_discovery = true
       );
       const instanceId = ProviderInstanceId.make("codex-stack");
       const threadId = ThreadId.make("0bf43c28-05ff-474e-b104-b5652a85afba");
-      const stack = (await Effect.runPromise(makeCodexStack))({
-        instanceId,
-        settings: Schema.decodeSync(CodexSettings)({
-          homePath: codexHome,
-          binaryPath: fixtureBinary,
-        }),
-        environment: { HOME: home, XDG_STATE_HOME: state },
+      const environment = {
+        HOME: home,
+        CODEX_HOME: codexHome,
+        XDG_STATE_HOME: state,
+        GIT_ALLOW_PROTOCOL: "file",
+        npm_config_offline: "true",
+        PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      };
+      const settings = Schema.decodeSync(CodexSettings)({
+        homePath: codexHome,
+        binaryPath: fixtureBinary,
       });
+      const providerSessionId = ProviderSessionId.make("codex-stack-fixture");
+      const mcpSession = {
+        environmentId: EnvironmentId.make("local"),
+        threadId,
+        providerSessionId,
+        providerInstanceId: instanceId,
+        endpoint: `${url}/mcp`,
+        authorizationHeader,
+        browserToolsAvailable: false,
+      };
+      const selectStack = await Effect.runPromise(makeCodexStack);
+      const stack = selectStack({ instanceId, settings, environment });
       const params = stack?.params({
         threadId,
-        mcpSession: {
-          environmentId: EnvironmentId.make("local"),
-          threadId,
-          providerSessionId: "fixture",
-          providerInstanceId: instanceId,
-          endpoint: `${url}/mcp`,
-          authorizationHeader: "Bearer synthetic-fixture",
-          browserToolsAvailable: false,
-        },
+        mcpSession,
         mcpServerNames: { stackReady: true },
         modelSelection: { model },
         runtimePolicy: ProviderAdapterRuntimePolicy.make({
@@ -251,6 +323,134 @@ skip_host_skill_discovery = true
         backgroundCompaction: false,
       });
       expect(params?.config["mcp_servers.codemode"]).toBeDefined();
+      const nativeId = await Effect.runPromise(
+        Effect.gen(function* () {
+          const serverConfig = yield* makeReplayServerConfig("codex-stack");
+          const hooks = yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop));
+          const registry = yield* McpProviderSessions.McpProviderSessions;
+          yield* registry.set(mcpSession);
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const adapter = yield* makeCodexAdapter({
+            instanceId,
+            settings,
+            environment,
+            clientFactory: {
+              open: ({ settings, environment }) =>
+                Effect.gen(function* () {
+                  const handle = yield* spawner.spawn(
+                    ChildProcess.make(settings.binaryPath, ["app-server"], {
+                      cwd: project,
+                      env: environment,
+                      extendEnv: false,
+                      forceKillAfter: "1 second",
+                    }),
+                  );
+                  const context = yield* Layer.build(
+                    CodexClient.layerChildProcess(handle, {
+                      logIncoming: true,
+                      logger: ({ stage, payload }) =>
+                        Effect.sync(() => {
+                          if (
+                            stage === "decoded" &&
+                            typeof payload === "object" &&
+                            payload !== null
+                          ) {
+                            const message = payload as AppMessage;
+                            if (
+                              message.method &&
+                              [
+                                "mcpServer/startupStatus/updated",
+                                "item/completed",
+                                "turn/completed",
+                              ].includes(message.method)
+                            ) {
+                              adapterObserved.push(message);
+                            }
+                          }
+                        }),
+                    }),
+                  );
+                  return yield* CodexClient.CodexAppServerClient.pipe(Effect.provide(context));
+                }).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapter.ProviderAdapterOpenSessionError({
+                        driver: CODEX_DRIVER_KIND,
+                        providerSessionId,
+                        cause,
+                      }),
+                  ),
+                ),
+            },
+            digest: yield* Digest.Digest,
+            fileSystem: yield* FileSystem.FileSystem,
+            idAllocator: yield* IdAllocator.IdAllocatorV2,
+            sampleUsage: yield* CodexSampleUsage.CodexSampleUsage.pipe(
+              Effect.provide(CodexSampleUsage.layer),
+              Effect.provideService(ServerConfig, serverConfig),
+            ),
+            serverConfig,
+          }).pipe(Effect.provideService(ForkHooks, { ...hooks, codexStack: selectStack }));
+          const harness = yield* AdapterHarness.open(adapter, {
+            threadId,
+            providerSessionId,
+            cwd: project,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            modelSelection: { instanceId, model },
+          });
+          const thread = yield* harness.ensureThread();
+          const nativeId = thread.currentProviderThread().nativeThreadRef?.nativeId;
+          expect(nativeId).toBeTruthy();
+          const { turn, terminal } = yield* thread.turn("Run the scripted arithmetic fixture.");
+          normalizedTranscript = harness.formatEventLog();
+          expect(terminal.status).toBe("completed");
+          expect(harness.assistantText(turn)).toBe(receipt);
+          const items = harness.turnItems(turn);
+          expect(items.filter((item) => item.type === "dynamic_tool")).toMatchObject([
+            {
+              status: "completed",
+              toolName: "codemode.codemode",
+              input: { code },
+              output: expect.arrayContaining([{ type: "text", text: receipt }]),
+            },
+          ]);
+          expect(items.filter((item) => item.type === "command_execution")).toEqual([]);
+          expect(
+            harness
+              .eventsOf("turn_item.updated")
+              .filter(
+                ({ turnItem }) =>
+                  turnItem.type === "dynamic_tool" && turnItem.status === "completed",
+              ),
+          ).toHaveLength(1);
+          yield* harness.assertCanonicalInvariants();
+          expect(adapterObserved).toContainEqual(
+            expect.objectContaining({
+              method: "mcpServer/startupStatus/updated",
+              params: expect.objectContaining({
+                threadId: nativeId,
+                name: "codemode",
+                status: "ready",
+              }),
+            }),
+          );
+          const upstreamItems = adapterObserved
+            .filter(({ method }) => method === "item/completed")
+            .map(({ params }) => params?.item);
+          expect(upstreamItems.filter((item) => item?.type === "mcpToolCall")).toMatchObject([
+            { server: "codemode", tool: "codemode", arguments: { code }, status: "completed" },
+          ]);
+          expect(upstreamItems.filter((item) => item?.type === "commandExecution")).toEqual([]);
+          expect(requests).toHaveLength(2);
+          expect(scopedCalls).toEqual([{ name: "t3_task_time", arguments: {} }]);
+          return nativeId;
+        }).pipe(
+          Effect.provide(Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest())),
+          Effect.scoped,
+          Effect.timeout("20 seconds"),
+        ),
+      );
       const app = spawn(fixtureBinary, ["app-server"], {
         cwd: project,
         env: {
@@ -309,72 +509,16 @@ skip_host_skill_discovery = true
       send("initialized");
       send("config/read", { cwd: project, includeLayers: false }, 2);
       const effective = (await waitFor("config/read", (message) => message.id === 2)).result;
-      expect(stack?.acceptsConfig((effective as { config?: unknown })?.config)).toBe(true);
-      send(
-        "thread/start",
-        { ...params, ephemeral: true, approvalPolicy: "never", sandbox: "danger-full-access" },
-        3,
-      );
-      const nativeId = (await waitFor("thread/start", (message) => message.id === 3)).result?.thread
-        ?.id;
-      expect(nativeId).toBeTruthy();
-      await waitFor(
-        "required codemode ready",
-        (message) =>
-          message.method === "mcpServer/startupStatus/updated" &&
-          message.params?.threadId === nativeId &&
-          message.params?.name === "codemode" &&
-          message.params?.status === "ready",
-      );
-      send("mcpServerStatus/list", { threadId: nativeId }, 4);
-      const listing = (await waitFor("thread-scoped MCP status", (message) => message.id === 4))
-        .result?.data;
-      expect(listing?.map(({ name, tools }) => [name, Object.keys(tools)])).toEqual([
-        ["codemode", ["codemode"]],
-      ]);
-      send(
-        "turn/start",
-        {
-          threadId: nativeId,
-          input: [
-            { type: "text", text: "Run the scripted arithmetic fixture.", text_elements: [] },
-          ],
-        },
-        5,
-      );
-      await waitFor("turn/start", (message) => message.id === 5);
-      const completed = await waitFor(
-        "turn/completed",
-        (message) => message.method === "turn/completed",
-      );
-      expect(completed.params?.turn?.status).toBe("completed");
-      expect(requests).toHaveLength(2);
-      const items = observed
-        .filter((message) => message.method === "item/completed")
-        .map((message) => message.params?.item);
-      expect(items.filter((item) => item?.type === "mcpToolCall")).toMatchObject([
-        {
-          server: "codemode",
-          tool: "codemode",
-          arguments: { code },
-          status: "completed",
-          result: { content: expect.arrayContaining([{ type: "text", text: receipt }]) },
-        },
-      ]);
-      expect(items.filter((item) => item?.type === "commandExecution")).toEqual([]);
-      expect(
-        items.filter((item) => item?.type === "agentMessage").map((item) => item?.text),
-      ).toEqual([receipt]);
+      expect(stack?.acceptsConfig(effective?.config)).toBe(true);
       const readyCount = observed.filter(
         (message) =>
           message.method === "mcpServer/startupStatus/updated" &&
           message.params?.name === "codemode" &&
           message.params.status === "ready",
       ).length;
-      const serverConfig = params?.config["mcp_servers.codemode"];
-      if (!serverConfig || typeof serverConfig !== "object" || Array.isArray(serverConfig)) {
-        throw new Error("Missing required codemode configuration");
-      }
+      const serverConfig = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(
+        params?.config["mcp_servers.codemode"],
+      );
       send(
         "thread/start",
         {
@@ -449,9 +593,10 @@ skip_host_skill_discovery = true
       );
       expect(controlTurn.params?.turn?.status).toBe("completed");
       expect(requests).toHaveLength(3);
+      expect(scopedCalls).toHaveLength(1);
     } catch (cause) {
       throw new Error(
-        `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), stderr, requests: requests.map(({ input, tools }) => ({ tools, input: input.filter(({ type }) => type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
+        `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), adapterObserved, normalizedTranscript, scopedCalls, stderr, requests: requests.map(({ input, tools }) => ({ tools, input: input.filter(({ type }) => type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
         { cause },
       );
     } finally {
