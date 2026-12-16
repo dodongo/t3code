@@ -187,6 +187,10 @@ function normalizedPiPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
+export function isManagedPiBinary(binaryPath: string): boolean {
+  return normalizedPiPath(binaryPath).split("/").at(-1) === "pi-agent-stack";
+}
+
 function hasExplicitExtension(args: ReadonlyArray<string>, extensionPath: string): boolean {
   const wanted = normalizedPiPath(extensionPath);
   for (let index = 0; index < args.length; index += 1) {
@@ -267,7 +271,7 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
 });
 
 export interface PiSkillLaunchPolicy {
-  readonly allowedPaths: ReadonlyArray<string>;
+  readonly allowedPaths?: ReadonlyArray<string>;
   readonly denied: {
     readonly deniedNames: ReadonlyArray<string>;
     readonly deniedRoots: ReadonlyArray<string>;
@@ -314,7 +318,7 @@ export function buildPiRpcLaunch(input: {
     ...(input.shortLived === true && !launchArgs.includes("--offline") ? ["--offline"] : []),
     // Restrictions must follow launch args so user flags cannot re-enable unattended tools/extensions.
     ...(input.disableExtensions === true ? ["--no-extensions"] : []),
-    ...(input.skillPolicy === undefined
+    ...(input.skillPolicy?.allowedPaths === undefined
       ? []
       : ["--no-skills", ...input.skillPolicy.allowedPaths.flatMap((path) => ["--skill", path])]),
     ...(input.disableTools === true ? ["--no-tools"] : []),

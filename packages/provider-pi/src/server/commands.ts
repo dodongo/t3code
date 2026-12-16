@@ -42,7 +42,10 @@ function normalizePiSkillScope(scope: string | undefined): string | undefined {
   return scope;
 }
 
-export function parsePiDiscoveredCommands(data: unknown): PiDiscoveredCommands {
+export function parsePiDiscoveredCommands(
+  data: unknown,
+  includeNativeSkills = true,
+): PiDiscoveredCommands {
   const commands = recordField(data, "commands");
   if (!Array.isArray(commands)) return { slashCommands: [], skills: [] };
   const slashCommands: Array<ServerProviderSlashCommand> = [];
@@ -52,6 +55,7 @@ export function parsePiDiscoveredCommands(data: unknown): PiDiscoveredCommands {
     if (commandName === undefined || commandName.length === 0) continue;
     const description = recordString(command, "description");
     if (recordString(command, "source") === "skill") {
+      if (!includeNativeSkills) continue;
       const name = commandName.startsWith("skill:")
         ? commandName.slice("skill:".length)
         : commandName;

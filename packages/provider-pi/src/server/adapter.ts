@@ -96,6 +96,7 @@ import {
 } from "./rpc.ts";
 import {
   buildPiRpcLaunch,
+  isManagedPiBinary,
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
   type PiSkillLaunchPolicy,
@@ -585,6 +586,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
+      const managedPi = isManagedPiBinary(options.settings.binaryPath);
       const deniedNames = new Set(input.runtimePolicy.deniedSkills);
       const sessionEnvironment = {
         ...options.environment,
@@ -593,7 +595,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       };
       const resolvedLaunchArgs = resolvePiLaunchArgs(
         options.settings.launchArgs,
-        deniedNames.size > 0,
+        !managedPi && deniedNames.size > 0,
       );
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
@@ -651,7 +653,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
       let skillPolicy: PiSkillLaunchPolicy | undefined;
-      if (deniedNames.size > 0) {
+      if (managedPi && deniedNames.size > 0) {
+        skillPolicy = {
+          denied: { deniedNames: [...deniedNames], deniedRoots: [], deniedFiles: [] },
+        };
+      } else if (deniedNames.size > 0) {
         const commands = yield* readPiCommandsForCwd(
           options.settings,
           sessionEnvironment,
@@ -3832,6 +3838,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 },
                 mcpSession,
                 extensionPath,
+                ...(managedPi ? { skillPolicy } : {}),
                 // Approvals would wait on a user no one asks; the guard blocks every call instead.
                 runtimeMode: "full-access" as const,
               }
