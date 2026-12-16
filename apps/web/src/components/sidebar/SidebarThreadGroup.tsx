@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -33,6 +34,7 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  FolderInputIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -57,6 +59,7 @@ import {
   TopStatusIcon,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
+import { canMoveGroupWorkspaceAtom, openGroupWorkspaceDialog } from "../../state/threadWorkspace";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -272,6 +275,7 @@ export function SidebarThreadGroup(props: {
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
+  const canMoveWorkspace = useAtomValue(canMoveGroupWorkspaceAtom(environmentId));
   const [menuOpen, setMenuOpen] = useState(false);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
@@ -499,6 +503,12 @@ export function SidebarThreadGroup(props: {
               <T>New thread in group</T>
             </MenuItem>
           )}
+          {canMoveWorkspace ? (
+            <MenuItem onClick={() => openGroupWorkspaceDialog(environmentId, group)}>
+              <FolderInputIcon />
+              <T>Move to project…</T>
+            </MenuItem>
+          ) : null}
           <MenuSeparator />
           {pinnable ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>

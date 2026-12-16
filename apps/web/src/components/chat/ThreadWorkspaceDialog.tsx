@@ -4,17 +4,28 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useMessages, T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProject, useProjects } from "../../state/entities";
-import { projectEnvironment } from "../../state/projects";
+import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { environmentShell } from "../../state/shell";
+import {
+  isWorkspaceProject,
+  moveThreadGroup,
+  readThreadGroup,
+} from "../../state/threadGroupWorkspace";
 import { environmentThreadShells } from "../../state/threads";
 import {
+  canMoveGroupWorkspaceAtom,
   closeThreadWorkspaceDialog,
   openThreadWorkspaceDialog,
+  readOlderSettledPage,
   threadWorkspaceDialogAtom,
   type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
@@ -103,33 +114,41 @@ export function ThreadWorkspaceDialogHost() {
   );
 }
 
+const NO_THREAD_WORKSPACE_ATOM = Atom.make(null);
+
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
   const m = useMessages();
-  const { thread, mode } = request;
+  const { mode } = request;
+  const thread = mode === "group" ? null : request.thread;
+  const environmentId = mode === "group" ? request.environmentId : request.thread.environmentId;
   const gt = useGT();
-  const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
-  const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
+  const shell = useAtomValue(
+    thread ? environmentThreadShells.threadWorkspaceAtom(thread) : NO_THREAD_WORKSPACE_ATOM,
+  );
+  const current = useProject(shell ? scopeProjectRef(environmentId, shell.projectId) : null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const query = foldSearchText(search.trim());
   const projects = useProjects().filter(
     (project) =>
-      project.environmentId === thread.environmentId &&
-      !project.archivedAt &&
-      !project.isScratch &&
+      isWorkspaceProject(project, environmentId) &&
       (project.id !== shell?.projectId || shell.worktreePath !== null) &&
       (query === "" ||
         foldSearchText(project.title).includes(query) ||
         foldSearchText(project.workspaceRoot).includes(query)),
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
+  const readOlder = useAtomCommand(readOlderSettledPage, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(
-    request.projectId ?? null,
+    mode === "group" ? null : (request.projectId ?? null),
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState<
+    ReadonlyArray<{ readonly id: string; readonly title: string; readonly reason: string }>
+  >([]);
   const source = shell?.worktreePath ?? current?.workspaceRoot;
-  const showScratch = query === "" && !current?.isScratch;
+  const showScratch = mode !== "group" && query === "" && !current?.isScratch;
   const selectedProject = projects.find((project) => project.id === selection);
   const target =
     mode === "scratch" || (showScratch && selection === "scratch")
@@ -140,11 +159,108 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   const searchLabel = gt`Search projects`;
   const close = () => closeThreadWorkspaceDialog(request);
   const submit = async () => {
-    if (!target || pending) return;
+    if (!target || pending || failures.length > 0) return;
     setPending(true);
     setError(null);
+    if (request.mode === "group" && target.type === "project") {
+      const group = await readThreadGroup({
+        environmentId,
+        groupId: request.group.id,
+        readShell: (id) => {
+          const state = appAtomRegistry.get(environmentShell.stateValueAtom(id));
+          const snapshot = state && Option.getOrNull(state.snapshot);
+          return state?.status === "live" && snapshot
+            ? {
+                ...snapshot,
+                generation: state.generation,
+                removedAt: state.removedAt,
+                olderSettledBefore: snapshot.olderSettled?.before,
+              }
+            : null;
+        },
+        readPage: async (id, before, limit) => {
+          const page = await readOlder({
+            environmentId: id,
+            input: { before, limit, compactShell: true, compactIds: true },
+          });
+          return page._tag === "Success"
+            ? page.value
+            : (errorDisplayMessage(squashAtomCommandFailure(page), m) ??
+                gt`Could not load all group members.`);
+        },
+      });
+      if (group._tag !== "Ready") {
+        setPending(false);
+        setError(
+          group._tag === "Error"
+            ? group.message
+            : gt`Wait for the thread list to reconnect, then try again.`,
+        );
+        return;
+      }
+      if (
+        !appAtomRegistry.get(canMoveGroupWorkspaceAtom(environmentId)) ||
+        !appAtomRegistry
+          .get(environmentProjects.projectsAtom)
+          .some(
+            (project) =>
+              project.id === target.projectId && isWorkspaceProject(project, environmentId),
+          )
+      ) {
+        setPending(false);
+        setError(gt`This destination is no longer available.`);
+        return;
+      }
+      const result = await moveThreadGroup({
+        groupId: request.group.id,
+        projectId: target.projectId,
+        threads: group.threads,
+        move: async (member) => {
+          const moved = await move({ environmentId, input: { threadId: member.id, target } });
+          return moved._tag === "Success"
+            ? null
+            : (errorDisplayMessage(squashAtomCommandFailure(moved), m) ??
+                gt`Could not confirm the workspace update.`);
+        },
+      });
+      setPending(false);
+      if (result._tag !== "Complete") {
+        const title = result.thread.title;
+        setError(
+          result._tag === "Busy"
+            ? gt`No threads moved. Wait for ${{ title }} to finish its active work.`
+            : gt`No threads moved. ${{ title }} cannot move right now.`,
+        );
+        return;
+      }
+      if (result.failures.length > 0) {
+        const confirmed = result.moved;
+        const unconfirmed = result.failures.length;
+        setError(
+          gt`Confirmed moves: ${{ confirmed }}. Moves with errors: ${{ unconfirmed }}. Check the threads before trying again.`,
+        );
+        setFailures(
+          result.failures.map(({ thread: member, error }) => ({
+            id: member.id,
+            title: member.title,
+            reason: error,
+          })),
+        );
+        return;
+      }
+      toastManager.add({
+        type: result.moved > 0 ? "success" : "info",
+        title: result.moved > 0 ? gt`Group workspace updated` : gt`No group members need to move`,
+      });
+      close();
+      return;
+    }
+    if (!thread) {
+      setPending(false);
+      return;
+    }
     const result = await move({
-      environmentId: thread.environmentId,
+      environmentId,
       input: { threadId: thread.threadId, target },
     });
     setPending(false);
@@ -178,16 +294,27 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>
-            {mode === "scratch" ? <T>Continue without project</T> : <T>Move thread to project</T>}
+            {mode === "group" ? (
+              <T>Move group to project</T>
+            ) : mode === "scratch" ? (
+              <T>Continue without project</T>
+            ) : (
+              <T>Move thread to project</T>
+            )}
           </DialogTitle>
           <DialogDescription>
-            {mode === "scratch" ? (
+            {mode === "group" ? (
+              <T>
+                Moves this group's unarchived threads in this environment, across projects and
+                shelves. Conversations and group membership stay intact. Files stay in place.
+              </T>
+            ) : mode === "scratch" ? (
               <T>This thread will continue in an empty folder. Its conversation stays here.</T>
             ) : (
               <T>The conversation stays with the thread. Files stay in their current folder.</T>
             )}
           </DialogDescription>
-          {mode === "project" ? (
+          {mode !== "scratch" ? (
             <InputGroup>
               <InputGroupAddon>
                 <SearchIcon aria-hidden="true" />
@@ -234,7 +361,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                 <code className="block break-all text-xs text-muted-foreground">{source}</code>
               </div>
             ) : null}
-            {mode === "project" && (projects.length > 0 || showScratch) ? (
+            {mode !== "scratch" && (projects.length > 0 || showScratch) ? (
               <RadioGroup
                 aria-label={gt`Destination project`}
                 value={target ? selection : ""}
@@ -270,7 +397,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                 ) : null}
               </RadioGroup>
             ) : null}
-            {mode === "project" && projects.length === 0 && !showScratch ? (
+            {mode !== "scratch" && projects.length === 0 && !showScratch ? (
               <p role="status" className="text-sm text-muted-foreground">
                 <T>No matching projects.</T>
               </p>
@@ -280,15 +407,38 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                 {error}
               </p>
             ) : null}
+            {failures.length > 0 ? (
+              <ul className="list-disc space-y-1 ps-5 text-sm text-destructive">
+                {failures.map(({ id, title, reason }) => (
+                  <li key={id}>
+                    {title}: {reason}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </form>
         </DialogPanel>
         <DialogFooter className="shrink-0">
           <Button variant="outline" onClick={close} disabled={pending}>
-            <T>Cancel</T>
+            {failures.length > 0 ? <T>Close</T> : <T>Cancel</T>}
           </Button>
-          <Button type="submit" form="thread-workspace-form" disabled={pending || target === null}>
-            {pending ? <T>Saving…</T> : mode === "scratch" ? <T>Continue</T> : <T>Move thread</T>}
-          </Button>
+          {failures.length === 0 ? (
+            <Button
+              type="submit"
+              form="thread-workspace-form"
+              disabled={pending || target === null}
+            >
+              {pending ? (
+                <T>Saving…</T>
+              ) : mode === "group" ? (
+                <T>Move group</T>
+              ) : mode === "scratch" ? (
+                <T>Continue</T>
+              ) : (
+                <T>Move thread</T>
+              )}
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogPopup>
     </Dialog>
