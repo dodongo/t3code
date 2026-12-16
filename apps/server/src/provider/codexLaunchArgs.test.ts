@@ -7,6 +7,7 @@ import { describe, it } from "vite-plus/test";
 import {
   codexAppServerArgs,
   codexExecLaunchArgs,
+  codexModelCatalogOverrides,
   resolveCodexLaunchArgs,
 } from "./codexLaunchArgs.ts";
 
@@ -58,6 +59,24 @@ describe("codexAppServerArgs", () => {
       "thread_unload_delay_secs=0",
       ...row.expected,
     ]);
+  });
+});
+
+describe("codexModelCatalogOverrides", () => {
+  it("finds static catalog overrides without collapsing duplicates", () => {
+    NodeAssert.deepStrictEqual(
+      codexModelCatalogOverrides(
+        `-c model=gpt-5 --config='model_catalog_json="/tmp/Stack A.json"' -c'model_catalog_json="/tmp/Stack B.json"'`,
+      ),
+      ['model_catalog_json="/tmp/Stack A.json"', 'model_catalog_json="/tmp/Stack B.json"'],
+    );
+  });
+
+  it("ignores catalog names that are not configuration overrides", () => {
+    NodeAssert.deepStrictEqual(
+      codexModelCatalogOverrides("--enable model_catalog_json -c model_catalog_json_backup=true"),
+      [],
+    );
   });
 });
 

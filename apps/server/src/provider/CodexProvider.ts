@@ -37,6 +37,7 @@ import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   codexAppServerArgs,
+  codexModelCatalogOverrides,
   codexUsesStrictConfig,
   resolveCodexLaunchArgs,
 } from "./codexLaunchArgs.ts";
@@ -788,7 +789,8 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
+      accountResponse.account?.type === "chatgpt" &&
+      codexModelCatalogOverrides(input.launchArgs).length === 0
         ? requestCodexChatGptModels({
             client,
             codexHome: initialize.codexHome,
@@ -1109,6 +1111,9 @@ const CODEX_SLASH_COMMANDS: ServerProvider["slashCommands"] = [
     input: { hint: "Describe the issue (optional)" },
   },
 ];
+
+export const invalidCodexStackProfileMessage =
+  "Codex Stack requires its isolated Codex CLI profile. Run Codex Stack setup.";
 
 const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvider")(function* (
   codexSettings: CodexSettings,

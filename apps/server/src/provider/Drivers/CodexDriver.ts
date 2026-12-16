@@ -36,6 +36,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkCodexProviderStatus,
+  invalidCodexStackProfileMessage,
   makeCodexAppServerHelper,
   makePendingCodexProvider,
   makeCodexSkillsProbe,
@@ -43,8 +44,8 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import {
-  codexExecLaunchArgs,
   codexInstanceLaunchEnvironment,
+  codexModelCatalogOverrides,
   resolveCodexLaunchArgs,
 } from "../codexLaunchArgs.ts";
 import {
@@ -328,49 +329,43 @@ export const CodexDriver: ProviderDriver<
       ),
     );
 
+    const isStack = instanceId === "codex-stack";
     const stackCatalog = resolveCodexStackProfile(pathService, {
       instanceId,
       settings: effectiveConfig,
       environment: processEnv,
     })?.catalogPath;
-    const checkStatus = checkCodexProviderStatus(effectiveConfig, undefined, processEnv, {
-      useCatalogReasoningDefault: stackCatalog !== undefined,
-    }).pipe(
-      Effect.provideService(Scope.Scope, providerScope),
-      Effect.flatMap((draft) =>
-        Effect.gen(function* () {
-          if (
-            !stackCatalog ||
-            !draft.enabled ||
-            !draft.installed ||
-            draft.auth.status !== "authenticated"
-          ) {
-            return draft;
-          }
-          const args = codexExecLaunchArgs(config.launchArgs);
-          const overrides = args.flatMap((arg, index) => {
-            const value =
-              arg === "-c" || arg === "--config"
-                ? args[index + 1]
-                : /^(?:-c|--config)=(.*)$/u.exec(arg)?.[1];
-            return value && /^model_catalog_json\s*=/u.test(value) ? [value] : [];
-          });
-          const catalogReady =
-            overrides.length === 1 &&
-            overrides[0] ===
-              `model_catalog_json=${yield* encodeCatalogPath(stackCatalog).pipe(Effect.orDie)}` &&
-            (yield* fileSystem.stat(stackCatalog).pipe(Effect.option)).pipe(
-              Option.exists((info) => info.type === "File" && info.size > 0),
-            );
-          const message = !catalogReady
-            ? "Codex Stack's isolated model catalog is not ready. Run Codex Stack setup after signing in."
-            : !draft.models.some((model) => !model.isCustom)
-              ? "Codex Stack did not report any available models. Check model availability for this Codex login."
-              : undefined;
-          return message === undefined ? draft : { ...draft, status: "warning" as const, message };
-        }),
-      ),
-    );
+    const checkStatus = Effect.gen(function* () {
+      if (isStack && enabled && stackCatalog === undefined) {
+        const pending = yield* makePendingCodexProvider(effectiveConfig);
+        return { ...pending, message: invalidCodexStackProfileMessage };
+      }
+      const draft = yield* checkCodexProviderStatus(effectiveConfig, undefined, processEnv, {
+        useCatalogReasoningDefault: isStack,
+      });
+      if (
+        !stackCatalog ||
+        !draft.enabled ||
+        !draft.installed ||
+        draft.auth.status !== "authenticated"
+      ) {
+        return draft;
+      }
+      const overrides = codexModelCatalogOverrides(effectiveConfig.launchArgs);
+      const catalogReady =
+        overrides.length === 1 &&
+        overrides[0] ===
+          `model_catalog_json=${yield* encodeCatalogPath(stackCatalog).pipe(Effect.orDie)}` &&
+        (yield* fileSystem.stat(stackCatalog).pipe(Effect.option)).pipe(
+          Option.exists((info) => info.type === "File" && info.size > 0),
+        );
+      const message = !catalogReady
+        ? "Codex Stack's isolated model catalog is not ready. Run Codex Stack setup after signing in."
+        : !draft.models.some((model) => !model.isCustom)
+          ? "Codex Stack did not report any available models. Check model availability for this Codex login."
+          : undefined;
+      return message === undefined ? draft : { ...draft, status: "warning" as const, message };
+    }).pipe(Effect.provideService(Scope.Scope, providerScope));
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.

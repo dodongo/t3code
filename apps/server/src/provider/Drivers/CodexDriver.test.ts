@@ -150,7 +150,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
       reasoningDefault: "medium",
     },
     { case: "incomplete profile", incomplete: true, message: "isolated model catalog" },
-    { case: "ready" },
+    { case: "wrong home", wrongHome: true, message: "isolated Codex CLI profile" },
+    { case: "managed setup", managed: true, message: "isolated Codex CLI profile" },
+    { case: "ready with static ChatGPT catalog", chatgpt: true },
+    {
+      case: "ordinary ChatGPT with dynamic catalog",
+      chatgpt: true,
+      ordinary: true,
+      incomplete: true,
+    },
     { case: "ordinary Codex", ordinary: true, incomplete: true, models: [] },
   ])("reports Stack readiness: $case", (scenario) =>
     Effect.gen(function* () {
@@ -163,12 +171,21 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const catalog = path.join(codexHome, "catalog.json");
       yield* fs.makeDirectory(codexHome, { recursive: true });
       yield* fs.writeFileString(catalog, '{"models":[]}');
+      let cacheReads = 0;
+      const readFileString: typeof fs.readFileString = (file, encoding) => {
+        if (file === path.join(codexHome, "models_cache.json")) {
+          cacheReads++;
+          return Effect.succeed('{"fetched_at":"2099-01-01T00:00:00Z"}');
+        }
+        return fs.readFileString(file, encoding);
+      };
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
           const code = ChildProcessSpawner.ExitCode(1);
           const output = yield* Queue.unbounded<Uint8Array>();
           const app = command._tag === "StandardCommand" && command.command === binary;
-          if (app) {
+          if (app && command.args[0] === "app-server") {
+            expect(scenario.wrongHome || scenario.managed).toBeFalsy();
             expect(command.options.env?.CODEX_HOME).toBe(codexHome);
             expect(command.options.env?.T3CODE_CODEX_LAUNCH_ARGS).toBe(
               scenario.ordinary ? "--oss" : "",
@@ -183,10 +200,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
               userAgent: "codex/0.178.0",
             },
             "account/read": {
-              account: scenario.signedOut ? null : { type: "apiKey" },
+              account: scenario.signedOut
+                ? null
+                : scenario.chatgpt
+                  ? { type: "chatgpt", email: "fixture@example.test", planType: "pro" }
+                  : { type: "apiKey" },
               requiresOpenaiAuth: true,
             },
-            "config/read": { config: {}, origins: {} },
+            "config/read": { config: { model_provider: "custom" }, origins: {} },
             "skills/list": { data: [] },
             "model/list": {
               data: (scenario.models ?? [{ slug: "gpt-6.3-astra", effort: "persistent" }]).map(
@@ -257,7 +278,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         config: {
           ...CodexDriver.defaultConfig(),
           binaryPath: binary,
-          homePath: codexHome,
+          homePath: scenario.wrongHome ? path.join(home, "wrong") : codexHome,
+          ...(scenario.managed ? { setupMode: "managed" as const } : {}),
           launchArgs: scenario.incomplete
             ? ""
             : "-c 'model_catalog_json=" + JSON.stringify(catalog) + "'",
@@ -270,9 +292,20 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+        Effect.provideService(FileSystem.FileSystem, { ...fs, readFileString }),
       );
       const snapshot = yield* instance.snapshot.refresh;
-      expect(snapshot.auth.status).toBe(scenario.signedOut ? "unauthenticated" : "authenticated");
+      if (scenario.chatgpt) {
+        if (scenario.ordinary) expect(cacheReads).toBeGreaterThan(0);
+        else expect(cacheReads).toBe(0);
+      }
+      expect(snapshot.auth.status).toBe(
+        scenario.wrongHome || scenario.managed
+          ? "unknown"
+          : scenario.signedOut
+            ? "unauthenticated"
+            : "authenticated",
+      );
       expect(snapshot.status).toBe(
         scenario.signedOut ? "error" : scenario.message ? "warning" : "ready",
       );

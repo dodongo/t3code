@@ -28,6 +28,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapter } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import {
   checkCodexProviderStatus,
+  invalidCodexStackProfileMessage,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
@@ -156,6 +157,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const check = Effect.gen(function* () {
     const base = yield* pending;
     if (!enabled) return base;
+    if (instanceId === "codex-stack") return { ...base, message: invalidCodexStackProfileMessage };
     const executable = yield* runtime.installation.resolve().pipe(Effect.option);
     if (Option.isNone(executable))
       return {
