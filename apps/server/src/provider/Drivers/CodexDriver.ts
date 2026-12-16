@@ -41,7 +41,7 @@ import {
   probeCodexUsageLimits,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
-import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import { codexExecLaunchArgs, resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
@@ -319,14 +319,77 @@ export const CodexDriver: ProviderDriver<
       ),
     );
 
+    const stackHome =
+      processEnv.HOME && pathService.isAbsolute(processEnv.HOME)
+        ? pathService.join(
+            processEnv.XDG_STATE_HOME?.startsWith("/")
+              ? processEnv.XDG_STATE_HOME
+              : pathService.join(processEnv.HOME, ".local/state"),
+            "t3-codex",
+          )
+        : undefined;
+    const stackCatalog =
+      instanceId === "codex-stack" &&
+      stackHome !== undefined &&
+      config.homePath === stackHome &&
+      homeLayout.mode === "direct" &&
+      config.binaryPath === `${processEnv.HOME}/.codex/packages/standalone/current/bin/codex`
+        ? pathService.join(stackHome, "catalog.json")
+        : undefined;
+    const checkStatus = checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+      Effect.provideService(Scope.Scope, providerScope),
+      Effect.flatMap((draft) =>
+        Effect.gen(function* () {
+          if (
+            !stackCatalog ||
+            !draft.enabled ||
+            !draft.installed ||
+            draft.auth.status !== "authenticated"
+          ) {
+            return draft;
+          }
+          const args = codexExecLaunchArgs(config.launchArgs);
+          const overrides = args.flatMap((arg, index) => {
+            const value =
+              arg === "-c" || arg === "--config"
+                ? args[index + 1]
+                : /^(?:-c|--config)=(.*)$/u.exec(arg)?.[1];
+            return value && /^model_catalog_json\s*=/u.test(value) ? [value] : [];
+          });
+          const catalogReady =
+            !processEnv.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
+            overrides.length === 1 &&
+            overrides[0] ===
+              `model_catalog_json=` +
+                Schema.encodeSync(Schema.fromJsonString(Schema.String))(stackCatalog) &&
+            (yield* fileSystem.stat(stackCatalog).pipe(Effect.option)).pipe(
+              Option.exists((info) => info.type === "File" && info.size > 0),
+            );
+          const astra = draft.models.filter(
+            (model) => !model.isCustom && model.slug === "gpt-6.3-astra",
+          );
+          const message = !catalogReady
+            ? "Codex Stack's isolated model catalog is not ready. Run Codex Stack setup and remove any T3CODE_CODEX_LAUNCH_ARGS override."
+            : astra.length !== 1 ||
+                !astra[0]?.capabilities?.optionDescriptors?.some(
+                  (descriptor) =>
+                    descriptor.id === "reasoningEffort" &&
+                    descriptor.type === "select" &&
+                    descriptor.options.some((option) => option.id === "persistent"),
+                )
+              ? "Codex Stack did not report exactly one gpt-6.3-astra model with Persistent reasoning. Check model availability for this Codex login."
+              : undefined;
+          return message === undefined ? draft : { ...draft, status: "warning" as const, message };
+        }),
+      ),
+    );
+
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
-            Effect.provideService(Scope.Scope, providerScope),
-          ),
+          checkStatus,
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
