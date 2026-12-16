@@ -503,9 +503,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     );
   }
 
-  const geminiHome = input.isolateUserConfig
-    ? path.resolve(input.profileDirectory, "agent-stack")
-    : path.resolve(input.profileDirectory);
+  const geminiHome = path.resolve(input.profileDirectory);
   const acpDirectory = path.join(geminiHome, "antigravity-acp");
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.baseEnv ?? process.env);
   const profile: AntigravityProfile = {

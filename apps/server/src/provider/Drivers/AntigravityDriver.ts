@@ -464,7 +464,9 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const profileDirectory = directories.profile;
+    const profileDirectory = configuredStack
+      ? path.join(directories.profile, "agent-stack")
+      : directories.profile;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -676,15 +678,20 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const stack = configuredStack || isStack(executable.executablePath);
-      if (stack && login) return yield* stackLoginUnavailable();
-      const runtimeAuth = stack ? stackAuth : auth;
+      if (!configuredStack && isStack(executable.executablePath)) {
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "configure",
+          detail: "Set the Antigravity binary path to agy-agent-stack to use its isolated profile.",
+        });
+      }
+      if (configuredStack && login) return yield* stackLoginUnavailable();
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
-        auth: runtimeAuth,
+        auth,
         userHome,
-        isolateUserConfig: stack,
+        isolateUserConfig: configuredStack,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -717,14 +724,14 @@ export const AntigravityDriver: ProviderDriver<
               );
       return {
         executable,
-        authMethod: runtimeAuth.authMethod,
+        authMethod: auth.authMethod,
         profileMcpNames,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
           cwd,
           baseEnv,
-          auth: runtimeAuth,
+          auth,
           logFile,
         }),
       };

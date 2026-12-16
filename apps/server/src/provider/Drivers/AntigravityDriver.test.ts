@@ -210,6 +210,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
 
   const agentExecutables = new Set<string>();
+  const stackWrapper = options.config?.binaryPath === "/bin/agy-agent-stack";
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
     name: string,
     options: {
@@ -229,6 +230,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        ...(stackWrapper ? ["export GEMINI_API_KEY=fixture"] : []),
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
@@ -646,6 +648,23 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           version: "1.5.0",
           message: rejected.detail,
         });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "uses the isolated stack profile for both native state and helper availability",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const h = yield* makeHarness({ config: { binaryPath: "/bin/agy-agent-stack" } });
+        const profile = path.join(h.profileDirectory, "agent-stack");
+        yield* fs.makeDirectory(path.join(profile, "config"), { recursive: true });
+        yield* fs.writeFileString(path.join(profile, "config", "hooks.json"), "invalid");
+        yield* h.refresh();
+        expect(h.launches.find((launch) => launch.agent)?.profileDirectory).toBe(profile);
+        expect((yield* h.instance.snapshot.getSnapshot).supportsTextGeneration).toBe(false);
+        yield* h.assertClosed;
       }),
   );
 

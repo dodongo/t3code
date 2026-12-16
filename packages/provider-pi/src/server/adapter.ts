@@ -4722,21 +4722,23 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ...turnInput,
             message: { ...turnInput.message, text: "/compact" },
           }),
-        // Pi uses a prepared compaction at its own compaction point, mid-turn or at /compact,
-        // without moving sessions, so turn start has nothing to apply.
-        prepareCompaction,
-        discardPreparedCompaction,
-        compactionThreshold: (nativeThreadId: string) =>
-          backgroundCompactionEnabled.pipe(
-            Effect.map((enabled) =>
-              !enabled ||
-              threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
-              compactionPoint === null ||
-              copyUnsupportedModels.has(compactionPoint.model)
-                ? undefined
-                : compactionPoint.tokens,
-            ),
-          ),
+        ...(managedPi
+          ? {}
+          : {
+              prepareCompaction,
+              discardPreparedCompaction,
+              compactionThreshold: (nativeThreadId: string) =>
+                backgroundCompactionEnabled.pipe(
+                  Effect.map((enabled) =>
+                    !enabled ||
+                    threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+                    compactionPoint === null ||
+                    copyUnsupportedModels.has(compactionPoint.model)
+                      ? undefined
+                      : compactionPoint.tokens,
+                  ),
+                ),
+            }),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (turnInput.runtimePolicy.interactionMode === "plan")
