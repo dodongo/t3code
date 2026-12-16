@@ -35,7 +35,6 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -194,7 +193,7 @@ it.effect.each([
   "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
   ({ cancel, cancelStatus, resumed }) =>
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("task-cancel-usage-limit");
+      const cwd = yield* ProviderReplayHarness.emptyWorkspace;
       // Set while the provider's usage-limit result is already on its way.
       let limitInFlight: Effect.Effect<void> = Effect.void;
       const turns: Array<StartedTurn> = [];
@@ -414,7 +413,7 @@ it.effect.each([
 // "Turn into project" as unfinished work.
 it.effect("task_cancel cancels the follow-up its parent queued in the child", () =>
   Effect.gen(function* () {
-    const cwd = yield* checkpointWorkspace("task-cancel-queued-follow-up");
+    const cwd = yield* ProviderReplayHarness.emptyWorkspace;
     const turns: Array<StartedTurn> = [];
     // Set once the child runs: the provider confirms Stop by ending its turn.
     let onInterrupt: Effect.Effect<void> = Effect.void;
@@ -555,7 +554,7 @@ const withListedDelegate = <A, E>(
   }) => Effect.Effect<A, E>,
 ) =>
   Effect.gen(function* () {
-    const cwd = yield* checkpointWorkspace("task-listed-delegate");
+    const cwd = yield* ProviderReplayHarness.emptyWorkspace;
     const turns: Array<StartedTurn> = [];
     const layerTest = makeLayer(
       makeAdapter(cwd, turns, () => Effect.void),
