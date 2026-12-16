@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { checkPiProviderStatus } from "./status.ts";
+import { checkPiProviderStatus, discoverPiCommandsForCwd } from "./status.ts";
 
 const encoder = new TextEncoder();
 const decodeRpcRequest = Schema.decodeSync(
@@ -72,6 +72,7 @@ const piRpcProcess = (
   inventory: unknown,
   onModelRequest: Effect.Effect<void> = Effect.void,
   state: unknown = {},
+  commands: unknown = { commands: [] },
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -94,7 +95,7 @@ const piRpcProcess = (
             request.type === "get_available_models"
               ? inventory
               : request.type === "get_commands"
-                ? { commands: [] }
+                ? commands
                 : request.type === "get_state"
                   ? state
                   : {};
@@ -186,6 +187,51 @@ const BROKEN_ADVISORY = {
 } as const;
 
 describe("PiProvider", () => {
+  it.effect.each(["pi", "/managed/bin/pi-agent-stack"])(
+    "reports native skill inventory only for stock Pi (%s)",
+    (binaryPath) =>
+      Effect.gen(function* () {
+        const hasNativeSkills = binaryPath === "pi";
+        const cwd = "/workspace";
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--version")
+            ? Effect.succeed(processHandle({ stdout: "pi 1.10.0\n" }))
+            : piRpcProcess(
+                { models: [] },
+                Effect.void,
+                {},
+                {
+                  commands: [
+                    { name: "skill:local", source: "skill", path: "/workspace/local/SKILL.md" },
+                    { name: "example-command", source: "extension" },
+                  ],
+                },
+              ),
+        );
+        const discovery = yield* discoverPiCommandsForCwd(
+          { ...settings, binaryPath },
+          {},
+          cwd,
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const snapshot = yield* checkPiProviderStatus({ ...settings, binaryPath }, {}).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const expectedSkills = hasNativeSkills ? ["local"] : [];
+        assert.deepEqual(
+          snapshot.skills?.map((skill) => skill.name),
+          expectedSkills,
+        );
+        assert.deepEqual(
+          discovery.skills.map((skill) => skill.name),
+          expectedSkills,
+        );
+        assert.include(
+          discovery.slashCommands.map((command) => command.name),
+          "example-command",
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reports a version the policy rates broken as an error", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkPiProviderStatus(settings, undefined, undefined, () =>

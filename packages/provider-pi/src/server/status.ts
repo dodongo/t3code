@@ -26,7 +26,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { buildPiRpcLaunch, isManagedPiBinary, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import {
   isPiExcludedModel,
   makePiRpcConnection,
@@ -279,7 +279,10 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     ),
   );
   const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
-  const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
+  const { slashCommands, skills } = parsePiDiscoveredCommands(
+    commandsData,
+    !isManagedPiBinary(piSettings.binaryPath),
+  );
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
   // --api-key ones. Turns need only the provider's credentials, so uncatalogued model ids still run.
@@ -361,7 +364,10 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(fu
     launchArgs.args,
     resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
   );
-  const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
+  const { slashCommands, skills } = parsePiDiscoveredCommands(
+    commandsData,
+    !isManagedPiBinary(piSettings.binaryPath),
+  );
   return { slashCommands: withPiBuiltinSlashCommands(slashCommands), skills };
 });
 

@@ -619,6 +619,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   forkFake?: FakePi,
   continuationRequests?: PiAdapterOptions["continuationRequests"],
   discoveryFake?: FakePi,
+  binaryPath = "pi",
 ) {
   const spawner = ChildProcessSpawner.make((command) => {
     if (ChildProcess.isStandardCommand(command)) {
@@ -635,7 +636,7 @@ const makeAdapter = Effect.fnUntraced(function* (
       displayName: undefined,
       enabled: true,
       environment: [],
-      config: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+      config: { enabled: true, binaryPath, launchArgs, customModels: [] },
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {}),
@@ -647,7 +648,7 @@ const makeAdapter = Effect.fnUntraced(function* (
   }
   return yield* makePiAdapter({
     instanceId: PI_INSTANCE_ID,
-    settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+    settings: { enabled: true, binaryPath, launchArgs, customModels: [] },
     environment: {},
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
@@ -751,93 +752,136 @@ const startTurn = Effect.fnUntraced(function* (
 });
 
 describe("PiAdapter", () => {
-  it.effect("applies the discovered skill allowlist to startup, native resume, and fork", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      const allowed = `${cwd}/allowed/SKILL.md`;
-      const denied = `${cwd}/denied/SKILL.md`;
-      for (const name of ["allowed", "denied"]) {
-        yield* fs.makeDirectory(`${cwd}/${name}`);
-        yield* fs.writeFileString(`${cwd}/${name}/SKILL.md`, name);
-      }
-      const probe = yield* fakePi({
-        commands: [
-          { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
-          { name: "skill:private:denied", source: "skill", sourceInfo: { path: denied } },
-          { name: "other-command", source: "extension" },
-        ],
-      });
-      const fake = yield* fakePi({
-        commands: [
-          { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
-          { name: PI_T3_SERVICE_TIER_COMMAND, source: "extension" },
-        ],
-      });
-      const forkFake = yield* makeFakePi;
-      const adapter = yield* makeAdapter(
-        fake,
-        "--approve --extension example.ts",
-        forkFake,
-        undefined,
-        probe,
-      );
-      assert.isTrue(adapter.supportsSkillDenyList);
-      const policy = {
-        ...runtimePolicy,
-        cwd,
-        deniedSkills: ["private:denied"],
-        environment: { PI_SUBAGENT_PROFILE: "coworker", T3CODE_THREAD_ID: "spoofed" },
-        workspace: {
-          folders: [
-            { name: "App", path: cwd, isGitRepository: true },
-            { name: "Docs", path: `${cwd}/docs`, isGitRepository: false },
+  it.effect.each([
+    { binaryPath: "pi", launchArgs: "--approve --extension example.ts", managed: false },
+    { binaryPath: "/managed/bin/pi-agent-stack", launchArgs: "--no-skills", managed: true },
+    { binaryPath: "pi-agent-stack", launchArgs: "", managed: true },
+  ])(
+    "applies the skill policy to startup, native resume, and fork on $binaryPath ($launchArgs)",
+    ({ binaryPath, launchArgs, managed }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const allowed = `${cwd}/allowed/SKILL.md`;
+        const denied = `${cwd}/denied/SKILL.md`;
+        for (const name of ["allowed", "denied"]) {
+          yield* fs.makeDirectory(`${cwd}/${name}`);
+          yield* fs.writeFileString(`${cwd}/${name}/SKILL.md`, name);
+        }
+        const probe = yield* fakePi({
+          commands: [
+            { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } },
+            { name: "skill:private:denied", source: "skill", sourceInfo: { path: denied } },
+            { name: "other-command", source: "extension" },
           ],
-          extraRoots: [],
-        },
-      };
-      const runtime = yield* adapter.openSession({
-        threadId: THREAD_ID,
-        providerSessionId: SESSION_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy: policy,
-        initialNativeThreadId: FAKE_SESSION_FILE,
-      });
-      assert.include(probe.lastSpawn().args, "example.ts");
-      assert.notInclude(probe.lastSpawn().args, "--no-skills");
-      assert.include(fake.lastSpawn().args, "--session");
-      assert.include(fake.lastSpawn().args, "--no-skills");
-      assert.notInclude(fake.lastSpawn().args, "--no-extensions");
-      assert.include(fake.lastSpawn().args, "example.ts");
-      assert.include(fake.lastSpawn().args, allowed);
-      assert.notInclude(fake.lastSpawn().args, denied);
-      assert.include(fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV] ?? "", "private:denied");
-      assert.equal(probe.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
-      assert.equal(fake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
-      assert.equal(fake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
-      const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
-      if (typeof framing !== "string") return assert.fail("expected Pi framing in the environment");
-      assert.include(framing, "<workspace_folders>");
-      assert.include(framing, "Docs");
-      const source = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy: policy,
-      });
-      const forkFile = "/fake/restricted-fork.jsonl";
-      forkFake.queueState({ sessionFile: forkFile });
-      fake.queueState({ sessionFile: forkFile });
-      yield* runtime.forkThread({
-        sourceProviderThread: source,
-        targetThreadId: ThreadId.make("restricted-fork"),
-        runtimePolicy: policy,
-      });
-      assert.equal(forkFake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
-      assert.equal(forkFake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
-      assert.include(forkFake.lastSpawn().args, "--no-skills");
-      assert.include(forkFake.lastSpawn().args, allowed);
-      assert.notInclude(forkFake.lastSpawn().args, denied);
-    }).pipe(Effect.provide(layerTest)),
+        });
+        const fake = yield* fakePi({
+          commands: [
+            ...(managed
+              ? []
+              : [{ name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } }]),
+            { name: PI_T3_SERVICE_TIER_COMMAND, source: "extension" },
+          ],
+        });
+        const forkFake = yield* makeFakePi;
+        const adapter = yield* makeAdapter(
+          fake,
+          launchArgs,
+          forkFake,
+          undefined,
+          probe,
+          binaryPath,
+        );
+        assert.isTrue(adapter.supportsSkillDenyList);
+        const policy = {
+          ...runtimePolicy,
+          cwd,
+          deniedSkills: ["private:denied"],
+          environment: {
+            PI_SUBAGENT_PROFILE: "coworker",
+            PI_SUBAGENT_DENIED_SKILLS: '["role:denied"]',
+            T3CODE_THREAD_ID: "spoofed",
+          },
+          workspace: {
+            folders: [
+              { name: "App", path: cwd, isGitRepository: true },
+              { name: "Docs", path: `${cwd}/docs`, isGitRepository: false },
+            ],
+            extraRoots: [],
+          },
+        };
+        const runtime = yield* adapter.openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: policy,
+          initialNativeThreadId: FAKE_SESSION_FILE,
+        });
+        if (managed) {
+          assert.deepEqual(probe.allRequests(), []);
+          assert.deepEqual(probe.lastSpawn().args, []);
+        } else {
+          assert.include(probe.lastSpawn().args, "example.ts");
+          assert.notInclude(probe.lastSpawn().args, "--no-skills");
+          assert.equal(probe.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
+        }
+        assert.include(fake.lastSpawn().args, "--session");
+        assert.equal(fake.lastSpawn().args.includes("--no-skills"), !managed || launchArgs !== "");
+        assert.notInclude(fake.lastSpawn().args, "--no-extensions");
+        if (managed) {
+          assert.notInclude(fake.lastSpawn().args, "--skill");
+          const codemodePolicy = fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV];
+          if (typeof codemodePolicy !== "string")
+            return assert.fail("expected Codemode skill policy");
+          assert.deepEqual(JSON.parse(codemodePolicy), {
+            deniedNames: ["private:denied"],
+            deniedRoots: [],
+            deniedFiles: [],
+          });
+        } else {
+          assert.include(fake.lastSpawn().args, "example.ts");
+          assert.include(fake.lastSpawn().args, allowed);
+        }
+        assert.notInclude(fake.lastSpawn().args, denied);
+        assert.include(fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV] ?? "", "private:denied");
+        assert.equal(fake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
+        assert.equal(
+          fake.lastSpawn().env.PI_SUBAGENT_DENIED_SKILLS,
+          policy.environment.PI_SUBAGENT_DENIED_SKILLS,
+        );
+        assert.equal(fake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
+        const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
+        if (typeof framing !== "string")
+          return assert.fail("expected Pi framing in the environment");
+        assert.include(framing, "<workspace_folders>");
+        assert.include(framing, "Docs");
+        const source = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: policy,
+        });
+        const forkFile = "/fake/restricted-fork.jsonl";
+        forkFake.queueState({ sessionFile: forkFile });
+        fake.queueState({ sessionFile: forkFile });
+        yield* runtime.forkThread({
+          sourceProviderThread: source,
+          targetThreadId: ThreadId.make("restricted-fork"),
+          runtimePolicy: policy,
+        });
+        assert.equal(forkFake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
+        assert.equal(
+          forkFake.lastSpawn().env.PI_SUBAGENT_DENIED_SKILLS,
+          policy.environment.PI_SUBAGENT_DENIED_SKILLS,
+        );
+        assert.equal(forkFake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
+        assert.equal(
+          forkFake.lastSpawn().args.includes("--no-skills"),
+          !managed || launchArgs !== "",
+        );
+        if (managed) assert.notInclude(forkFake.lastSpawn().args, "--skill");
+        else assert.include(forkFake.lastSpawn().args, allowed);
+        assert.notInclude(forkFake.lastSpawn().args, denied);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.each([
