@@ -13,6 +13,7 @@ interface ThreadInput {
   readonly runtimePolicy?: ProviderAdapterRuntimePolicy;
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
+  readonly delegatedInstructions?: string | undefined;
 }
 
 const isIsolated = Schema.is(
@@ -45,6 +46,7 @@ const isIsolated = Schema.is(
 );
 interface Binding {
   readonly cwd?: string;
+  readonly baseInstructions?: string;
   readonly developerInstructions?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 }
@@ -53,6 +55,7 @@ const needsReload = (loaded: Binding | undefined, next: Binding, turnOverridesEf
   if (
     !loaded ||
     loaded.cwd !== next.cwd ||
+    loaded.baseInstructions !== next.baseInstructions ||
     loaded.developerInstructions !== next.developerInstructions
   ) {
     return true;
@@ -65,6 +68,30 @@ const needsReload = (loaded: Binding | undefined, next: Binding, turnOverridesEf
   return !sameConfig(loadedConfig, nextConfig);
 };
 
+const decodeRoleSkills = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+export function codexStackRoleEnvironment(
+  name: string | undefined,
+  environment: ProviderAdapterRuntimePolicy["environment"],
+  deniedSkills: ProviderAdapterRuntimePolicy["deniedSkills"],
+) {
+  const role = name?.split("-", 1)[0];
+  if (
+    (role !== "coworker" && role !== "reviewer") ||
+    environment === undefined ||
+    Object.keys(environment).length !== 3 ||
+    environment.PI_SUBAGENT_PROFILE !== role ||
+    environment.GIT_REPO_DELEGATE !== "1"
+  ) {
+    return undefined;
+  }
+  const roleSkills = decodeRoleSkills(environment.PI_SUBAGENT_DENIED_SKILLS);
+  return roleSkills._tag === "Some" &&
+    roleSkills.value.every((skill) => deniedSkills?.includes(skill))
+    ? environment
+    : undefined;
+}
 const sessionVariable = "CODEX_AGENT_STACK_SESSION_ID";
 const servers = JSON.stringify({
   mcpServers: {
@@ -107,6 +134,7 @@ export const resolveCodexStackProfile = (
     stateHome: path.dirname(stackHome),
     catalogPath: path.join(stackHome, "catalog.json"),
     instructionsPath: path.join(stackHome, "instructions.md"),
+    delegatedInstructionsPath: path.join(stackHome, "delegated-instructions.md"),
   };
 };
 
@@ -125,6 +153,13 @@ export const makeCodexStack = Path.Path.pipe(
     const params = (input: ThreadInput) => {
       const { threadId, runtimePolicy: policy, mcpSession: session } = input;
       const tools = session?.tools;
+      const scopedRole = codexStackRoleEnvironment(
+        policy?.delegationProfile,
+        policy?.environment,
+        policy?.deniedSkills,
+      );
+      const delegatedBase =
+        scopedRole === undefined ? undefined : input.delegatedInstructions?.trim();
       const config: Record<string, Schema.Json> = {
         "features.async_compaction": false,
         "tools.update_plan.enabled": false,
@@ -143,8 +178,8 @@ export const makeCodexStack = Path.Path.pipe(
         /^Bearer \S+$/i.test(session.authorizationHeader) &&
         policy?.runtimeMode === "full-access" &&
         policy.interactionMode === "default" &&
-        policy.delegationProfile === undefined &&
-        policy.environment === undefined &&
+        ((policy.delegationProfile === undefined && policy.environment === undefined) ||
+          Boolean(delegatedBase)) &&
         policy.approvalPolicy === undefined &&
         policy.sandboxPolicy === undefined &&
         (policy.maxRuntimeMode === undefined || policy.maxRuntimeMode === "full-access") &&
@@ -160,6 +195,7 @@ export const makeCodexStack = Path.Path.pipe(
           command: `${profile.home}/.agents/core/bin/codemode-mcp`,
           args: ["--session-env", sessionVariable, "--mcp-config", servers],
           env: {
+            ...scopedRole,
             HOME: profile.home,
             XDG_STATE_HOME: profile.stateHome,
             [sessionVariable]: threadId,
@@ -178,12 +214,23 @@ export const makeCodexStack = Path.Path.pipe(
       return {
         ...(policy?.cwd == null ? {} : { cwd: policy.cwd }),
         ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
-        ...(policy?.instructions === undefined
-          ? {}
-          : { developerInstructions: policy.instructions }),
+        ...(delegatedBase
+          ? {
+              baseInstructions: policy?.instructions
+                ? `${delegatedBase}\n\n${policy.instructions}`
+                : delegatedBase,
+            }
+          : policy?.delegationProfile === undefined && policy?.instructions !== undefined
+            ? { developerInstructions: policy.instructions }
+            : {}),
         config,
       };
     };
-    return { params, acceptsConfig, needsReload };
+    return {
+      params,
+      acceptsConfig,
+      needsReload,
+      delegatedInstructionsPath: profile?.delegatedInstructionsPath,
+    };
   }),
 );

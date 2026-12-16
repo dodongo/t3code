@@ -76,7 +76,7 @@ describe("resolveDelegationRoute", () => {
     ["openai:openai-codex/gpt-5.4", "openai:amazon-bedrock/gpt-5.4", undefined],
     ["openai:amazon-bedrock/gpt-5.4", "openai:openai-codex/gpt-5.5", undefined],
     ["openai:openai-codex/", undefined, undefined],
-  ] as const)("resolves or rejects explicit Stack: %s / %s", (model, override, expected) =>
+  ] as const)("resolves or rejects explicit Stack: %s / %s", ([model, override, expected]) =>
     Effect.gen(function* () {
       const stack = ProviderInstanceId.make("codex-stack");
       const route = resolveDelegationRoute({}, model, stack, override);

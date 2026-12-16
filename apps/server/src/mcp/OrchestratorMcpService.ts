@@ -164,7 +164,11 @@ import {
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import { advertisedModel, antigravitySuffixedModel } from "./delegationProfiles.ts";
+import {
+  advertisedModel,
+  antigravitySuffixedModel,
+  CODEX_STACK_PROFILE_INSTANCE,
+} from "./delegationProfiles.ts";
 
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -538,6 +542,11 @@ function providerConstraints(
   }
   if (provider.auth.status === "unauthenticated") {
     constraints.push("Provider is not authenticated.");
+  } else if (
+    provider.instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+    provider.auth.status !== "authenticated"
+  ) {
+    constraints.push("Codex Stack authentication is not confirmed.");
   }
   return constraints;
 }
@@ -3253,7 +3262,7 @@ const make = Effect.gen(function* () {
       }
       const existingWorkspace = yield* delegationWorkspace.readCheckout(requestedCwd);
       const timeLimitSeconds =
-        input.timeLimitSeconds ?? taskTimeLimitSeconds(childProfile, modelSelection.model);
+        input.timeLimitSeconds ?? taskTimeLimitSeconds(childProfile, modelSelection);
       const delegatedFirstMessage = yield* buildFirstMessage(timeLimitSeconds);
       const response = yield* profiles.dispatchDelegation({
         scope,

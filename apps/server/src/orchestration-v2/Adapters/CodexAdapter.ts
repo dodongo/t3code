@@ -1890,6 +1890,7 @@ function codexThreadRuntimeParams(input: {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
+  readonly baseInstructions?: string;
   readonly developerInstructions?: string;
 } {
   const { mcpSession } = input;
@@ -2266,6 +2267,7 @@ export const layerAppServerClientFactory: Layer.Layer<
           command: binaryPath,
           args,
           env: environment,
+          ...(input.instanceId === "codex-stack" ? { extendEnv: false } : {}),
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
         // Finalizers run in reverse order: reap detached work after terminating the app-server.
@@ -2457,6 +2459,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
+    ...(codexStack !== undefined && adapterOptions.instanceId === "codex-stack"
+      ? { supportsSkillDenyList: true, supportsSessionEnvironment: true }
+      : {}),
     requiresInstallationWhileRunning: true,
     viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
     getCapabilities: Effect.fn("CodexAdapter.getCapabilities")(function () {
@@ -2491,7 +2496,26 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           settings,
           environment,
         });
-        const threadRuntimeParams = stack?.params ?? codexThreadRuntimeParams;
+        const threadRuntimeParams = Effect.fnUntraced(function* (
+          params: Parameters<typeof codexThreadRuntimeParams>[0],
+        ) {
+          if (!stack) return codexThreadRuntimeParams(params);
+          const path = stack.delegatedInstructionsPath;
+          const delegatedInstructions =
+            params.runtimePolicy?.delegationProfile === undefined || path === undefined
+              ? undefined
+              : yield* fileSystem
+                  .readFileString(path)
+                  .pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning(
+                        "Could not read Codex Stack delegation instructions",
+                        cause,
+                      ).pipe(Effect.as(undefined)),
+                    ),
+                  );
+          return stack.params({ ...params, delegatedInstructions });
+        });
         const codexReasoningEffort = (
           models: ReadonlyArray<ServerProviderModel>,
           selection: ModelSelection,
@@ -2507,7 +2531,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         };
         const invalidStackBinding = () =>
           toProtocolError(
-            "Codex Stack requires an isolated session in Full access and Default mode with only codemode enabled.",
+            "Codex Stack requires an isolated session in Full access and Default mode with only codemode and supported profile settings.",
           );
         const requireStackBinding = (params: ReturnType<typeof codexThreadRuntimeParams>) =>
           stack && !Object.hasOwn(params.config, "mcp_servers.codemode")
@@ -9131,15 +9155,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const mcpServerNames = config === undefined ? undefined : configuredServers(config);
             const pinned = loadedConfig.get(threadId);
             const reasoningEffort = codexReasoningEffort(models, turnInput.modelSelection);
-            const profile = stack?.params({
-              threadId: turnInput.threadId,
-              mcpSession,
-              ...(mcpServerNames === undefined ? {} : { mcpServerNames }),
-              runtimePolicy: turnInput.runtimePolicy,
-              modelSelection: turnInput.modelSelection,
-              reasoningEffort,
-              backgroundCompaction: false,
-            });
+            const profile = stack
+              ? yield* threadRuntimeParams({
+                  threadId: turnInput.threadId,
+                  mcpSession,
+                  ...(mcpServerNames === undefined ? {} : { mcpServerNames }),
+                  runtimePolicy: turnInput.runtimePolicy,
+                  modelSelection: turnInput.modelSelection,
+                  reasoningEffort,
+                  backgroundCompaction: false,
+                })
+              : undefined;
             if (profile) {
               yield* requireStackBinding(profile);
               if (pinned?.binding === undefined) return yield* invalidStackBinding();
@@ -9630,15 +9656,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 backgroundCompactionEnabled,
               ]).pipe(
                 Effect.flatMap(([mcpSession, mcpServerNames, backgroundCompaction]) =>
-                  resumeNativeThread(threadId, mcpServerNames, {
-                    excludeTurns: true,
-                    ...threadRuntimeParams({
-                      backgroundCompaction,
-                      threadId: providerThread.appThreadId,
-                      mcpSession,
-                      mcpServerNames,
-                    }),
-                  }),
+                  threadRuntimeParams({
+                    backgroundCompaction,
+                    threadId: providerThread.appThreadId,
+                    mcpSession,
+                    mcpServerNames,
+                  }).pipe(
+                    Effect.flatMap((params) =>
+                      resumeNativeThread(threadId, mcpServerNames, {
+                        excludeTurns: true,
+                        ...params,
+                      }),
+                    ),
+                  ),
                 ),
                 Effect.andThen(request),
               ),
@@ -9757,7 +9787,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const mcpServerNames = yield* readMcpServerNames(runtimePolicy?.cwd ?? savedCwd);
           const backgroundCompaction = yield* backgroundCompactionEnabled;
-          const params = threadRuntimeParams({
+          const params = yield* threadRuntimeParams({
             backgroundCompaction,
             threadId,
             mcpSession: yield* readMcpSession(threadId),
@@ -9858,32 +9888,44 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) => {
-                const params = threadRuntimeParams({
-                  backgroundCompaction,
-                  threadId: threadInput.threadId,
+              Effect.flatMap(
+                Effect.fnUntraced(function* ([
                   mcpSession,
                   mcpServerNames,
-                  modelSelection: threadInput.modelSelection,
-                  runtimePolicy: threadInput.runtimePolicy,
-                  reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                });
-                return requireStackBinding(params).pipe(
-                  Effect.andThen(
-                    client.request("thread/start", {
-                      ...params,
-                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                        ? "subagent"
-                        : "user",
-                    }),
-                  ),
-                  Effect.tap((response) =>
-                    Effect.sync(() => {
-                      recordLoad(response.thread.id, mcpServerNames, backgroundCompaction, params);
-                    }),
-                  ),
-                );
-              }),
+                  models,
+                  backgroundCompaction,
+                ]) {
+                  const params = yield* threadRuntimeParams({
+                    backgroundCompaction,
+                    threadId: threadInput.threadId,
+                    mcpSession,
+                    mcpServerNames,
+                    modelSelection: threadInput.modelSelection,
+                    runtimePolicy: threadInput.runtimePolicy,
+                    reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                  });
+                  return yield* requireStackBinding(params).pipe(
+                    Effect.andThen(
+                      client.request("thread/start", {
+                        ...params,
+                        threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                          ? "subagent"
+                          : "user",
+                      }),
+                    ),
+                    Effect.tap((response) =>
+                      Effect.sync(() => {
+                        recordLoad(
+                          response.thread.id,
+                          mcpServerNames,
+                          backgroundCompaction,
+                          params,
+                        );
+                      }),
+                    ),
+                  );
+                }),
+              ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase().pipe(

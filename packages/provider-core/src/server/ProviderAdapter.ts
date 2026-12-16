@@ -1042,7 +1042,7 @@ export class ProviderAdapter extends Context.Service<
      */
     readonly retired?: Effect.Effect<void>;
     readonly supportsSkillDenyList?: boolean;
-    /** True when sessions set `runtimePolicy.environment` in the agent's process environment. */
+    /** True when sessions apply the supported delegation environment to the agent or its sole tool subprocess. */
     readonly supportsSessionEnvironment?: boolean;
 
     /** The running process loads helpers from the installation that an update replaces. */

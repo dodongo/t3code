@@ -49,7 +49,15 @@ export function resolveDelegationRoute(
   model: string,
   providerInstanceId?: ProviderInstanceId,
   override?: string,
-) {
+): Effect.Effect<
+  {
+    readonly vendor: keyof typeof driverByVendor;
+    readonly model: string;
+    readonly driver: (typeof driverByVendor)[keyof typeof driverByVendor] | "codex";
+    readonly instanceId: ProviderInstanceId | null;
+  },
+  OrchestratorMcpFailure
+> {
   if (providerInstanceId === CODEX_STACK_PROFILE_INSTANCE) {
     const authored = stackReference.exec(model)?.[1];
     const selected = override === undefined ? authored : stackReference.exec(override)?.[1];
@@ -99,7 +107,7 @@ export function resolveDelegationRoute(
 }
 
 export function profileProviderInstance(
-  profile: Pick<DelegationSettings["profiles"][string], "model" | "providerInstanceId">,
+  profile: { readonly model: string; readonly providerInstanceId?: ProviderInstanceId },
   override: string | undefined,
 ): ProviderInstanceId | undefined {
   if (override === undefined) return profile.providerInstanceId;

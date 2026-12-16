@@ -6,10 +6,16 @@ const T3CODE_CODEX_LAUNCH_ARGS_ENV = "T3CODE_CODEX_LAUNCH_ARGS";
 export const codexInstanceLaunchEnvironment = (
   instanceId: string,
   environment: NodeJS.ProcessEnv,
-) =>
-  instanceId === "codex-stack"
-    ? { ...environment, [T3CODE_CODEX_LAUNCH_ARGS_ENV]: "" }
-    : environment;
+) => {
+  if (instanceId !== "codex-stack") return environment;
+  const {
+    PI_SUBAGENT_PROFILE: _profile,
+    PI_SUBAGENT_DENIED_SKILLS: _deniedSkills,
+    GIT_REPO_DELEGATE: _delegate,
+    ...isolatedEnvironment
+  } = environment;
+  return { ...isolatedEnvironment, [T3CODE_CODEX_LAUNCH_ARGS_ENV]: "" };
+};
 
 export const resolveCodexLaunchArgs = (
   launchArgs?: string,
