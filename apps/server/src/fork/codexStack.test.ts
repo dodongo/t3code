@@ -79,6 +79,8 @@ describe("codexStack", () => {
       const config = {
         cli_auth_credentials_store: "file",
         forced_login_method: "chatgpt",
+        model_provider: "openai",
+        chatgpt_base_url: "https://chatgpt.com/backend-api/",
         model_catalog_json: settings.homePath + "/catalog.json",
         model_instructions_file: settings.homePath + "/instructions.md",
         web_search: "disabled",
@@ -86,6 +88,8 @@ describe("codexStack", () => {
           shell_tool: false,
           unified_exec: false,
           apps: false,
+          plugins: false,
+          remote_plugin: false,
           code_mode: false,
           code_mode_only: false,
           multi_agent: false,
@@ -96,10 +100,16 @@ describe("codexStack", () => {
         },
       };
       expect(accepts?.(config)).toBe(true);
-      expect(accepts?.({ ...config, mcp_servers: {} })).toBe(true);
+      expect(
+        accepts?.({ ...config, mcp_servers: {}, model_providers: {}, openai_base_url: "" }),
+      ).toBe(true);
       for (const patch of [
         { cli_auth_credentials_store: "keyring" },
         { forced_login_method: "api" },
+        { model_provider: "other" },
+        { openai_base_url: "https://unexpected.invalid/v1" },
+        { chatgpt_base_url: "https://unexpected.invalid/backend-api/" },
+        { model_providers: { openai: { base_url: "https://unexpected.invalid/v1" } } },
         { mcp_servers: { "dotted.name": {} } },
         { model_catalog_json: "other" },
         { model_instructions_file: "other" },

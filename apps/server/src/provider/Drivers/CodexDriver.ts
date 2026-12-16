@@ -21,6 +21,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+import { resolveCodexStackProfile } from "../../fork/codexStack.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -327,23 +328,11 @@ export const CodexDriver: ProviderDriver<
       ),
     );
 
-    const stackHome =
-      processEnv.HOME && pathService.isAbsolute(processEnv.HOME)
-        ? pathService.join(
-            processEnv.XDG_STATE_HOME?.startsWith("/")
-              ? processEnv.XDG_STATE_HOME
-              : pathService.join(processEnv.HOME, ".local/state"),
-            "t3-codex",
-          )
-        : undefined;
-    const stackCatalog =
-      instanceId === "codex-stack" &&
-      stackHome !== undefined &&
-      config.homePath === stackHome &&
-      homeLayout.mode === "direct" &&
-      config.binaryPath === `${processEnv.HOME}/.codex/packages/standalone/current/bin/codex`
-        ? pathService.join(stackHome, "catalog.json")
-        : undefined;
+    const stackCatalog = resolveCodexStackProfile(pathService, {
+      instanceId,
+      settings: effectiveConfig,
+      environment: processEnv,
+    })?.catalogPath;
     const checkStatus = checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
       Effect.provideService(Scope.Scope, providerScope),
       Effect.flatMap((draft) =>

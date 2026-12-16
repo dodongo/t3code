@@ -11194,7 +11194,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
               if (!loaded) {
-                const mcpServerNames = yield* readMcpServerNames(cwd);
+                const policy = stack ? threadInput.runtimePolicy : undefined;
+                const selection = stack ? threadInput.modelSelection : undefined;
+                const mcpServerNames = yield* readMcpServerNames(policy?.cwd ?? cwd);
                 const asyncCompaction = yield* backgroundCompactionEnabled;
                 yield* resumeNativeThread(threadId, mcpServerNames, {
                   excludeTurns: true,
@@ -11203,6 +11205,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     mcpServerNames,
+                    ...(policy === undefined ? {} : { runtimePolicy: policy }),
+                    ...(selection === undefined
+                      ? {}
+                      : {
+                          modelSelection: selection,
+                          reasoningEffort: codexReasoningEffort(
+                            adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
+                            selection,
+                          ),
+                        }),
                   }),
                 });
               }

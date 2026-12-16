@@ -771,6 +771,8 @@ describe("CodexAdapter Stack lifecycle", () => {
   const readyConfig = {
     cli_auth_credentials_store: "file",
     forced_login_method: "chatgpt",
+    model_provider: "openai",
+    chatgpt_base_url: "https://chatgpt.com/backend-api/",
     model_catalog_json: `${codexHome}/catalog.json`,
     model_instructions_file: `${codexHome}/instructions.md`,
     web_search: "disabled",
@@ -778,6 +780,8 @@ describe("CodexAdapter Stack lifecycle", () => {
       shell_tool: false,
       unified_exec: false,
       apps: false,
+      plugins: false,
+      remote_plugin: false,
       code_mode: false,
       code_mode_only: false,
       multi_agent: false,
@@ -967,6 +971,86 @@ describe("CodexAdapter Stack lifecycle", () => {
       });
       assert.deepEqual(codemodeBindingOf(resume[1]?.params), codemodeBindingOf(forkParams));
     }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
+  it.effect.each([true, false])(
+    "cold rollback reattaches only with a valid Stack session: %s",
+    (attached) =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: "stack-cold-rollback",
+          runtime,
+          ensureThread: false,
+          client: {
+            onRequest: (method, params, _controller, fallback) => {
+              if (method === "config/read")
+                return Effect.succeed({ config: readyConfig, origins: {} });
+              if (method === "thread/read" && Predicate.hasProperty(params, "threadId")) {
+                return Effect.succeed({
+                  thread: {
+                    id: params.threadId,
+                    historyMode: "paginated",
+                    status: { type: "notLoaded" },
+                  },
+                });
+              }
+              if (method === "thread/turns/list") {
+                return Effect.succeed({
+                  data: [{ id: "rollback-turn", items: [], status: "completed", error: null }],
+                  nextCursor: null,
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        const threadId = harness.defaultThreadId;
+        yield* sessions.set(credential(threadId, "synthetic-initial"));
+        const thread = yield* harness.ensureThread();
+        const providerThread = thread.currentProviderThread();
+        yield* harness.session.unloadThread!({ providerThread });
+        yield* sessions.clear(threadId);
+        if (attached) yield* sessions.set(credential(threadId, "synthetic-current"));
+        const turn = makeSourceTurn({
+          id: "provider-turn-stack-rollback",
+          ordinal: 1,
+          nativeId: "rollback-turn",
+          providerThreadId: providerThread.id,
+          now: yield* DateTime.now,
+        });
+        const firstRequest = controller.requests().length;
+        const rollback = {
+          providerThread,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("cp-stack"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [turn],
+          modelSelection,
+          runtimePolicy,
+        } as const;
+        const result = yield* harness.session.rollbackThread(rollback).pipe(Effect.exit);
+        const historyRequests = controller
+          .requests()
+          .slice(firstRequest)
+          .filter(({ method }) => method === "thread/resume" || method === "thread/revert");
+        if (!attached) {
+          assert.isTrue(Exit.isFailure(result));
+          assert.deepEqual(historyRequests, []);
+          return;
+        }
+        assert.isTrue(Exit.isSuccess(result));
+        assert.deepEqual(
+          historyRequests.map(({ method }) => method),
+          ["thread/resume", "thread/revert"],
+        );
+        assert.deepNestedInclude(codemodeBindingOf(historyRequests[0]?.params), {
+          "env.T3CODE_THREAD_ID": threadId,
+          "env.T3_MCP_BEARER_TOKEN": "synthetic-current",
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
   );
 
   it.effect("does not cold-resume Stack for an MCP app after its binding is revoked", () =>

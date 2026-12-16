@@ -41,6 +41,7 @@ const receipt = "T3_STACK_42";
 const callId = "call_fixture";
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const decodeMcpConfig = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
+const isJsonObject = Schema.is(Schema.JsonObject);
 const hostHome = NodeOS.homedir();
 const binary =
   process.env.T3_TEST_CODEX_BINARY ??
@@ -124,7 +125,12 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
               return;
             }
           }
-          expect(req.method).toBe("POST");
+          if (req.url === "/v1/responses" && req.headers.upgrade === "websocket") {
+            expect(req.headers.authorization).toBeUndefined();
+            res.writeHead(426).end();
+            return;
+          }
+          expect(req.method, req.url).toBe("POST");
           const chunks: Buffer[] = [];
           for await (const chunk of req) chunks.push(chunk as Buffer);
           const body = Buffer.concat(chunks).toString();
@@ -281,25 +287,21 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
             NodePath.join(codexHome, "config.toml"),
             `
 model = "${model}"
-model_provider = "fixture"
+model_provider = "openai"
+openai_base_url = "${url}/v1"
+chatgpt_base_url = "https://chatgpt.com/backend-api/"
 model_catalog_json = ${JSON.stringify(catalog)}
 model_instructions_file = ${JSON.stringify(instructions)}
 web_search = "disabled"
 cli_auth_credentials_store = "file"
 forced_login_method = "chatgpt"
 check_for_update_on_startup = false
-[model_providers.fixture]
-name = "Offline fixture"
-base_url = "${url}/v1"
-wire_api = "responses"
-requires_openai_auth = false
-request_max_retries = 0
-stream_max_retries = 0
 [features]
 shell_tool = false
 unified_exec = false
 apps = false
 plugins = false
+remote_plugin = false
 code_mode = false
 code_mode_only = false
 multi_agent = false
@@ -337,7 +339,14 @@ skip_host_skill_discovery = true
         };
         const selectStack = yield* makeCodexStack;
         const stack = selectStack({ instanceId, settings, environment });
-        const params = stack?.params({
+        if (stack === undefined)
+          throw new FixtureError({ message: "Missing Stack fixture profile" });
+        const acceptsLoopbackConfig = (value: unknown) => {
+          if (!isJsonObject(value) || value.openai_base_url !== `${url}/v1`) return false;
+          const { openai_base_url: _fixtureEndpoint, ...officialConfig } = value;
+          return !stack.acceptsConfig(value) && stack.acceptsConfig(officialConfig);
+        };
+        const params = stack.params({
           threadId,
           mcpSession,
           mcpServerNames: { stackReady: true },
@@ -416,7 +425,12 @@ skip_host_skill_discovery = true
               Effect.provideService(ServerConfig, serverConfig),
             ),
             serverConfig,
-          }).pipe(Effect.provideService(ForkHooks, { ...hooks, codexStack: selectStack }));
+          }).pipe(
+            Effect.provideService(ForkHooks, {
+              ...hooks,
+              codexStack: () => ({ ...stack, acceptsConfig: acceptsLoopbackConfig }),
+            }),
+          );
           const harness = yield* AdapterHarness.open(adapter, {
             threadId,
             providerSessionId,
@@ -535,7 +549,8 @@ skip_host_skill_discovery = true
           send("initialized");
           send("config/read", { cwd: project, includeLayers: false }, 2);
           const effective = (await waitFor("config/read", (message) => message.id === 2)).result;
-          expect(stack?.acceptsConfig(effective?.config)).toBe(true);
+          expect(stack.acceptsConfig(effective?.config)).toBe(false);
+          expect(acceptsLoopbackConfig(effective?.config)).toBe(true);
           const readyCount = observed.filter(
             (message) =>
               message.method === "mcpServer/startupStatus/updated" &&
@@ -627,7 +642,7 @@ skip_host_skill_discovery = true
         Effect.catchCause((cause) =>
           Effect.fail(
             new FixtureError({
-              message: `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), adapterObserved, normalizedTranscript, scopedCalls, stderr, requests: requests.map(({ input, tools }) => ({ tools, input: input.filter(({ type }) => type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
+              message: `Offline Codex Stack trace:\n${JSON.stringify({ observed: observed.filter(({ id }) => id !== 2), adapterObserved, normalizedTranscript, scopedCalls, stderr, fixtureErrors: fixtureErrors.map((error) => (error instanceof Error ? error.message : error)), requests: requests.map(({ input, tools }) => ({ tools, input: input.filter(({ type }) => type === "additional_tools" || type === "function_call_output") })) }, (key, value: unknown) => (key === "description" ? undefined : value), 2)}`,
               cause,
             }),
           ),

@@ -19,6 +19,10 @@ const isIsolated = Schema.is(
   Schema.Struct({
     cli_auth_credentials_store: Schema.Literal("file"),
     forced_login_method: Schema.Literal("chatgpt"),
+    model_provider: Schema.Literal("openai"),
+    openai_base_url: Schema.optionalKey(Schema.NullOr(Schema.Literal(""))),
+    chatgpt_base_url: Schema.Literal("https://chatgpt.com/backend-api/"),
+    model_providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     model_catalog_json: Schema.String,
     model_instructions_file: Schema.String,
     web_search: Schema.Literal("disabled"),
@@ -27,6 +31,8 @@ const isIsolated = Schema.is(
       shell_tool: Schema.Literal(false),
       unified_exec: Schema.Literal(false),
       apps: Schema.Literal(false),
+      plugins: Schema.Literal(false),
+      remote_plugin: Schema.Literal(false),
       code_mode: Schema.Literal(false),
       code_mode_only: Schema.Literal(false),
       multi_agent: Schema.Literal(false),
@@ -67,22 +73,45 @@ interface CodexStackOptions {
   readonly environment: NodeJS.ProcessEnv;
 }
 
+export const resolveCodexStackProfile = (
+  path: Pick<Path.Path, "join" | "dirname">,
+  { instanceId, settings, environment }: CodexStackOptions,
+) => {
+  const home = environment.HOME;
+  if (instanceId !== "codex-stack" || !home?.startsWith("/")) return undefined;
+  const state = environment.XDG_STATE_HOME;
+  const stackHome = path.join(
+    state?.startsWith("/") ? state : path.join(home, ".local/state"),
+    "t3-codex",
+  );
+  if (
+    settings.setupMode === "managed" ||
+    settings.shadowHomePath.trim() ||
+    settings.homePath !== stackHome ||
+    settings.binaryPath !== path.join(home, ".codex/packages/standalone/current/bin/codex")
+  ) {
+    return undefined;
+  }
+  return {
+    home,
+    stateHome: path.dirname(stackHome),
+    catalogPath: path.join(stackHome, "catalog.json"),
+    instructionsPath: path.join(stackHome, "instructions.md"),
+  };
+};
+
 export const makeCodexStack = Path.Path.pipe(
   Effect.provide(Path.layer),
   Effect.map((path) => (options: CodexStackOptions) => {
     if (options.instanceId !== "codex-stack") return undefined;
-    const { settings, environment } = options;
-    const home = environment.HOME;
-    const state = environment.XDG_STATE_HOME;
-    const stackHome = path.join(
-      state?.startsWith("/") ? state : `${home}/.local/state`,
-      "t3-codex",
-    );
+    const profile = resolveCodexStackProfile(path, options);
     const acceptsConfig = (value: unknown) =>
+      profile !== undefined &&
       isIsolated(value) &&
-      value.model_catalog_json === settings.homePath + "/catalog.json" &&
-      value.model_instructions_file === settings.homePath + "/instructions.md" &&
-      Object.keys(value.mcp_servers ?? {}).length === 0;
+      value.model_catalog_json === profile.catalogPath &&
+      value.model_instructions_file === profile.instructionsPath &&
+      Object.keys(value.mcp_servers ?? {}).length === 0 &&
+      Object.keys(value.model_providers ?? {}).length === 0;
     const params = (input: ThreadInput) => {
       const { threadId, runtimePolicy: policy, mcpSession: session } = input;
       const tools = session?.tools;
@@ -95,12 +124,8 @@ export const makeCodexStack = Path.Path.pipe(
         ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
       };
       if (
-        home?.startsWith("/") &&
-        settings.setupMode !== "managed" &&
-        !settings.shadowHomePath &&
-        settings.homePath === stackHome &&
-        settings.binaryPath === `${home}/.codex/packages/standalone/current/bin/codex` &&
-        !environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
+        profile !== undefined &&
+        !options.environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
         threadId !== null &&
         /^(?!(?:\.{1,2}|slow-commands)$)[\w.-]{1,160}$/i.test(threadId) &&
         session?.threadId === threadId &&
@@ -122,11 +147,11 @@ export const makeCodexStack = Path.Path.pipe(
           ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
         ].sort();
         config["mcp_servers.codemode"] = {
-          command: `${home}/.agents/core/bin/codemode-mcp`,
+          command: `${profile.home}/.agents/core/bin/codemode-mcp`,
           args: ["--session-env", sessionVariable, "--mcp-config", servers],
           env: {
-            HOME: home,
-            XDG_STATE_HOME: path.dirname(stackHome),
+            HOME: profile.home,
+            XDG_STATE_HOME: profile.stateHome,
             [sessionVariable]: threadId,
             T3CODE_THREAD_ID: threadId,
             T3_MCP_URL: session.endpoint,
