@@ -686,7 +686,11 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.lengthOf(dispatched, 15);
 
         const stack = ProviderInstanceId.make("codex-stack");
-        const authored = { ...worker, providerInstanceId: stack, fallbacks: [worker] };
+        const authored = {
+          ...worker,
+          providerInstanceId: stack,
+          fallbacks: [{ model: "anthropic:claude-test", providerInstanceId: claude }],
+        };
         yield* settings.updateSettings({
           delegation: {
             ...delegation,
@@ -711,7 +715,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           },
         });
         const fallback = yield* start({});
-        assert.equal(fallback.providerInstanceId, pi);
+        assert.equal(fallback.providerInstanceId, claude);
         assert.include(fallback.notice ?? "", "fallback 1");
         const pinnedStack = yield* start({ target: { model: "openai:openai-codex/gpt-5.4" } }).pipe(
           Effect.flip,

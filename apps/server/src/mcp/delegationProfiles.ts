@@ -24,9 +24,11 @@ const parseModelReference = Schema.decodeUnknownOption(DelegationModelReferenceP
 
 export const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
-  provider.models.find((candidate) =>
-    candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
-  );
+  (provider.instanceId === CODEX_STACK_PROFILE_INSTANCE
+    ? undefined
+    : provider.models.find((candidate) =>
+        candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
+      ));
 
 export function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   if (provider.driver !== "antigravity" || advertisedModel(provider, model)) return;
@@ -131,10 +133,7 @@ export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(functi
   }
   const legacy = antigravitySuffixedModel(provider, input.model);
   const model = legacy?.model ?? input.model;
-  const advertised =
-    provider.instanceId === CODEX_STACK_PROFILE_INSTANCE
-      ? provider.models.find((candidate) => candidate.slug === model)
-      : advertisedModel(provider, model);
+  const advertised = advertisedModel(provider, model);
   if (advertised === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "model_unavailable",

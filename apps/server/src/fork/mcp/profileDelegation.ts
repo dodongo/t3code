@@ -263,15 +263,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
           );
         }
-        if (
-          instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-          provider.auth.status !== "authenticated"
-        ) {
-          return yield* failure(
-            "provider_unavailable",
-            "Codex Stack authentication is not confirmed.",
-          );
-        }
         const modelSelection = yield* resolveDelegationModel({
           provider,
           model,
@@ -760,16 +751,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                 function* (current, dispatch) {
                   const limits = yield* authorizePersistentChild(current);
                   const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                  if (
-                    instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-                    (runtimeMode !== "full-access" ||
-                      (parent !== undefined && parent.thread.interactionMode !== "default"))
-                  ) {
-                    return yield* failure(
-                      "provider_unavailable",
-                      "Codex Stack delegation requires full-access runtime and default interaction mode.",
-                    );
-                  }
                   yield* requireSkillDenyListSupport(providerAdapters, selection.instanceId, {
                     deniedSkills: thread.deniedSkills,
                     delegationProfile: childProfileName,
@@ -924,7 +905,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     const timeLimitSeconds =
       input.timeLimitSeconds ??
       (parentSend && profile !== undefined
-        ? taskTimeLimitSeconds(delegation?.profiles[profile], target.thread.modelSelection.model)
+        ? taskTimeLimitSeconds(delegation?.profiles[profile], target.thread.modelSelection)
         : undefined);
     const notices: Array<string> = [];
     if (

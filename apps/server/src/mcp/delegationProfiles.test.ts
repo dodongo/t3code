@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { taskTimeLimitSeconds } from "../fork/delegatedTaskTime.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import {
   ANTIGRAVITY_PROFILE_THINKING_OPTION,
@@ -345,5 +346,24 @@ describe("resolveDelegationModel", () => {
       assert.equal(error.code, "model_unavailable");
       assert.include(error.message, reason);
     }),
+  );
+});
+
+it("matches qualified Stack deadlines without applying them to another instance", () => {
+  const timed = {
+    ...profile,
+    timeLimitMinutes: 1,
+    timeLimitMinutesByModel: {
+      "openai:openai-codex/gpt-5.4": 2,
+    },
+  };
+  const model = "gpt-5.4";
+  assert.equal(
+    taskTimeLimitSeconds(timed, { instanceId: ProviderInstanceId.make("codex-stack"), model }),
+    120,
+  );
+  assert.equal(
+    taskTimeLimitSeconds(timed, { instanceId: ProviderInstanceId.make("pi"), model }),
+    60,
   );
 });

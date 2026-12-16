@@ -1,19 +1,24 @@
-import type { DelegationSettings, ThreadId } from "@t3tools/contracts";
+import type { DelegationSettings, ModelSelection, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { CODEX_STACK_PROFILE_INSTANCE } from "../mcp/delegationProfiles.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 
 export function taskTimeLimitSeconds(
   profile: DelegationSettings["profiles"][string] | undefined,
-  model: string,
+  { instanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
 ) {
   const byModel = profile?.timeLimitMinutesByModel;
-  const minutes =
-    byModel && Object.hasOwn(byModel, model) ? byModel[model] : profile?.timeLimitMinutes;
+  const keys =
+    instanceId === CODEX_STACK_PROFILE_INSTANCE
+      ? [`openai:openai-codex/${model}`, `openai-codex/${model}`, model]
+      : [model];
+  const key = byModel === undefined ? undefined : keys.find((key) => Object.hasOwn(byModel, key));
+  const minutes = key === undefined ? profile?.timeLimitMinutes : byModel?.[key];
   return minutes === undefined ? undefined : minutes * 60;
 }
 
@@ -47,7 +52,7 @@ export const getActiveTaskTime = Effect.fn("DelegatedTaskTime.getActiveTaskTime"
     const { delegation } = yield* (yield* ServerSettingsService).getSettings;
     limitSeconds = taskTimeLimitSeconds(
       delegation.profiles[child.delegationProfile],
-      child.modelSelection.model,
+      child.modelSelection,
     );
   }
   return {
