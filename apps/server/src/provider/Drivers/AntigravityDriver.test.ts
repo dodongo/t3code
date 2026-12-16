@@ -186,6 +186,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly signedIn?: boolean;
     /** Version reported by the acquired executable for usage-probe tests. */
     readonly usageVersion?: string;
+    readonly acquireStack?: boolean;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
   } = {},
@@ -261,6 +262,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   });
 
   const first = yield* makeExecutable("runtime 'one");
+  const stackPath = path.join(root, "agy-agent-stack");
+  if (options.acquireStack) yield* fs.symlink(first.executablePath, stackPath);
   const second = yield* makeExecutable("runtime two");
   const signedOut = yield* makeExecutable("runtime signed-out", { loginRequired: true });
   const controls: {
@@ -333,7 +336,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
             detail: "Fixture resolution failed.",
           });
         }
-        const selected = controls.selected;
+        const selected = options.acquireStack
+          ? { ...controls.selected, executablePath: stackPath }
+          : controls.selected;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             releases.push(selected.version);
@@ -1695,6 +1700,24 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     if (!next) return yield* Effect.die("Antigravity did not publish usage limits.");
     return next;
   });
+
+  it.effect.skipIf(windowsHost)(
+    "rejects a stack executable acquired after a stock health check for usage",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          signedIn: true,
+          usageVersion: "1.5.22",
+          acquireStack: true,
+          usageAccess: Effect.succeed(true),
+        });
+        const snapshot = yield* usageLimitsMatching(h);
+        expect(h.acquisitions.length).toBeGreaterThan(0);
+        expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
+        expect(snapshot.usageLimits?.unavailable?.reason).toBe("probeFailed");
+        yield* h.assertClosed;
+      }),
+  );
 
   it.effect.skipIf(windowsHost)("does not run agy usage when usage access is denied", () =>
     Effect.gen(function* () {

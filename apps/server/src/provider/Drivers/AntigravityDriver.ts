@@ -641,14 +641,16 @@ export const AntigravityDriver: ProviderDriver<
     const validateExecutable = (executable: AntigravityInstallation.AntigravityExecutable) =>
       !configuredStack && isStack(executable.executablePath)
         ? Effect.fail(
-            new ProviderSetupError({
-              instanceId,
-              operation: "configure",
+            new AntigravityInstallation.AntigravityInstallationError({
+              operation: "resolve",
               detail:
                 "Set the Antigravity binary path to agy-agent-stack to use its isolated profile.",
             }),
           )
         : Effect.void;
+    const acquireExecutable = installation
+      .acquire(settings.binaryPath, processEnvironment)
+      .pipe(Effect.tap(validateExecutable));
     const stackLoginUnavailable = () =>
       new ProviderSetupError({
         instanceId,
@@ -678,7 +680,7 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
       // Thread variables affect the child environment, while health and startup select the same provider executable.
-      const executable = yield* installation.acquire(settings.binaryPath, processEnvironment).pipe(
+      const executable = yield* acquireExecutable.pipe(
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -689,7 +691,6 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      yield* validateExecutable(executable);
       if (configuredStack && login) return yield* stackLoginUnavailable();
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
@@ -1048,6 +1049,7 @@ export const AntigravityDriver: ProviderDriver<
       // observation that produced that draft. Accepted failures replace it.
       const deferringFailure = yield* DeferringFailedCheck;
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.tap(validateExecutable),
         Effect.tapError(() =>
           Effect.sync(() => {
             if (!deferringFailure) activeObservation = undefined;
@@ -1063,7 +1065,6 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      yield* validateExecutable(executable);
       const pathMaintenance =
         executable.source === "path"
           ? yield* resolveAntigravityPathMaintenance({
@@ -1149,7 +1150,7 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       authMethod: auth.authMethod,
       environment: processEnvironment,
-      executable: installation.acquire(settings.binaryPath, processEnvironment),
+      executable: acquireExecutable,
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
