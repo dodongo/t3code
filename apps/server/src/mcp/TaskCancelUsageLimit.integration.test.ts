@@ -160,6 +160,27 @@ const makeLayer = (
   );
 };
 
+const taskEventWaiter = (orchestrator: Orchestrator.OrchestratorV2["Service"]) => {
+  let afterSequence = 0;
+  const waitFor = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+    orchestrator.streamStoredEvents.pipe(
+      Stream.filter(({ sequence, event }) => sequence > afterSequence && predicate(event)),
+      Stream.take(1),
+      Stream.runForEach(({ sequence }) =>
+        Effect.sync(() => {
+          afterSequence = sequence;
+        }),
+      ),
+    );
+  return {
+    waitFor,
+    turnRunning: () =>
+      waitFor(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      ),
+  };
+};
+
 // A delegated child that fails on a usage limit is armed to continue at the reset.
 // Once its parent cancels the task, nothing is waiting for that continuation.
 it.effect.each([
@@ -190,17 +211,7 @@ it.effect.each([
           worker.drain(),
         );
         const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
-        const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(predicate),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
-        const turnRunning = () =>
-          watch(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          );
+        const { waitFor, turnRunning } = taskEventWaiter(orchestrator);
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create-parent"),
@@ -215,7 +226,7 @@ it.effect.each([
           createdBy: "user",
           creationSource: "web",
         });
-        const parentRunning = yield* turnRunning();
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("start-parent"),
@@ -228,10 +239,10 @@ it.effect.each([
           creationSource: "web",
         });
         yield* worker.drain();
-        yield* Fiber.join(parentRunning);
+        yield* turnRunning();
 
         const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-        const childRunning = yield* turnRunning();
+
         yield* orchestrator.dispatch({
           type: "delegated_task.request",
           commandId: CommandId.make("delegate"),
@@ -247,7 +258,7 @@ it.effect.each([
           creationSource: "mcp",
         });
         yield* worker.drain();
-        yield* Fiber.join(childRunning);
+        yield* turnRunning();
         const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
         const childThreadId = task.childThreadId!;
         const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
@@ -276,12 +287,6 @@ it.effect.each([
         });
 
         const now = yield* DateTime.now;
-        const childFailed = yield* watch(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === child.turn.runId &&
-            event.payload.status === "failed",
-        );
         const hitLimit = (started: StartedTurn, providerTurn: typeof childTurn) =>
           Effect.forEach(
             [
@@ -318,11 +323,15 @@ it.effect.each([
         } else {
           yield* hitLimit(child, childTurn);
         }
-        yield* Fiber.join(childFailed);
+        yield* waitFor(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === child.turn.runId &&
+            event.payload.status === "failed",
+        );
         yield* worker.drain();
 
         if (cancel === "after unrelated child work fails") {
-          const unrelatedRunning = yield* turnRunning();
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("start-unrelated"),
@@ -335,20 +344,19 @@ it.effect.each([
             creationSource: "web",
           });
           yield* worker.drain();
-          yield* Fiber.join(unrelatedRunning);
+          yield* turnRunning();
           const unrelated = turns.filter((entry) => entry.turn.threadId === childThreadId).at(-1)!;
           const { providerTurns } = yield* orchestrator.getThreadProjection(childThreadId);
           const unrelatedTurn = providerTurns.find(
             (turn) => turn.runAttemptId === unrelated.turn.attemptId,
           )!;
-          const unrelatedFailed = yield* watch(
+          yield* hitLimit(unrelated, unrelatedTurn);
+          yield* waitFor(
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === unrelated.turn.runId &&
               event.payload.status === "failed",
           );
-          yield* hitLimit(unrelated, unrelatedTurn);
-          yield* Fiber.join(unrelatedFailed);
           yield* worker.drain();
         }
 
@@ -420,15 +428,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const parentThreadId = ThreadId.make("thread:task-cancel-follow-up-parent");
-      const turnRunning = () =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
+      const { turnRunning } = taskEventWaiter(orchestrator);
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create-parent"),
@@ -443,7 +443,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         createdBy: "user",
         creationSource: "web",
       });
-      const parentRunning = yield* turnRunning();
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("start-parent"),
@@ -456,10 +456,10 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         creationSource: "web",
       });
       yield* worker.drain();
-      yield* Fiber.join(parentRunning);
+      yield* turnRunning();
 
       const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-      const childRunning = yield* turnRunning();
+
       yield* orchestrator.dispatch({
         type: "delegated_task.request",
         commandId: CommandId.make("delegate"),
@@ -475,7 +475,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         creationSource: "mcp",
       });
       yield* worker.drain();
-      yield* Fiber.join(childRunning);
+      yield* turnRunning();
       const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
       const childThreadId = task.childThreadId!;
       const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
@@ -569,15 +569,7 @@ const withListedDelegate = <A, E>(
       const projectId = ProjectId.make("project:task-listed-delegate");
       const parentThreadId = ThreadId.make("thread:task-listed-delegate-parent");
       const otherThreadId = ThreadId.make("thread:task-listed-delegate-other");
-      const turnRunning = () =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
+      const { waitFor, turnRunning } = taskEventWaiter(orchestrator);
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create-parent"),
@@ -606,7 +598,7 @@ const withListedDelegate = <A, E>(
         createdBy: "user",
         creationSource: "web",
       });
-      const parentRunning = yield* turnRunning();
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("start-parent"),
@@ -619,10 +611,10 @@ const withListedDelegate = <A, E>(
         creationSource: "web",
       });
       yield* worker.drain();
-      yield* Fiber.join(parentRunning);
+      yield* turnRunning();
 
       const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-      const childRunning = yield* turnRunning();
+
       yield* orchestrator.dispatch({
         type: "delegated_task.request",
         commandId: CommandId.make("delegate"),
@@ -638,24 +630,13 @@ const withListedDelegate = <A, E>(
         creationSource: "mcp",
       });
       yield* worker.drain();
-      yield* Fiber.join(childRunning);
+      yield* turnRunning();
       const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
 
       // The parent ends its turn while its delegate keeps running.
       const parent = turns.find((entry) => entry.turn.threadId === parentThreadId)!;
       const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
         .providerTurns[0]!;
-      const parentSettled = yield* orchestrator.streamDomainEvents.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === parentRun.id &&
-            event.payload.status !== "running",
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkScoped,
-      );
       const now = yield* DateTime.now;
       yield* Effect.forEach(
         [
@@ -678,7 +659,12 @@ const withListedDelegate = <A, E>(
         (event) => Queue.offer(parent.events, event),
         { discard: true },
       );
-      yield* Fiber.join(parentSettled);
+      yield* waitFor(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === parentRun.id &&
+          event.payload.status !== "running",
+      );
       yield* worker.drain();
 
       const scopeOf = (threadId: ThreadId): McpInvocationScope => ({
