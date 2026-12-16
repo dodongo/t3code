@@ -3001,12 +3001,11 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = restriction
-            ? [restriction]
-            : providerConstraints(
-                enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-                orchestrationCapableInstanceIds.has(provider.instanceId),
-              );
+          const availability = providerConstraints(
+            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+            orchestrationCapableInstanceIds.has(provider.instanceId),
+          );
+          const constraints = restriction ? [restriction, ...availability] : availability;
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -3074,7 +3073,11 @@ const make = Effect.gen(function* () {
       const requestedCwd = yield* delegationWorkspace.validateCwd(input);
       const environmentId = PeerForwarding.remoteTarget(callerScope, input.target?.environmentId);
       const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: environmentId === undefined ? "delegate-task" : "remote-delegate",
+      });
       const replay =
         input.clientRequestId === undefined
           ? Effect.succeedNone

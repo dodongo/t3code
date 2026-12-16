@@ -1134,15 +1134,16 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     () =>
       Effect.gen(function* () {
         const current = yield* Ref.make<ThreadId | undefined>(undefined);
-        const { scope, service, startParent, orchestration } = yield* delegationFixture.pipe(
-          Effect.provideService(ForkHooks, {
-            mainOrchestrator: Ref.get(current),
-            agentWorkspace: ForkHooks.keepAgentWorktree,
-            beforeAgentRun: ForkHooks.allowAgentRun,
-            beforeQueuedDelivery: () => Effect.void,
-            runtimeInstructions: () => Effect.undefined,
-          }),
-        );
+        const { scope, service, startParent, orchestration, serverSettings, otherPi } =
+          yield* delegationFixture.pipe(
+            Effect.provideService(ForkHooks, {
+              mainOrchestrator: Ref.get(current),
+              agentWorkspace: ForkHooks.keepAgentWorktree,
+              beforeAgentRun: ForkHooks.allowAgentRun,
+              beforeQueuedDelivery: () => Effect.void,
+              runtimeInstructions: () => Effect.undefined,
+            }),
+          );
         const main = yield* startParent(ThreadId.make("thread:destination-main"));
         const task = { task: "Review this change", userWords: delegationUserWords };
         const original = { ...task, profile: "advisor", clientRequestId: "initial" };
@@ -1180,7 +1181,17 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
           1,
         );
+        const { thread } = yield* orchestration.getThreadProjection(scope.thread.threadId);
+        yield* serverSettings.updateSettings({
+          projectSettingsOverrides: {
+            [thread.projectId]: { providerInstances: { [otherPi]: { enabled: false } } },
+          },
+        });
         const capabilities = yield* service.capabilities(scope, { profile: "advisor" });
+        assert.include(
+          capabilities.providers.find((p) => p.providerInstanceId === otherPi)?.constraints ?? [],
+          "Provider instance is disabled.",
+        );
         assert.isFalse(capabilities.features.appOwnedSubagents);
         assert.isFalse(capabilities.profiles?.[0]?.canRunChildTask);
         assert.isTrue(

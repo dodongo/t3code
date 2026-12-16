@@ -58,6 +58,7 @@ import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks } from "../ForkHooks.ts";
+import { makeDelegationRestriction } from "./agentToolGuards.ts";
 import { codexStackRoleEnvironment } from "../codexStack.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
@@ -170,13 +171,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const forkHooks = yield* agentRunHooks;
   const hooks = yield* Effect.serviceOption(ForkHooks);
   const profileUnavailable = Option.flatMapNullishOr(hooks, (hook) => hook.profileUnavailable);
-  const mainOrchestrator = Option.getOrUndefined(hooks)?.mainOrchestrator;
-  const delegationRestriction = Effect.fnUntraced(function* (caller: ThreadId | undefined) {
-    if (caller !== undefined && mainOrchestrator && (yield* mainOrchestrator) === caller) {
-      return "The main-orchestrator cannot run subagents. Use t3_thread_send or t3_thread_launch to assign a normal main session in the appropriate project and group.";
-    }
-    return undefined;
-  });
+  const delegationRestriction = makeDelegationRestriction(hooks);
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
   const settingsSnapshot = serverSettings.getSettingsSnapshot;
   const describeSettingsFileProblem = (
@@ -906,15 +901,16 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       );
     }
     const hasReceipt =
-      input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
+      input.clientRequestId === undefined
+        ? Effect.succeed(false)
+        : yield* Effect.cached(threadManagement.hasReceipt(commandId));
     if (lineage.relationshipToParent === "subagent") {
       const restriction = yield* delegationRestriction(senderThreadId);
-      if (restriction && !(yield* hasReceipt ?? Effect.succeed(false)))
+      if (restriction && !(yield* hasReceipt))
         return yield* failure("invalid_request", restriction);
     }
     const delegation =
-      (profile === undefined && input.timeLimitSeconds === undefined) ||
-      (yield* hasReceipt ?? Effect.succeed(false))
+      (profile === undefined && input.timeLimitSeconds === undefined) || (yield* hasReceipt)
         ? undefined
         : (yield* readDelegationSettings).settings.delegation;
     const run = {

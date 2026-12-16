@@ -1,5 +1,8 @@
 import {
   ScheduledTaskError,
+  OrchestratorMcpFailure,
+  type ThreadId,
+  type EnvironmentId,
   type ScheduledTask,
   type MessageId,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -9,9 +12,20 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import { ForkHooks } from "../ForkHooks.ts";
+import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
+
+export const makeDelegationRestriction = (hooks: Option.Option<ForkHooks["Service"]>) => {
+  const mainOrchestrator = Option.getOrUndefined(hooks)?.mainOrchestrator;
+  return Effect.fnUntraced(function* (caller: ThreadId | undefined) {
+    if (caller !== undefined && mainOrchestrator && (yield* mainOrchestrator) === caller) {
+      return "The main-orchestrator cannot run subagents. Use t3_thread_send or t3_thread_launch to assign a normal main session in the appropriate project and group.";
+    }
+    return undefined;
+  });
+};
 
 export const scheduledRunGuard = Effect.gen(function* () {
   const hooks = yield* agentRunHooks;
@@ -42,6 +56,14 @@ export const guardAgentThreadRun = Effect.fnUntraced(function* (
   kind: "queuePromote" | "attachmentSend",
   thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "lineage" | "delegationProfile">,
 ) {
+  if (thread.lineage.relationshipToParent === "subagent") {
+    const caller = (yield* McpInvocationContext).thread?.threadId;
+    const restriction = yield* makeDelegationRestriction(yield* Effect.serviceOption(ForkHooks))(
+      caller,
+    );
+    if (restriction)
+      return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: restriction });
+  }
   const { delegationProfile: profile } = thread;
   yield* beforeAgentRun(yield* agentRunHooks, {
     kind,
@@ -59,9 +81,51 @@ export const checkImportWorkspace = (input: {
     ? checkAgentWorkspace({ request: "explicit" }).pipe(Effect.asVoid)
     : Effect.void;
 
-export const forwardedWorkspace = Effect.gen(function* () {
+export const forwardedToolGuard = Effect.gen(function* () {
   const hooks = yield* Effect.serviceOption(ForkHooks);
-  return (tool: string, args: Record<string, unknown>) => {
+  const restrictionFor = makeDelegationRestriction(hooks);
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  return (
+    tool: string,
+    args: Record<string, unknown>,
+    caller: ThreadId | undefined,
+    environmentId: EnvironmentId,
+  ) => {
+    if (
+      caller !== undefined &&
+      (tool === "t3_thread_send" ||
+        tool === "t3_thread_send_attachments" ||
+        (tool === "t3_queue" && args.action === "promote_to_steer"))
+    ) {
+      return Effect.gen(function* () {
+        const restriction = yield* restrictionFor(caller);
+        if (!restriction) return;
+        const { subagents } = yield* threads.getThreadRecords(caller, ["subagents"]).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not check the coordinator's remote tasks.", cause),
+          ),
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Could not check the coordinator's remote tasks.",
+              }),
+          ),
+        );
+        if (
+          subagents.some(
+            ({ remoteChild }) =>
+              remoteChild?.environmentId === environmentId &&
+              remoteChild.threadId === args.threadId,
+          )
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: restriction,
+          });
+        }
+      });
+    }
     if (tool !== "t3_thread_launch" && tool !== "t3_thread_import") return Effect.void;
     const check = Effect.gen(function* () {
       if (tool === "t3_thread_import") return yield* checkImportWorkspace(args);

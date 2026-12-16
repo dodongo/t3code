@@ -51,6 +51,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -894,6 +895,7 @@ const makeLaptop = (
         remoteUrl: "git@github.com:acme/app.git",
       },
     };
+    const coordinator = yield* Ref.make<ThreadId | undefined>(undefined);
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
@@ -937,6 +939,15 @@ const makeLaptop = (
           ),
         ),
       ),
+      Layer.provide(
+        Layer.succeed(ForkHooks, {
+          mainOrchestrator: Ref.get(coordinator),
+          agentWorkspace: ForkHooks.keepAgentWorktree,
+          beforeAgentRun: ForkHooks.allowAgentRun,
+          beforeQueuedDelivery: () => Effect.void,
+          runtimeInstructions: () => Effect.undefined,
+        }),
+      ),
       Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
       Layer.provide(FetchHttpClient.layer),
       Layer.provide(Layer.succeedContext(linking)),
@@ -953,6 +964,7 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     const server = Context.get(here, McpServer.McpServer);
     return {
+      coordinator,
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
       remote: Context.get(here, RemoteDelegation.RemoteDelegation),
@@ -2286,6 +2298,50 @@ const stoppedThere = (
           : undefined,
       ),
     );
+
+it.effect("replays a recorded remote task after the parent becomes coordinator", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(a.coordinator, parentThreadId);
+      yield* Ref.set(thread.launched, null);
+      expect((yield* delegateToBox(a)).taskId).toBe(delegated.taskId);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("blocks coordinator follow-ups before sending to its remote child", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, thread } = yield* setupDelegation({ startRemote: true });
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.reply, "All green.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, delegated.taskId);
+      yield* Ref.set(a.coordinator, parentThreadId);
+      const request = {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Check again.",
+        clientRequestId: "remote-follow-up",
+      };
+      const refused = yield* a.call("t3_thread_send", request);
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]).toMatchObject({
+        text: expect.stringContaining("main-orchestrator"),
+      });
+      expect(yield* Ref.get(thread.sent)).toEqual([]);
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+      yield* Ref.set(a.coordinator, undefined);
+      expect((yield* a.call("t3_thread_send", request)).isError).toBe(false);
+      expect(yield* Ref.get(thread.sent)).toEqual([request.message]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("stopping the parent stops follow-up work on a task there that has its result", () =>
   Effect.scoped(

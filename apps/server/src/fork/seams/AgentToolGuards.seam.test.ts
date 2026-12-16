@@ -343,7 +343,18 @@ it.effect.each([
       message: "Attachment run refused",
     },
   },
-])("t3_thread_send_attachments $outcome", ({ refusal, reply, guard }) => {
+  {
+    outcome: "blocks the coordinator before sending to a child",
+    guard: true,
+    coordinator: true,
+    refusal: new OrchestratorDispatchError({ ...sendCommand, cause: "unexpected dispatch" }),
+    reply: {
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+      message: expect.stringContaining("main-orchestrator"),
+    },
+  },
+])("t3_thread_send_attachments $outcome", ({ refusal, reply, guard, coordinator }) => {
   const stored = ChatImageAttachment.make({
     type: "image",
     id: "owned-image",
@@ -363,7 +374,9 @@ it.effect.each([
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.provideService(ForkHooks, {
           agentWorkspace: ForkHooks.keepAgentWorktree,
+          mainOrchestrator: Effect.succeed(coordinator ? scope.thread?.threadId : undefined),
           beforeAgentRun: (input) => {
+            if (coordinator) return Effect.die("Should have refused before dispatch");
             expect(input).toMatchObject({ kind: "attachmentSend", targetThreadId: sendTargetId });
             return guard ? Effect.fail(new ForkRefusal({ message: reply.message })) : Effect.void;
           },
@@ -381,9 +394,18 @@ it.effect.each([
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getProjectThreadRecords: () =>
               Effect.succeed({
-                ...McpToolAccessTestkit.idleThreadProjection(
-                  McpToolAccessTestkit.liveThreadShell(sendTargetId),
-                ),
+                ...McpToolAccessTestkit.idleThreadProjection({
+                  ...McpToolAccessTestkit.liveThreadShell(sendTargetId),
+                  ...(coordinator
+                    ? {
+                        lineage: {
+                          rootThreadId: scope.thread!.threadId,
+                          relationshipToParent: "subagent" as const,
+                          parentThreadId: scope.thread!.threadId,
+                        },
+                      }
+                    : {}),
+                }),
                 messages: [{ attachments: [stored] }],
               } as never),
             sendToThread: () =>
