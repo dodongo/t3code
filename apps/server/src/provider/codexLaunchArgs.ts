@@ -95,5 +95,16 @@ const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<s
 export const codexExecLaunchArgs = (launchArgs?: string) =>
   omitFeatureEnables(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES);
 
+export const codexModelCatalogOverrides = (launchArgs: string | undefined) => {
+  const args = codexExecLaunchArgs(launchArgs);
+  return args.flatMap((arg, index) => {
+    const value =
+      arg === "-c" || arg === "--config"
+        ? args[index + 1]
+        : /^(?:-c|--config)=(.*)$/u.exec(arg)?.[1];
+    return value && /^model_catalog_json\s*=/u.test(value) ? [value] : [];
+  });
+};
+
 export const codexMcpListLaunchArgs = (launchArgs?: string) =>
   omitFeatureEnables(filterLaunchArgs(launchArgs, MCP_LIST_FILTER), MCP_LIST_DISABLED_FEATURES);
