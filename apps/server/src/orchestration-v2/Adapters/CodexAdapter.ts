@@ -129,6 +129,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -1853,6 +1854,7 @@ const CODEX_DIRECT_ONLY_T3_TOOLS = [...McpProviderSession.CODEX_DIRECT_ONLY_T3_T
 
 interface CodexMcpServerNames {
   readonly stackReady?: boolean;
+  readonly stackPinsReasoningEffort?: boolean;
   /** The stdio servers, the ones Codex starts per thread. */
   readonly stdio: ReadonlyArray<string>;
   /** Every server, the ones a per-name override can reach. */
@@ -2515,7 +2517,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           config: CodexSchema.V2ConfigReadResponse__Config,
         ): CodexMcpServerNames => ({
           ...codexMcpServerNames(config.mcp_servers),
-          ...(stack ? { stackReady: stack.acceptsConfig(config) } : {}),
+          ...(stack
+            ? {
+                stackReady: stack.acceptsConfig(config),
+                stackPinsReasoningEffort:
+                  Predicate.hasProperty(config.features, "reasoning_effort_override") &&
+                  config.features.reasoning_effort_override !== false,
+              }
+            : {}),
         });
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
@@ -2788,6 +2797,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             servers: ReadonlySet<string>;
             backgroundCompaction: boolean;
             binding: ReturnType<typeof codexThreadRuntimeParams> | undefined;
+            stackPinsReasoningEffort: boolean | undefined;
+            stackSentExplicitEffort: boolean;
             hasT3Mcp: boolean;
           }
         >();
@@ -2802,6 +2813,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             binding: previous?.binding ?? (stack ? params : undefined),
+            stackPinsReasoningEffort:
+              previous?.stackPinsReasoningEffort ?? names.stackPinsReasoningEffort,
+            stackSentExplicitEffort: previous?.stackSentExplicitEffort ?? false,
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
@@ -9128,14 +9142,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             if (profile) {
               yield* requireStackBinding(profile);
-              if (!pinned) return yield* invalidStackBinding();
+              if (pinned?.binding === undefined) return yield* invalidStackBinding();
             }
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-              ((profile && stack?.needsReload(pinned.binding, profile)) ||
+              ((profile &&
+                (pinned.stackPinsReasoningEffort !== mcpServerNames.stackPinsReasoningEffort ||
+                  (reasoningEffort === undefined && pinned.stackSentExplicitEffort) ||
+                  stack?.needsReload(
+                    pinned.binding,
+                    profile,
+                    reasoningEffort !== undefined && pinned.stackPinsReasoningEffort === false,
+                  ))) ||
                 pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
@@ -9251,6 +9272,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             pendingTurn.hasPrompt = input.length > 0;
             pendingTurn.startSent = true;
+            if (stack && typeof turnStartParams.effort === "string") {
+              const loaded = loadedConfig.get(threadId);
+              if (loaded) loaded.stackSentExplicitEffort = true;
+            }
             const started = yield* client
               .request("turn/start", {
                 ...turnStartParams,
