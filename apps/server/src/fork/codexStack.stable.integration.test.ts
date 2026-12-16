@@ -38,6 +38,20 @@ import * as CodexSampleUsage from "../usage/CodexSampleUsage.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { ForkHooks } from "./ForkHooks.ts";
 
+const compactHookFlags = [
+  "-c",
+  "project_doc_max_bytes=0",
+  "-c",
+  "features.hooks=true",
+  "-c",
+  "features.token_budget=true",
+  "-c",
+  'hooks.PreCompact=[{matcher="manual|auto",hooks=[{type="command",command="~/.agents/core/bin/session-codex-compact"}]}]',
+  "-c",
+  'hooks.SessionStart=[{matcher="compact|resume",hooks=[{type="command",command="~/.agents/core/bin/session-codex-compact",additionalContextLimit=65536}]}]',
+  "-c",
+  'hooks.state={"/<session-flags>/config.toml:pre_compact:0:0"={trusted_hash="sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9"},"/<session-flags>/config.toml:session_start:0:0"={trusted_hash="sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb"}}',
+];
 const namespace = "mcp__codemode";
 const model = "gpt-6.3-astra";
 const code = 'return "T3_STACK_" + (6 * 7);';
@@ -326,6 +340,11 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
           );
           await NodeFSP.symlink(NodePath.resolve(binary), fixtureBinary);
           await NodeFSP.symlink(NodePath.resolve(bridge), fixtureBridge);
+          await NodeFSP.writeFile(
+            NodePath.join(NodePath.dirname(fixtureBridge), "session-codex-compact"),
+            "#!/bin/sh\ncat >/dev/null\n",
+            { mode: 0o755 },
+          );
           await NodeFSP.symlink(
             NodePath.join(hostHome, ".local/bin/mise"),
             NodePath.join(home, ".local/bin/mise"),
@@ -425,7 +444,7 @@ skip_host_skill_discovery = true
             open: ({ settings, environment }) =>
               Effect.gen(function* () {
                 const handle = yield* spawner.spawn(
-                  ChildProcess.make(settings.binaryPath, ["app-server"], {
+                  ChildProcess.make(settings.binaryPath, [...compactHookFlags, "app-server"], {
                     cwd: project,
                     env: environment,
                     extendEnv: false,
@@ -603,7 +622,7 @@ skip_host_skill_discovery = true
           return nativeId;
         }).pipe(Effect.scoped, Effect.timeout("20 seconds"));
         yield* fixtureIO("Raw app-server control failed", async () => {
-          const app = NodeChildProcess.spawn(fixtureBinary, ["app-server"], {
+          const app = NodeChildProcess.spawn(fixtureBinary, [...compactHookFlags, "app-server"], {
             cwd: project,
             env: {
               HOME: home,

@@ -4,6 +4,7 @@ import type { CodexSettings, ThreadId } from "@t3tools/contracts";
 import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
+import type { V2HooksListResponse } from "effect-codex-app-server/schema";
 
 interface ThreadInput {
   readonly threadId: ThreadId | null;
@@ -27,8 +28,11 @@ const isIsolated = Schema.is(
     model_catalog_json: Schema.String,
     model_instructions_file: Schema.String,
     web_search: Schema.Literal("disabled"),
+    project_doc_max_bytes: Schema.Literal(0),
     mcp_servers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     features: Schema.Struct({
+      hooks: Schema.Literal(true),
+      token_budget: Schema.Literal(true),
       shell_tool: Schema.Literal(false),
       unified_exec: Schema.Literal(false),
       apps: Schema.Literal(false),
@@ -44,6 +48,45 @@ const isIsolated = Schema.is(
     }),
   }),
 );
+const acceptsHooks = ({ data }: V2HooksListResponse, cwd: string | null | undefined) => {
+  const [entry] = data;
+  if (
+    data.length !== 1 ||
+    !entry ||
+    (cwd != null && entry.cwd !== cwd) ||
+    entry.errors.length !== 0
+  ) {
+    return false;
+  }
+  const enabled = entry.hooks.filter((hook) => hook.enabled);
+  return (
+    enabled.length === 2 &&
+    enabled.every(
+      (hook) =>
+        hook.source === "sessionFlags" &&
+        hook.trustStatus === "trusted" &&
+        hook.handlerType === "command" &&
+        hook.command === "~/.agents/core/bin/session-codex-compact" &&
+        !hook.async,
+    ) &&
+    enabled.some(
+      (hook) =>
+        hook.eventName === "preCompact" &&
+        hook.matcher === "manual|auto" &&
+        hook.currentHash ===
+          "sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9",
+    ) &&
+    enabled.some(
+      (hook) =>
+        hook.eventName === "sessionStart" &&
+        hook.matcher === "compact|resume" &&
+        hook.additionalContextLimit === 65_536 &&
+        hook.currentHash ===
+          "sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb",
+    )
+  );
+};
+
 interface Binding {
   readonly cwd?: string;
   readonly baseInstructions?: string;
@@ -229,6 +272,7 @@ export const makeCodexStack = Path.Path.pipe(
     return {
       params,
       acceptsConfig,
+      acceptsHooks,
       needsReload,
       delegatedInstructionsPath: profile?.delegatedInstructionsPath,
     };
