@@ -60,6 +60,9 @@ const decodeProbe = Schema.decodeUnknownEffect(
     }),
   ),
 );
+const encodeRead = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Struct({ host: Schema.String, path: Schema.String })),
+);
 const decodeReply = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -182,10 +185,13 @@ const make = Effect.gen(function* () {
     ) {
       if (!host || host !== availableHost) return yield* failure("Invalid Bitbucket Server host.");
       const malformed = () => failure("Invalid or incomplete Bitbucket Server response.");
+      const request = yield* encodeRead({ host, path }).pipe(
+        Effect.mapError(() => failure("Invalid Bitbucket Server request.")),
+      );
       const result = yield* runner
         .run({
           command: "bitbucket-cli",
-          args: ["pr-json", JSON.stringify({ host, path })],
+          args: ["pr-json", request],
           cwd,
           timeout: "30 seconds",
           maxOutputBytes: 8 * 1024 * 1024,
@@ -314,10 +320,11 @@ const make = Effect.gen(function* () {
     setThreadResolution: unsupported,
   };
   return PullRequestHooks.of({
-    get: (kind, host) =>
+    get: Effect.fn("PullRequestHooks.get")((kind, host) =>
       kind === provider.kind && isServerHost(host)
         ? Effect.map(probe, (configured) => (configured === host ? provider : null))
         : Effect.succeed(null),
+    ),
     loaded: () => (availableHost ? [provider] : []),
   });
 });
