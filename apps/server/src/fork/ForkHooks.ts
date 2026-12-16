@@ -6,6 +6,7 @@ import type {
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
   ScheduledTaskId,
+  SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -29,9 +30,16 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
   message: Schema.String,
 }) {}
 
-export class PullRequestHooks extends Context.Service<PullRequestHooks, PullRequestProviderApi>()(
-  "t3/fork/ForkHooks/PullRequestHooks",
-) {
+export class PullRequestHooks extends Context.Service<
+  PullRequestHooks,
+  {
+    readonly get: (
+      kind: SourceControlProviderKind,
+      host: string,
+    ) => Effect.Effect<PullRequestProviderApi | null>;
+    readonly loaded: () => ReadonlyArray<PullRequestProviderApi>;
+  }
+>()("t3/fork/ForkHooks/PullRequestHooks") {
   static readonly current = Effect.map(Effect.serviceOption(this), Option.getOrUndefined);
 }
 

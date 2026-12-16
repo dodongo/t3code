@@ -1230,8 +1230,7 @@ const make = Effect.gen(function* () {
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
         else projectIds.push(project.id);
       }
-      const registered = yield* registry.get(kind, host);
-      const api = registered?.servesHost?.(host) === false ? null : registered;
+      const api = yield* registry.get(kind, host);
       if (api !== null) {
         const roots = viewerRoots.get(host);
         if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
@@ -1564,7 +1563,18 @@ const make = Effect.gen(function* () {
       return registry.get(kind, host).pipe(
         Effect.flatMap((registered) => {
           if (registered === null) {
-            return Effect.die(new Error(`Missing pull request provider: ${kind}`));
+            return Effect.succeed<ResolvedViewer>({
+              host,
+              kind,
+              viewer: null,
+              error: new PullRequestProviderError({
+                host,
+                provider: kind,
+                operation: "getViewer",
+                reason: "missing-tool",
+                detail: "This host cannot be browsed here yet.",
+              }),
+            });
           }
           const api = withRateLimitBackoff(registered, host, rateLimits, {
             viewerAllowsPause: allowPaused,

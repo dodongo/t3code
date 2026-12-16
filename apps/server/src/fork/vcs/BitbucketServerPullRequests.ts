@@ -1,16 +1,11 @@
-import {
-  requireSettingsSecretLiteral,
-  TrimmedNonEmptyString,
-  type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
-import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
+import { TrimmedNonEmptyString, type PullRequestViewerPermissions } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProcessRunner } from "@t3tools/shared/processRunner";
 import {
   PullRequestProviderError,
   type ProviderChangeRequestDetail,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { SourceControlHost } from "@t3tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Clock from "effect/Clock";
 import * as Semaphore from "effect/Semaphore";
@@ -18,14 +13,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { HttpClient, HttpClientRequest } from "effect/http";
 
 import {
   definition,
   isServerHost,
   serverRepository,
-  settings,
 } from "@t3tools/source-control-bitbucket/shared/definition";
 import { PullRequestHooks } from "../ForkHooks.ts";
 import { decodeServerActivity } from "./bitbucketServerActivity.ts";
@@ -60,7 +52,25 @@ const decodePage = Schema.decodeUnknownSync(
     nextPageStart: Schema.optional(Schema.Int),
   }),
 );
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeProbe = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      host: Schema.String,
+    }),
+  ),
+);
+const decodeReply = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.Int,
+      body: Schema.optional(Schema.Unknown),
+      user: Schema.optional(Schema.String),
+      retryAfter: Schema.optional(Schema.String),
+    }),
+  ),
+);
+
 const states = { open: "OPEN", closed: "DECLINED", merged: "MERGED", all: "ALL" };
 const viewerPermissions: PullRequestViewerPermissions = {
   actions: [],
@@ -117,8 +127,7 @@ function detail(pr: typeof pull.Type, url: string): ProviderChangeRequestDetail 
   };
 }
 
-const credentialRequirement =
-  "Set the Bitbucket Server hostname:token in Settings → Source control & issues → Bitbucket.";
+const missing = "Bitbucket Server browsing requires a compatible bitbucket-cli.";
 
 const failure = (
   detail: string,
@@ -141,47 +150,71 @@ const unsupported = () =>
   );
 
 const make = Effect.gen(function* () {
-  const client = yield* HttpClient.HttpClient;
-  const source = yield* SourceControlHost;
+  const runner = yield* ProcessRunner;
+  const cwd = yield* HostProcess.HomeDirectory;
   const slots = yield* Semaphore.make(4);
+  let availableHost: string | undefined;
+  const probe = yield* Effect.gen(function* () {
+    const result = yield* runner.run({
+      command: "bitbucket-cli",
+      args: ["pr-json"],
+      cwd,
+      timeout: "5 seconds",
+      maxOutputBytes: 4096,
+    });
+    if (result.code !== 0 || result.stdoutInvalidUtf8 || result.stdoutTruncated) return undefined;
+    const { host } = yield* decodeProbe(result.stdout);
+    return isServerHost(host) ? host : undefined;
+  }).pipe(
+    Effect.catch(() => Effect.undefined),
+    Effect.tap((host) =>
+      Effect.sync(() => {
+        availableHost = host;
+      }),
+    ),
+    Effect.cachedWithTTL("30 seconds"),
+  );
   const read = Effect.fn("BitbucketServer.read")(
     function* <A>(
       host: string | undefined,
       path: string,
       decode: (value: unknown, viewer: string | undefined) => A,
     ) {
-      if (!host || !isServerHost(host)) return yield* failure("Invalid Bitbucket Server host.");
-      const unavailable = () => failure(credentialRequirement, "unauthenticated", { host });
-      const saved = yield* source.settings
-        .getWithSecrets(definition.kind)
-        .pipe(Effect.mapError(unavailable));
-      const config = readSourceControlHostSettings(
-        settings,
-        saved.sourceControlHosts[definition.kind],
+      if (!host || host !== availableHost) return yield* failure("Invalid Bitbucket Server host.");
+      const malformed = () => failure("Invalid or incomplete Bitbucket Server response.");
+      const result = yield* runner
+        .run({
+          command: "bitbucket-cli",
+          args: ["pr-json", JSON.stringify({ host, path })],
+          cwd,
+          timeout: "30 seconds",
+          maxOutputBytes: 8 * 1024 * 1024,
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "ProcessSpawnError"
+              ? failure(missing, "missing-tool", { host })
+              : failure("Bitbucket CLI read failed."),
+          ),
+        );
+      if (result.code !== 0)
+        return yield* failure(
+          "Bitbucket CLI read failed. Check the connection and run bitbucket-cli validate-auth.",
+        );
+      if (result.stdoutTruncated || result.stdoutInvalidUtf8) return yield* malformed();
+      const { status, body, user, retryAfter } = yield* decodeReply(result.stdout).pipe(
+        Effect.mapError(malformed),
       );
-      const credential = yield* requireSettingsSecretLiteral(
-        config.serverCredential,
-        saved.secretProviders,
-      ).pipe(Effect.mapError(unavailable));
-      const match = /^([a-z0-9.-]+):([!-~]+)$/iu.exec(credential);
-      if (match?.[1]?.toLowerCase() !== host || !match[2]) return yield* unavailable();
-      const request = HttpClientRequest.get(`https://${host}/rest/api/1.0/${path}`).pipe(
-        HttpClientRequest.acceptJson,
-        HttpClientRequest.bearerToken(match[2]),
-      );
-      const response = yield* client.execute(request).pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-        Effect.mapError(() => failure("Could not reach Bitbucket Server.")),
-      );
-      const status = response.status;
       if (status !== 200) {
-        if (status === 401) return yield* unavailable();
+        if (status === 401)
+          return yield* failure(
+            "Check the Bitbucket sign-in with bitbucket-cli validate-auth.",
+            "unauthenticated",
+            { host },
+          );
         const detail = `Bitbucket Server returned HTTP ${status}.`;
         if (status === 429) {
-          const retryAt = retryAtFromHeader(
-            response.headers["retry-after"],
-            yield* Clock.currentTimeMillis,
-          );
+          const retryAt = retryAtFromHeader(retryAfter, yield* Clock.currentTimeMillis);
           return yield* failure(detail, "rate-limited", { retryAt });
         }
         return yield* failure(
@@ -189,18 +222,8 @@ const make = Effect.gen(function* () {
           status === 403 ? "forbidden" : status === 404 ? "not-found" : "failed",
         );
       }
-      const malformed = () => failure("Invalid or incomplete Bitbucket Server response.");
-      const body = yield* collectUint8StreamText({
-        stream: response.stream,
-        maxBytes: 8 * 1024 * 1024,
-      }).pipe(Effect.mapError(malformed));
-      if (body.truncated || body.invalidUtf8) return yield* malformed();
-      return yield* Effect.try({
-        try: () => decode(decodeJson(body.text), response.headers["x-ausername"]),
-        catch: malformed,
-      });
+      return yield* Effect.try({ try: () => decode(body, user), catch: malformed });
     },
-    Effect.scoped,
     slots.withPermit,
     Effect.timeoutOrElse({
       duration: "30 seconds",
@@ -210,8 +233,8 @@ const make = Effect.gen(function* () {
 
   const provider: PullRequestProviderApi = {
     kind: definition.kind,
-    servesHost: isServerHost,
-    unavailableRequirement: { missing: credentialRequirement },
+    servesHost: (host) => host === availableHost,
+    unavailableRequirement: { missing },
     repositoryKey: ({ canonicalKey }) =>
       definition.canonicalRepositoryKey(canonicalKey) ?? canonicalKey,
     capabilities: {
@@ -290,7 +313,13 @@ const make = Effect.gen(function* () {
     setReaction: unsupported,
     setThreadResolution: unsupported,
   };
-  return provider;
+  return PullRequestHooks.of({
+    get: (kind, host) =>
+      kind === provider.kind && isServerHost(host)
+        ? Effect.map(probe, (configured) => (configured === host ? provider : null))
+        : Effect.succeed(null),
+    loaded: () => (availableHost ? [provider] : []),
+  });
 });
 
 export const layer = Layer.effect(PullRequestHooks, make);

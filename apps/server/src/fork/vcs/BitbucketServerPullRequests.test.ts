@@ -1,22 +1,20 @@
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  PullRequestDetail,
-  PullRequestListResult,
-} from "@t3tools/contracts";
+import { ProjectId, PullRequestDetail, PullRequestListResult } from "@t3tools/contracts";
 import { definition } from "@t3tools/source-control-bitbucket/shared/definition";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import {
+  ProcessRunner,
+  ProcessSpawnError,
+  type ProcessRunOutput,
+} from "@t3tools/shared/processRunner";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { ChildProcessSpawner } from "effect/process";
 import { makePullRequestServiceHarness } from "../../../testkit/PullRequestServiceHarness.ts";
 import * as Registry from "../../pullRequest/PullRequestProviderRegistry.ts";
 import * as Drivers from "../../sourceControl/builtInDrivers.ts";
-import { PullRequestHooks } from "../ForkHooks.ts";
 import { layer } from "./BitbucketServerPullRequests.ts";
 
 const decodeList = Schema.decodeEffect(PullRequestListResult);
@@ -35,31 +33,45 @@ const pull = {
   fromRef: { displayId: "topic", latestCommit: "abc123" },
   toRef: { displayId: "main" },
 };
-const base = `https://${host}/rest/api/1.0/`;
-const pulls = `${base}projects/TEAM/repos/widgets/pull-requests`;
-const serverCredential = `${host}:test-secret`;
+const pulls = "projects/TEAM/repos/widgets/pull-requests";
+const success = (body: unknown) => ({ status: 200, body });
+const output = (value: unknown, code = 0): ProcessRunOutput => ({
+  stdout: JSON.stringify(value),
+  stderr: "test-secret",
+  code: ChildProcessSpawner.ExitCode(code),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+const registryLayer = Layer.effect(Registry.PullRequestProviderRegistry, Registry.make).pipe(
+  Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([]))),
+  Layer.provide(layer),
+);
+const getApi = Effect.gen(function* () {
+  const registry = yield* Registry.PullRequestProviderRegistry;
+  const api = yield* registry.get(definition.kind, host);
+  assert.isNotNull(api);
+  return api!;
+});
 const provide =
-  (fetch: typeof globalThis.fetch) =>
+  (read: (path: string) => Promise<unknown>) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.provide(
-        layer.pipe(
-          Layer.provideMerge(
-            Layer.merge(
-              FetchHttpClient.layer,
-              TestSourceControlHost.layer({
-                settings: {
-                  ...DEFAULT_SERVER_SETTINGS,
-                  sourceControlHosts: {
-                    bitbucket: { serverCredential, accessToken: "cloud-secret" },
-                  },
-                },
-              }),
-            ),
-          ),
-        ),
-      ),
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
+      Effect.provide(registryLayer),
+      Effect.provideService(ProcessRunner, {
+        run: ({ command, args, shell, cwd }) => {
+          assert.strictEqual(command, "bitbucket-cli");
+          assert.isFalse(!!shell);
+          assert.notStrictEqual(cwd, ref.cwd);
+          assert.strictEqual(args[0], "pr-json");
+          if (args.length === 1) return Effect.succeed(output({ version: 1, host }));
+          const { path } = JSON.parse(args[1]!);
+          assert.deepStrictEqual(args, ["pr-json", JSON.stringify({ host, path })]);
+          return Effect.promise(async () => output(await read(path)));
+        },
+      }),
     );
 
 const project = {
@@ -82,9 +94,58 @@ const project = {
   },
 };
 
+it.effect(
+  "probes only Server hosts and treats absent, incompatible and unrelated tools as unsupported",
+  () => {
+    let probes = 0;
+    return Effect.gen(function* () {
+      const registry = yield* Registry.PullRequestProviderRegistry;
+      assert.isNull(yield* registry.get(definition.kind, "bitbucket.org"));
+      assert.isNull(yield* registry.get(definition.kind, "example.test"));
+      assert.strictEqual(probes, 0);
+      for (let i = 0; i < 5; i++) {
+        assert.isNull(yield* registry.get(definition.kind, host));
+        assert.isNull(yield* registry.get(definition.kind, host));
+        assert.isUndefined(Registry.findProvider(registry.loaded(), definition.kind, host));
+        assert.strictEqual(probes, i + 1);
+        yield* TestClock.adjust("1 minute");
+      }
+      assert.isNotNull(yield* registry.get(definition.kind, host));
+      assert.strictEqual(probes, 6);
+      yield* TestClock.adjust("1 minute");
+      assert.isNull(yield* registry.get(definition.kind, host));
+      const { service } = yield* makePullRequestServiceHarness({
+        providers: registry.loaded(),
+        projects: [project],
+      });
+      const page = yield* service.list({ state: "open" });
+      assert.deepStrictEqual(page.entries, []);
+      assert.strictEqual(page.providers[0]?.configured, false);
+      assert.strictEqual(page.providers[0]?.detail, "This host cannot be browsed here yet.");
+    }).pipe(
+      Effect.provide(registryLayer),
+      Effect.provideService(ProcessRunner, {
+        run: ({ command, args }) => {
+          assert.deepStrictEqual(args, ["pr-json"]);
+          probes++;
+          if (probes === 2) return Effect.succeed(output("unknown command", 1));
+          if (probes === 3)
+            return Effect.succeed({ ...output({ version: 1, host }), stdout: "not json" });
+          if (probes === 4) return Effect.succeed(output({ version: 2, host }));
+          if (probes === 5) return Effect.succeed(output({ version: 1, host: `other.${host}` }));
+          if (probes === 6) return Effect.succeed(output({ version: 1, host }));
+          return Effect.fail(
+            new ProcessSpawnError({ command, argumentCount: args.length, cause: "not found" }),
+          );
+        },
+      }),
+    );
+  },
+);
+
 it.effect("reads personal repositories with the original user slug", () =>
   Effect.gen(function* () {
-    const api = yield* PullRequestHooks;
+    const api = yield* getApi;
     const result = yield* api.getChangeRequest({ ...ref, repository: "scm/~Reader.One/widgets" });
     assert.strictEqual(
       result.url,
@@ -92,11 +153,8 @@ it.effect("reads personal repositories with the original user slug", () =>
     );
   }).pipe(
     provide(async (input) => {
-      assert.strictEqual(
-        new Request(input).url,
-        `${base}projects/~Reader.One/repos/widgets/pull-requests/17`,
-      );
-      return Response.json(pull);
+      assert.strictEqual(input, `projects/~Reader.One/repos/widgets/pull-requests/17`);
+      return { status: 200, body: pull };
     }),
   ),
 );
@@ -105,7 +163,7 @@ it.effect("admits four concurrent reads and drains queued requests", () => {
   const release = Promise.withResolvers<void>();
   let calls = 0;
   return Effect.gen(function* () {
-    const api = yield* PullRequestHooks;
+    const api = yield* getApi;
     const reads = yield* Effect.forEach([1, 2, 3, 4, 5], () => api.getChangeRequest(ref), {
       concurrency: "unbounded",
     }).pipe(Effect.forkChild({ startImmediately: true }));
@@ -119,7 +177,7 @@ it.effect("admits four concurrent reads and drains queued requests", () => {
     provide(async () => {
       calls++;
       await release.promise;
-      return Response.json(pull);
+      return { status: 200, body: pull };
     }),
   );
 });
@@ -128,7 +186,7 @@ it.effect("shares a cold viewer lookup across workspace and project lists", () =
   const release = Promise.withResolvers<void>();
   let viewers = 0;
   return Effect.gen(function* () {
-    const api = yield* PullRequestHooks;
+    const api = yield* getApi;
     const { service } = yield* makePullRequestServiceHarness({
       providers: [api],
       projects: [project, { ...project, id: ProjectId.make("other"), workspaceRoot: "/other" }],
@@ -144,12 +202,12 @@ it.effect("shares a cold viewer lookup across workspace and project lists", () =
     assert.strictEqual(viewers, 1);
   }).pipe(
     provide(async (input) => {
-      if (new Request(input).url === `${base}application-properties`) {
+      if (input === "application-properties") {
         viewers++;
         await release.promise;
-        return Response.json({}, { headers: { "X-AUSERNAME": "me" } });
+        return { status: 200, user: "me", body: {} };
       }
-      return Response.json({ values: [], isLastPage: true });
+      return { status: 200, body: { values: [], isLastPage: true } };
     }),
   );
 });
@@ -157,7 +215,7 @@ it.effect("shares a cold viewer lookup across workspace and project lists", () =
 it.effect("checks a rejected host credential only once across multiple worktrees", () => {
   let calls = 0;
   return Effect.gen(function* () {
-    const api = yield* PullRequestHooks;
+    const api = yield* getApi;
     const cloud = {
       ...api,
       servesHost: (name: string) => name === "bitbucket.org",
@@ -174,7 +232,7 @@ it.effect("checks a rejected host credential only once across multiple worktrees
     assert.deepStrictEqual(
       {
         calls,
-        serverHint: error.requirement?.includes("hostname:token"),
+        serverHint: error.requirement?.includes("bitbucket-cli"),
         server: (yield* registry.get(definition.kind, host)) === api,
         cloud: (yield* registry.get(definition.kind, "bitbucket.org")) === cloud,
       },
@@ -183,7 +241,7 @@ it.effect("checks a rejected host credential only once across multiple worktrees
   }).pipe(
     provide(async () => {
       calls++;
-      return new Response(null, { status: 401 });
+      return { status: 401 };
     }),
   );
 });
@@ -191,11 +249,9 @@ it.effect("checks a rejected host credential only once across multiple worktrees
 it.effect(
   "routes only Server reads to the hook and browses a checkout through the PR service",
   () => {
-    const calls: Request[] = [];
+    const calls: string[] = [];
     return Effect.gen(function* () {
-      const registry = yield* Registry.make.pipe(
-        Effect.provideService(Drivers.SourceControlDrivers, Drivers.fromInstances([])),
-      );
+      const registry = yield* Registry.PullRequestProviderRegistry;
       const api = yield* registry.get(definition.kind, host);
       assert.isNotNull(api);
       assert.isNull(yield* registry.get(definition.kind, "bitbucket.org"));
@@ -226,50 +282,41 @@ it.effect(
       yield* Effect.flip(api!.comment({ ...ref, body: "text" }));
       yield* Effect.flip(api!.getDiff(ref));
       assert.strictEqual(calls.length, reads);
-      for (const request of calls) {
-        assert.strictEqual(request.method, "GET");
-        assert.strictEqual(request.redirect, "manual");
-        assert.strictEqual(request.headers.get("authorization"), "Bearer test-secret");
-        assert.isTrue(request.url.startsWith(base));
-      }
     }).pipe(
-      provide(async (input, init) => {
-        const request = new Request(input, init);
-        calls.push(request);
-        const url = request.url;
-        if (url === `${base}application-properties`)
-          return Response.json({}, { headers: { "X-AUSERNAME": "me" } });
-        if (url === `${pulls}/17`) return Response.json(pull);
+      provide(async (url) => {
+        calls.push(url);
+        if (url === "application-properties") return { status: 200, user: "me", body: {} };
+        if (url === `${pulls}/17`) return { status: 200, body: pull };
         if (url === `${pulls}/17/activities?limit=100`)
-          return Response.json({
+          return success({
             isLastPage: true,
             values: [
               { action: "COMMENTED", comment: { id: 4, createdDate: 1700000000010, text: "ok" } },
             ],
           });
         if (url === `${pulls}?state=OPEN&order=NEWEST&start=0&limit=1`)
-          return Response.json({
+          return success({
             values: [pull],
             isLastPage: false,
             nextPageStart: 7,
             next: "https://other.example/",
           });
         if (url === `${pulls}?state=OPEN&order=NEWEST&start=7&limit=1`)
-          return Response.json({ values: [{ ...pull, id: 18 }], isLastPage: true });
+          return success({ values: [{ ...pull, id: 18 }], isLastPage: true });
         assert.fail(`Unexpected request: ${url}`);
       }),
     );
   },
 );
 
-it.effect("rejects untrusted origins, paths and credentials before issuing a request", () => {
+it.effect("rejects untrusted origins, paths and numbers before issuing a request", () => {
   let calls = 0;
-  const fetch: typeof globalThis.fetch = async () => {
+  const fetch = async () => {
     calls++;
-    return Response.json(pull);
+    return { status: 200, body: pull };
   };
   return Effect.gen(function* () {
-    const api = yield* PullRequestHooks;
+    const api = yield* getApi;
     for (const invalid of [
       "bitbucket.org",
       "bitbucket.org.evil.test",
@@ -290,40 +337,24 @@ it.effect("rejects untrusted origins, paths and credentials before issuing a req
       yield* Effect.flip(api.getChangeRequest({ ...ref, number }));
       yield* Effect.flip(api.getChangeRequestActivity({ ...ref, number }));
     }
-    for (const credential of [
-      "",
-      "test-secret",
-      `${host}:bad\nvalue`,
-      "bitbucket.other.example:test-secret",
-    ]) {
-      const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
-      yield* settings.update({
-        sourceControlHosts: { bitbucket: { serverCredential: credential } },
-      });
-      const error = yield* Effect.flip(api.getChangeRequest(ref));
-      assert.strictEqual(error.reason, "unauthenticated");
-      assert.notInclude(JSON.stringify(error), "test-secret");
-    }
     assert.strictEqual(calls, 0);
   }).pipe(provide(fetch));
 });
 
 it.effect("rejects redirects, failed responses and malformed pages without leaking secrets", () => {
   let calls = 0;
-  const replies = [302, 401, 403, 404, 429, 500].map(
-    (status) =>
-      new Response("test-secret", {
-        status,
-        headers: { location: "https://other.example/", "retry-after": "42" },
-      }),
-  );
+  const replies: unknown[] = [302, 401, 403, 404, 429, 500].map((status) => ({
+    status,
+    retryAfter: "42",
+    body: "test-secret",
+  }));
   replies.push(
-    new Response("test-secret"),
-    Response.json({ ...pull, id: 8 }),
-    Response.json({ isLastPage: false, values: [pull], nextPageStart: 0 }),
+    "test-secret",
+    success({ ...pull, id: 8 }),
+    success({ isLastPage: false, values: [pull], nextPageStart: 0 }),
   );
   return Effect.gen(function* () {
-    const api = yield* PullRequestHooks;
+    const api = yield* getApi;
     for (const reason of [
       "failed",
       "unauthenticated",
@@ -356,7 +387,7 @@ it.effect("rejects redirects, failed responses and malformed pages without leaki
   }).pipe(
     provide(async () => {
       const response = replies[calls++];
-      if (!response) throw new Error("test-secret");
+      if (!response) return { status: 200 };
       return response;
     }),
   );

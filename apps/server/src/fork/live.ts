@@ -1,3 +1,5 @@
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as BitbucketServerPullRequests from "./vcs/BitbucketServerPullRequests.ts";
 import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +24,9 @@ import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 export { layerInlineResults } from "./mcp/inlineResults.ts";
 export { layerVoice } from "./voice.ts";
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";
-export { layer as layerHostPullRequests } from "./vcs/BitbucketServerPullRequests.ts";
+export const layerHostPullRequests = BitbucketServerPullRequests.layer.pipe(
+  Layer.provide(ProcessRunner.layer),
+);
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";
 export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 

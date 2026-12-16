@@ -45,14 +45,15 @@ export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const server = yield* PullRequestHooks.current;
   return PullRequestProviderRegistry.of({
-    get: Effect.fn("PullRequestProviderRegistry.get")((kind, host) =>
-      server?.kind === kind && server.servesHost?.(host)
-        ? Effect.succeed(server)
-        : drivers.get(kind).pipe(Effect.map((instance) => instance?.pullRequests ?? null)),
-    ),
+    get: Effect.fn("PullRequestProviderRegistry.get")(function* (kind, host) {
+      const extension = server && (yield* server.get(kind, host));
+      if (extension) return extension;
+      const api = (yield* drivers.get(kind))?.pullRequests;
+      return api?.servesHost?.(host) === false ? null : (api ?? null);
+    }),
     loaded: () => [
       ...drivers.loaded().flatMap((instance) => instance.pullRequests ?? []),
-      ...(server ? [server] : []),
+      ...(server?.loaded() ?? []),
     ],
   });
 });

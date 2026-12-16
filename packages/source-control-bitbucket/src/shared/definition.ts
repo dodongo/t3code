@@ -161,11 +161,6 @@ const secret = (annotations: Schema.Annotations.Key<SettingsSecretValue>) =>
 
 export const settings = makeProviderSettingsSchema(
   {
-    serverCredential: secret({
-      title: "Bitbucket Server / Data Center (read only)",
-      description:
-        "Enter hostname:token, for example bitbucket.example.com:your-token. Use a personal HTTP access token with repository read access. HTTPS only.",
-    }),
     accessToken: secret({
       title: "Access token",
       description:
@@ -184,7 +179,7 @@ export const settings = makeProviderSettingsSchema(
       },
     }),
   },
-  { order: ["accessToken", "email", "apiToken", "serverCredential"] },
+  { order: ["accessToken", "email", "apiToken"] },
 );
 export type BitbucketSettings = typeof settings.Type;
 
