@@ -1129,6 +1129,74 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       }),
   );
 
+  it.effect(
+    "routes new coordinator work through main threads and replays committed child work",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* Ref.make<ThreadId | undefined>(undefined);
+        const { scope, service, startParent, orchestration } = yield* delegationFixture.pipe(
+          Effect.provideService(ForkHooks, {
+            mainOrchestrator: Ref.get(current),
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            beforeQueuedDelivery: () => Effect.void,
+            runtimeInstructions: () => Effect.undefined,
+          }),
+        );
+        const main = yield* startParent(ThreadId.make("thread:destination-main"));
+        const task = { task: "Review this change", userWords: delegationUserWords };
+        const original = { ...task, profile: "advisor", clientRequestId: "initial" };
+        const { childThreadId } = yield* service.delegateTask(scope, original);
+        if (childThreadId === null) return yield* Effect.die("Expected a child.");
+        const followup = {
+          threadId: childThreadId,
+          message: "Check again",
+          clientRequestId: "followup",
+        };
+        const sent = yield* service.sendToThread(scope, followup);
+        yield* Ref.set(current, scope.thread.threadId);
+        const refused = (action: Effect.Effect<unknown, OrchestratorMcpFailure>) =>
+          Effect.match(action, {
+            onFailure: (error) => {
+              assert.equal(error.code, "invalid_request");
+              assert.include(error.message, "main-orchestrator");
+              assert.include(error.message, "project and group");
+            },
+            onSuccess: () =>
+              assert.fail("Expected the coordinator to route through a main thread."),
+          });
+        yield* refused(service.delegateTask(scope, task));
+        yield* refused(service.delegateTask(scope, { ...original, clientRequestId: "again" }));
+        yield* refused(
+          service.delegateTask(scope, {
+            ...task,
+            target: { environmentId: EnvironmentId.make("remote") },
+          }),
+        );
+        yield* refused(service.sendToThread(scope, { ...followup, clientRequestId: "new-send" }));
+        assert.equal((yield* service.delegateTask(scope, original)).childThreadId, childThreadId);
+        assert.equal((yield* service.sendToThread(scope, followup)).messageId, sent.messageId);
+        assert.lengthOf(
+          (yield* orchestration.getThreadProjection(scope.thread.threadId)).subagents,
+          1,
+        );
+        const capabilities = yield* service.capabilities(scope, { profile: "advisor" });
+        assert.isFalse(capabilities.features.appOwnedSubagents);
+        assert.isFalse(capabilities.profiles?.[0]?.canRunChildTask);
+        assert.isTrue(
+          capabilities.providers.every(
+            (provider) => !provider.canRunChildTask && !provider.canRunCrossProviderChildTask,
+          ),
+        );
+        yield* service.sendToThread(scope, {
+          threadId: main.thread.threadId,
+          message: "Own this review",
+        });
+        assert.isTrue((yield* service.capabilities(main)).features.appOwnedSubagents);
+        assert.isNotNull((yield* service.delegateTask(main, original)).childThreadId);
+      }),
+  );
+
   it.effect.each([
     { isolation: "worktree" },
     { profile: "worktree" },

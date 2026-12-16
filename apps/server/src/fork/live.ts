@@ -50,6 +50,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
         threadSendNotice: review.threadSendNotice,
         beforeQueuedDelivery,
         profileUnavailable: cooldown.profileUnavailable,
+        mainOrchestrator,
         runtimeInstructions: makeRuntimeInstructions(getSettings, mainOrchestrator),
         profileEnvironment: (profile) =>
           getSettings.pipe(

@@ -2970,7 +2970,9 @@ const make = Effect.gen(function* () {
       } else {
         providers = yield* listInWorkspace(cwd);
       }
+      const restriction = yield* profiles.delegationRestriction(parent?.thread.id);
       const profileCapabilities = yield* profiles.listProfileCapabilities({
+        restriction,
         scope,
         settings,
         profileName: input.profile,
@@ -2999,10 +3001,12 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
+          const constraints = restriction
+            ? [restriction]
+            : providerConstraints(
+                enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+                orchestrationCapableInstanceIds.has(provider.instanceId),
+              );
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -3045,7 +3049,7 @@ const make = Effect.gen(function* () {
         }),
         ...profileCapabilities,
         features: {
-          appOwnedSubagents: true,
+          appOwnedSubagents: restriction === undefined,
           asyncPolling: true,
           cancellation: true,
           batchThreadCreation: true,

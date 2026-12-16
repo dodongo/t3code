@@ -84,6 +84,7 @@ interface ForkHooksShape {
   readonly profileEnvironment?: (
     profile: string,
   ) => Effect.Effect<Readonly<Record<string, string>> | undefined, ForkRefusal>;
+  readonly mainOrchestrator?: Effect.Effect<ThreadId | undefined>;
   readonly runtimeInstructions: (input: {
     readonly threadId: ThreadId;
     readonly delegationProfile?: string;

@@ -168,10 +168,15 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const { getProviders: loadProviders } = yield* ProviderRegistry.ProviderRegistry;
   const forkHooks = yield* agentRunHooks;
-  const profileUnavailable = Option.flatMapNullishOr(
-    yield* Effect.serviceOption(ForkHooks),
-    (hooks) => hooks.profileUnavailable,
-  );
+  const hooks = yield* Effect.serviceOption(ForkHooks);
+  const profileUnavailable = Option.flatMapNullishOr(hooks, (hook) => hook.profileUnavailable);
+  const mainOrchestrator = Option.getOrUndefined(hooks)?.mainOrchestrator;
+  const delegationRestriction = Effect.fnUntraced(function* (caller: ThreadId | undefined) {
+    if (caller !== undefined && mainOrchestrator && (yield* mainOrchestrator) === caller) {
+      return "The main-orchestrator cannot run subagents. Use t3_thread_send or t3_thread_launch to assign a normal main session in the appropriate project and group.";
+    }
+    return undefined;
+  });
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
   const settingsSnapshot = serverSettings.getSettingsSnapshot;
   const describeSettingsFileProblem = (
@@ -465,6 +470,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   });
 
   const listProfileCapabilities = Effect.fnUntraced(function* (context: {
+    readonly restriction: string | undefined;
     readonly scope: McpInvocationScope;
     readonly settings: Settings;
     readonly profileName: string | undefined;
@@ -512,28 +518,33 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                     profile.providerInstanceId,
                   ),
                 );
-                const result = yield* resolvePreferences({
-                  profileName: name,
-                  profile,
-                  parent,
-                  main,
-                  catalog,
-                  adapters: orchestrationCapableInstanceIds,
-                  settings,
-                  runtimeMode,
-                }).pipe(
-                  Effect.match({
-                    onFailure: (error) => ({
-                      canRunChildTask: false,
-                      constraints: [error.message],
-                    }),
-                    onSuccess: ({ modelSelection, fallbackNotice }) => ({
-                      canRunChildTask: true,
-                      constraints: [],
-                      ...(fallbackNotice === undefined ? {} : { selectedFallback: modelSelection }),
-                    }),
-                  }),
-                );
+                const result =
+                  context.restriction !== undefined
+                    ? { canRunChildTask: false, constraints: [context.restriction] }
+                    : yield* resolvePreferences({
+                        profileName: name,
+                        profile,
+                        parent,
+                        main,
+                        catalog,
+                        adapters: orchestrationCapableInstanceIds,
+                        settings,
+                        runtimeMode,
+                      }).pipe(
+                        Effect.match({
+                          onFailure: (error) => ({
+                            canRunChildTask: false,
+                            constraints: [error.message],
+                          }),
+                          onSuccess: ({ modelSelection, fallbackNotice }) => ({
+                            canRunChildTask: true,
+                            constraints: [],
+                            ...(fallbackNotice === undefined
+                              ? {}
+                              : { selectedFallback: modelSelection }),
+                          }),
+                        }),
+                      );
                 return {
                   name,
                   model: profile.model,
@@ -566,6 +577,8 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       ? readSettingsSnapshot
       : readDelegationSettings;
     const { thread: callerThread } = yield* caller;
+    const restriction = yield* delegationRestriction(callerThread.id);
+    if (restriction) return yield* failure("invalid_request", restriction);
     const callerProfileName = callerThread.delegationProfile;
     const callerProfile =
       callerProfileName === undefined ? undefined : settings.delegation.profiles[callerProfileName];
@@ -894,6 +907,11 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     }
     const hasReceipt =
       input.clientRequestId === undefined ? undefined : threadManagement.hasReceipt(commandId);
+    if (lineage.relationshipToParent === "subagent") {
+      const restriction = yield* delegationRestriction(senderThreadId);
+      if (restriction && !(yield* hasReceipt ?? Effect.succeed(false)))
+        return yield* failure("invalid_request", restriction);
+    }
     const delegation =
       (profile === undefined && input.timeLimitSeconds === undefined) ||
       (yield* hasReceipt ?? Effect.succeed(false))
@@ -1085,6 +1103,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     finishDelegation,
     readCapabilitySettings,
     listProfileCapabilities,
+    delegationRestriction,
     plan,
     persistentReuse,
   };
