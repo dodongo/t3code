@@ -2496,6 +2496,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           settings,
           environment,
         });
+        const stackWindow = stack ? yield* stack.readWindow(fileSystem.readFileString) : undefined;
         const threadRuntimeParams = Effect.fnUntraced(function* (
           params: Parameters<typeof codexThreadRuntimeParams>[0],
         ) {
@@ -9834,6 +9835,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           onTurnItemDelivered: (item) => {
             undeliveredResults.delete(item);
           },
+          ...(stackWindow
+            ? {
+                getPolicyContextWindow: (selection, policy) =>
+                  stackWindow(
+                    selection.model,
+                    getModelSelectionStringOptionValue(selection, "reasoningEffort"),
+                    policy,
+                  ),
+              }
+            : {}),
           canReuseContextUsage: canReuseCodexContextUsage,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.

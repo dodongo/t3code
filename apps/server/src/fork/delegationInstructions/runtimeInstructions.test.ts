@@ -51,6 +51,24 @@ it.effect.each(
   }),
 );
 
+it.effect("keeps designation independent of supplemental text", () =>
+  Effect.gen(function* () {
+    for (const delegation of [
+      settings.delegation,
+      { ...settings.delegation, mainOrchestratorInstructions: "" },
+    ]) {
+      const resolve = makeRuntimeInstructions(
+        Effect.succeed({ ...settings, delegation }),
+        Effect.succeed(threadId),
+      );
+      expect(yield* resolve({ threadId, lineage: main })).toEqual({
+        instructions: settings.delegation.instructions,
+        mainOrchestrator: true,
+      });
+    }
+  }),
+);
+
 it.effect("runtimeInstructions: settings read failure leaves instructions unset", () =>
   Effect.gen(function* () {
     const resolve = makeRuntimeInstructions(

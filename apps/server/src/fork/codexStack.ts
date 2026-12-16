@@ -1,3 +1,4 @@
+import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import type { CodexSettings, ThreadId } from "@t3tools/contracts";
@@ -7,6 +8,22 @@ import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
 import type { V2HooksListResponse } from "effect-codex-app-server/schema";
+
+const terra = "gpt-6.1-terra";
+const rawWindow = Math.ceil(272_000 / 0.95);
+const catalogWindows = Schema.fromJsonString(
+  Schema.Struct({
+    models: Schema.Array(
+      Schema.Struct({
+        slug: Schema.String,
+        context_window: Schema.optional(Schema.NullOr(Schema.Int)),
+        max_context_window: Schema.optional(Schema.NullOr(Schema.Int)),
+        effective_context_window_percent: Schema.optional(Schema.NullOr(Schema.Int)),
+        auto_compact_token_limit: Schema.optional(Schema.NullOr(Schema.Int)),
+      }),
+    ),
+  }),
+);
 
 interface ThreadInput {
   readonly threadId: ThreadId | null;
@@ -217,10 +234,9 @@ export const makeCodexStack = Path.Path.pipe(
       if (
         policy?.mainOrchestrator &&
         policy.delegationProfile === undefined &&
-        input.modelSelection?.model === "gpt-6.1-terra" &&
+        input.modelSelection?.model === terra &&
         input.reasoningEffort === "high"
       ) {
-        const rawWindow = Math.ceil(272_000 / 0.95);
         config.model_context_window = rawWindow;
         config.model_auto_compact_token_limit = Math.floor(rawWindow * 0.9);
       }
@@ -287,6 +303,52 @@ export const makeCodexStack = Path.Path.pipe(
     };
     return {
       params,
+      readWindow: (read: FileSystem.FileSystem["readFileString"]) =>
+        profile === undefined
+          ? Effect.undefined
+          : read(profile.catalogPath).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(catalogWindows)),
+              Effect.map(({ models }) => {
+                const target = models.find(({ slug }) => slug === terra);
+                if (
+                  !target?.context_window ||
+                  !target.effective_context_window_percent ||
+                  !target.auto_compact_token_limit
+                )
+                  return undefined;
+                const {
+                  context_window,
+                  max_context_window,
+                  effective_context_window_percent,
+                  auto_compact_token_limit,
+                } = target;
+                return (
+                  model: string,
+                  effort: string | undefined,
+                  policy: ProviderAdapterRuntimePolicy | undefined,
+                ) => {
+                  if (model !== terra) return undefined;
+                  const extended =
+                    policy?.mainOrchestrator &&
+                    policy.delegationProfile === undefined &&
+                    effort === "high";
+                  const raw = extended
+                    ? Math.min(rawWindow, max_context_window ?? context_window)
+                    : context_window;
+                  return {
+                    maxTokens: Math.floor((raw * effective_context_window_percent) / 100),
+                    autoCompactThreshold: extended
+                      ? Math.floor(raw * 0.9)
+                      : auto_compact_token_limit,
+                  };
+                };
+              }),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read Codex Stack window limits", cause).pipe(
+                  Effect.as(undefined),
+                ),
+              ),
+            ),
       acceptsConfig,
       acceptsHooks,
       needsReload,

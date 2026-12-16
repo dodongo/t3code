@@ -77,8 +77,12 @@ export function contextUsageForHandoff(input: {
   readonly reuseTelemetry: boolean;
   readonly previousUsage: ThreadTokenUsageSnapshot | null | undefined;
   readonly knownModelWindow?: number | undefined;
+  readonly policyWindow?:
+    | { readonly maxTokens: number; readonly autoCompactThreshold: number }
+    | undefined;
 }): ThreadTokenUsageSnapshot | null {
   if (!input.sameNativeThread || input.previousUsage == null) return null;
+  if (input.policyWindow) return { ...input.previousUsage, ...input.policyWindow };
   if (input.sameSelection) return input.previousUsage;
   const reportedMax =
     input.previousUsage.maxTokens != null && input.previousUsage.maxTokens > 0

@@ -1950,16 +1950,20 @@ export const layer: Layer.Layer<
           sameSelection ||
           (previousSelection !== undefined &&
             session.canReuseContextUsage?.(previousSelection, run.modelSelection) === true);
-        const knownModelWindow = session.getModelContextWindow?.(
+        const policyWindow = session.getPolicyContextWindow?.(
           run.modelSelection,
-          resolvedRuntimePolicy.cwd,
+          resolvedRuntimePolicy,
         );
+        const knownModelWindow =
+          policyWindow?.maxTokens ??
+          session.getModelContextWindow?.(run.modelSelection, resolvedRuntimePolicy.cwd);
         const handoffUsage = contextUsageForHandoff({
           sameNativeThread,
           sameSelection,
           reuseTelemetry,
           previousUsage,
           knownModelWindow,
+          policyWindow,
         });
         const settledHandoffs = projection.contextHandoffs.filter(
           (handoff) =>

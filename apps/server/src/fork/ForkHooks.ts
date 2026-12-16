@@ -89,7 +89,7 @@ interface ForkHooksShape {
     readonly delegationProfile?: string;
     readonly lineage: OrchestrationV2AppThreadLineage;
   }) => Effect.Effect<
-    { readonly instructions: string; readonly mainOrchestrator?: true } | undefined
+    { readonly instructions?: string; readonly mainOrchestrator?: true } | undefined
   >;
 }
 

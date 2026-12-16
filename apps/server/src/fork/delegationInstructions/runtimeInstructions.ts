@@ -24,11 +24,12 @@ export const makeRuntimeInstructions =
               if (
                 delegationProfile === undefined &&
                 lineage.parentThreadId === null &&
-                supplement &&
                 (yield* mainOrchestrator) === threadId
               ) {
                 return {
-                  instructions: [instructions, supplement].filter(Boolean).join("\n\n"),
+                  ...(instructions !== undefined || supplement
+                    ? { instructions: [instructions, supplement].filter(Boolean).join("\n\n") }
+                    : {}),
                   mainOrchestrator: true as const,
                 };
               }

@@ -850,6 +850,10 @@ export interface ProviderAdapterSessionRuntime {
     modelSelection: ModelSelection,
     cwd?: string | null,
   ) => number | undefined;
+  readonly getPolicyContextWindow?: (
+    modelSelection: ModelSelection,
+    policy: ProviderAdapterRuntimePolicy,
+  ) => { readonly maxTokens: number; readonly autoCompactThreshold: number } | undefined;
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
   /**
    * False when the native session no longer holds a cancelled turn's request. Set only by

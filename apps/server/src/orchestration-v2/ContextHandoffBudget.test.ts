@@ -303,6 +303,48 @@ describe("handoff budget", () => {
     }
   });
 
+  it.each([
+    [96_000, 272_000, 64_000],
+    [272_000, 96_000, 0],
+  ] as const)(
+    "budgets pending retry history on a policy window change from %i to %i",
+    (previous, current, expected) => {
+      for (const sameSelection of [true, false]) {
+        const contextUsage = contextUsageForHandoff({
+          sameNativeThread: true,
+          sameSelection,
+          reuseTelemetry: true,
+          previousUsage: {
+            usedTokens: 80_000,
+            maxTokens: previous,
+            autoCompactThreshold: previous - 12_288,
+          },
+          knownModelWindow: current,
+          policyWindow: {
+            maxTokens: current,
+            autoCompactThreshold: current === 272_000 ? 257_684 : 83_713,
+          },
+        });
+        assert.deepEqual(contextUsage, {
+          usedTokens: 80_000,
+          maxTokens: current,
+          autoCompactThreshold: current === 272_000 ? 257_684 : 83_713,
+        });
+        assert.equal(
+          handoffBudget({
+            tokenCap: 16_000,
+            userText: "Retry",
+            attachments: [],
+            providerThread: { ...providerThread, contextUsage },
+            nativeContextEstimate: 0,
+            modelContextWindow: current,
+          }),
+          expected,
+        );
+      }
+    },
+  );
+
   it("subtracts native usage, input, attachments, instructions and space for work", () => {
     const base = {
       tokenCap: 16_000,

@@ -135,6 +135,42 @@ describe("codexStack", () => {
         expect(accepts?.({ ...config, ...patch })).toBe(false);
     }),
   );
+  it.effect("budgets the current Terra effort against this session's catalog", () =>
+    Effect.gen(function* () {
+      const stack = (yield* makeCodexStack)(options);
+      if (!stack) throw new Error("missing profile");
+      const model = "gpt-6.1-terra";
+      const policy = { ...runtimePolicy, mainOrchestrator: true as const };
+      for (const [max, maxTokens, autoCompactThreshold] of [
+        [286_316, 272_000, 257_684],
+        [200_000, 190_000, 180_000],
+        [101_053, 96_000, 90_947],
+      ] as const) {
+        const catalog = JSON.stringify({
+          models: [
+            {
+              slug: model,
+              context_window: 101_053,
+              max_context_window: max,
+              effective_context_window_percent: 95,
+              auto_compact_token_limit: 83_713,
+            },
+          ],
+        });
+        const window = yield* stack.readWindow(() => Effect.succeed(catalog));
+        expect(window?.(model, "high", policy)).toEqual({ maxTokens, autoCompactThreshold });
+        expect(window?.(model, "medium", policy)).toEqual({
+          maxTokens: 96_000,
+          autoCompactThreshold: 83_713,
+        });
+        expect(window?.(model, "high", runtimePolicy)).toEqual({
+          maxTokens: 96_000,
+          autoCompactThreshold: 83_713,
+        });
+        expect(window?.("other", "high", policy)).toBeUndefined();
+      }
+    }),
+  );
   it.effect("limits the longer Terra High window to the designated main thread", () =>
     Effect.gen(function* () {
       const stack = (yield* makeCodexStack)(options);
