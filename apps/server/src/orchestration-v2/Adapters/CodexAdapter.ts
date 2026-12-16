@@ -2498,6 +2498,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           environment,
         });
         const threadRuntimeParams = stack?.params ?? codexThreadRuntimeParams;
+        const invalidStackBinding = () =>
+          toProtocolError(
+            "Codex Stack requires an isolated Astra session in Full access and Default mode with only codemode enabled.",
+          );
+        const requireStackBinding = (params: ReturnType<typeof codexThreadRuntimeParams>) =>
+          stack && !Object.hasOwn(params.config, "mcp_servers.codemode")
+            ? Effect.fail(invalidStackBinding())
+            : Effect.void;
         const configuredServers = (
           config: CodexSchema.V2ConfigReadResponse__Config,
         ): CodexMcpServerNames => ({
@@ -8977,6 +8985,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
+          yield* requireStackBinding(params);
+          const loaded = loadedConfig.get(threadId);
+          if (stack && loaded && stack.needsReload(loaded.binding, params)) {
+            return yield* toProtocolError(
+              "Codex Stack cannot resume with a different binding while this native thread is loaded.",
+            );
+          }
           const resume = client.raw.request("thread/resume", { threadId, ...params });
           return yield* resume.pipe(
             Effect.catchTags({
@@ -9105,10 +9120,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
               backgroundCompaction: false,
             });
-            if (profile && (!profile.config["mcp_servers.codemode"] || !pinned)) {
-              return yield* toProtocolError(
-                "Codex Stack requires an isolated Astra session in Full access and Default mode with only codemode enabled.",
-              );
+            if (profile) {
+              yield* requireStackBinding(profile);
+              if (!pinned) return yield* invalidStackBinding();
             }
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
@@ -9791,25 +9805,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   runtimePolicy: threadInput.runtimePolicy,
                   reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                 });
-                return client
-                  .request("thread/start", {
-                    ...params,
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
-                          backgroundCompaction,
-                          params,
-                        );
-                      }),
-                    ),
-                  );
+                return requireStackBinding(params).pipe(
+                  Effect.andThen(
+                    client.request("thread/start", {
+                      ...params,
+                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                        ? "subagent"
+                        : "user",
+                    }),
+                  ),
+                  Effect.tap((response) =>
+                    Effect.sync(() => {
+                      recordLoad(response.thread.id, mcpServerNames, backgroundCompaction, params);
+                    }),
+                  ),
+                );
               }),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
@@ -11257,7 +11267,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...params,
               });
-              const response = yield* ensureInitialized.pipe(
+              const response = yield* requireStackBinding(params).pipe(
+                Effect.andThen(ensureInitialized),
                 Effect.andThen(
                   fork.pipe(
                     Effect.catchTags({
@@ -11269,6 +11280,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                             )
                           : Effect.fail(cause),
                     }),
+                    Effect.tap((forked) =>
+                      stack && (forked.thread.id === threadId || loadedConfig.has(forked.thread.id))
+                        ? Effect.fail(
+                            toProtocolError(
+                              "Codex Stack fork did not return a fresh native thread.",
+                            ),
+                          )
+                        : Effect.void,
+                    ),
                   ),
                 ),
                 Effect.mapError(
