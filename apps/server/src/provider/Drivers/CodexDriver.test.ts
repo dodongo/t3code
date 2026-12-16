@@ -129,16 +129,18 @@ const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
 it.layer(layerTest)("CodexDriver", (it) => {
   it.effect.each([
     { case: "signed out", signedOut: true, message: "not signed in" },
-    { case: "missing Astra", efforts: [], message: "Persistent reasoning" },
-    { case: "missing effort", efforts: ["high"], message: "Persistent reasoning" },
+    { case: "no models", models: [], message: "did not report any available models" },
+    { case: "without Astra or Persistent", models: [{ slug: "gpt-5.4", effort: "high" }] },
     {
-      case: "duplicate Astra",
-      efforts: ["persistent", "persistent"],
-      message: "Persistent reasoning",
+      case: "multiple models",
+      models: [
+        { slug: "gpt-6.3-astra", effort: "persistent" },
+        { slug: "gpt-5.4", effort: "high" },
+      ],
     },
     { case: "incomplete profile", incomplete: true, message: "isolated model catalog" },
     { case: "ready" },
-    { case: "ordinary Codex", ordinary: true, incomplete: true, efforts: [] },
+    { case: "ordinary Codex", ordinary: true, incomplete: true, models: [] },
   ])("reports Stack readiness: $case", (scenario) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -176,16 +178,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
             "config/read": { config: {}, origins: {} },
             "skills/list": { data: [] },
             "model/list": {
-              data: (scenario.efforts ?? ["persistent"]).map((effort) => ({
-                id: "gpt-6.3-astra",
-                model: "gpt-6.3-astra",
-                displayName: "Astra",
-                description: "",
-                hidden: false,
-                isDefault: true,
-                defaultReasoningEffort: effort,
-                supportedReasoningEfforts: [{ reasoningEffort: effort, description: "" }],
-              })),
+              data: (scenario.models ?? [{ slug: "gpt-6.3-astra", effort: "persistent" }]).map(
+                ({ slug, effort }, index) => ({
+                  id: slug,
+                  model: slug,
+                  displayName: slug,
+                  description: "",
+                  hidden: false,
+                  isDefault: index === 0,
+                  defaultReasoningEffort: effort,
+                  supportedReasoningEfforts: [{ reasoningEffort: effort, description: "" }],
+                }),
+              ),
               nextCursor: null,
             },
           };

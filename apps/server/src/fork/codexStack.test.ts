@@ -44,8 +44,8 @@ const input = {
   mcpSession,
   mcpServerNames: { stackReady: true },
   runtimePolicy,
-  modelSelection: { model: "gpt-6.3-astra" },
-  reasoningEffort: "persistent",
+  modelSelection: { model: "gpt-5.4" },
+  reasoningEffort: "high",
   backgroundCompaction: true,
 };
 const server = "mcp_servers.codemode";
@@ -128,7 +128,7 @@ describe("codexStack", () => {
       const loaded = stack.params(input);
       expect(stack.needsReload(loaded, stack.params(input))).toBe(false);
       for (const patch of [
-        { reasoningEffort: "high" },
+        { reasoningEffort: "medium" },
         { mcpSession: { ...mcpSession, authorizationHeader: "Bearer rotated" } },
         { runtimePolicy: { ...runtimePolicy, instructions: "changed" } },
         { runtimePolicy: { ...runtimePolicy, cwd: "/other" } },
@@ -152,13 +152,13 @@ describe("codexStack", () => {
       const params = codexStack(options)?.params(input);
       expect(params).toMatchObject({
         cwd: "/project",
-        model: "gpt-6.3-astra",
+        model: "gpt-5.4",
         developerInstructions: "thread instructions",
         allowProviderModelFallback: false,
         config: {
           "features.async_compaction": false,
           "tools.update_plan.enabled": false,
-          model_reasoning_effort: "persistent",
+          model_reasoning_effort: "high",
           [server]: {
             command: `${home}/.agents/core/bin/codemode-mcp`,
             required: true,
@@ -205,8 +205,16 @@ describe("codexStack", () => {
         expect(
           build?.({ ...input, runtimePolicy: { ...runtimePolicy, ...patch } }).config,
         ).not.toHaveProperty([server]);
+      expect(
+        build?.({
+          threadId,
+          mcpSession,
+          mcpServerNames: input.mcpServerNames,
+          runtimePolicy,
+          backgroundCompaction: true,
+        }).config[server],
+      ).toBeUndefined();
       for (const patch of [
-        { modelSelection: { model: "other" } },
         { mcpServerNames: { stackReady: false } },
         { threadId: null },
         { mcpSession: undefined },
