@@ -127,6 +127,130 @@ const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
   Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
 
 it.layer(layerTest)("CodexDriver", (it) => {
+  it.effect.each([
+    { case: "signed out", signedOut: true, message: "not signed in" },
+    { case: "missing Astra", efforts: [], message: "Persistent reasoning" },
+    { case: "missing effort", efforts: ["high"], message: "Persistent reasoning" },
+    {
+      case: "duplicate Astra",
+      efforts: ["persistent", "persistent"],
+      message: "Persistent reasoning",
+    },
+    { case: "incomplete profile", incomplete: true, message: "isolated model catalog" },
+    { case: "ready" },
+    { case: "ordinary Codex", ordinary: true, incomplete: true, efforts: [] },
+  ])("reports Stack readiness: $case", (scenario) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const server = yield* ServerConfig.ServerConfig;
+      const home = path.join(server.stateDir, scenario.case);
+      const codexHome = path.join(home, "t3-codex");
+      const binary = path.join(home, ".codex/packages/standalone/current/bin/codex");
+      const catalog = path.join(codexHome, "catalog.json");
+      yield* fs.makeDirectory(codexHome, { recursive: true });
+      yield* fs.writeFileString(catalog, '{"models":[]}');
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const code = ChildProcessSpawner.ExitCode(1);
+          const output = yield* Queue.unbounded<Uint8Array>();
+          const app = command._tag === "StandardCommand" && command.command === binary;
+          if (app) expect(command.options.env?.CODEX_HOME).toBe(codexHome);
+          const responses = {
+            initialize: {
+              codexHome,
+              platformFamily: "unix",
+              platformOs: "macos",
+              userAgent: "codex/0.178.0",
+            },
+            "account/read": {
+              account: scenario.signedOut ? null : { type: "apiKey" },
+              requiresOpenaiAuth: true,
+            },
+            "config/read": { config: {}, origins: {} },
+            "skills/list": { data: [] },
+            "model/list": {
+              data: (scenario.efforts ?? ["persistent"]).map((effort) => ({
+                id: "gpt-6.3-astra",
+                model: "gpt-6.3-astra",
+                displayName: "Astra",
+                description: "",
+                hidden: false,
+                isDefault: true,
+                defaultReasoningEffort: effort,
+                supportedReasoningEfforts: [{ reasoningEffort: effort, description: "" }],
+              })),
+              nextCursor: null,
+            },
+          };
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: app ? Effect.never : Effect.succeed(code),
+            exitStatus: app ? Effect.never : Effect.succeed({ _tag: "Exited", code }),
+            isRunning: Effect.succeed(app),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: app
+              ? Sink.forEach((chunk: string | Uint8Array) =>
+                  Effect.forEach(
+                    (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                      .split("\n")
+                      .filter(Boolean),
+                    (line) => {
+                      const frame = JSON.parse(line) as {
+                        id?: number;
+                        method: keyof typeof responses;
+                      };
+                      return frame.id === undefined
+                        ? Effect.void
+                        : Queue.offer(
+                            output,
+                            new TextEncoder().encode(
+                              JSON.stringify({ id: frame.id, result: responses[frame.method] }) +
+                                "\n",
+                            ),
+                          );
+                    },
+                    { discard: true },
+                  ),
+                )
+              : Sink.drain,
+            stdout: app ? Stream.fromQueue(output) : Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make(scenario.ordinary ? "codex" : "codex-stack"),
+        displayName: "Codex Stack",
+        enabled: true,
+        environment: [],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          binaryPath: binary,
+          homePath: codexHome,
+          launchArgs: scenario.incomplete
+            ? ""
+            : "-c 'model_catalog_json=" + JSON.stringify(catalog) + "'",
+        },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { HOME: home, XDG_STATE_HOME: home }),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+      );
+      const snapshot = yield* instance.snapshot.refresh;
+      expect(snapshot.auth.status).toBe(scenario.signedOut ? "unauthenticated" : "authenticated");
+      expect(snapshot.status).toBe(
+        scenario.signedOut ? "error" : scenario.message ? "warning" : "ready",
+      );
+      if (scenario.message) expect(snapshot.message).toContain(scenario.message);
+      if (scenario.signedOut) expect(snapshot.setup?.canAuthenticate).toBe(true);
+    }),
+  );
+
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
