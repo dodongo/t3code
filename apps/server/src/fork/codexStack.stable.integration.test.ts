@@ -386,7 +386,9 @@ skip_host_skill_discovery = true
           return url;
         });
         const instanceId = ProviderInstanceId.make("codex-stack");
-        const threadId = ThreadId.make("0bf43c28-05ff-474e-b104-b5652a85afba");
+        const threadId = ThreadId.make(
+          "mcp:launch:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        );
         const environment = {
           HOME: home,
           CODEX_HOME: codexHome,
@@ -541,7 +543,9 @@ skip_host_skill_discovery = true
             enabled_tools: ["codemode"],
             env: {
               T3CODE_THREAD_ID: threadId,
-              CODEX_AGENT_STACK_SESSION_ID: threadId,
+              CODEX_AGENT_STACK_SESSION_ID: threadId.includes(":")
+                ? expect.stringMatching(/^t3-[a-f0-9]{64}$/)
+                : threadId,
               T3_MCP_URL: mcpSession.endpoint,
               T3_MCP_BEARER_TOKEN: authorization.slice(7),
               ...(role === undefined
@@ -767,7 +771,9 @@ skip_host_skill_discovery = true
           expect(requests).toHaveLength(3);
           expect(scopedCalls).toHaveLength(1);
         });
-        const childId = ThreadId.make("02dabe20-9f22-4544-9a61-f282adca226f");
+        const childId = ThreadId.make(
+          "thread:delegated-task:command%3Amcp%3A0bf43c28-05ff-474e-b104-b5652a85afba%3Adelegate-task%3A02dabe20-9f22-4544-9a61-f282adca226f",
+        );
         const forkId = ThreadId.make("cc592698-7441-4afc-97c7-a8f280d6f7ab");
         const bindScope = (threadId: ThreadId, token: string) =>
           Effect.gen(function* () {

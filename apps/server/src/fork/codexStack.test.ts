@@ -172,6 +172,35 @@ describe("codexStack", () => {
     }),
   );
 
+  it.effect.each([
+    [
+      "mcp:launch:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "t3-267224e329b9c8cac2f738e7663319b09d3f981f04eec90feef0123367def543",
+    ],
+    [
+      "thread:delegated-task:command%3Amcp%3A0bf43c28-05ff-474e-b104-b5652a85afba%3Adelegate-task%3A02dabe20-9f22-4544-9a61-f282adca226f",
+      "t3-b075a183c8300cc693ac934c1331b783e62af0f706e98b10ffbc87d6253f4449",
+    ],
+    [
+      "mcp:cc592698-7441-4afc-97c7-a8f280d6f7ab",
+      "t3-bd95f0dfec3ab3ecc5227b375425a5652835fd949626e64c2a5a9653b2659eab",
+    ],
+  ] as const)(
+    "keeps the T3 binding and derives a safe session directory for %s",
+    ([id, sessionId]) =>
+      Effect.gen(function* () {
+        const stack = (yield* makeCodexStack)(options);
+        const threadId = ThreadId.make(id);
+        const params = stack?.params({
+          ...input,
+          threadId,
+          mcpSession: { ...mcpSession, threadId },
+        });
+        expect(params?.config[server]).toMatchObject({
+          env: { T3CODE_THREAD_ID: id, CODEX_AGENT_STACK_SESSION_ID: sessionId },
+        });
+      }),
+  );
   it.effect(
     "leaves standard instances unchanged",
     Effect.fnUntraced(function* () {
@@ -346,7 +375,15 @@ describe("codexStack", () => {
         },
       ])
         expect(build?.({ ...input, ...patch }).config[server]).toBeUndefined();
-      for (const id of [".", "..", "a/b", "slow-commands"]) {
+      for (const id of [
+        ".",
+        "..",
+        "a/b",
+        "slow-commands",
+        "mcp:../bad",
+        "thread:delegated-task:../bad",
+        "t3-267224e329b9c8cac2f738e7663319b09d3f981f04eec90feef0123367def543",
+      ]) {
         const invalid = ThreadId.make(id);
         expect(
           build?.({ ...input, threadId: invalid, mcpSession: { ...mcpSession, threadId: invalid } })
