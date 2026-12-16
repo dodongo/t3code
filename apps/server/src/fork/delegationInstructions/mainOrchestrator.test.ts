@@ -87,6 +87,7 @@ it.layer(NodeServices.layer)("main-orchestrator", (it) => {
       const machine = yield* makeMainOrchestrator(dir);
       for (const thread of [
         { ...second, parentThreadId: first.threadId },
+        { ...first, workflowStep: true as const },
         { ...first, archived: true },
         { ...first, readOnly: true as const },
       ]) {

@@ -2825,6 +2825,22 @@ it.effect.each(["runtime background work", "live request", "pending task"] as co
         assert.strictEqual(yield* open, runtime);
         yield* resume;
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+        const designated = runtime.resumeThread({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, instructions: "Coordinate" },
+        });
+        yield* Ref.set(runtimeWork, true);
+        yield* designated;
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
+        yield* Ref.set(runtimeWork, false);
+        yield* designated;
+        yield* designated;
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
+          "native-thread",
+          "native-thread",
+        ]);
         assert.equal((yield* Ref.get(state)).openCount, 1);
       }).pipe(
         Effect.provide(

@@ -21,12 +21,13 @@ export const makeMainOrchestrator = Effect.fn("makeMainOrchestrator")(function* 
   const designate = Effect.fn("mainOrchestrator.designate")(function* (
     thread: Pick<
       OrchestratorMcpThreadDetail,
-      "threadId" | "parentThreadId" | "delegatedFrom" | "archived" | "readOnly"
+      "threadId" | "parentThreadId" | "delegatedFrom" | "archived" | "readOnly" | "workflowStep"
     >,
   ) {
     if (
       thread.parentThreadId !== null ||
       thread.delegatedFrom ||
+      thread.workflowStep ||
       thread.archived ||
       thread.readOnly
     ) {
@@ -43,7 +44,7 @@ export const makeMainOrchestrator = Effect.fn("makeMainOrchestrator")(function* 
     const selected = yield* read;
     if (selected !== thread.threadId) {
       return yield* new ForkRefusal({
-        message: `Thread ${selected} is already main-orchestrator on this machine.`,
+        message: `Thread ${selected} is already main-orchestrator on this machine (${file}).`,
       });
     }
   }, Effect.scoped);

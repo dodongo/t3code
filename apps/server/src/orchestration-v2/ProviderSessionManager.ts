@@ -337,22 +337,26 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface SessionConfiguration {
-  readonly agentConfigRevision: string | undefined;
+  readonly agentConfigRevision: string | undefined | null;
+  readonly instructions: string | undefined;
 }
 
 function sessionConfigurationChanged(
-  previous: SessionConfiguration | null,
-  current: SessionConfiguration | null,
+  previous: SessionConfiguration,
+  current: SessionConfiguration,
 ): boolean {
-  return current !== null && current.agentConfigRevision !== previous?.agentConfigRevision;
+  return (
+    current.instructions !== previous.instructions ||
+    (current.agentConfigRevision !== null &&
+      current.agentConfigRevision !== (previous.agentConfigRevision ?? undefined))
+  );
 }
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
-  readonly openedWithConfiguration: SessionConfiguration | null;
-  readonly openedWithInstructions: string | undefined;
-  readonly loadedConfigurationByThread: ReadonlyMap<ThreadId, SessionConfiguration | null>;
+  readonly openedWithConfiguration: SessionConfiguration;
+  readonly loadedConfigurationByThread: ReadonlyMap<ThreadId, SessionConfiguration>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
   readonly supportsMultipleProviderThreads: boolean;
@@ -711,15 +715,17 @@ export const layerWithOptions = (
           );
         },
       );
-      const readSessionConfiguration = Effect.gen(function* () {
-        if (Option.isNone(serverSettings)) return null;
-        return yield* serverSettings.value.getSettings.pipe(
-          Effect.map((settings): SessionConfiguration => ({
-            agentConfigRevision: settings.agentConfigRevision,
-          })),
-          Effect.orElseSucceed(() => null),
-        );
-      });
+      const readSessionConfiguration = Effect.fn("ProviderSessionManager.readSessionConfiguration")(
+        function* (instructions: string | undefined) {
+          const agentConfigRevision = Option.isNone(serverSettings)
+            ? null
+            : yield* serverSettings.value.getSettings.pipe(
+                Effect.map((settings) => settings.agentConfigRevision),
+                Effect.orElseSucceed(() => null),
+              );
+          return { agentConfigRevision, instructions };
+        },
+      );
       const layerScope = yield* Effect.scope;
       // Group signals stop providers before restart capture; drop post-signal events so recovery owns that state.
       const shutdownSignal = { received: false };
@@ -2284,7 +2290,7 @@ export const layerWithOptions = (
         readonly modelSelection?: ModelSelection;
         readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
       }) =>
-        readSessionConfiguration.pipe(
+        readSessionConfiguration(input.runtimePolicy?.instructions).pipe(
           Effect.zipWith(input.load, (configuration, providerThread) => ({
             configuration,
             providerThread,
@@ -2912,6 +2918,7 @@ export const layerWithOptions = (
         readonly threadId: ThreadId;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly providerThread: OrchestrationV2ProviderThread;
+        readonly instructions: string | undefined;
       }) {
         const key = sessionKey(input.providerSessionId);
         const entry = (yield* Ref.get(sessions)).get(key);
@@ -2926,7 +2933,7 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const configuration = yield* readSessionConfiguration;
+        const configuration = yield* readSessionConfiguration(input.instructions);
         if (!sessionConfigurationChanged(loadedWith, configuration)) return;
         if (hasBusyTurn(entry, input.providerThread.id)) return;
         // Unloading ends the thread's background work; a failed probe keeps it loaded too.
@@ -2996,12 +3003,8 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const configuration = yield* readSessionConfiguration;
-        if (
-          entry.openedWithInstructions === instructions &&
-          !sessionConfigurationChanged(entry.openedWithConfiguration, configuration)
-        )
-          return;
+        const configuration = yield* readSessionConfiguration(instructions);
+        if (!sessionConfigurationChanged(entry.openedWithConfiguration, configuration)) return;
         const providerSessionId = entry.runtime.providerSessionId;
         const hasPendingWork = yield* probePendingWork(entry.runtime.hasPendingBackgroundWork);
         if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
@@ -3240,6 +3243,7 @@ export const layerWithOptions = (
                 threadAttachment.withLock(
                   threadAttachmentKey({ providerSessionId, threadId }),
                   unloadForConfigurationChange({
+                    instructions: input.runtimePolicy?.instructions,
                     providerSessionId,
                     threadId,
                     runtime,
@@ -3954,7 +3958,9 @@ export const layerWithOptions = (
                   cause: refusal,
                 });
               }
-              const openedWithConfiguration = yield* readSessionConfiguration;
+              const openedWithConfiguration = yield* readSessionConfiguration(
+                input.runtimePolicy.instructions,
+              );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -4055,7 +4061,6 @@ export const layerWithOptions = (
                 deniedSkillsKey,
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithConfiguration,
-                openedWithInstructions: input.runtimePolicy.instructions,
                 loadedConfigurationByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined

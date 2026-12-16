@@ -1351,7 +1351,7 @@ const threadOrchestratorCommand = Command.make("orchestrator", {
         yield* designate(thread).pipe(
           Effect.mapError((cause) => new ThreadUsageError({ detail: cause.message, cause })),
         );
-        yield* Console.log(`main-orchestrator: ${thread.threadId} (from the next turn)`);
+        yield* Console.log(`main-orchestrator: ${thread.threadId}`);
       }),
     ).pipe(reportThreadErrors),
   ),
