@@ -2478,7 +2478,11 @@ export const makeLayerQueryRunner = (
           contextLimits: Effect.tryPromise({
             try: () => queryRuntime.getContextUsage({ detail: "summary" }),
             catch: (cause) => queryRunnerError(cause, "getContextUsage"),
-          }).pipe(Effect.map(claudeContextLimits)),
+          }).pipe(
+            Effect.map((usage) =>
+              claudeContextLimits(usage, usesClaudeAgentStack(binaryPath, path)),
+            ),
+          ),
           readMcpResource: ({ server, uri }) =>
             Effect.tryPromise({
               try: () => queryRuntime.readMcpResource(server, uri),
@@ -7173,7 +7177,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const deniedSkillsForTurn = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
           new Set([...sessionDeniedSkills, ...(turnInput.runtimePolicy.deniedSkills ?? [])]);
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
-        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+        const backgroundCompactionEnabled = usesStack
+          ? Effect.succeed(false)
+          : (input.backgroundCompaction ?? Effect.succeed(false));
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
         const session = providerSession({
@@ -17805,10 +17811,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ...turnInput,
               message: { ...turnInput.message, text: "/compact" },
             }),
-          compactionRequiresUnpinnedHead: true,
-          prepareCompaction,
-          applyPreparedCompaction,
-          discardPreparedCompaction,
+          ...(usesStack
+            ? {}
+            : {
+                compactionRequiresUnpinnedHead: true,
+                prepareCompaction,
+                applyPreparedCompaction,
+                discardPreparedCompaction,
+              }),
           compactionThreshold: (nativeThreadId: string) =>
             backgroundCompactionEnabled.pipe(
               Effect.map((enabled) =>

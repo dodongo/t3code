@@ -7,12 +7,14 @@ export function claudeContextLimits(
   usage: ClaudeContextLimits & {
     readonly isAutoCompactEnabled: boolean;
   },
+  usesStack: boolean,
 ): ClaudeContextLimits {
+  const { maxTokens, autoCompactThreshold } = usage;
+  if (!usage.isAutoCompactEnabled || autoCompactThreshold === undefined) return { maxTokens };
+  const stackReserve = 12_288;
   return {
-    maxTokens: usage.maxTokens,
-    ...(usage.isAutoCompactEnabled && usage.autoCompactThreshold !== undefined
-      ? { autoCompactThreshold: usage.autoCompactThreshold }
-      : {}),
+    maxTokens: usesStack ? Math.min(maxTokens, autoCompactThreshold - 1 + stackReserve) : maxTokens,
+    autoCompactThreshold,
   };
 }
 
