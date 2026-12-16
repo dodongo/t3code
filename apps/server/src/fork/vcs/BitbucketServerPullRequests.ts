@@ -11,6 +11,9 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { SourceControlHost } from "@t3tools/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
+import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as Clock from "effect/Clock";
+import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -107,10 +110,18 @@ function detail(pr: typeof pull.Type, base: string): ProviderChangeRequestDetail
   };
 }
 
-const failure = (detail: string, reason: PullRequestProviderError["reason"] = "failed") =>
+const credentialRequirement =
+  "Set the Bitbucket Server hostname:token in Settings → Source control & issues → Bitbucket.";
+
+const failure = (
+  detail: string,
+  reason: PullRequestProviderError["reason"] = "failed",
+  options?: { host?: string; retryAt?: number | undefined },
+) =>
   new PullRequestProviderError({
     provider: definition.kind,
     operation: "readBitbucketServer",
+    ...options,
     reason,
     detail,
   });
@@ -125,6 +136,7 @@ const unsupported = () =>
 const make = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const source = yield* SourceControlHost;
+  const slots = yield* Semaphore.make(4);
   const read = Effect.fn("BitbucketServer.read")(
     function* <A>(
       host: string | undefined,
@@ -132,11 +144,7 @@ const make = Effect.gen(function* () {
       decode: (value: unknown, viewer: string | undefined) => A,
     ) {
       if (!host || !isServerHost(host)) return yield* failure("Invalid Bitbucket Server host.");
-      const unavailable = () =>
-        failure(
-          "Set the Bitbucket Server hostname:token in Settings → Source control & issues → Bitbucket.",
-          "unauthenticated",
-        );
+      const unavailable = () => failure(credentialRequirement, "unauthenticated", { host });
       const saved = yield* source.settings
         .getWithSecrets(definition.kind)
         .pipe(Effect.mapError(unavailable));
@@ -161,15 +169,17 @@ const make = Effect.gen(function* () {
       const status = response.status;
       if (status !== 200) {
         if (status === 401) return yield* unavailable();
+        const detail = `Bitbucket Server returned HTTP ${status}.`;
+        if (status === 429) {
+          const retryAt = retryAtFromHeader(
+            response.headers["retry-after"],
+            yield* Clock.currentTimeMillis,
+          );
+          return yield* failure(detail, "rate-limited", { retryAt });
+        }
         return yield* failure(
-          `Bitbucket Server returned HTTP ${status}.`,
-          status === 403
-            ? "forbidden"
-            : status === 404
-              ? "not-found"
-              : status === 429
-                ? "rate-limited"
-                : "failed",
+          detail,
+          status === 403 ? "forbidden" : status === 404 ? "not-found" : "failed",
         );
       }
       const malformed = () => failure("Invalid or incomplete Bitbucket Server response.");
@@ -184,6 +194,7 @@ const make = Effect.gen(function* () {
       });
     },
     Effect.scoped,
+    slots.withPermit,
     Effect.timeoutOrElse({
       duration: "30 seconds",
       orElse: () => Effect.fail(failure("Bitbucket Server timed out.")),
@@ -193,6 +204,7 @@ const make = Effect.gen(function* () {
   const provider: PullRequestProviderApi = {
     kind: definition.kind,
     servesHost: isServerHost,
+    unavailableRequirement: { missing: credentialRequirement },
     repositoryKey: ({ canonicalKey }) =>
       definition.canonicalRepositoryKey(canonicalKey) ?? canonicalKey,
     capabilities: {
@@ -206,6 +218,7 @@ const make = Effect.gen(function* () {
       reviewers: { request: false, listCandidates: false, searchCandidates: false },
       edit: { changeRequest: false, comment: false },
     },
+    viewerByHost: true,
     getViewer: ({ host }) =>
       read(host, "application-properties", (_, viewer) => {
         if (!viewer?.trim() || viewer === "anonymous") throw new Error("Missing viewer");

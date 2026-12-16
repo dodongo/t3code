@@ -505,13 +505,14 @@ function isProviderUnusable(error: PullRequestProviderError): boolean {
 
 type UnavailableRequirementOf = (
   kind: SourceControlProviderKind,
+  host: string | undefined,
 ) => PullRequestProviderApi["unavailableRequirement"];
 
 function unavailableRequirement(
   requirementOf: UnavailableRequirementOf,
   error: PullRequestProviderError,
 ): string | undefined {
-  const requirement = requirementOf(error.provider);
+  const requirement = requirementOf(error.provider, error.host);
   if (requirement === undefined) return undefined;
   if (error.reason === "missing-tool") return requirement.missing;
   return requirement.unauthenticated ?? error.detail;
@@ -911,8 +912,8 @@ const make = Effect.gen(function* () {
   );
   const linkedThreadRefreshes = yield* SubscriptionRef.make(0);
   const registry = yield* PullRequestProviderRegistry.PullRequestProviderRegistry;
-  const requirementOf: UnavailableRequirementOf = (kind) =>
-    registry.loaded().find((provider) => provider.kind === kind)?.unavailableRequirement;
+  const requirementOf: UnavailableRequirementOf = (kind, host) =>
+    PullRequestProviderRegistry.findProvider(registry.loaded(), kind, host)?.unavailableRequirement;
   const toPullRequestError = toPullRequestErrorWith(requirementOf);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projects = yield* ProjectService.ProjectService;
@@ -1567,7 +1568,8 @@ const make = Effect.gen(function* () {
           const api = withRateLimitBackoff(registered, host, rateLimits, {
             viewerAllowsPause: allowPaused,
           });
-          return Effect.firstSuccessOf(roots.map((cwd) => api.getViewer({ cwd, host }))).pipe(
+          const attempts = registered.viewerByHost ? roots.slice(0, 1) : roots;
+          return Effect.firstSuccessOf(attempts.map((cwd) => api.getViewer({ cwd, host }))).pipe(
             Effect.map((viewer) => ({
               host,
               kind,
@@ -2076,7 +2078,7 @@ const make = Effect.gen(function* () {
     const host = input.host.toLowerCase();
     const { supported } = yield* listWorkspaceProjects({ host });
     const project = supported.find((candidate) => candidate.api.getRoutingIdentity !== undefined);
-    const api = project === undefined ? null : yield* registry.get(project.api.kind, host);
+    const api = project?.api;
     if (project === undefined || api?.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }
@@ -2099,9 +2101,9 @@ const make = Effect.gen(function* () {
         detail: "The signed-in account could not be verified before starting the operation.",
       });
     const project = yield* requireProject(input).pipe(Effect.mapError(rejected));
-    const api = yield* registry.get(project.api.kind, project.host);
+    const { api } = project;
     if (
-      api?.withVerifiedCredential === undefined ||
+      api.withVerifiedCredential === undefined ||
       input.host?.toLowerCase() !== project.host.toLowerCase()
     ) {
       return yield* rejected();
@@ -2120,8 +2122,8 @@ const make = Effect.gen(function* () {
 
   const routing = Effect.fn("PullRequestService.routing")(function* (input: PullRequestRef) {
     const project = yield* requireProject(input);
-    const api = yield* registry.get(project.api.kind, project.host);
-    if (api?.getRoutingIdentity === undefined) {
+    const { api } = project;
+    if (api.getRoutingIdentity === undefined) {
       return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
     }
     const identity = yield* api

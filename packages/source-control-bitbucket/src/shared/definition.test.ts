@@ -67,6 +67,28 @@ it("matches Server links with SSH and HTTPS clone identities", () => {
   }
 });
 
+it("matches personal Server projects to HTTPS clones without uppercasing user slugs", () => {
+  const registry = makeSourceControlDefinitionRegistry([definition]);
+  const host = "bitbucket.example.test";
+  const remoteUrl = `https://${host}/scm/~reader.one/widgets.git`;
+  const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
+  expect(canonicalKey).toBe(`${host}/~reader.one/widgets`);
+  const url = `https://${host}/projects/~reader.one/repos/widgets/pull-requests/17`;
+  const link = parse(url)!;
+  expect(link).toMatchObject({ host, repository: "~reader.one/widgets", number: 17 });
+  expect(definition.changeRequestUrl(link)).toBe(url);
+  expect(
+    definition.isChangeRequestInRepository(
+      {
+        canonicalKey,
+        displayName: "scm/~reader.one/widgets",
+        locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+      },
+      link,
+    ),
+  ).toBe(true);
+});
+
 describe("Bitbucket remotes", () => {
   const recognize = (url: string) => recognizeRemoteWith(definition, url);
 

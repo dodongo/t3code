@@ -8,6 +8,8 @@ import {
 import { definition } from "@t3tools/source-control-bitbucket/shared/definition";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -60,6 +62,102 @@ const provide =
       Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
 
+const project = {
+  id: ProjectId.make("project"),
+  title: "Widgets",
+  workspaceRoot: ref.cwd,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+  repositoryIdentity: {
+    canonicalKey: `${host}/${repository}`,
+    provider: definition.kind,
+    displayName: repository,
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: `ssh://${host}/${repository}.git`,
+    },
+  },
+};
+
+it.effect("reads personal repositories with the original user slug", () =>
+  Effect.gen(function* () {
+    const api = yield* PullRequestHooks;
+    const result = yield* api.getChangeRequest({ ...ref, repository: "scm/~reader.one/widgets" });
+    assert.strictEqual(
+      result.url,
+      `https://${host}/projects/~reader.one/repos/widgets/pull-requests/17`,
+    );
+  }).pipe(
+    provide(async (input) => {
+      assert.strictEqual(
+        new Request(input).url,
+        `${base}projects/~reader.one/repos/widgets/pull-requests/17`,
+      );
+      return Response.json(pull);
+    }),
+  ),
+);
+
+it.effect("admits four concurrent reads and drains queued requests", () => {
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  return Effect.gen(function* () {
+    const api = yield* PullRequestHooks;
+    const reads = yield* Effect.forEach([1, 2, 3, 4, 5], () => api.getChangeRequest(ref), {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    const admitted = calls;
+    release.resolve();
+    yield* Fiber.join(reads);
+    assert.strictEqual(admitted, 4);
+    assert.strictEqual(calls, 5);
+  }).pipe(
+    provide(async () => {
+      calls++;
+      await release.promise;
+      return Response.json(pull);
+    }),
+  );
+});
+
+it.effect("checks a rejected host credential only once across multiple worktrees", () => {
+  let calls = 0;
+  return Effect.gen(function* () {
+    const api = yield* PullRequestHooks;
+    const cloud = {
+      ...api,
+      servesHost: (name: string) => name === "bitbucket.org",
+      unavailableRequirement: { missing: "Cloud", unauthenticated: "Cloud auth" },
+    };
+    const { service } = yield* makePullRequestServiceHarness({
+      providers: [cloud, api],
+      projects: [project, { ...project, id: ProjectId.make("other"), workspaceRoot: "/other" }],
+    });
+    const error = yield* Effect.flip(service.list({ state: "open", limit: 1 }));
+    assert.strictEqual(error._tag, "PullRequestUnavailableError");
+    if (error._tag !== "PullRequestUnavailableError") return;
+    const registry = Registry.fromProviders([api, cloud]);
+    assert.deepStrictEqual(
+      {
+        calls,
+        serverHint: error.requirement?.includes("hostname:token"),
+        server: (yield* registry.get(definition.kind, host)) === api,
+        cloud: (yield* registry.get(definition.kind, "bitbucket.org")) === cloud,
+      },
+      { calls: 1, serverHint: true, server: true, cloud: true },
+    );
+  }).pipe(
+    provide(async () => {
+      calls++;
+      return new Response(null, { status: 401 });
+    }),
+  );
+});
+
 it.effect(
   "routes only Server reads to the hook and browses a checkout through the PR service",
   () => {
@@ -72,30 +170,10 @@ it.effect(
       assert.isNotNull(api);
       assert.isNull(yield* registry.get(definition.kind, "bitbucket.org"));
       assert.isNull(yield* registry.get(definition.kind, "example.test"));
-      const projectId = ProjectId.make("project");
+      const projectId = project.id;
       const { service } = yield* makePullRequestServiceHarness({
         providers: [api!],
-        projects: [
-          {
-            id: projectId,
-            title: "Widgets",
-            workspaceRoot: ref.cwd,
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:00Z",
-            repositoryIdentity: {
-              canonicalKey: `${host}/${repository}`,
-              provider: definition.kind,
-              displayName: repository,
-              locator: {
-                source: "git-remote",
-                remoteName: "origin",
-                remoteUrl: `ssh://${host}/${repository}.git`,
-              },
-            },
-          },
-        ],
+        projects: [project],
       });
       const page = yield* decodeList(yield* service.list({ state: "open", limit: 1 }));
       assert.deepStrictEqual(page.errors, []);
@@ -199,7 +277,10 @@ it.effect("rejects redirects, failed responses and malformed pages without leaki
   let calls = 0;
   const replies = [302, 401, 403, 404, 429, 500].map(
     (status) =>
-      new Response("test-secret", { status, headers: { location: "https://other.example/" } }),
+      new Response("test-secret", {
+        status,
+        headers: { location: "https://other.example/", "retry-after": "42" },
+      }),
   );
   replies.push(
     new Response("test-secret"),
@@ -233,6 +314,7 @@ it.effect("rejects redirects, failed responses and malformed pages without leaki
             )
           : yield* Effect.flip(api.getChangeRequest(ref));
       assert.strictEqual(error.reason, reason);
+      if (reason === "rate-limited") assert.strictEqual(error.retryAt, 42_000);
       assert.notInclude(`${error} ${JSON.stringify(error)}`, "test-secret");
     }
     assert.strictEqual(calls, 10);

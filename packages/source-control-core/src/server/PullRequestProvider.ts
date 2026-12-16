@@ -46,6 +46,7 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
   "PullRequestProviderError",
   {
     provider: SourceControlProviderKindSchema,
+    host: Schema.optional(Schema.String),
     operation: Schema.String,
     reason: Schema.Literals([
       "missing-tool",
@@ -401,6 +402,8 @@ export interface PullRequestProviderApi {
    */
   readonly servesHost?: (host: string) => boolean;
 
+  /** The same host credential applies to every checkout. */
+  readonly viewerByHost?: boolean;
   readonly getViewer: (input: {
     readonly cwd: string;
     readonly host?: string;

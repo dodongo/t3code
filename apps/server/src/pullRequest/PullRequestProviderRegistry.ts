@@ -18,12 +18,24 @@ export class PullRequestProviderRegistry extends Context.Service<
   }
 >()("t3/pullRequest/PullRequestProviderRegistry") {}
 
+export function findProvider(
+  providers: ReadonlyArray<PullRequestProviderApi>,
+  kind: SourceControlProviderKind,
+  host: string | undefined,
+) {
+  const candidates = providers.filter((provider) => provider.kind === kind);
+  if (host === undefined) return candidates[0];
+  return (
+    candidates.find((provider) => provider.servesHost?.(host)) ??
+    candidates.find((provider) => provider.servesHost === undefined)
+  );
+}
+
 export function fromProviders(
   providers: ReadonlyArray<PullRequestProviderApi>,
 ): PullRequestProviderRegistry["Service"] {
-  const byKind = new Map(providers.map((provider) => [provider.kind, provider]));
   return {
-    get: (kind) => Effect.succeed(byKind.get(kind) ?? null),
+    get: (kind, host) => Effect.succeed(findProvider(providers, kind, host) ?? null),
     loaded: () => providers,
   };
 }

@@ -42,8 +42,13 @@ export function isServerHost(host: string): boolean {
 }
 
 export function serverRepositoryPath(repository: string): string | null {
-  const match = /^(?:scm\/)?([a-z0-9][a-z0-9_-]*)\/([a-z0-9_-][a-z0-9._-]*)$/iu.exec(repository);
-  return match ? `projects/${match[1]!.toUpperCase()}/repos/${match[2]}` : null;
+  const match =
+    /^(?:scm\/)?([a-z0-9][a-z0-9_-]*|~[a-z0-9_-][a-z0-9._-]*)\/([a-z0-9_-][a-z0-9._-]*)$/iu.exec(
+      repository,
+    );
+  if (!match) return null;
+  const project = match[1]!;
+  return `projects/${project.startsWith("~") ? project : project.toUpperCase()}/repos/${match[2]}`;
 }
 
 function parsePullRequest(url: URL) {
