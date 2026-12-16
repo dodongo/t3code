@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { codexStack } from "./codexStack.ts";
+import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
 import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
@@ -28,7 +28,7 @@ export const layerWithReadModel = Layer.effect(
     const cooldown = yield* makeProfileCooldownHooks;
     const { getSettings } = yield* ServerSettingsService;
     return {
-      codexStack,
+      codexStack: yield* makeCodexStack,
       automaticCheckpoints: false,
       startReactors: (engine, projections) =>
         DeviceClient.pipe(

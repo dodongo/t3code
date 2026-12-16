@@ -8,7 +8,7 @@ import type {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
-import type { codexStack } from "./codexStack.ts";
+import type { makeCodexStack } from "./codexStack.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import type { InlineOutput } from "./mcp/inlineResults.ts";
 import type { PiUsageLimits } from "@t3tools/provider-pi/server";
@@ -28,7 +28,7 @@ export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal"
 }) {}
 
 interface ForkHooksShape {
-  readonly codexStack?: typeof codexStack;
+  readonly codexStack?: Effect.Success<typeof makeCodexStack>;
   readonly publishInlineResult?: (
     threadId: ThreadId,
     runId: RunId,

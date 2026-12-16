@@ -9,7 +9,7 @@ import { ForkHooks } from "./ForkHooks.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 import { layerWithReadModel } from "./live.ts";
 import { mockReadModel } from "./testkit/mock-read-model.ts";
-import { codexStack } from "./codexStack.ts";
+import { makeCodexStack } from "./codexStack.ts";
 
 const home = "/home/agent";
 const state = `${home}/.local/state`;
@@ -71,158 +71,208 @@ describe("codexStack", () => {
       expect(selected?.params(input).config[server]).toBeDefined();
     }),
   );
-  it("validates the effective project config, including dotted server names", () => {
-    const accepts = codexStack(options)?.acceptsConfig;
-    const config = {
-      model_catalog_json: settings.homePath + "/catalog.json",
-      model_instructions_file: settings.homePath + "/instructions.md",
-      web_search: "disabled",
-      features: {
-        shell_tool: false,
-        unified_exec: false,
-        apps: false,
-        code_mode: false,
-        code_mode_only: false,
-        multi_agent: false,
-        multi_agent_v2: false,
-        view_image: false,
-        image_generation: false,
-        skip_host_skill_discovery: true,
-      },
-    };
-    expect(accepts?.(config)).toBe(true);
-    expect(accepts?.({ ...config, mcp_servers: {} })).toBe(true);
-    for (const patch of [
-      { mcp_servers: { "dotted.name": {} } },
-      { model_catalog_json: "other" },
-      { model_instructions_file: "other" },
-      { web_search: "live" },
-      { features: { ...config.features, shell_tool: true } },
-    ])
-      expect(accepts?.({ ...config, ...patch })).toBe(false);
-  });
-  it("reloads only when the loaded thread's tools, policy, effort or prompt change", () => {
-    const stack = codexStack(options);
-    if (!stack) throw new Error("missing profile");
-    const loaded = stack.params(input);
-    expect(stack.needsReload(loaded, stack.params(input))).toBe(false);
-    for (const patch of [
-      { reasoningEffort: "high" },
-      { mcpSession: { ...mcpSession, authorizationHeader: "Bearer rotated" } },
-      { runtimePolicy: { ...runtimePolicy, instructions: "changed" } },
-      { runtimePolicy: { ...runtimePolicy, cwd: "/other" } },
-      { runtimePolicy: { ...runtimePolicy, deniedSkills: ["new"] } },
-    ])
-      expect(stack.needsReload(loaded, stack.params({ ...input, ...patch }))).toBe(true);
-  });
+  it.effect(
+    "validates the effective project config, including dotted server names",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      const accepts = codexStack(options)?.acceptsConfig;
+      const config = {
+        model_catalog_json: settings.homePath + "/catalog.json",
+        model_instructions_file: settings.homePath + "/instructions.md",
+        web_search: "disabled",
+        features: {
+          shell_tool: false,
+          unified_exec: false,
+          apps: false,
+          code_mode: false,
+          code_mode_only: false,
+          multi_agent: false,
+          multi_agent_v2: false,
+          view_image: false,
+          image_generation: false,
+          skip_host_skill_discovery: true,
+        },
+      };
+      expect(accepts?.(config)).toBe(true);
+      expect(accepts?.({ ...config, mcp_servers: {} })).toBe(true);
+      for (const patch of [
+        { mcp_servers: { "dotted.name": {} } },
+        { model_catalog_json: "other" },
+        { model_instructions_file: "other" },
+        { web_search: "live" },
+        { features: { ...config.features, shell_tool: true } },
+      ])
+        expect(accepts?.({ ...config, ...patch })).toBe(false);
+    }),
+  );
+  it.effect(
+    "reloads only when the loaded thread's tools, policy, effort or prompt change",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      const stack = codexStack(options);
+      if (!stack) throw new Error("missing profile");
+      const loaded = stack.params(input);
+      expect(stack.needsReload(loaded, stack.params(input))).toBe(false);
+      for (const patch of [
+        { reasoningEffort: "high" },
+        { mcpSession: { ...mcpSession, authorizationHeader: "Bearer rotated" } },
+        { runtimePolicy: { ...runtimePolicy, instructions: "changed" } },
+        { runtimePolicy: { ...runtimePolicy, cwd: "/other" } },
+        { runtimePolicy: { ...runtimePolicy, deniedSkills: ["new"] } },
+      ])
+        expect(stack.needsReload(loaded, stack.params({ ...input, ...patch }))).toBe(true);
+    }),
+  );
 
-  it("leaves standard instances unchanged", () => {
-    expect(codexStack({ ...options, instanceId: "codex" })).toBeUndefined();
-  });
-  it("binds only codemode, with a scoped T3 endpoint and combined skill policy", () => {
-    const params = codexStack(options)?.params(input);
-    expect(params).toMatchObject({
-      cwd: "/project",
-      model: "gpt-6.3-astra",
-      developerInstructions: "thread instructions",
-      allowProviderModelFallback: false,
-      config: {
-        "features.async_compaction": false,
-        "tools.update_plan.enabled": false,
-        model_reasoning_effort: "persistent",
-        [server]: {
-          command: `${home}/.agents/core/bin/codemode-mcp`,
-          required: true,
-          enabled_tools: ["codemode"],
-          omit_tools_from: ["deferred", "code_mode"],
-          env: {
-            T3_MCP_URL: mcpSession.endpoint,
-            T3_MCP_BEARER_TOKEN: "synthetic",
-            T3CODE_THREAD_ID: threadId,
-            CODEX_AGENT_STACK_SESSION_ID: threadId,
-            T3_PI_SKILL_POLICY:
-              '{"deniedNames":["alpha","beta"],"deniedRoots":[],"deniedFiles":[]}',
+  it.effect(
+    "leaves standard instances unchanged",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      expect(codexStack({ ...options, instanceId: "codex" })).toBeUndefined();
+    }),
+  );
+  it.effect(
+    "binds only codemode, with a scoped T3 endpoint and combined skill policy",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      const params = codexStack(options)?.params(input);
+      expect(params).toMatchObject({
+        cwd: "/project",
+        model: "gpt-6.3-astra",
+        developerInstructions: "thread instructions",
+        allowProviderModelFallback: false,
+        config: {
+          "features.async_compaction": false,
+          "tools.update_plan.enabled": false,
+          model_reasoning_effort: "persistent",
+          [server]: {
+            command: `${home}/.agents/core/bin/codemode-mcp`,
+            required: true,
+            enabled_tools: ["codemode"],
+            omit_tools_from: ["deferred", "code_mode"],
+            env: {
+              T3_MCP_URL: mcpSession.endpoint,
+              T3_MCP_BEARER_TOKEN: "synthetic",
+              T3CODE_THREAD_ID: threadId,
+              CODEX_AGENT_STACK_SESSION_ID: threadId,
+              T3_PI_SKILL_POLICY:
+                '{"deniedNames":["alpha","beta"],"deniedRoots":[],"deniedFiles":[]}',
+            },
           },
         },
-      },
-    });
-    expect(Object.keys(params?.config ?? {}).filter((k) => k.startsWith("mcp_servers."))).toEqual([
-      server,
-    ]);
-    expect(params?.config[server]).toMatchObject({
-      args: [
-        "--session-env",
-        "CODEX_AGENT_STACK_SESSION_ID",
-        "--mcp-config",
-        expect.stringContaining("Bearer ${T3_MCP_BEARER_TOKEN}"),
-      ],
-    });
-  });
-  it("withholds unrestricted tools on restricted modes or mismatched sessions", () => {
-    const build = codexStack(options)?.params;
-    for (const patch of [
-      { runtimeMode: "approval-required" as const },
-      { interactionMode: "plan" as const },
-      { environment: { A: "1" } },
-      { delegationProfile: "coworker" },
-      { approvalPolicy: "never" },
-      { sandboxPolicy: {} },
-      { maxRuntimeMode: "auto" as const },
-    ])
-      expect(
-        build?.({ ...input, runtimePolicy: { ...runtimePolicy, ...patch } }).config,
-      ).not.toHaveProperty([server]);
-    for (const patch of [
-      { modelSelection: { model: "other" } },
-      { mcpServerNames: { stackReady: false } },
-      { threadId: null },
-      { mcpSession: undefined },
-      { mcpSession: { ...mcpSession, providerInstanceId: ProviderInstanceId.make("other") } },
-      { mcpSession: { ...mcpSession, authorizationHeader: "" } },
-      { mcpSession: { ...mcpSession, threadId: ThreadId.make("other") } },
-      { mcpSession: { ...mcpSession, tools: { ...tools, disabledAgentMcpServers: ["codemode"] } } },
-      {
-        mcpSession: {
-          ...mcpSession,
-          tools: {
-            ...tools,
-            servers: [
-              {
-                name: "other",
-                transport: { type: "http" as const, url: "http://localhost", headers: [] },
-              },
-            ],
-          },
-        },
-      },
-    ])
-      expect(build?.({ ...input, ...patch }).config[server]).toBeUndefined();
-    for (const id of [".", "..", "a/b", "slow-commands"]) {
-      const invalid = ThreadId.make(id);
-      expect(
-        build?.({ ...input, threadId: invalid, mcpSession: { ...mcpSession, threadId: invalid } })
-          .config[server],
-      ).toBeUndefined();
-    }
-  });
-  it("withholds codemode from alternate binaries, launch overrides and shared homes", () => {
-    for (const patch of [
-      { homePath: `${home}/.codex` },
-      { binaryPath: "codex" },
-      { shadowHomePath: "/other" },
-      { setupMode: "managed" as const },
-    ]) {
-      expect(
-        codexStack({ ...options, settings: { ...settings, ...patch } })?.params(input).config[
-          server
+      });
+      expect(Object.keys(params?.config ?? {}).filter((k) => k.startsWith("mcp_servers."))).toEqual(
+        [server],
+      );
+      expect(params?.config[server]).toMatchObject({
+        args: [
+          "--session-env",
+          "CODEX_AGENT_STACK_SESSION_ID",
+          "--mcp-config",
+          expect.stringContaining("Bearer ${T3_MCP_BEARER_TOKEN}"),
         ],
+      });
+    }),
+  );
+  it.effect(
+    "withholds unrestricted tools on restricted modes or mismatched sessions",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      const build = codexStack(options)?.params;
+      for (const patch of [
+        { runtimeMode: "approval-required" as const },
+        { interactionMode: "plan" as const },
+        { environment: { A: "1" } },
+        { delegationProfile: "coworker" },
+        { approvalPolicy: "never" },
+        { sandboxPolicy: {} },
+        { maxRuntimeMode: "auto" as const },
+      ])
+        expect(
+          build?.({ ...input, runtimePolicy: { ...runtimePolicy, ...patch } }).config,
+        ).not.toHaveProperty([server]);
+      for (const patch of [
+        { modelSelection: { model: "other" } },
+        { mcpServerNames: { stackReady: false } },
+        { threadId: null },
+        { mcpSession: undefined },
+        { mcpSession: { ...mcpSession, providerInstanceId: ProviderInstanceId.make("other") } },
+        { mcpSession: { ...mcpSession, authorizationHeader: "" } },
+        { mcpSession: { ...mcpSession, threadId: ThreadId.make("other") } },
+        {
+          mcpSession: { ...mcpSession, tools: { ...tools, disabledAgentMcpServers: ["codemode"] } },
+        },
+        {
+          mcpSession: {
+            ...mcpSession,
+            tools: {
+              ...tools,
+              servers: [
+                {
+                  name: "other",
+                  transport: { type: "http" as const, url: "http://localhost", headers: [] },
+                },
+              ],
+            },
+          },
+        },
+      ])
+        expect(build?.({ ...input, ...patch }).config[server]).toBeUndefined();
+      for (const id of [".", "..", "a/b", "slow-commands"]) {
+        const invalid = ThreadId.make(id);
+        expect(
+          build?.({ ...input, threadId: invalid, mcpSession: { ...mcpSession, threadId: invalid } })
+            .config[server],
+        ).toBeUndefined();
+      }
+    }),
+  );
+  it.effect.each([
+    ["/custom/state/", "/custom/state"],
+    ["/custom/stale/../state", "/custom/state"],
+    ["relative", state],
+    ["/", "/"],
+  ] as const)(
+    "uses the profile generator's state directory for %s",
+    Effect.fnUntraced(function* ([configured, expected]) {
+      const codexStack = yield* makeCodexStack;
+      const environment = { HOME: home, XDG_STATE_HOME: configured };
+      const homePath = expected === "/" ? "/t3-codex" : `${expected}/t3-codex`;
+      const stack = codexStack({ ...options, settings: { ...settings, homePath }, environment });
+      expect(stack?.params(input).config[server]).toMatchObject({
+        env: { XDG_STATE_HOME: expected },
+      });
+      expect(
+        codexStack({
+          ...options,
+          settings: { ...settings, homePath: "/other/t3-codex" },
+          environment,
+        })?.params(input).config[server],
       ).toBeUndefined();
-    }
-    expect(
-      codexStack({
-        ...options,
-        environment: { ...options.environment, T3CODE_CODEX_LAUNCH_ARGS: "--oss" },
-      })?.params(input).config[server],
-    ).toBeUndefined();
-  });
+    }),
+  );
+  it.effect(
+    "withholds codemode from alternate binaries, launch overrides and shared homes",
+    Effect.fnUntraced(function* () {
+      const codexStack = yield* makeCodexStack;
+      for (const patch of [
+        { homePath: `${home}/.codex` },
+        { binaryPath: "codex" },
+        { shadowHomePath: "/other" },
+        { setupMode: "managed" as const },
+      ]) {
+        expect(
+          codexStack({ ...options, settings: { ...settings, ...patch } })?.params(input).config[
+            server
+          ],
+        ).toBeUndefined();
+      }
+      expect(
+        codexStack({
+          ...options,
+          environment: { ...options.environment, T3CODE_CODEX_LAUNCH_ARGS: "--oss" },
+        })?.params(input).config[server],
+      ).toBeUndefined();
+    }),
+  );
 });

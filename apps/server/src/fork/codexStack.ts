@@ -1,3 +1,5 @@
+import * as Path from "effect/Path";
+import * as Effect from "effect/Effect";
 import type { CodexSettings, ThreadId } from "@t3tools/contracts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
@@ -57,85 +59,95 @@ const servers = JSON.stringify({
   },
 });
 
-export function codexStack(options: {
+interface CodexStackOptions {
   readonly instanceId: string;
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
-}) {
-  if (options.instanceId !== "codex-stack") return undefined;
-  const { settings, environment } = options;
-  const home = environment.HOME;
-  const state = environment.XDG_STATE_HOME || `${home}/.local/state`;
-  const acceptsConfig = (value: unknown) =>
-    isIsolated(value) &&
-    value.model_catalog_json === settings.homePath + "/catalog.json" &&
-    value.model_instructions_file === settings.homePath + "/instructions.md" &&
-    Object.keys(value.mcp_servers ?? {}).length === 0;
-  const params = (input: ThreadInput) => {
-    const { threadId, runtimePolicy: policy, mcpSession: session } = input;
-    const tools = session?.tools;
-    const config: Record<string, Schema.Json> = {
-      "features.async_compaction": false,
-      "tools.update_plan.enabled": false,
-      ...(input.reasoningEffort === undefined
-        ? {}
-        : { model_reasoning_effort: input.reasoningEffort }),
-      ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
-    };
-    if (
-      home?.startsWith("/") &&
-      state.startsWith("/") &&
-      settings.setupMode !== "managed" &&
-      !settings.shadowHomePath &&
-      settings.homePath === `${state}/t3-codex` &&
-      settings.binaryPath === `${home}/.codex/packages/standalone/current/bin/codex` &&
-      !environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
-      threadId !== null &&
-      /^(?!(?:\.{1,2}|slow-commands)$)[\w.-]{1,160}$/i.test(threadId) &&
-      session?.threadId === threadId &&
-      session.providerInstanceId === options.instanceId &&
-      /^Bearer \S+$/i.test(session.authorizationHeader) &&
-      policy?.runtimeMode === "full-access" &&
-      policy.interactionMode === "default" &&
-      policy.delegationProfile === undefined &&
-      policy.environment === undefined &&
-      policy.approvalPolicy === undefined &&
-      policy.sandboxPolicy === undefined &&
-      (policy.maxRuntimeMode === undefined || policy.maxRuntimeMode === "full-access") &&
-      input.mcpServerNames?.stackReady === true &&
-      !tools?.servers.length &&
-      !tools?.disabledAgentMcpServers?.length &&
-      input.modelSelection?.model === "gpt-6.3-astra"
-    ) {
-      const deniedNames = [
-        ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
-      ].sort();
-      config["mcp_servers.codemode"] = {
-        command: `${home}/.agents/core/bin/codemode-mcp`,
-        args: ["--session-env", sessionVariable, "--mcp-config", servers],
-        env: {
-          HOME: home,
-          XDG_STATE_HOME: state,
-          [sessionVariable]: threadId,
-          T3CODE_THREAD_ID: threadId,
-          T3_MCP_URL: session.endpoint,
-          T3_MCP_BEARER_TOKEN: session.authorizationHeader.slice(7),
-          T3_PI_SKILL_POLICY: JSON.stringify({ deniedNames, deniedRoots: [], deniedFiles: [] }),
-        },
-        required: true,
-        tool_timeout_sec: 3900,
-        enabled_tools: ["codemode"],
-        omit_tools_from: ["deferred", "code_mode"],
-        default_tools_approval_mode: "approve",
-      };
-    }
-    return {
-      allowProviderModelFallback: false,
-      ...(policy?.cwd == null ? {} : { cwd: policy.cwd }),
-      ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
-      ...(policy?.instructions === undefined ? {} : { developerInstructions: policy.instructions }),
-      config,
-    };
-  };
-  return { params, acceptsConfig, needsReload };
 }
+
+export const makeCodexStack = Path.Path.pipe(
+  Effect.provide(Path.layer),
+  Effect.map((path) => (options: CodexStackOptions) => {
+    if (options.instanceId !== "codex-stack") return undefined;
+    const { settings, environment } = options;
+    const home = environment.HOME;
+    const state = environment.XDG_STATE_HOME;
+    const stackHome = path.join(
+      state?.startsWith("/") ? state : `${home}/.local/state`,
+      "t3-codex",
+    );
+    const acceptsConfig = (value: unknown) =>
+      isIsolated(value) &&
+      value.model_catalog_json === settings.homePath + "/catalog.json" &&
+      value.model_instructions_file === settings.homePath + "/instructions.md" &&
+      Object.keys(value.mcp_servers ?? {}).length === 0;
+    const params = (input: ThreadInput) => {
+      const { threadId, runtimePolicy: policy, mcpSession: session } = input;
+      const tools = session?.tools;
+      const config: Record<string, Schema.Json> = {
+        "features.async_compaction": false,
+        "tools.update_plan.enabled": false,
+        ...(input.reasoningEffort === undefined
+          ? {}
+          : { model_reasoning_effort: input.reasoningEffort }),
+        ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
+      };
+      if (
+        home?.startsWith("/") &&
+        settings.setupMode !== "managed" &&
+        !settings.shadowHomePath &&
+        settings.homePath === stackHome &&
+        settings.binaryPath === `${home}/.codex/packages/standalone/current/bin/codex` &&
+        !environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
+        threadId !== null &&
+        /^(?!(?:\.{1,2}|slow-commands)$)[\w.-]{1,160}$/i.test(threadId) &&
+        session?.threadId === threadId &&
+        session.providerInstanceId === options.instanceId &&
+        /^Bearer \S+$/i.test(session.authorizationHeader) &&
+        policy?.runtimeMode === "full-access" &&
+        policy.interactionMode === "default" &&
+        policy.delegationProfile === undefined &&
+        policy.environment === undefined &&
+        policy.approvalPolicy === undefined &&
+        policy.sandboxPolicy === undefined &&
+        (policy.maxRuntimeMode === undefined || policy.maxRuntimeMode === "full-access") &&
+        input.mcpServerNames?.stackReady === true &&
+        !tools?.servers.length &&
+        !tools?.disabledAgentMcpServers?.length &&
+        input.modelSelection?.model === "gpt-6.3-astra"
+      ) {
+        const deniedNames = [
+          ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
+        ].sort();
+        config["mcp_servers.codemode"] = {
+          command: `${home}/.agents/core/bin/codemode-mcp`,
+          args: ["--session-env", sessionVariable, "--mcp-config", servers],
+          env: {
+            HOME: home,
+            XDG_STATE_HOME: path.dirname(stackHome),
+            [sessionVariable]: threadId,
+            T3CODE_THREAD_ID: threadId,
+            T3_MCP_URL: session.endpoint,
+            T3_MCP_BEARER_TOKEN: session.authorizationHeader.slice(7),
+            T3_PI_SKILL_POLICY: JSON.stringify({ deniedNames, deniedRoots: [], deniedFiles: [] }),
+          },
+          required: true,
+          tool_timeout_sec: 3900,
+          enabled_tools: ["codemode"],
+          omit_tools_from: ["deferred", "code_mode"],
+          default_tools_approval_mode: "approve",
+        };
+      }
+      return {
+        allowProviderModelFallback: false,
+        ...(policy?.cwd == null ? {} : { cwd: policy.cwd }),
+        ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+        ...(policy?.instructions === undefined
+          ? {}
+          : { developerInstructions: policy.instructions }),
+        config,
+      };
+    };
+    return { params, acceptsConfig, needsReload };
+  }),
+);
