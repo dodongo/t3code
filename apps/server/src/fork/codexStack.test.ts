@@ -179,7 +179,6 @@ describe("codexStack", () => {
         cwd: "/project",
         model: "gpt-5.4",
         developerInstructions: "thread instructions",
-        allowProviderModelFallback: false,
         config: {
           "features.async_compaction": false,
           "tools.update_plan.enabled": false,
