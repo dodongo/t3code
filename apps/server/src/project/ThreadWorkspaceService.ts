@@ -59,6 +59,7 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
+      readonly expectedWorkspace?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath">;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
@@ -189,7 +190,7 @@ const make = Effect.gen(function* () {
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
-    function* ({ threadId, target }) {
+    function* ({ threadId, target, expectedWorkspace }) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
@@ -205,6 +206,13 @@ const make = Effect.gen(function* () {
         return yield* new ThreadWorkspaceError({
           reason: "This thread cannot change workspace.",
         });
+      }
+      if (
+        expectedWorkspace !== undefined &&
+        (thread.projectId !== expectedWorkspace.projectId ||
+          thread.worktreePath !== expectedWorkspace.worktreePath)
+      ) {
+        return yield* new ThreadWorkspaceError({ reason: "The thread's workspace changed." });
       }
       const blocker = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], {

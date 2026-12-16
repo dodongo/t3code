@@ -10,6 +10,7 @@ import * as ReviewApprovals from "../reviewLoop/approvals.ts";
 import { layerFill, PreviewFillToolkit } from "./previewFill.ts";
 import * as ThreadPrune from "../threadPrune/toolkit.ts";
 import * as TaskTime from "./taskTime.ts";
+import * as ThreadProjectMove from "./threadProjectMove.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
 export const registrations = (register: typeof toolkitRegistration) => ({
@@ -26,4 +27,5 @@ export const registrations = (register: typeof toolkitRegistration) => ({
   ),
   threadPrune: register(ThreadPrune.toolkit, ThreadPrune.handlers),
   taskTime: register(TaskTime.toolkit, TaskTime.handlers).pipe(Layer.provide(ForkReadModel.layer)),
+  threadProjectMove: register(ThreadProjectMove.toolkit, ThreadProjectMove.handlers),
 });

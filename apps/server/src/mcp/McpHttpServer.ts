@@ -1861,10 +1861,13 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+export const layerThreadProjectMove = forkTools.threadProjectMove;
+
 export const layerForkTools = Layer.mergeAll(
   forkTools.reviewApprovals,
   forkTools.threadPrune,
   forkTools.taskTime,
+  layerThreadProjectMove,
 );
 
 export const layer = layerMcpTransport(

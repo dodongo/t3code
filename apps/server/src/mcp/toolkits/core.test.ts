@@ -23,10 +23,13 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -43,6 +46,7 @@ import {
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
@@ -239,6 +243,87 @@ it.effect("checks capability through the production registration", () =>
   }).pipe(
     Effect.provide(
       layerThreadServer({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
+    ),
+  ),
+);
+
+it.effect("moves idle targets and defers the live caller without worktree capability", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const projects = yield* ProjectService.ProjectService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-move-" });
+    const projectId = ProjectId.make("mcp-move-destination");
+    yield* projects.create({
+      commandId: CommandId.make("mcp-create-move-destination"),
+      projectId,
+      title: "Destination",
+      workspaceRoot,
+    });
+    const idleTargets = [fullAccessThreadId, fullAccessThreadId];
+    const call = (invocation: McpInvocationContext.McpInvocationScope, threadIds?: ThreadId[]) =>
+      server
+        .callTool({
+          name: "t3_move_threads_to_project",
+          arguments: threadIds === undefined ? { projectId } : { projectId, threadIds },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const denied = yield* call({ ...scope, capabilities: new Set<never>() }, idleTargets);
+    expect(declaredFailure(denied)).toMatchObject({ code: "capability_denied" });
+    expect((yield* threads.getThreadShell(fullAccessThreadId))?.projectId).not.toBe(projectId);
+
+    const moved = yield* call(scope, idleTargets);
+    expect(moved.structuredContent).toEqual({
+      results: [{ threadId: fullAccessThreadId, status: "moved" }],
+    });
+    expect((yield* threads.getThreadShell(fullAccessThreadId))?.projectId).toBe(projectId);
+
+    const queued = yield* call(scope);
+    expect(queued.structuredContent).toEqual({ results: [{ threadId, status: "queued" }] });
+    expect((yield* threads.getThreadShell(threadId))?.projectId).not.toBe(projectId);
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+    const run = runs[0]!;
+    const completedAt = yield* DateTime.now;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("mcp-move-run-completed"),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: completedAt,
+          payload: { ...run, status: "completed", completedAt },
+        },
+      ],
+    });
+    yield* sink.stream({ threadId, eventType: "thread.metadata-updated" }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "thread.metadata-updated" && event.payload.projectId === projectId,
+      ),
+      Stream.runHead,
+    );
+    expect((yield* threads.getThreadShell(threadId))?.projectId).toBe(projectId);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      McpHttpServer.layerThreadProjectMove.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId),
+              McpToolAccessTestkit.liveThreadShell(fullAccessThreadId, { activeRunId: null }),
+            ],
+          }),
+        ),
+      ),
     ),
   ),
 );
