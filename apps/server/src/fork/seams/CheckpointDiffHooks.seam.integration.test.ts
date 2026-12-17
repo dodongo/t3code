@@ -42,12 +42,28 @@ it.effect.each(["live", "noop"] as const)("uses %s checkpoint diff hooks", (mode
       yield* git(repository, ["commit", "-m", "initial commit"]);
     });
     yield* initRepoWithCommit(cwd);
+    const beforeSwitch = CheckpointRef.make("refs/t3/checkpoints/before-outer-switch");
+    if (mode === "live") {
+      yield* git(cwd, ["switch", "-c", "topic"]);
+      yield* writeTextFile(cwd, "README.md", "topic\n");
+      yield* git(cwd, ["commit", "-am", "topic change"]);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: beforeSwitch });
+      yield* git(cwd, ["switch", "main"]);
+    }
     yield* initRepoWithCommit(nested);
     yield* git(cwd, ["add", "app.worktrees/1"]);
     yield* git(cwd, ["commit", "-m", "track checkout"]);
     const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/before-nested-edit");
     const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/after-nested-edit");
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
+    yield* driver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: fromCheckpointRef,
+      ...(mode === "live" ? { previousCheckpointRef: beforeSwitch } : {}),
+    });
+    if (mode === "live") {
+      const afterSwitch = yield* git(cwd, ["show", "-s", "--format=%B", fromCheckpointRef]);
+      assert.include(afterSwitch, 'T3-Worktree-Branch: ["app.worktrees/1","main"]');
+    }
     yield* git(nested, ["switch", "-c", "feature"]);
     yield* writeTextFile(nested, "README.md", "# test\nedit in checkout\n");
     yield* git(nested, ["commit", "-am", "edit in checkout"]);
