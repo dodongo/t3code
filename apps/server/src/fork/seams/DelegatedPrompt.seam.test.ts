@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -542,6 +543,16 @@ describe("orchestrator MCP toolkit", () => {
             );
             sender = peer;
           }
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DELETE FROM orchestration_events WHERE event_type = 'message.updated' AND stream_id = ${parentThreadId}`;
+          const pruned = yield* invoke(
+            "delegate_task",
+            { task: "Review after pruning.", userWords: [userWords[0]] },
+            sender,
+          );
+          expect(pruned.content[0]).toMatchObject({
+            text: expect.stringContaining("Quote not found"),
+          });
           return;
         }
         if (scenario !== "profile") {
@@ -1195,7 +1206,7 @@ describe("orchestrator MCP toolkit", () => {
           grandchildScope,
         );
         expect(forwarded.isError, JSON.stringify(forwarded.content)).not.toBe(true);
-      }).pipe(Effect.provide(layerTest));
+      }).pipe(Effect.provide(Layer.merge(layerTest, database)));
     }),
   );
 });
