@@ -361,6 +361,14 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";
+const fullAccessCaller = orchestratingCaller.pipe(
+  Effect.tap((caller) =>
+    assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
+  ),
+);
+export const environmentWriter = fullAccessCaller.pipe(
+  Effect.tap((caller) => assertNotLinked(caller, changesEnvironment)),
+);
 
 /** Recheck after waits before writing; caller modes may have changed. */
 export const writesEnvironment = <P, A, E, R>(
@@ -376,16 +384,7 @@ export const writesEnvironment = <P, A, E, R>(
     readonly linkedCallers?: "allowed";
   },
 ) => {
-  const check = orchestratingCaller.pipe(
-    Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, changesEnvironment),
-    ),
-    Effect.tap((caller) =>
-      assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
-    ),
-  );
+  const check = options?.linkedCallers === "allowed" ? fullAccessCaller : environmentWriter;
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
     // Linked work never reaches a link at all; that is checked as the call goes.

@@ -366,7 +366,7 @@ describe("createOlderSettledThreadAtoms", () => {
         },
       ]);
 
-      // A new snapshot reads again; a failed page shows until a retry reads it.
+      // A new snapshot reads again, a failed page shows until a retry reads it.
       const onePage = atoms.pagesAtom(scope, 1);
       registry.mount(onePage);
       setShell({ snapshot, generation: 2 });
@@ -387,6 +387,34 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
+    }),
+  );
+
+  it.effect("keeps pinned group pages separate from unfiltered pages", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
+      const scope = { environmentId, projectIds: null };
+      setShell({
+        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
+        generation: 1,
+      });
+      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads: [], counts: [] }));
+      const all = atoms.pagesAtom(scope, 1);
+      registry.mount(all);
+      yield* until(all, (pages) => pages.reads.length > 0);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({
+          snapshotSequence: 3,
+          threads: [row("pinned", { settledDay: 9 })],
+          counts: [],
+        }),
+      );
+      const pins = atoms.pagesAtom({ ...scope, groupIds: ["projects"] }, 1);
+      registry.mount(pins);
+      const grouped = yield* until(pins, (pages) => pages.reads.length > 0);
+      expect(grouped.reads[0]?.threads[0]?.id).toBe("pinned");
+      expect(requests.at(-1)).toMatchObject({ groupIds: ["projects"] });
     }),
   );
 

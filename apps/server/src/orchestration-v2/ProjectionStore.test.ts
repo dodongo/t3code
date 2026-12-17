@@ -3505,6 +3505,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
           creationSource: "web",
           id: id(input.name),
           projectId: ProjectId.make(input.project ?? "project:a"),
+          ...(input.name === "c" ? { group: { id: "projects", name: "Projects" } } : {}),
           title: input.name,
           providerInstanceId,
           modelSelection,
@@ -3552,6 +3553,11 @@ it.effect("SQL list older settled threads below a cursor", () =>
       projectIds?: ReadonlyArray<ProjectId>,
     ) => store.listOlderSettledThreads({ before, projectIds, limit });
     const before = { settledAt: DateTime.formatIso(at(10)) };
+    assert.deepEqual(
+      (yield* store.listOlderSettledThreads({ before, limit: 25, groupIds: ["projects"] }))
+        .threadIds,
+      [id("c")],
+    );
     const traced = traceSqlStatements();
     const first = yield* list(before, 2).pipe(Effect.withTracer(traced.tracer));
     assert.deepEqual(first, { threadIds: [id("a"), id("b")], counts: [] });

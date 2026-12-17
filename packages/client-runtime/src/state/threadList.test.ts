@@ -19,6 +19,29 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
 }
 
 describe("partitionThreadList", () => {
+  it("pins settled and new group members without changing their state or waking snoozed threads", () => {
+    const group = { id: "group-a", name: "Projects" };
+    const settled = { ...shell("settled", null), group, settledOverride: "settled" as const };
+    const active = { ...shell("active", null), group };
+    const sleeping = { ...shell("asleep", "2026-04-12T09:00:00.000Z"), group };
+    const pinned = { ...shell("pin", null), group, pinnedAt: "2026-04-10T11:00:00.000Z" };
+    const now = "2026-04-10T12:00:00.000Z";
+    const pinnedThreadGroupIds = new Set([group.id]);
+    expect(
+      partitionThreadList({ threads: [settled], now, pinnedThreadGroupIds }).pinnedThreads,
+    ).toEqual([settled]);
+    const threads = [settled, active, sleeping, pinned];
+    const result = partitionThreadList({ threads, now, pinnedThreadGroupIds });
+    expect(result.pinnedThreads).toHaveLength(3);
+    expect(result.pinnedThreads).toEqual(expect.arrayContaining([active, settled, pinned]));
+    expect(result.snoozedThreads).toEqual([sleeping]);
+    expect(result.settledThreads).toEqual([]);
+    const released = partitionThreadList({ threads, now });
+    expect(released.settledThreads).toEqual([settled]);
+    expect(released.pinnedThreads).toContain(pinned);
+    expect(active.pinnedAt).toBeUndefined();
+  });
+
   it("orders snoozed threads by wake time, missing or invalid wakes first, ties in input order", () => {
     const partition = partitionThreadList({
       threads: [

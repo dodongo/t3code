@@ -439,6 +439,7 @@ export function applyServerSettingsPatch(
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
+    setThreadGroupPinned,
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
@@ -550,6 +551,12 @@ export function applyServerSettingsPatch(
   }
   const next = deepMerge(current, patchForMerge);
   const disabled = next.disabledAgentMcpServers;
+  if (setThreadGroupPinned) {
+    const ids = new Set(next.pinnedThreadGroupIds);
+    if (setThreadGroupPinned.pinned) ids.add(setThreadGroupPinned.id);
+    else ids.delete(setThreadGroupPinned.id);
+    Object.assign(next, { pinnedThreadGroupIds: [...ids] });
+  }
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers:

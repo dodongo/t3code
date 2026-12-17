@@ -247,7 +247,7 @@ export function SidebarThreadGroup(props: {
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
-  /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
+  groupPinned: boolean;
   onPin: (outlineId: string) => void;
   /** Dragging the heading moves the group. */
   draggable: boolean;
@@ -269,8 +269,6 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
-  // Pinning promotes snoozed and settled threads, so those sections do not offer it.
-  const pinnable = !settled && !snoozed;
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
@@ -510,12 +508,10 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           ) : null}
           <MenuSeparator />
-          {pinnable ? (
-            <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
-              {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
-              {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
-            </MenuItem>
-          ) : null}
+          <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
+            {props.groupPinned ? <PinOffIcon /> : <PinIcon />}
+            {props.groupPinned ? <T>Unpin group</T> : <T>Pin group</T>}
+          </MenuItem>
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}

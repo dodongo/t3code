@@ -23,7 +23,7 @@ import type { EnvironmentShellState } from "./shell.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
 
 // Rows per page of older settled threads: one "Show more" step of the Settled shelf.
-const OLDER_SETTLED_PAGE_SIZE = 25;
+export const OLDER_SETTLED_PAGE_SIZE = 25;
 // A burst of changes (a PR sync touching many old threads) costs one count read.
 const COUNT_REREAD_DELAY = "500 millis";
 
@@ -36,6 +36,7 @@ export interface OlderSettled {
 
 /** The scope's projects in one environment, or null for all of them. */
 export interface OlderSettledScope {
+  readonly groupIds?: readonly string[];
   readonly environmentId: EnvironmentId;
   readonly projectIds: ReadonlyArray<ProjectId> | null;
 }
@@ -72,7 +73,7 @@ export function sortOlderSettledScopes(
 ): ReadonlyArray<OlderSettledScope> {
   return scopes
     .map((scope) => ({
-      environmentId: scope.environmentId,
+      ...scope,
       projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
     }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
@@ -258,10 +259,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     execute: Effect.fn("OlderSettledThreads.readPage")(function* (input: {
       readonly generation: number;
       readonly projectIds: ReadonlyArray<ProjectId> | null;
+      readonly groupIds?: readonly string[];
       readonly before: OrchestrationV2OlderSettledCursor;
     }) {
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
+        ...(input.groupIds ? { groupIds: input.groupIds } : {}),
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
         compactShell: true,
@@ -328,13 +331,15 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       scope.environmentId,
       scope.projectIds === null ? null : [...scope.projectIds].sort(),
       pages,
+      scope.groupIds ?? null,
     ]);
 
   const pagesAtom = Atom.family((key: string) => {
-    const [environmentId, projectIds, pages] = JSON.parse(key) as [
+    const [environmentId, projectIds, pages, groupIds] = JSON.parse(key) as [
       EnvironmentId,
       ReadonlyArray<ProjectId> | null,
       number,
+      readonly string[] | null,
     ];
     let previous = NO_PAGES;
     const keep = (next: OlderSettledPages): OlderSettledPages => {
@@ -361,7 +366,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         const result = get(
           pageReadAtom({
             environmentId,
-            input: { generation: state.generation, projectIds, before: frontier },
+            input: {
+              generation: state.generation,
+              projectIds,
+              before: frontier,
+              ...(groupIds ? { groupIds } : {}),
+            },
           }),
         );
         const page = selectEnvironmentQueryData(result);
@@ -459,6 +469,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
           generation: state.generation,
           projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
           before: result.frontier,
+          ...(scope.groupIds ? { groupIds: scope.groupIds } : {}),
         },
       }),
     );

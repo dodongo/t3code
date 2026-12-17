@@ -47,6 +47,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   NonBlankString,
+  ThreadGroupId,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
@@ -583,7 +584,7 @@ const delegatedSkillPolicyFields = {
 };
 // A group is joined across environments by id. A name alone can collide on unrelated machines.
 export const ThreadGroup = Schema.Struct({
-  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
+  id: ThreadGroupId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
 });
@@ -4743,6 +4744,7 @@ export type OrchestrationV2OlderSettledCursor = typeof OrchestrationV2OlderSettl
 
 export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   before: OrchestrationV2OlderSettledCursor,
+  groupIds: Schema.optionalKey(Schema.Array(ThreadGroupId)),
   /** Every project when absent. */
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** 0 reads only the counts. */

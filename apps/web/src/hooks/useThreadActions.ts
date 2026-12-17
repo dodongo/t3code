@@ -1054,31 +1054,21 @@ export function useThreadActions() {
     });
   };
 
-  /** Asks once for a whole group; pass the result to confirmAndUnpinThread for each member. */
   const requestThreadGroupUnpinConfirmation = (groupName: string) =>
-    requestUnpinConfirmation(
-      [
-        m(msg`Unpin group "${{ name: groupName }}"?`),
-        m(msg("This will move the group's threads out of your pinned section.")),
-      ].join("\n"),
-    );
+    requestUnpinConfirmation(m(msg`Unpin group "${{ name: groupName }}"?`));
 
-  const confirmAndUnpinThread = async (
-    target: ScopedThreadRef,
-    confirmation?: ReturnType<typeof requestUnpinConfirmation>,
-  ) => {
+  const confirmAndUnpinThread = async (target: ScopedThreadRef) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
     const title = resolveThreadTarget(target)?.thread.title;
-    const confirmationResult = await (confirmation ??
-      requestUnpinConfirmation(
-        [
-          title === undefined
-            ? m(msg('Unpin thread "this thread"?'))
-            : m(msg`Unpin thread "${{ title }}"?`),
-          m(msg("This will move the thread out of your pinned section.")),
-        ].join("\n"),
-      ));
+    const confirmationResult = await requestUnpinConfirmation(
+      [
+        title === undefined
+          ? m(msg('Unpin thread "this thread"?'))
+          : m(msg`Unpin thread "${{ title }}"?`),
+        m(msg("This will move the thread out of your pinned section.")),
+      ].join("\n"),
+    );
     if (confirmationResult._tag === "Failure") {
       return confirmationResult;
     }

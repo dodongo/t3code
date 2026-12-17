@@ -176,6 +176,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
   readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
   readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
+  readonly pinnedThreadGroupIds?: Pick<ReadonlySet<string>, "has"> | undefined;
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
@@ -238,11 +239,14 @@ export function partitionThreadList<T extends PartitionableThread>(
     const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
     const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
     const isSnoozed = supportsSnooze && effectiveSnoozed(thread, { now: input.now });
+    const groupPinned =
+      thread.group != null && input.pinnedThreadGroupIds?.has(thread.group.id) === true;
     const isSettled =
+      !groupPinned &&
       supportsSettlement &&
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(key) !== true;
-    const isPinned = thread.pinnedAt != null;
+    const isPinned = groupPinned || thread.pinnedAt != null;
     const section = resolveThreadListSection({
       snoozed: isSnoozed,
       settled: isSettled,

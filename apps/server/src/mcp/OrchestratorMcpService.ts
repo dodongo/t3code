@@ -1109,7 +1109,12 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
-    ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(scope.threadGroups === true && shell.group
+      ? {
+          group: shell.group,
+          groupPinned: scope.pinnedThreadGroupIds?.has(shell.group.id) === true,
+        }
+      : {}),
     ...threadBackgroundWork(shell),
     branch: shell.branch,
     worktreePath: shell.worktreePath,
@@ -1216,7 +1221,12 @@ function threadDetail(
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
-    ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(scope.threadGroups === true && shell.group
+      ? {
+          group: shell.group,
+          groupPinned: scope.pinnedThreadGroupIds?.has(shell.group.id) === true,
+        }
+      : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),

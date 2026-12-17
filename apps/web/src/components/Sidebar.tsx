@@ -48,7 +48,8 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import { useAtomCommand } from "../state/use-atom-command";
+import { serverEnvironment } from "../state/server";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -70,6 +71,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  AuthSettingsWriteScope,
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type ScopedThreadRef,
@@ -567,6 +569,7 @@ function useSidebarThreads(input: {
     partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
+    groupPins: partition.groupPins,
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
       scopedProjectKeys,
@@ -720,7 +723,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
+  const groupPins = new Map<string, EnvironmentId[]>();
+  for (const [environmentId, { settings }] of serverConfigs) {
+    if (!settings?.threadGroupsEnabled) continue;
+    for (const id of settings.pinnedThreadGroupIds ?? []) {
+      const environments = groupPins.get(id);
+      if (environments) environments.push(environmentId);
+      else groupPins.set(id, [environmentId]);
+    }
+  }
   const partition = partitionThreadList({
+    pinnedThreadGroupIds: groupPins,
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -782,6 +795,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   return {
+    groupPins,
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
         ? partition.pinnedThreads
@@ -1395,6 +1409,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const {
+    groupPins,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -1465,15 +1480,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       settledThreads,
       loadedThreads: threads,
     });
-  // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
-  // since any of them would bring the group back to Pinned.
-  const pinnedThreadsByGroup = threadGroups(
-    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
-  );
+  const updateGroupPin = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "group pin",
+    reportFailure: false,
+  });
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
-    outline.section === "pinned"
-      ? (pinnedThreadsByGroup.get(outline.group.id) ?? EMPTY_THREADS)
-      : outline.members;
+    groupPins.get(outline.group.id) ?? [outline.members[0]!.environmentId];
+  const canPinGroup = (environments: readonly EnvironmentId[]) =>
+    environments.every(
+      (environmentId) =>
+        serverConfigs.get(environmentId)?.settings?.threadGroupsEnabled &&
+        readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    );
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
@@ -2238,12 +2256,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const attemptUnpin = (
-    threadRef: ScopedThreadRef,
-    confirmation?: ReturnType<typeof requestThreadGroupUnpinConfirmation>,
-  ) => {
+  const attemptUnpin = (threadRef: ScopedThreadRef) => {
     void (async () => {
-      const result = await confirmAndUnpinThread(threadRef, confirmation);
+      const result = await confirmAndUnpinThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -2256,18 +2271,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const pinThreadGroup = useStableCallback((outlineId: string) => {
+  const pinThreadGroup = useStableCallback(async (outlineId: string) => {
     const outline = groupOutlines.get(outlineId);
     if (!outline) return;
+    const { id, name } = outline.group;
     const targets = groupPinTargets(outline);
-    if (!checkThreadOperations(targets, undefined, messages)) return;
-    const refs = targets.map((member) => scopeThreadRef(member.environmentId, member.id));
-    if (outline.section === "pinned") {
-      const confirmation = requestThreadGroupUnpinConfirmation(outline.group.name);
-      for (const ref of refs) attemptUnpin(ref, confirmation);
-    } else {
-      // Each pin goes to the top of Pinned, so pin the last thread first.
-      for (const ref of refs.toReversed()) attemptPin(ref);
+    if (!canPinGroup(targets)) return;
+    const pinned = !groupPins.has(id);
+    if (!pinned) {
+      const confirmation = await requestThreadGroupUnpinConfirmation(name);
+      if (confirmation._tag === "Failure") {
+        if (!isAtomCommandInterrupted(confirmation))
+          toastManager.add({ type: "error", title: gt`Setting not saved` });
+        return;
+      }
+      if (!confirmation.value) return;
+    }
+    for (const environmentId of targets) {
+      const result = await updateGroupPin({
+        environmentId,
+        input: { patch: { setThreadGroupPinned: { id, pinned } } },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title: gt`Setting not saved`,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+            gt`An error occurred.`,
+        });
+      }
     }
   });
 
@@ -4077,13 +4110,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}
-                            canPin={
-                              pinTargets.length > 0 &&
-                              pinTargets.every((member) =>
-                                serverConfigs.has(member.environmentId),
-                              ) &&
-                              canOperateThreads(pinTargets)
-                            }
+                            groupPinned={groupPins.has(outline.group.id)}
+                            canPin={canPinGroup(pinTargets)}
                             onPin={pinThreadGroup}
                             contextDrag={isContextDrag}
                             draggable={

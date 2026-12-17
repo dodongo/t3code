@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -501,6 +502,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { threads, projection } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       const current = projection.thread.group ?? null;
+      if (input.action === "pin" || input.action === "unpin") {
+        if (!current || (input.group && input.group.id !== current.id)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Choose a current member of the group to pin or unpin.",
+          });
+        }
+        yield* McpToolAccess.environmentWriter;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const updated = yield* settings
+          .updateSettings({
+            setThreadGroupPinned: { id: current.id, pinned: input.action === "pin" },
+          })
+          .pipe(Effect.mapError(unavailable));
+        return { groupPinned: updated.pinnedThreadGroupIds?.includes(current.id) === true };
+      }
       if (input.action === "group" && !input.group) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",

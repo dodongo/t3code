@@ -556,6 +556,14 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         group: { id: moved.id, name: "Shipped" },
       });
       assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      for (const action of ["pin", "pin", "unpin"] as const) {
+        const result = yield* call(agent(true), "t3_thread_group", { action });
+        assert.deepEqual(result.structuredContent, { groupPinned: action === "pin" });
+        const ids = (yield* settings.getSettings).pinnedThreadGroupIds;
+        assert.deepEqual(ids, action === "pin" ? [moved.id] : []);
+        assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
+      }
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);

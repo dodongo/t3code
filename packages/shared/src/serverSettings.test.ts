@@ -28,6 +28,7 @@ import {
   resolveSpeechPostProcessingModelSelection,
 } from "./serverSettings.ts";
 
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
@@ -86,6 +87,20 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
+  it("updates group pins independently and retains them through settings decoding", () => {
+    const pin = (settings: ServerSettings, id: string, pinned: boolean) =>
+      applyServerSettingsPatch(
+        settings,
+        decodeServerSettingsPatch({ setThreadGroupPinned: { id, pinned } }),
+      );
+    const first = pin(DEFAULT_SERVER_SETTINGS, "first", true);
+    const both = pin(pin(first, "second", true), "first", true);
+    const saved = decodeServerSettings(encodeServerSettings(both));
+    expect(saved.pinnedThreadGroupIds).toEqual(["first", "second"]);
+    expect(pin(saved, "first", false).pinnedThreadGroupIds).toEqual(["second"]);
+    expect(pin(first, "first", false).pinnedThreadGroupIds).toEqual([]);
+  });
+
   it("translates a shipped client's idle compaction switch into a mode", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
     expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);

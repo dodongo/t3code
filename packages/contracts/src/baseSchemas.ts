@@ -27,6 +27,10 @@ export const isNonBlank = Schema.makeFilter((value: string) => value.trim().leng
   arbitraryConstraint: { minLength: 1 },
 });
 export const TrimmedNonEmptyString = TrimmedString.check(isNonBlank);
+export const ThreadGroupId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^[a-zA-Z0-9_-]+$/),
+);
 // Keeps edge whitespace. Decoding from plain `String` leaves the check out of JSON Schema, so MCP
 // tool lists stay the size they were with `TrimmedNonEmptyString`.
 export const NonBlankString = Schema.String.pipe(
