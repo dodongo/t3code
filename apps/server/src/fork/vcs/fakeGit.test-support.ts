@@ -30,7 +30,8 @@ type Wt = {
 };
 type Res = { code: number; stdout: string; stderr?: string };
 
-const ZERO = "0".repeat(40);
+const SHA1_BYTES = 20;
+const ZERO = "0".repeat(SHA1_BYTES * 2);
 const CFGS = new Set(
   "core.fsmonitor=false core.fsync=objects,reference core.fsyncMethod=batch core.fsyncMethod=fsync core.ignorestat=false core.safecrlf=false core.splitIndex=false diff.relative=false diff.suppressBlankEmpty=false log.showSignature=false sparse.expectFilesOutsideOfPatterns=false splitIndex.sharedIndexExpire=never".split(
     " ",
@@ -106,10 +107,18 @@ export function createFakeGit() {
     );
   };
   const readIdx = (f: string): Tree =>
-    NodeFS.existsSync(f) ? new Map(JSON.parse(NodeFS.readFileSync(f, "utf8") || "[]")) : new Map();
+    NodeFS.existsSync(f)
+      ? new Map(
+          JSON.parse(NodeFS.readFileSync(f).subarray(0, -SHA1_BYTES).toString("utf8") || "[]"),
+        )
+      : new Map();
   const writeIdx = (f: string, tree: Tree) => {
     NodeFS.mkdirSync(NodePath.dirname(f), { recursive: true });
-    NodeFS.writeFileSync(f, JSON.stringify([...tree.entries()].sort(([a], [b]) => cmp(a, b))));
+    const entries = JSON.stringify([...tree.entries()].sort(([a], [b]) => cmp(a, b)));
+    NodeFS.writeFileSync(
+      f,
+      Buffer.concat([Buffer.from(entries), Buffer.from(sha1(entries), "hex")]),
+    );
   };
   const saveTree = (repo: Repo, tree: Tree) => {
     const sorted = [...tree.entries()].sort(([a], [b]) => cmp(a, b));
