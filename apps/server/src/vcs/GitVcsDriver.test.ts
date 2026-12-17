@@ -1072,6 +1072,7 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
     const rebuilt = commands;
     commands = [];
+    yield* fs.writeFileString(path.join(cwd, "untracked.txt"), "updated between captures\n");
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
     const [start, end] = [
@@ -1094,6 +1095,7 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       "cat-file",
       "add",
       "write-tree",
+      "diff-tree",
       "ls-files",
       ...end,
     ]);
