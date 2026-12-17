@@ -1,7 +1,7 @@
 {
   "cu": {
     "paths": ["apps/server/src/mcp/toolkits/cu"],
-    "reviewed": "a8a907d3ccfb06ed5375665732719f8460ad44cb"
+    "reviewed": "180b54c5c5e6feb4aa983a6cee352e86e5b36bd1"
   },
   "device": {
     "paths": [
@@ -10,7 +10,7 @@
       "packages/contracts/src/device.ts",
       "packages/contracts/src/orchestratorMcp.ts"
     ],
-    "reviewed": "12b85feed0ca0ed922b433599cbdb60f08a69703"
+    "reviewed": "180b54c5c5e6feb4aa983a6cee352e86e5b36bd1"
   },
   "prompts": {
     "paths": [
@@ -19,6 +19,6 @@
       "packages/provider-core/src/server/runtimeInstructions.ts",
       "packages/provider-cursor/src/server/adapter.ts"
     ],
-    "reviewed": "a8a907d3ccfb06ed5375665732719f8460ad44cb"
+    "reviewed": "180b54c5c5e6feb4aa983a6cee352e86e5b36bd1"
   }
 }
