@@ -664,8 +664,7 @@ it.live("fails at once when the ownership lock cannot be opened", () =>
     const baseDir = yield* fs.makeTempDirectoryScoped();
     const config = yield* resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
     const directory = `${config.stateDir}/device`;
-    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o500 });
-    yield* Effect.addFinalizer(() => fs.chmod(directory, 0o700).pipe(Effect.ignore));
+    yield* fs.makeDirectory(`${directory}/server-owner.sqlite`, { recursive: true });
     const exit = yield* serveDevice(devices).pipe(
       Effect.provideService(ServerConfig, config),
       Effect.provide(ManagedPolicy.layerTest(undefined)),
