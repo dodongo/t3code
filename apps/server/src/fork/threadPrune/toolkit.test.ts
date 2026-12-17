@@ -28,7 +28,7 @@ import {
   ProjectionStoreV2,
   layer as projectionLayer,
 } from "../../orchestration-v2/ProjectionStore.ts";
-import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { layerFromAdapters } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";

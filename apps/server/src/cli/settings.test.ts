@@ -10,11 +10,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as TestConsole from "effect/testing/TestConsole";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 
 const runCheck = (raw?: string, settings?: ManagedPolicyDocument["settings"]) =>
   Effect.gen(function* () {
@@ -28,11 +27,9 @@ const runCheck = (raw?: string, settings?: ManagedPolicyDocument["settings"]) =>
       JSON.stringify({ schemaVersion: 1, organization: "Settings Check Test", settings }),
     );
     if (raw !== undefined) yield* fs.writeFileString(file, raw);
-    const result = yield* Command.runWith(cli, { version: "0.0.0" })([
-      "settings",
-      "check",
-      "~/settings.json",
-    ]).pipe(
+    const result = yield* runCliWith(["settings", "check", "~/settings.json"], {
+      version: "0.0.0",
+    }).pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provideService(
         ConfigProvider.ConfigProvider,

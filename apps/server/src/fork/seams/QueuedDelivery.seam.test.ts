@@ -28,7 +28,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CheckpointService from "../../orchestration-v2/CheckpointService.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
 import * as CommandPolicy from "../../orchestration-v2/CommandPolicy.ts";

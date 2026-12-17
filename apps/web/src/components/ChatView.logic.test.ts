@@ -1027,7 +1027,16 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       expect(tasks.pending).toEqual(roster);
       expect(tasks.visible).toEqual(
         origin === "app_owned"
-          ? [...roster, { taskId: "delegate", kind: "subagent", childThreadId, detached: true }]
+          ? [
+              ...roster,
+              {
+                taskId: "delegate",
+                runId: "run-2",
+                kind: "subagent",
+                childThreadId,
+                detached: true,
+              },
+            ]
           : roster,
       );
     },
@@ -1075,6 +1084,7 @@ describe("deriveThreadPendingBackgroundTasks", () => {
     expect(tasks.visible).toEqual([
       {
         taskId: "dotfiles-background:codemode-1",
+        runId: "run-2",
         description: "Run test suite",
         kind: "background_task",
       },
@@ -1133,8 +1143,8 @@ describe("deriveThreadPendingBackgroundTasks", () => {
           },
         ),
       ).toEqual({
-        pending: [{ taskId: "shell-1", description: "sleep 600", kind: "command" }],
-        visible: [{ taskId: "shell-1", description: "sleep 600", kind: "command" }],
+        pending: [{ taskId: "shell-1", runId: "run-1", description: "sleep 600", kind: "command" }],
+        visible: [{ taskId: "shell-1", runId: "run-1", description: "sleep 600", kind: "command" }],
       });
     },
   );

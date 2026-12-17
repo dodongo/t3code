@@ -36,7 +36,7 @@ const PERSISTED_RIGHT_PANEL_KINDS = [
 ] as const;
 export type RightPanelKind = RightPanelSurface["kind"];
 
-export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
+export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code" | "artifacts";
 
 export type FileTabMode = "preview" | "kept";
 

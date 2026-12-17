@@ -7,10 +7,9 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import { DeviceServerProcess, layerDeviceServerProcess } from "./DeviceClientRemote.ts";
 
@@ -77,7 +76,7 @@ it.layer(
         const { args, stateDir } = yield* spawn(true, stateDirName);
         assert.deepEqual(args.slice(0, 2), ["device", "serve"]);
         hooks.served.length = 0;
-        yield* Command.runWith(cli, { version: "0.0.0" })(args);
+        yield* runCliWith(args, { version: "0.0.0" });
         assert.deepEqual(hooks.served, [stateDir]);
       }),
   );
