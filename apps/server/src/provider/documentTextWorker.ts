@@ -1875,7 +1875,7 @@ function* table(node: XmlNode): Generator<TextPart, void> {
     const skipped = row.name === "tr" ? wordSkippedColumns(row) : 0;
     for (let index = 0; index < repeat; index++) {
       if (++rowCount > 10_000) throw new Truncation("Row limit");
-      if (rowCount === 1 if (rowCount === 1) yield LINE_START;if (rowCount === 1) yield LINE_START; !node.odtTable) yield LINE_START;
+      if (rowCount === 1 && !node.odtTable) yield LINE_START;
       let column = skipped;
       let gap = skipped;
       for (const cell of cells) {
