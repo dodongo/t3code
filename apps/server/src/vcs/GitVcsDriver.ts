@@ -2172,14 +2172,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 Effect.orElseSucceed(() => false),
               );
 
-        const worktreeBranchTrailers = yield* checkpointDiffs.branchTrailers({
-          operation,
-          cwd: input.cwd,
-          baseDir: topLevel ?? input.cwd,
-          indexConfig,
-          commitEnv,
-        });
-
         // Read once: it is both where a branch switch is replayed from and the turn's range.
         const previousCheckpointRef = input.previousCheckpointRef;
         const previous =
@@ -2215,6 +2207,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }).pipe(Effect.as(null)),
                 ),
               );
+
+        const worktreeBranchTrailers = yield* checkpointDiffs.branchTrailers({
+          operation,
+          cwd: input.cwd,
+          baseDir: topLevel ?? input.cwd,
+          indexConfig,
+          commitEnv,
+        });
 
         // Switching branches rewrites files the turn never wrote, and only HEAD's reflog tells a
         // switch from a reset. The trailer marks where that reflog stood for the next checkpoint.
