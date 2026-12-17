@@ -71,7 +71,7 @@ export async function loadMcpBridge(
     readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
-  let appStart: AgentStartHook | undefined;
+  const turnHooks: AgentStartHook[] = [];
   let receive: ((line: string) => Promise<void>) | undefined;
   const replies: unknown[] = [];
   const handlers = new Map<string, AgentStartHook>();
@@ -173,7 +173,7 @@ export async function loadMcpBridge(
           event.resolve(options.appClient),
       },
       on: (name: string, handler: AgentStartHook) => {
-        if (options.appClient && name === "before_agent_start") appStart ??= handler;
+        if (name === "before_agent_start") turnHooks.push(handler);
         handlers.set(name, handler);
       },
       registerCommand: () => {},
@@ -239,7 +239,9 @@ export async function loadMcpBridge(
     return active.map((tool) => tool.name).filter((name) => !hidden.has(name));
   };
   return {
-    appStart,
+    startTurn: async (...args: Parameters<AgentStartHook>) => {
+      for (const hook of turnHooks) await hook(...args);
+    },
     requestApp: async (request: unknown) => {
       await receive?.(JSON.stringify(request));
       return replies.shift();

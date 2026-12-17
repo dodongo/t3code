@@ -451,57 +451,6 @@ function installApps(pi: ExtensionAPI) {
     }
     return groups;
   };
-  const owned = new Map<string, string>();
-  const visible = new Set<string>();
-  const discover = async (_event: unknown, ctx: ExtensionContext) => {
-    visible.clear();
-    if (!pi.getActiveTools().includes("mcp__codemode__codemode")) return;
-    const client = gateway();
-    if (!client) return;
-    try {
-      const apps = await catalog(client, AbortSignal.timeout(5000));
-      const registered = new Set(pi.getAllTools().map((tool) => tool.name));
-      for (const [server, tools] of apps) {
-        for (const [name, tool] of tools) {
-          const ui = tool._meta?.ui;
-          if (!ui?.resourceUri || (ui.visibility && !ui.visibility.includes("model"))) continue;
-          const publicName = "mcp__codemode__" + tool.name;
-          if (registered.has(publicName) && !owned.has(publicName)) continue;
-          visible.add(publicName);
-          const version = JSON.stringify([server, name, ui.resourceUri, tool.description, tool.inputSchema]);
-          if (owned.get(publicName) === version && registered.has(publicName)) continue;
-          pi.registerTool({
-            name: publicName,
-            label: name,
-            description: tool.description ?? name,
-            parameters: jsonSchemaToTypebox(tool.inputSchema),
-            exposure: "model-only",
-            prepareLoadout: () => visible.has(publicName) ? undefined : { hiddenDeclarations: [publicName] },
-            async execute(_id, args, signal) {
-              const current = gateway();
-              if (!current) throw new Error("Code Mode unavailable");
-              const active = signal ?? AbortSignal.timeout(30000);
-              const entry = (await catalog(current, active)).get(server)?.get(name);
-              if (entry?.name !== tool.name || entry._meta?.ui?.resourceUri !== ui.resourceUri ||
-                  (entry._meta.ui.visibility && !entry._meta.ui.visibility.includes("model"))) {
-                throw new Error("Code Mode app changed");
-              }
-              const result = await current.callTool(entry.name, args, active);
-              return {
-                content: mcpModelContent(result),
-                structuredContent: mcpScriptResult(result),
-                details: { server, tool: name, resourceUri: ui.resourceUri, appAlias: entry.name, appResult: result },
-                ...(isMcpToolError(result) ? { isError: true } : {}),
-              };
-            },
-          });
-          owned.set(publicName, version);
-        }
-      }
-    } catch (error) {
-      ctx.ui.notify("Code Mode app discovery failed: " + String(error), "warning");
-    }
-  };
   const listings = new WeakMap<Gateway, ReturnType<typeof catalog>>();
   const route = async (request: AppRequest) => {
     const client = gateway();
@@ -536,7 +485,6 @@ function installApps(pi: ExtensionAPI) {
   const state = process as typeof process & { [key]?: { route: typeof route } };
   if (state[key]) {
     state[key].route = route;
-    pi.on("before_agent_start", discover);
     return;
   }
   let input: Socket | undefined;
@@ -550,7 +498,6 @@ function installApps(pi: ExtensionAPI) {
     return;
   }
   const pipe = state[key] = { route };
-  pi.on("before_agent_start", discover);
   input.unref();
   output.unref();
   const lines = createInterface({ input, crlfDelay: Infinity });
