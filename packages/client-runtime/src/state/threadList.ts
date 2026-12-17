@@ -220,6 +220,7 @@ export function partitionThreadList<T extends PartitionableThread>(
   const working: T[] = [];
   const snoozed: T[] = [];
   const settled: T[] = [];
+  const workingMembers: T[] = [];
 
   for (const thread of visibleThreads) {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -244,24 +245,31 @@ export function partitionThreadList<T extends PartitionableThread>(
       supportsSettlement &&
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(key) !== true;
-    const isPinned = groupPinned || thread.pinnedAt != null;
+    const isWorking =
+      !isSnoozed &&
+      !isSettled &&
+      thread.pinnedAt == null &&
+      workingShelfEnabled &&
+      checkWorking(thread);
+    if (isWorking && thread.group) {
+      workingMembers.push(thread);
+      continue;
+    }
     const section = resolveThreadListSection({
       snoozed: isSnoozed,
       settled: isSettled,
-      pinned: isPinned,
-      // A group stays in place while its members work, so its threads never wait in Working.
-      working:
-        !isSnoozed &&
-        !isSettled &&
-        !isPinned &&
-        workingShelfEnabled &&
-        !thread.group &&
-        checkWorking(thread),
+      pinned: groupPinned || thread.pinnedAt != null,
+      working: isWorking,
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placePinnedGroups(pinned, active);
+  const pinnedGroupIds = placePinnedGroups(pinned, active);
+  // A working member of a pinned group waits in Working. Other groups stay in place while members work.
+  for (const thread of workingMembers) {
+    const groupId = thread.group!.id;
+    (pinnedGroupIds.has(groupId) || input.groupPins?.has(groupId) ? working : active).push(thread);
+  }
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned, input.groupPins));
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend

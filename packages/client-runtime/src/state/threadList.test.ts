@@ -55,6 +55,54 @@ describe("partitionThreadList", () => {
     expect(active.pinnedAt).toBeUndefined();
   });
 
+  it("moves working members of a pinned group to Working until they stop or wait on the user", () => {
+    const group = { id: "group-a", name: "Projects" };
+    const now = "2026-04-10T12:00:00.000Z";
+    const pinnedAt = "2026-04-10T11:00:00.000Z";
+    const runner = { ...shell("runner", null), group, remoteWorking: true };
+    const pinnedRunner = { ...shell("pinned-runner", null), group, pinnedAt, remoteWorking: true };
+    const idle = { ...shell("idle", null), group };
+    const groupPins = new Map([[group.id, { orderKey: "b" }]]);
+    const ids = (threads: readonly EnvironmentThreadShell[]) => threads.map((thread) => thread.id);
+    const partition = (
+      threads: readonly EnvironmentThreadShell[],
+      input: { groupPins?: typeof groupPins; workingShelfEnabled?: boolean } = {},
+    ) => partitionThreadList({ threads, now, workingShelfEnabled: true, ...input });
+
+    const pinnedGroup = partition([runner, pinnedRunner, idle], { groupPins });
+    expect(ids(pinnedGroup.workingThreads)).toEqual([runner.id]);
+    expect(ids(pinnedGroup.pinnedThreads).toSorted()).toEqual(
+      [idle.id, pinnedRunner.id].toSorted(),
+    );
+    expect(pinnedGroup.activeThreads).toEqual([]);
+
+    const memberPin = partition([runner, pinnedRunner, idle]);
+    expect(ids(memberPin.workingThreads)).toEqual([runner.id]);
+    expect(ids(memberPin.pinnedThreads).toSorted()).toEqual([idle.id, pinnedRunner.id].toSorted());
+
+    for (const stopped of [
+      { ...runner, remoteWorking: false },
+      { ...runner, hasPendingApprovals: true },
+      { ...runner, hasPendingUserInput: true },
+    ]) {
+      const back = partition([stopped, idle], { groupPins });
+      expect(back.workingThreads).toEqual([]);
+      expect(ids(back.pinnedThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
+    }
+
+    const allWorking = partition([runner], { groupPins });
+    expect(allWorking.pinnedThreads).toEqual([]);
+    expect(ids(allWorking.workingThreads)).toEqual([runner.id]);
+
+    const shelfOff = partition([runner, idle], { groupPins, workingShelfEnabled: false });
+    expect(shelfOff.workingThreads).toEqual([]);
+    expect(ids(shelfOff.pinnedThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
+
+    const unpinnedGroup = partition([runner, idle]);
+    expect(unpinnedGroup.workingThreads).toEqual([]);
+    expect(ids(unpinnedGroup.activeThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
+  });
+
   it.each(["individual", "group"])(
     "keeps a group tied with another %s pin in place when members move",
     (kind) => {

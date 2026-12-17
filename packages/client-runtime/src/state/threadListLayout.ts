@@ -651,6 +651,8 @@ export function layoutThreadGroupSection(input: {
   readonly startIndex: number;
   readonly toggledGroupKeys: ReadonlySet<string> | undefined;
   readonly selectedThreadKey: string | null;
+  /** Threads listed elsewhere whose status a collapsed heading of their group also shows. */
+  readonly statusThreads?: ReadonlyArray<EnvironmentThreadShell> | undefined;
 }) {
   const { threads, section } = input;
   const groups = threadGroups(threads);
@@ -660,6 +662,7 @@ export function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
+  const statusGroups = input.statusThreads ? threadGroups(input.statusThreads) : null;
   const outlines = threadGroupRows(threads);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
@@ -674,6 +677,7 @@ export function layoutThreadGroupSection(input: {
     if (members) {
       groups.delete(group.id);
       const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
+      const statusMembers = statusGroups?.get(group.id);
       if (collapsed) collapsedIds.add(group.id);
       const wake = members[0]!.snoozedUntil ?? null;
       const selected = members.find(
@@ -692,7 +696,9 @@ export function layoutThreadGroupSection(input: {
           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
           collapsed,
           active: selected !== undefined,
-          dot: collapsed ? resolveProjectFolderDot(members) : null,
+          dot: collapsed
+            ? resolveProjectFolderDot(statusMembers ? [...members, ...statusMembers] : members)
+            : null,
           pullRequestCount: threadGroupPullRequestCount(members),
           sharedWakeAt:
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
@@ -1304,6 +1310,7 @@ export function buildThreadListItems(input: {
     listed: ReadonlyArray<EnvironmentThreadShell>,
     shape: Pick<ThreadListItem, "variant" | "snoozed" | "pinned">,
     loaded: ReadonlyArray<EnvironmentThreadShell> | null = listed,
+    statusThreads?: ReadonlyArray<EnvironmentThreadShell>,
   ) => {
     // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
     const grouped =
@@ -1316,6 +1323,7 @@ export function buildThreadListItems(input: {
             startIndex: items.length,
             toggledGroupKeys: input.toggledGroupKeys,
             selectedThreadKey,
+            statusThreads,
           });
     groupHeadings.push(...grouped.headings);
     for (const thread of grouped.threads) {
@@ -1332,7 +1340,14 @@ export function buildThreadListItems(input: {
       });
     }
   };
-  push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  // A collapsed pinned group still shows the status of its members waiting in Working.
+  push(
+    "pinned",
+    orderedPinned,
+    { variant: "card", snoozed: false, pinned: true },
+    orderedPinned,
+    partition.workingThreads,
+  );
   let folders: ThreadListProjectFolder[] | null = null;
   if (projectFolders !== null) {
     const built = buildProjectFolderSections({

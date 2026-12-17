@@ -46,16 +46,17 @@ export function adjacentGroupMembers<T extends Grouped>(
 }
 
 // A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
-// those decisions stay per thread.
+// those decisions stay per thread. Returns the ids of the groups listed in Pinned.
 export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
   const pinnedGroups = new Set<string>();
   for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
-  if (pinnedGroups.size === 0) return;
+  if (pinnedGroups.size === 0) return pinnedGroups;
   const stay: T[] = [];
   for (const thread of active.splice(0)) {
     (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
   }
   active.push(...stay);
+  return pinnedGroups;
 }
 
 type GroupMember = Pick<
@@ -202,10 +203,10 @@ const threadGroupStartsCollapsed = (section: ThreadListSection) =>
 
 // A saved key is a group toggled away from how its section starts. Pinned and Active cannot
 // list the same group together, so sharing the bare group id preserves the state across
-// pin/unpin. Parked shelves keep section-scoped keys so toggling there never collapses or
-// expands the same group above.
+// pin/unpin. Working, Snoozed and Settled can list a group beside Pinned or Active, so they keep
+// section-scoped keys and toggling there never collapses or expands the same group elsewhere.
 function threadGroupCollapseKey(section: ThreadListSection, groupId: string) {
-  return threadGroupStartsCollapsed(section) ? `${section}:${groupId}` : groupId;
+  return section === "pinned" || section === "active" ? groupId : `${section}:${groupId}`;
 }
 
 export function threadGroupCollapsed(

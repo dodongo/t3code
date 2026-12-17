@@ -179,4 +179,42 @@ describe("buildThreadListItems", () => {
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
   });
+
+  it("shows a pinned group's Working member once and keeps its status on the collapsed heading", () => {
+    const group = { id: "group-a", name: "Alpha" };
+    // The "pinned" sample runs and the "settledOther" sample is idle.
+    const runner = { ...pinned!, group };
+    const idle = { ...settledOther!, pinnedAt: "2026-06-01T00:00:00.000Z", group };
+    const layout = buildThreadListItems({
+      threads: [idle, runner],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      isWorking: (thread) => thread.id === runner.id,
+      workingShelfExpanded: true,
+      selectedThreadKey: null,
+      toggledGroupKeys: new Set([group.id]),
+    });
+    const rows = buildThreadListRowItems({
+      ...layout,
+      pendingTasks: [],
+      workingShelfExpanded: true,
+    });
+
+    expect(
+      rows.map((row) =>
+        row.type === "list-group"
+          ? `group:${row.heading.section}:${row.heading.collapsed}:${row.heading.dot}`
+          : row.type === "list-thread"
+            ? row.item.thread.id
+            : row.type,
+      ),
+    ).toEqual([
+      "group:pinned:true:working",
+      "list-working-shelf",
+      "group:working:false:null",
+      runner.id,
+    ]);
+  });
 });
