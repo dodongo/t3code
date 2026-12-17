@@ -1485,6 +1485,7 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+const ThreadGroupPinOrderKey = TrimmedNonEmptyString.check(Schema.isPattern(/^0?[a-z]*[b-z]$/));
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1619,7 +1620,11 @@ export const ServerSettings = Schema.Struct({
    * groups and refuses agent edits; threads keep their group.
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  pinnedThreadGroupIds: Schema.optionalKey(Schema.Array(ThreadGroupId).check(Schema.isUnique())),
+  threadGroupPins: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: ThreadGroupId, orderKey: ThreadGroupPinOrderKey })).check(
+      Schema.isMaxLength(200),
+    ),
+  ),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -2358,7 +2363,11 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   setThreadGroupPinned: Schema.optionalKey(
-    Schema.Struct({ id: ThreadGroupId, pinned: Schema.Boolean }),
+    Schema.Struct({
+      id: ThreadGroupId,
+      pinned: Schema.Boolean,
+      orderKey: Schema.optionalKey(ThreadGroupPinOrderKey),
+    }),
   ),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),

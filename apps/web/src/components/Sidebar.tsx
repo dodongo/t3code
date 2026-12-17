@@ -48,8 +48,6 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { useAtomCommand } from "../state/use-atom-command";
-import { serverEnvironment } from "../state/server";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -148,7 +146,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, usePersistServerSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -215,6 +213,7 @@ import {
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarGroupMove,
+  planSidebarGroupPinMove,
   threadGroupDestinations,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
@@ -569,7 +568,12 @@ function useSidebarThreads(input: {
     partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
-    groupPins: partition.groupPins,
+    pinnedGroupIds: [...partition.groupPins.keys()],
+    groupedEnvironments: new Set(
+      [...serverConfigs].flatMap(([id, config]) =>
+        config.settings?.threadGroupsEnabled ? [id] : [],
+      ),
+    ),
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
       scopedProjectKeys,
@@ -689,13 +693,26 @@ function useSidebarThreads(input: {
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
+    settledThreadKeys: new Set(
+      [
+        ...settledThreads,
+        ...pinnedThreads.filter((thread) => thread.settledOverride === "settled"),
+      ].map(threadShellKey),
+    ),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
-      threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
+      threads.map(
+        (thread) =>
+          [
+            threadShellKey(thread),
+            (thread.group && partition.groupPins.get(thread.group.id)?.orderKey) ??
+              thread.pinOrderKey ??
+              null,
+          ] as const,
+      ),
     ),
     activeKeysById: new Map([
       ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
@@ -723,17 +740,19 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
-  const groupPins = new Map<string, EnvironmentId[]>();
+  const groupPins = new Map<string, { orderKey: string; environments: EnvironmentId[] }>();
   for (const [environmentId, { settings }] of serverConfigs) {
     if (!settings?.threadGroupsEnabled) continue;
-    for (const id of settings.pinnedThreadGroupIds ?? []) {
-      const environments = groupPins.get(id);
-      if (environments) environments.push(environmentId);
-      else groupPins.set(id, [environmentId]);
+    for (const { id, orderKey } of settings.threadGroupPins ?? []) {
+      const existing = groupPins.get(id);
+      if (existing) {
+        existing.environments.push(environmentId);
+        if (orderKey < existing.orderKey) existing.orderKey = orderKey;
+      } else groupPins.set(id, { orderKey, environments: [environmentId] });
     }
   }
   const partition = partitionThreadList({
-    pinnedThreadGroupIds: groupPins,
+    groupPins,
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -1480,12 +1499,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       settledThreads,
       loadedThreads: threads,
     });
-  const updateGroupPin = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "group pin",
-    reportFailure: false,
-  });
+  const { persistServerSettings } = usePersistServerSettings();
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
-    groupPins.get(outline.group.id) ?? [outline.members[0]!.environmentId];
+    groupPins.get(outline.group.id)?.environments ?? [
+      ...new Set(outline.members.map((member) => member.environmentId)),
+    ];
   const canPinGroup = (environments: readonly EnvironmentId[]) =>
     environments.every(
       (environmentId) =>
@@ -2271,13 +2289,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const pinThreadGroup = useStableCallback(async (outlineId: string) => {
+  const pinThreadGroup = useStableCallback(async (outlineId: string, orderKey?: string) => {
     const outline = groupOutlines.get(outlineId);
     if (!outline) return;
     const { id, name } = outline.group;
     const targets = groupPinTargets(outline);
     if (!canPinGroup(targets)) return;
-    const pinned = !groupPins.has(id);
+    const pinned = orderKey !== undefined || !groupPins.has(id);
     if (!pinned) {
       const confirmation = await requestThreadGroupUnpinConfirmation(name);
       if (confirmation._tag === "Failure") {
@@ -2287,21 +2305,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (!confirmation.value) return;
     }
-    for (const environmentId of targets) {
-      const result = await updateGroupPin({
-        environmentId,
-        input: { patch: { setThreadGroupPinned: { id, pinned } } },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        toastManager.add({
-          type: "error",
-          title: gt`Setting not saved`,
-          description:
-            thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
-            gt`An error occurred.`,
-        });
-      }
-    }
+    await Promise.all(
+      targets.map((environmentId) =>
+        persistServerSettings({
+          environmentId,
+          input: {
+            patch: {
+              setThreadGroupPinned: { id, pinned, ...(orderKey === undefined ? {} : { orderKey }) },
+            },
+          },
+        }),
+      ),
+    );
   });
 
   const handleThreadDragStart = (event: DragStartEvent) => {
@@ -2466,6 +2481,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
+      !olderSettledShelf.pinsFailed &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2600,6 +2616,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const order = pinned ? target.pinnedOrder : target.activeOrder;
       const current = pinned ? pinnedKeys : activeKeys;
       if (order.every((key, index) => key === current[index])) return null;
+      if (pinned && groupPins.has(outline.group.id)) {
+        if (!canPinGroup(groupPinTargets(outline))) return null;
+        const orderKey = planSidebarGroupPinMove(target, pinnedKeysById);
+        return orderKey === null ? null : { target, groupPin: { outlineId: activeKey, orderKey } };
+      }
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
       const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
       const assignments = planSidebarGroupMove({
@@ -2692,6 +2713,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
     if (planned === null) return;
+    if (planned.groupPin) {
+      void pinThreadGroup(planned.groupPin.outlineId, planned.groupPin.orderKey);
+      return;
+    }
     const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
@@ -4115,6 +4140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onPin={pinThreadGroup}
                             contextDrag={isContextDrag}
                             draggable={
+                              (!groupPins.has(outline.group.id) || canPinGroup(pinTargets)) &&
                               (item.section === "pinned" || item.section === "active") &&
                               optimisticDrop === null
                             }
@@ -4129,7 +4155,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onToggle={() => toggleGroup(outline.section, outline.group.id)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
-                              if (outline.section === "settled") {
+                              if (outline.settled) {
                                 for (const member of outline.members)
                                   attemptUnsettle(scopeThreadRef(member.environmentId, member.id));
                               } else {
@@ -4244,6 +4270,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       switch (item.marker) {
                         case "pinned-header":
+                          if (olderSettledShelf.pinsFailed)
+                            items.push(
+                              <li key="pinned:retry" className="list-none">
+                                <button
+                                  type="button"
+                                  data-sidebar-row="pinned:retry"
+                                  className={REVEAL_ROW_CLASS_NAME}
+                                  onClick={olderSettledShelf.retryPins}
+                                >
+                                  {gt`Could not load older threads. Retry`}
+                                </button>
+                              </li>,
+                            );
                           items.push(
                             <SidebarDragBoundary
                               key="pinned-header"

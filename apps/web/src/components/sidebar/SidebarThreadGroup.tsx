@@ -79,6 +79,7 @@ type Thread = EnvironmentThreadShell;
 interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
+  readonly settled: boolean;
   readonly members: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
@@ -168,6 +169,7 @@ function sidebarOutlines(
         group: icon ? { ...group, icon } : group,
         section,
         members,
+        settled: members.every((member) => member.settledOverride === "settled"),
         partial:
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
@@ -267,7 +269,7 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
-  const settled = section === "settled";
+  const settled = props.outline.settled;
   const snoozed = section === "snoozed";
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);

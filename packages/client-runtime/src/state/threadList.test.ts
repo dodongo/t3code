@@ -26,12 +26,12 @@ describe("partitionThreadList", () => {
     const sleeping = { ...shell("asleep", "2026-04-12T09:00:00.000Z"), group };
     const pinned = { ...shell("pin", null), group, pinnedAt: "2026-04-10T11:00:00.000Z" };
     const now = "2026-04-10T12:00:00.000Z";
-    const pinnedThreadGroupIds = new Set([group.id]);
-    expect(
-      partitionThreadList({ threads: [settled], now, pinnedThreadGroupIds }).pinnedThreads,
-    ).toEqual([settled]);
+    const groupPins = new Map([[group.id, { orderKey: "b" }]]);
+    expect(partitionThreadList({ threads: [settled], now, groupPins }).pinnedThreads).toEqual([
+      settled,
+    ]);
     const threads = [settled, active, sleeping, pinned];
-    const result = partitionThreadList({ threads, now, pinnedThreadGroupIds });
+    const result = partitionThreadList({ threads, now, groupPins });
     expect(result.pinnedThreads).toHaveLength(3);
     expect(result.pinnedThreads).toEqual(expect.arrayContaining([active, settled, pinned]));
     expect(result.snoozedThreads).toEqual([sleeping]);
@@ -40,6 +40,30 @@ describe("partitionThreadList", () => {
     expect(released.settledThreads).toEqual([settled]);
     expect(released.pinnedThreads).toContain(pinned);
     expect(active.pinnedAt).toBeUndefined();
+  });
+
+  it("moves a pinned group as one block without changing member pins", () => {
+    const group = { id: "projects", name: "Projects" };
+    const settled = { ...shell("old", null), group, settledOverride: "settled" as const };
+    const member = {
+      ...shell("member", null),
+      group,
+      pinnedAt: "2026-04-10T11:00:00.000Z",
+      pinOrderKey: "A",
+    };
+    const other = { ...shell("other", null), pinnedAt: member.pinnedAt, pinOrderKey: "M" };
+    const threads = [settled, member, other];
+    const ordered = (orderKey: string) =>
+      partitionThreadList({
+        threads,
+        now: "2026-04-10T12:00:00.000Z",
+        groupPins: new Map([[group.id, { orderKey }]]),
+      }).pinnedThreads;
+    expect(ordered("B")[2]).toBe(other);
+    expect(ordered("X")[0]).toBe(other);
+    expect(ordered("X")).toEqual(expect.arrayContaining([settled, member]));
+    expect(member.pinOrderKey).toBe("A");
+    expect(settled.pinnedAt).toBeUndefined();
   });
 
   it("orders snoozed threads by wake time, missing or invalid wakes first, ties in input order", () => {

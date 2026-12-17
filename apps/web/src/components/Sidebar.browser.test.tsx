@@ -1372,6 +1372,13 @@ describe("sidebar thread group collapse", () => {
 
       const proj = project("t3code");
       const group = { id: "shared-group", name: "Shared Group" };
+      const retryPins = vi.fn();
+      const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+      using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+        ...originalShelf(input),
+        pinsFailed: section === "pinned",
+        retryPins,
+      }));
       const thread = (id: string, snoozed: boolean) =>
         makeThreadFixture({
           environmentId: proj.environmentId,
@@ -1379,6 +1386,7 @@ describe("sidebar thread group collapse", () => {
           projectId: proj.id,
           title: id,
           group,
+          ...(section === "pinned" && !snoozed ? { settledOverride: "settled" as const } : {}),
           ...(snoozed
             ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
             : {}),
@@ -1399,7 +1407,7 @@ describe("sidebar thread group collapse", () => {
               environment: { environmentId: proj.environmentId },
               settings: {
                 threadGroupsEnabled: true,
-                pinnedThreadGroupIds: section === "pinned" ? [group.id] : [],
+                threadGroupPins: section === "pinned" ? [{ id: group.id, orderKey: "m" }] : [],
               },
             } as never,
           ],
@@ -1432,6 +1440,21 @@ describe("sidebar thread group collapse", () => {
       await userEvent.click(heading("snoozed"));
       await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
       expect(heading(section).getAttribute("aria-expanded")).toBe("true");
+      if (section === "pinned") {
+        const retry = screen.container.querySelector<HTMLButtonElement>(
+          '[data-sidebar-row="pinned:retry"]',
+        );
+        expect(retry).not.toBeNull();
+        await userEvent.click(retry!);
+        expect(retryPins).toHaveBeenCalledOnce();
+        await userEvent.click(
+          screen.container.querySelector<HTMLButtonElement>(
+            '[data-sidebar-action-for="group:pinned:shared-group"]',
+          )!,
+        );
+        await expect.element(page.getByRole("menuitem", { name: "Reopen group" })).toBeVisible();
+        await expect.element(page.getByRole("menuitem", { name: "Unpin group" })).toBeVisible();
+      }
     },
   );
 });

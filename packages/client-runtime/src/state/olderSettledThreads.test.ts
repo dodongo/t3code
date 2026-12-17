@@ -406,14 +406,31 @@ describe("createOlderSettledThreadAtoms", () => {
         replies,
         Effect.succeed({
           snapshotSequence: 3,
-          threads: [row("pinned", { settledDay: 9 })],
+          threads: Array.from({ length: 25 }, (_, i) => row("pinned-" + i, { settledDay: 42 - i })),
           counts: [],
         }),
       );
-      const pins = atoms.pagesAtom({ ...scope, groupIds: ["projects"] }, 1);
+      const scopePins = { ...scope, groupIds: ["projects"] };
+      const pins = atoms.pagesAtom(scopePins, "all");
       registry.mount(pins);
-      const grouped = yield* until(pins, (pages) => pages.reads.length > 0);
-      expect(grouped.reads[0]?.threads[0]?.id).toBe("pinned");
+      yield* Queue.offer(
+        replies,
+        Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "pin read failed" })),
+      );
+      const failed = yield* until(pins, (pages) => pages.status !== "pending");
+      expect(failed.status).toBe("failed");
+      expect(registry.get(all).status).toBe("ready");
+      atoms.retryPages(registry, scopePins, "all");
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({
+          snapshotSequence: 3,
+          threads: [row("last", { settledDay: 9 })],
+          counts: [],
+        }),
+      );
+      const grouped = yield* until(pins, (pages) => pages.status === "ready");
+      expect(grouped.reads[1]?.threads[0]?.id).toBe("last");
       expect(requests.at(-1)).toMatchObject({ groupIds: ["projects"] });
     }),
   );

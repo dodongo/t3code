@@ -95,10 +95,22 @@ describe("serverSettings helpers", () => {
       );
     const first = pin(DEFAULT_SERVER_SETTINGS, "first", true);
     const both = pin(pin(first, "second", true), "first", true);
-    const saved = decodeServerSettings(encodeServerSettings(both));
-    expect(saved.pinnedThreadGroupIds).toEqual(["first", "second"]);
-    expect(pin(saved, "first", false).pinnedThreadGroupIds).toEqual(["second"]);
-    expect(pin(first, "first", false).pinnedThreadGroupIds).toEqual([]);
+    const moved = applyServerSettingsPatch(both, {
+      setThreadGroupPinned: { id: "first", pinned: true, orderKey: "m" },
+    });
+    const saved = decodeServerSettings(encodeServerSettings(pin(moved, "first", true)));
+    expect(saved.threadGroupPins?.find((pin) => pin.id === "first")?.orderKey).toBe("m");
+    expect(saved.threadGroupPins?.map((pin) => pin.id)).toEqual(["first", "second"]);
+    expect(pin(saved, "first", false).threadGroupPins?.map((pin) => pin.id)).toEqual(["second"]);
+    expect(pin(first, "first", false).threadGroupPins?.map((pin) => pin.id)).toEqual([]);
+  });
+
+  it("rejects excessive group pins instead of dropping an existing one", () => {
+    const threadGroupPins = Array.from({ length: 201 }, (_, i) => ({
+      id: String(i),
+      orderKey: "m",
+    }));
+    expect(() => encodeServerSettings({ ...DEFAULT_SERVER_SETTINGS, threadGroupPins })).toThrow();
   });
 
   it("translates a shipped client's idle compaction switch into a mode", () => {

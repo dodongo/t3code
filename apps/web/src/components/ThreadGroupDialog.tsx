@@ -8,14 +8,20 @@ import {
   listedThreadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import type { ThreadGroup } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
-import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import { usePersistServerSettings } from "../hooks/useSettings";
+import { readEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentThreadGroupsEnabled,
+  readThreadShells,
+  useServerConfigs,
+} from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
@@ -109,6 +115,7 @@ export function useSetThreadGroups() {
           gt`Check the connection and try again.`,
       });
     }
+    return failed === undefined;
   };
 }
 
@@ -152,6 +159,8 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   );
   const [busy, setBusy] = useState(false);
   const setGroups = useSetThreadGroups();
+  const configs = useServerConfigs();
+  const { persistServerSettings } = usePersistServerSettings();
   const removing = request.kind === "dissolve";
   // Match only offered groups so typing a name cannot silently reopen a settled group.
   const namedGroup =
@@ -166,7 +175,23 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       request.kind === "add"
         ? request.threads
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
-    await setGroups(targets.map((thread) => ({ thread, group: target })));
+    const updated = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    if (updated && request.kind === "dissolve") {
+      const id = request.group.id;
+      await Promise.all(
+        [...configs].map(async ([environmentId, { settings }]) => {
+          if (
+            settings?.threadGroupPins?.some((pin) => pin.id === id) &&
+            readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+          ) {
+            await persistServerSettings({
+              environmentId,
+              input: { patch: { setThreadGroupPinned: { id, pinned: false } } },
+            });
+          }
+        }),
+      );
+    }
     close();
   };
 

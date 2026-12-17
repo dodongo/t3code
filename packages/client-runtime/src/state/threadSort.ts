@@ -265,11 +265,12 @@ export function sortPinnedThreadsByOrderKey<
         clients could render equal-key threads in stream-arrival order. */
     readonly environmentId?: string | undefined;
   } & GroupedOrderRow,
->(threads: readonly T[]): T[] {
+>(threads: readonly T[], groupPins?: ReadonlyMap<string, { readonly orderKey: string }>): T[] {
   if (threads.length < 2) return [...threads];
   const memberKeys = groupMemberKeys(threads, threads, (thread) => thread.pinOrderKey ?? null);
   const keyOf = (thread: T) =>
-    memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null);
+    (thread.group && groupPins?.get(thread.group.id)?.orderKey) ??
+    (memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null));
   const keyed: T[] = [];
   const keyless: T[] = [];
   const keys = new Map<T, string>();

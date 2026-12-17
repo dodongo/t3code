@@ -29,6 +29,7 @@ import {
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { topOfPinnedRunOrderKey } from "./pinOrderKey.ts";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
@@ -552,10 +553,16 @@ export function applyServerSettingsPatch(
   const next = deepMerge(current, patchForMerge);
   const disabled = next.disabledAgentMcpServers;
   if (setThreadGroupPinned) {
-    const ids = new Set(next.pinnedThreadGroupIds);
-    if (setThreadGroupPinned.pinned) ids.add(setThreadGroupPinned.id);
-    else ids.delete(setThreadGroupPinned.id);
-    Object.assign(next, { pinnedThreadGroupIds: [...ids] });
+    const { id, pinned, orderKey } = setThreadGroupPinned;
+    const pins = new Map(next.threadGroupPins?.map((pin) => [pin.id, pin]));
+    if (pinned) {
+      const key =
+        orderKey ??
+        pins.get(id)?.orderKey ??
+        topOfPinnedRunOrderKey(next.threadGroupPins?.map((pin) => pin.orderKey) ?? []);
+      pins.set(id, { id, orderKey: key! });
+    } else pins.delete(id);
+    Object.assign(next, { threadGroupPins: [...pins.values()] });
   }
   const nextWithReplacementsBase = {
     ...next,

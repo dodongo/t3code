@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
-  OLDER_SETTLED_PAGE_SIZE,
   isListedSettledThread,
   settledShelfFrontier,
   sortOlderSettledScopes,
@@ -17,41 +16,8 @@ import { olderSettledThreads, threadFamilies } from "./threads";
 
 const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
 
-/**
- * The Settled shelf for one scope when shells leave older settled threads out: which rows it may
- * list, how many threads it holds in all, and the pages read below each environment's cut, whose
- * rows merge into the thread list. `useOlderSettledShelfGrowth` reads the next pages.
- */
-export function useOlderSettledShelf(input: {
-  readonly scopes: ReadonlyArray<OlderSettledScope>;
-  readonly groupPins?: ReadonlyMap<string, readonly EnvironmentId[]>;
-  /** A collapsed shelf mounts no pages, so a reconnect reads none; expanding restores them. */
-  readonly expanded: boolean;
-  /** Rows the shelf shows; pages are read until it lists that many. */
-  readonly visibleCount: number;
-}) {
-  const scopes = sortOlderSettledScopes(input.scopes);
-  const scopeKey = JSON.stringify(scopes);
-  const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
-  const pages = requested.scopeKey === scopeKey && input.expanded ? requested.pages : NO_PAGES;
-  const shelfScopes = scopes.map((scope) => ({
-    scope,
-    pages: pages.get(scope.environmentId) ?? 0,
-  }));
-  const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
-  const pinnedScopes = scopes.flatMap((scope) => {
-    const groupIds = [...(input.groupPins ?? [])]
-      .filter(([, ids]) => ids.includes(scope.environmentId))
-      .map(([id]) => id)
-      .sort();
-    if (groupIds.length === 0) return [];
-    const counts = shelf.get(scope.environmentId)?.older?.counts;
-    if (!counts) return [];
-    const count = [...counts.values()].reduce((sum, n) => sum + n, 0);
-    return [{ scope: { ...scope, groupIds }, pages: Math.ceil(count / OLDER_SETTLED_PAGE_SIZE) }];
-  });
-  const pins = useAtomValue(olderSettledThreads.shelfAtom(pinnedScopes));
-  const mounted = [...shelfScopes, ...pinnedScopes];
+function useMountedPages(mounted: Parameters<typeof olderSettledThreads.shelfAtom>[0]) {
+  const environments = useAtomValue(olderSettledThreads.shelfAtom(mounted));
   const shelfKey = JSON.stringify(mounted);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the requested older settled pages into the thread family registry while shown
   useEffect(() => {
@@ -72,11 +38,60 @@ export function useOlderSettledShelf(input: {
     };
   }, [shelfKey]);
 
+  const loaded = mounted.filter(({ pages }) => pages !== 0);
+  return {
+    environments,
+    loading: loaded.some(
+      ({ scope }) => environments.get(scope.environmentId)?.pages.status === "pending",
+    ),
+    failed: loaded.some(
+      ({ scope }) => environments.get(scope.environmentId)?.pages.status === "failed",
+    ),
+    retry: () => {
+      for (const { scope, pages } of loaded)
+        olderSettledThreads.retryPages(appAtomRegistry, scope, pages);
+    },
+  };
+}
+
+/**
+ * The Settled shelf for one scope when shells leave older settled threads out: which rows it may
+ * list, how many threads it holds in all, and the pages read below each environment's cut, whose
+ * rows merge into the thread list. `useOlderSettledShelfGrowth` reads the next pages.
+ */
+export function useOlderSettledShelf(input: {
+  readonly scopes: ReadonlyArray<OlderSettledScope>;
+  readonly pinnedGroupIds: readonly string[];
+  readonly groupedEnvironments: ReadonlySet<EnvironmentId>;
+  /** A collapsed shelf mounts no pages, so a reconnect reads none; expanding restores them. */
+  readonly expanded: boolean;
+  /** Rows the shelf shows; pages are read until it lists that many. */
+  readonly visibleCount: number;
+}) {
+  const scopes = sortOlderSettledScopes(input.scopes);
+  const scopeKey = JSON.stringify(scopes);
+  const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
+  const pages = requested.scopeKey === scopeKey && input.expanded ? requested.pages : NO_PAGES;
+  const shelfScopes = scopes.map((scope) => ({
+    scope,
+    pages: pages.get(scope.environmentId) ?? 0,
+  }));
+  const { environments: shelf, loading, failed, retry } = useMountedPages(shelfScopes);
+  const groupIds = [...input.pinnedGroupIds].sort();
+  const pins = useMountedPages(
+    scopes.flatMap((scope) => {
+      if (!groupIds.length || !input.groupedEnvironments.has(scope.environmentId)) return [];
+      const counts = shelf.get(scope.environmentId)?.older?.counts;
+      if (
+        !counts ||
+        (scope.projectIds && !scope.projectIds.some((id) => (counts.get(id) ?? 0) > 0))
+      )
+        return [];
+      return [{ scope: { ...scope, groupIds }, pages: "all" as const }];
+    }),
+  );
   const olderOf = (environmentId: EnvironmentId) => shelf.get(environmentId)?.older ?? null;
   const frontier = settledShelfFrontier([...shelf.values()]);
-  const loaded = mounted.filter(({ pages }) => pages > 0);
-  const status = (scope: OlderSettledScope) =>
-    (scope.groupIds ? pins : shelf).get(scope.environmentId)?.pages.status;
   return {
     environments: shelf,
     visibleCount: input.expanded ? input.visibleCount : 0,
@@ -86,13 +101,11 @@ export function useOlderSettledShelf(input: {
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount: (threads: ReadonlyArray<EnvironmentThreadShell>) =>
       unloadedOlderSettledCount({ olderSettled: olderOf, scopes, threads }),
-    loading: loaded.some(({ scope }) => status(scope) === "pending"),
-    failed: loaded.some(({ scope }) => status(scope) === "failed"),
-    retry: () => {
-      for (const { scope, pages } of loaded) {
-        olderSettledThreads.retryPages(appAtomRegistry, scope, pages);
-      }
-    },
+    loading,
+    failed,
+    retry,
+    pinsFailed: pins.failed,
+    retryPins: pins.retry,
   };
 }
 

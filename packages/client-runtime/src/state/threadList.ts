@@ -176,7 +176,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
   readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
   readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
-  readonly pinnedThreadGroupIds?: Pick<ReadonlySet<string>, "has"> | undefined;
+  readonly groupPins?: ReadonlyMap<string, { readonly orderKey: string }> | undefined;
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
@@ -239,8 +239,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
     const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
     const isSnoozed = supportsSnooze && effectiveSnoozed(thread, { now: input.now });
-    const groupPinned =
-      thread.group != null && input.pinnedThreadGroupIds?.has(thread.group.id) === true;
+    const groupPinned = thread.group != null && input.groupPins?.has(thread.group.id) === true;
     const isSettled =
       !groupPinned &&
       supportsSettlement &&
@@ -264,7 +263,7 @@ export function partitionThreadList<T extends PartitionableThread>(
   }
 
   placePinnedGroups(pinned, active);
-  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
+  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned, input.groupPins));
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)

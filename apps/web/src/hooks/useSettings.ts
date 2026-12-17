@@ -581,9 +581,8 @@ function deniedSettingsDescription(environmentLabel: string | null | undefined, 
       );
 }
 
-function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
+export function usePersistServerSettings() {
   const m = useMessages();
-  useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const persist = useAtomCommand(serverEnvironment.updateSettings, {
     label: "server settings update",
     reportFailure: false,
@@ -614,6 +613,13 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     }
     return result;
   };
+  return { persistServerSettings, environments };
+}
+
+function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
+  const m = useMessages();
+  useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const { persistServerSettings, environments } = usePersistServerSettings();
   const updateSettings = (
     patch: UnifiedSettingsPatch,
     options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },

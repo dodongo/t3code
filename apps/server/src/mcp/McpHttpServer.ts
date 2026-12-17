@@ -349,7 +349,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
-      pinnedThreadGroupIds: new Set(settings.pinnedThreadGroupIds),
+      pinnedThreadGroupIds: new Set(settings.threadGroupPins?.map((pin) => pin.id)),
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,

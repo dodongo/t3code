@@ -23,6 +23,7 @@ import {
   resolveSidebarDropTarget,
   sidebarMarkerId,
   planSidebarGroupMove,
+  planSidebarGroupPinMove,
   planSidebarThreadDrop,
   applySidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
@@ -776,6 +777,28 @@ describe("Working shelf (beta)", () => {
 
       // regression: a pinned group also lists its unpinned members, which hold no pin key. A drop
       // beside one did nothing, and a drop of one on its own row pinned it and the members above.
+      it("orders a group pin between threads without any individual pin writes", () => {
+        const target = resolveSidebarDropTarget(
+          [
+            marker("pinned-header"),
+            { kind: "group", key: "heading", section: "pinned", group: "G" },
+            { kind: "thread", key: "g", section: "pinned", group: "G" },
+            row("left", "pinned"),
+            row("right", "pinned"),
+          ],
+          "heading",
+          "left",
+        )!;
+        const orderKey = planSidebarGroupPinMove(
+          target,
+          new Map([
+            ["left", "b"],
+            ["right", "n"],
+          ]),
+        );
+        expect(orderKey !== null && orderKey > "b" && orderKey < "n").toBe(true);
+      });
+
       it("moves threads in a pinned group that has unpinned members", () => {
         const thread = (id: string, hour: number, pinOrderKey: string | null, group?: string) => ({
           id,

@@ -571,6 +571,15 @@ export function planSidebarGroupMove(input: {
   return keys && keys.map((orderKey, index) => ({ id: members[index]!, orderKey }));
 }
 
+export function planSidebarGroupPinMove(
+  target: Pick<SidebarDropTarget, "section" | "bounds">,
+  keysById: ReadonlyMap<string, string | null | undefined>,
+) {
+  return target.section === "pinned" && target.bounds
+    ? (orderKeysWithin(target.bounds, keysById, 1, "pinned")?.[0] ?? null)
+    : null;
+}
+
 export function planSidebarThreadDrop(input: {
   readonly activeKey: string;
   readonly activeSection: SidebarSection;

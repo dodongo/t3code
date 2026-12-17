@@ -556,11 +556,16 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         group: { id: moved.id, name: "Shipped" },
       });
       assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
+      const denied = yield* call({ ...laptop, threadGroups: true }, "t3_thread_group", {
+        threadId: "absent",
+        action: "pin",
+      });
+      assert.equal(failureCode(denied), "capability_denied");
       const settings = yield* ServerSettings.ServerSettingsService;
       for (const action of ["pin", "pin", "unpin"] as const) {
         const result = yield* call(agent(true), "t3_thread_group", { action });
         assert.deepEqual(result.structuredContent, { groupPinned: action === "pin" });
-        const ids = (yield* settings.getSettings).pinnedThreadGroupIds;
+        const ids = (yield* settings.getSettings).threadGroupPins?.map((pin) => pin.id);
         assert.deepEqual(ids, action === "pin" ? [moved.id] : []);
         assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
       }
