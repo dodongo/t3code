@@ -352,6 +352,19 @@ it.effect(
       const combined = yield* delegatedTaskResult(later, wake, task, getSettings);
       assert.equal(combined.text, `${changes}\n\nNew finding\n\nCheck finished`);
       assert.equal(combined.turnItemId, last.id);
+      for (const lineBreak of ["  \n", "  \r\n"]) {
+        const report = approval.replaceAll("\n", lineBreak);
+        const markdown = { ...later, turnItems: [last, answer(report, 2)] };
+        assert.equal(
+          (yield* delegatedTaskResult(markdown, wake, task, getSettings)).text,
+          "Check finished",
+        );
+        const evidence = { ...markdown, thread: { ...thread, delegationProfile: "ft-reviewer" } };
+        assert.equal(
+          (yield* delegatedTaskResult(evidence, wake, task, getSettings)).text,
+          report + "\n\nCheck finished",
+        );
+      }
       for (const other of [
         { ...later, runs: [] },
         { ...later, thread: { ...thread, delegationProfile: "worker" } },
@@ -418,7 +431,13 @@ it.effect(
     }).pipe(
       Effect.provide(
         ServerSettingsService.layerTest({
-          delegation: { profiles: { reviewer: { ...profile, reviewLoop }, worker: profile } },
+          delegation: {
+            profiles: {
+              reviewer: { ...profile, reviewLoop },
+              "ft-reviewer": { ...profile, reviewLoop },
+              worker: profile,
+            },
+          },
         }),
       ),
     );

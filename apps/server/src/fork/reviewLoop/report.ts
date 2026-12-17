@@ -11,7 +11,9 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as Effect from "effect/Effect";
 import type { ServerSettingsService } from "../../serverSettings.ts";
-import { reviewBody, reviewTaskHead } from "./hooks.ts";
+import { evidenceProfile, reviewBody, reviewTaskHead } from "./hooks.ts";
+
+export const normalizeEvidenceReport = (text: string) => text.replaceAll(/(?:  )?\r?\n/g, "\n");
 
 export const reviewHeader = (text: string) =>
   /^\s*VERDICT: (APPROVE|CHANGES)\r?\nSCORE: ([1-5])\/5\r?\nHEAD: ([0-9a-fA-F]{40})(?:\r?\n|$)/.exec(
@@ -72,7 +74,9 @@ export const delegatedTaskResult = Effect.fnUntraced(function* (
       }
       if (
         !final ||
-        reviewHeader(text)?.[3]?.toLowerCase() !== head ||
+        reviewHeader(
+          delegationProfile === evidenceProfile ? normalizeEvidenceReport(text) : text,
+        )?.[3]?.toLowerCase() !== head ||
         (yield* getSettings).delegation.profiles[delegationProfile]?.reviewLoop === undefined
       )
         return result;

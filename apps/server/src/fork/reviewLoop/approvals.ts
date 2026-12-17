@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkReadModel } from "../ReadModel.ts";
-import { reviewHeader } from "./report.ts";
+import { normalizeEvidenceReport, reviewHeader } from "./report.ts";
 import {
   DEFAULT_REVIEW_APPROVE_SCORE,
   reviewTaskHead,
@@ -92,7 +92,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const recording = /^RECORDING: ([a-f0-9]{64})$/.exec(
         latest.prompt.split(/\r?\n/, 3)[2] ?? "",
       )?.[1];
-      const report = latest.result.replaceAll(/(?:  )?\r?\n/g, "\n");
+      const report = normalizeEvidenceReport(latest.result);
       const header = reviewHeader(report);
       const score =
         delegation.profiles[evidenceProfile]?.reviewLoop?.approveScore ??
@@ -103,9 +103,10 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         Number(header[2]) < score ||
         header[3]?.toLowerCase() !== evidenceHead ||
         header.input !== report ||
-        !report
-          .slice(header[0].length)
-          .startsWith(`RECORDING: ${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n`) ||
+        !report.startsWith(
+          `RECORDING: ${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n`,
+          header[0].length,
+        ) ||
         !isTerraMax(yield* store.reviewExecution(latest.id))
       )
         return blocked;
