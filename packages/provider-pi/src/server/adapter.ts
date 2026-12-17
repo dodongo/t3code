@@ -1934,78 +1934,113 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 .trim()
             : undefined;
         const viewedImagePath = viewedImagePreviewPath(readPath);
-        const publish = (displayedTool: string, output: unknown) =>
-          node.pipe(
-            Effect.andThen(
-              emit({
-                type: "turn_item.updated",
-                driver: PI_PROVIDER,
-                turnItem: {
-                  ...shared,
-                  title: toolName,
-                  type: "dynamic_tool",
-                  ...mcpToolPresentation({ toolName: displayedTool }),
-                  toolName: displayedTool,
-                  input: args ?? {},
-                  ...(output === undefined ? {} : { output }),
-                  ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
-                },
-              }),
-            ),
-          );
-        const appAlias = recordString(details, "appAlias");
-        const appResult = recordField(details, "appResult");
-        const server = recordString(details, "server");
-        const tool = recordString(details, "tool");
-        const resourceUri = mcpAppToolResourceUri({ ui: details });
+        const output = piToolOutput(resultRecord, toolName);
+        yield* node;
+        yield* emit({
+          type: "turn_item.updated",
+          driver: PI_PROVIDER,
+          turnItem: {
+            ...shared,
+            title: toolName,
+            type: "dynamic_tool",
+            ...mcpToolPresentation({ toolName }),
+            toolName,
+            input: args ?? {},
+            ...(output === undefined ? {} : { output }),
+            ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
+          },
+        });
+        const apps = recordField(details, "apps");
         const snapshot = host.snapshotMcpApp;
         if (
           completed &&
           !isError &&
           snapshot &&
-          server &&
-          tool &&
-          appAlias &&
-          isAppResult(appResult) &&
-          isBoundedStructuredToolValue(appResult) &&
-          toolName === "mcp__codemode__" + appAlias &&
-          resourceUri?.startsWith("ui://" + encodeURIComponent(server) + "/")
+          toolName === "mcp__codemode__codemode" &&
+          Array.isArray(apps) &&
+          apps.length > 0
         ) {
-          const capture = appRequest(
-            turn.turnInput.providerThread,
-            server,
-            {
-              method: "resources/read",
-              uri: resourceUri,
-              tool,
-              appAlias,
-            },
-            isAppResource,
-          ).pipe(
-            Effect.flatMap(({ contents }) =>
-              snapshot({ threadId: turn.turnInput.threadId, server, tool, resourceUri, contents }),
-            ),
-            Effect.timeout("5 seconds"),
+          const capture = Effect.forEach(
+            apps,
+            Effect.fnUntraced(function* (app: unknown, index: number) {
+              const server = recordString(app, "server");
+              const tool = recordString(app, "tool");
+              const appAlias = recordString(app, "appAlias");
+              const appResult = recordField(app, "appResult");
+              const input = recordField(app, "args");
+              const resourceUri = mcpAppToolResourceUri({ ui: app });
+              if (
+                !server ||
+                !tool ||
+                !appAlias ||
+                !resourceUri?.startsWith("ui://" + encodeURIComponent(server) + "/") ||
+                !Predicate.isObject(input) ||
+                Array.isArray(input) ||
+                !isAppResult(appResult) ||
+                appResult.isError ||
+                !isBoundedStructuredToolValue(app)
+              )
+                return;
+              const id = toolCallId + ":app:" + index;
+              const name = server + "." + tool;
+              const reference = yield* appRequest(
+                turn.turnInput.providerThread,
+                server,
+                {
+                  method: "resources/read",
+                  uri: resourceUri,
+                  tool,
+                  appAlias,
+                },
+                isAppResource,
+              ).pipe(
+                Effect.flatMap(({ contents }) =>
+                  snapshot({
+                    threadId: turn.turnInput.threadId,
+                    server,
+                    tool,
+                    resourceUri,
+                    contents,
+                  }),
+                ),
+                Effect.timeout("5 seconds"),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.void
+                    : Effect.logWarning("Failed to capture Pi MCP app", { cause }).pipe(
+                        Effect.as(undefined),
+                      ),
+                ),
+              );
+              if (!reference) return;
+              yield* emitItemNode(
+                turn,
+                id,
+                "tool_call",
+                "completed",
+                startedAt,
+                emittedAt,
+                toolCallId,
+              );
+              yield* emit({
+                type: "turn_item.updated",
+                driver: PI_PROVIDER,
+                turnItem: {
+                  ...baseItemFields(turn, id, startedAt, emittedAt, toolCallId),
+                  status: "completed",
+                  completedAt: emittedAt,
+                  title: name,
+                  type: "dynamic_tool",
+                  ...mcpToolPresentation({ toolName: name }),
+                  toolName: name,
+                  input,
+                  output: { [MCP_APP_OUTPUT_KEY]: reference, result: appResult },
+                },
+              });
+            }),
+            { concurrency: 4, discard: true },
           );
-          const fiber: Fiber.Fiber<void> = yield* Effect.uninterruptibleMask((restore) =>
-            restore(capture).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.void
-                  : Effect.logWarning("Failed to capture Pi MCP app", { cause }).pipe(
-                      Effect.as(undefined),
-                    ),
-              ),
-              Effect.flatMap((reference) =>
-                reference
-                  ? publish(server + "." + tool, {
-                      [MCP_APP_OUTPUT_KEY]: reference,
-                      result: appResult,
-                    })
-                  : publish(toolName, piToolOutput(resultRecord, toolName)),
-              ),
-            ),
-          ).pipe(
+          const fiber: Fiber.Fiber<void> = yield* capture.pipe(
             Effect.ensuring(
               Effect.suspend(() => {
                 turn.appCaptures.delete(fiber);
@@ -2021,9 +2056,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             Effect.forkIn(scope),
           );
           turn.appCaptures.add(fiber);
-          return;
         }
-        yield* publish(toolName, piToolOutput(resultRecord, toolName));
         if (toolName === "subagent") {
           turn.usedSubagents = true;
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);

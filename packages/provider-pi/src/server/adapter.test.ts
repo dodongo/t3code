@@ -491,6 +491,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
           Sink.forEach((bytes: Uint8Array) =>
             Effect.gen(function* () {
               const request = decodeJsonLine(new TextDecoder().decode(bytes)) as PiRpcRecord;
+              allRequests.push(request);
               const data =
                 request.method === "tools/list"
                   ? [{ name: "speak", inputSchema: { type: "object" } }]
@@ -2891,59 +2892,76 @@ describe("PiAdapter", () => {
       yield* startTurn(runtime, providerThread);
       yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
-      for (const server of ["voice", "denied"]) {
-        const resourceUri = `ui://${server}/page`;
-        yield* fake.emit({
-          type: "tool_execution_end",
-          toolCallId: server,
-          toolName: "mcp__codemode__open",
-          args: {},
-          result: {
-            content: [{ type: "text", text: "ok" }],
-            structuredContent: { content: [], structuredContent: { text: "hello" } },
-            details: {
-              server,
-              tool: "open",
-              appAlias: "open",
-              resourceUri,
-              appResult: { content: [], _meta: { private: true } },
-            },
+      const app = {
+        server: "voice",
+        tool: "open",
+        appAlias: "open",
+        resourceUri: "ui://voice/page",
+        args: { text: "hello" },
+        appResult: { content: [], _meta: { private: true } },
+      };
+      const toolName = "mcp__codemode__codemode";
+      yield* fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "script",
+        toolName,
+        args: { code: "script" },
+        result: {
+          content: [{ type: "text", text: "ok" }],
+          details: {
+            apps: [
+              app,
+              { ...app, server: "denied", resourceUri: "ui://denied/page" },
+              { ...app, args: { text: "again" } },
+              { ...app, resourceUri: "ui://other/page" },
+              { ...app, appResult: { content: [], isError: true } },
+            ],
           },
-          isError: false,
-        });
-        if (server === "voice") {
-          yield* Deferred.await(blocked);
-          yield* fake.emit({
-            type: "tool_execution_start",
-            toolCallId: "next",
-            toolName: "next",
-            args: {},
-          });
-          yield* takeEvent(
-            (e) =>
-              e.type === "turn_item.updated" &&
-              e.turnItem.type === "dynamic_tool" &&
-              e.turnItem.toolName === "next",
-          );
-          yield* Deferred.succeed(release, undefined);
-        }
-        const event = yield* takeEvent(
+        },
+        isError: false,
+      });
+      const nextTool = () =>
+        takeEvent(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
         );
+      const parent = yield* nextTool();
+      if (parent.type !== "turn_item.updated" || parent.turnItem.type !== "dynamic_tool")
+        return yield* Effect.die("Expected CodeMode");
+      assert.equal(parent.turnItem.toolName, toolName);
+      assert.equal(parent.turnItem.output, "ok");
+      yield* Deferred.await(blocked);
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "next",
+        toolName: "next",
+        args: {},
+      });
+      const next = yield* nextTool();
+      assert.isTrue(next.type === "turn_item.updated" && next.turnItem.title === "next");
+      yield* Deferred.succeed(release, undefined);
+      const ids = new Set([parent.turnItem.id]);
+      const inputs = [];
+      for (let index = 0; index < 2; index++) {
+        const event = yield* nextTool();
         if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
-          return yield* Effect.die("Expected a tool");
-        if (server === "voice")
-          assert.deepInclude(event.turnItem.output, {
-            result: { content: [], _meta: { private: true } },
-          });
-        else assert.notInclude(JSON.stringify(event.turnItem.output), "private");
-        assert.deepEqual(
-          mcpAppFromToolItem(event.turnItem),
-          server === "voice"
-            ? { attachmentId: "app-html", server, tool: "open", resourceUri }
-            : undefined,
-        );
+          return yield* Effect.die("Expected an app");
+        ids.add(event.turnItem.id);
+        inputs.push(event.turnItem.input);
+        assert.equal(event.turnItem.toolName, "voice.open");
+        assert.deepInclude(event.turnItem.output, { result: app.appResult });
+        assert.deepEqual(mcpAppFromToolItem(event.turnItem), {
+          attachmentId: "app-html",
+          server: "voice",
+          tool: "open",
+          resourceUri: app.resourceUri,
+        });
       }
+      assert.equal(ids.size, 3);
+      assert.sameDeepMembers(inputs, [app.args, { text: "again" }]);
+      assert.lengthOf(
+        fake.allRequests().filter((request) => request.type === "t3_mcp_app"),
+        2,
+      );
       const apps = runtime.mcpApps!;
       const input = { providerThread, server: "voice" };
       assert.deepEqual(yield* apps.listTools(input), [
