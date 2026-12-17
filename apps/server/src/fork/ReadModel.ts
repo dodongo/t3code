@@ -159,7 +159,7 @@ export class ForkReadModel extends Context.Service<
         reviewExecution: Effect.fn("ForkReadModel.reviewExecution")(function* (id) {
           const [row] = yield* sql<{ selection: string; actual: string | null }>`
             SELECT json_extract(r.payload_json, '$.modelSelection') AS selection,
-              (SELECT json_extract(p.payload_json, '$.model')
+              (SELECT CASE WHEN p.status='completed' THEN json_extract(p.payload_json, '$.model') END
                FROM orchestration_v2_projection_provider_turns p INDEXED BY orchestration_v2_projection_provider_turns_attempt_idx
                WHERE p.run_attempt_id=json_extract(r.payload_json, '$.activeAttemptId')
                  AND p.thread_id=r.thread_id

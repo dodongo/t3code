@@ -219,6 +219,7 @@ it.effect(
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
       for (const invalid of [
+        withExecutedModelNote(report, selection.model, "other"),
         report.replace(digest, "d".repeat(64)),
         report.replace("VIEWED: PASS", ""),
         report.replace("AGENT-DEVICE: PASS", ""),
@@ -234,6 +235,9 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run()} WHERE run_id='ft-run'`;
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
       expect(yield* check()).toMatchObject(noProof);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: selection.model })}, status='failed' WHERE provider_turn_id='turn'`;
+      expect(yield* check()).toMatchObject(noProof);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET status='completed' WHERE provider_turn_id='turn'`;
       const stack = {
         instanceId: "codex-stack",
         model: "gpt-6.1-terra",

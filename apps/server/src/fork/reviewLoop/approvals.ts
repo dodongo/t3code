@@ -101,7 +101,8 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         header?.[1] !== "APPROVE" ||
         Number(header[2]) < score ||
         header[3]?.toLowerCase() !== evidenceHead ||
-        !latest.result
+        header.input !== latest.result ||
+        !header.input
           .slice(header[0].length)
           .replaceAll("\r\n", "\n")
           .startsWith(`RECORDING: ${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n`) ||
