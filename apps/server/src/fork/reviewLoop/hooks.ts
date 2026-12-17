@@ -1,10 +1,22 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ModelSelection, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
 export const DEFAULT_REVIEW_APPROVE_SCORE = 4;
+export const evidenceProfile = "ft-reviewer";
+export const isTerraMax = (selection: ModelSelection | undefined) => {
+  if (selection === undefined) return false;
+  const { instanceId, model, options } = selection;
+  const stack = instanceId === "codex-stack";
+  return (
+    (stack
+      ? model === "gpt-6.1-terra"
+      : instanceId === "pi" && model === "openai-codex/gpt-6.1-terra") &&
+    options?.find(({ id }) => id === (stack ? "reasoningEffort" : "thinking"))?.value === "max"
+  );
+};
 
 export const reviewBody = (text: string) =>
   text.replace(/^Requested model [^\r\n]+; the provider reported running [^\r\n]+\.\n\n/, "");

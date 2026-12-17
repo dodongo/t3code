@@ -32,6 +32,7 @@ export function mockReadModel(input: {
           .reverse()
           .map(({ id }) => id),
       ),
+    reviewExecution: () => Effect.undefined,
     childReviewTasks: () => Effect.succeed([]),
     finalReplies: (_, ids) =>
       Effect.succeed(ids.map((id) => input.runs.find((run) => run.id === id)?.text ?? "")),

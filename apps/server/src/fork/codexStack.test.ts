@@ -346,6 +346,13 @@ describe("codexStack", () => {
       };
       const delegatedInstructions = "delegated Stack opening";
       const child = stack?.params({ ...input, runtimePolicy: delegated, delegatedInstructions });
+      expect(
+        stack?.params({
+          ...input,
+          runtimePolicy: { ...delegated, delegationProfile: "ft-reviewer" },
+          delegatedInstructions,
+        }),
+      ).toEqual(child);
       expect(stack?.delegatedInstructionsPath).toBe(
         settings.homePath + "/delegated-instructions.md",
       );

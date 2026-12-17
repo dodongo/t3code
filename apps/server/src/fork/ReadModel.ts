@@ -1,4 +1,5 @@
 import {
+  ModelSelection,
   OrchestrationV2ProviderFailure,
   type ProviderInstanceId,
   RunId,
@@ -24,12 +25,14 @@ export interface ProfileRunOutcome {
 }
 
 interface ReviewTask {
+  readonly id: string;
   readonly profile: string;
   readonly prompt: string;
   readonly status: string;
   readonly result: string | null;
 }
 
+const decodeSelection = Schema.decodeOption(Schema.fromJsonString(ModelSelection));
 const decodeErrorItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ failure: OrchestrationV2ProviderFailure })),
 );
@@ -57,6 +60,7 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<RunId>, Error>;
+    readonly reviewExecution: (id: string) => Effect.Effect<ModelSelection | undefined, SqlError>;
     readonly childReviewTasks: (
       parent: ThreadId,
       profiles: ReadonlyArray<string>,
@@ -152,11 +156,30 @@ export class ForkReadModel extends Context.Service<
             return rows.map(({ id }) => RunId.make(id));
           },
         ),
+        reviewExecution: Effect.fn("ForkReadModel.reviewExecution")(function* (id) {
+          const [row] = yield* sql<{ selection: string; actual: string | null }>`
+            SELECT json_extract(r.payload_json, '$.modelSelection') AS selection,
+              (SELECT json_extract(p.payload_json, '$.model')
+               FROM orchestration_v2_projection_provider_turns p INDEXED BY orchestration_v2_projection_provider_turns_attempt_idx
+               WHERE p.run_attempt_id=json_extract(r.payload_json, '$.activeAttemptId')
+                 AND p.thread_id=r.thread_id
+               ORDER BY p.ordinal DESC LIMIT 1) AS actual
+            FROM orchestration_v2_projection_subagents s
+            JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx ON r.thread_id=s.child_thread_id
+            WHERE s.subagent_id=${id} AND r.status='completed' AND r.completed_at<=s.completed_at
+            ORDER BY r.ordinal DESC LIMIT 1
+          `.pipe(readOnly);
+          if (!row?.actual) return undefined;
+          const selection = decodeSelection(row.selection);
+          return Option.isSome(selection) && selection.value.model === row.actual
+            ? selection.value
+            : undefined;
+        }),
         childReviewTasks: Effect.fn("ForkReadModel.childReviewTasks")(
           function* (parent, profiles, limit) {
             if (profiles.length === 0) return [];
             return yield* sql<ReviewTask>`
-              SELECT json_extract(t.payload_json, '$.delegationProfile') AS profile,
+              SELECT s.subagent_id AS id, json_extract(t.payload_json, '$.delegationProfile') AS profile,
                 json_extract(s.payload_json, '$.prompt') AS prompt, s.status,
                 json_extract(s.payload_json, '$.result') AS result
               FROM orchestration_v2_projection_subagents s INDEXED BY orchestration_v2_projection_subagents_thread_idx

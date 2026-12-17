@@ -727,6 +727,15 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         );
         assert.equal(pinnedStack.code, "provider_unavailable");
         assert.include(pinnedStack.message, "codex-stack is not registered");
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            mainProfiles: ["ft-reviewer"],
+            profiles: { ...delegation.profiles, "ft-reviewer": worker },
+          },
+        });
+        const downgraded = yield* start({ profile: "ft-reviewer" }).pipe(Effect.flip);
+        assert.include(downgraded.message, "Terra Max");
       }).pipe(Effect.provide(serviceLayer));
     }),
   );

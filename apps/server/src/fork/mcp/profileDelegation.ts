@@ -55,7 +55,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
-import { reviewTaskHead } from "../reviewLoop/hooks.ts";
+import { reviewTaskHead, evidenceProfile, isTerraMax } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { makeDelegationRestriction } from "./agentToolGuards.ts";
@@ -359,6 +359,12 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           const candidate = yield* attempt;
           const { instanceId, model } = candidate.modelSelection;
           const { slug } = candidate;
+          if (profileName === evidenceProfile && !isTerraMax(candidate.modelSelection)) {
+            return yield* failure(
+              "model_unavailable",
+              "Functional review requires GPT-6.1 Terra Max.",
+            );
+          }
           if (
             profile.excludedModels?.some(
               (id) =>

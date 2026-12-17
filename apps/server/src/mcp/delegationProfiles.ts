@@ -144,7 +144,9 @@ export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(functi
           ? option.id === "thinking"
           : provider.driver === "claudeAgent"
             ? option.id === "effort"
-            : option.role === "reasoning"),
+            : provider.instanceId === CODEX_STACK_PROFILE_INSTANCE
+              ? option.id === "reasoningEffort"
+              : option.role === "reasoning"),
     );
     const advertisedSuffix = advertised.slug.slice(advertised.slug.lastIndexOf("-") + 1);
     const embeddedLevel =

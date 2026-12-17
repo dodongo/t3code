@@ -6,7 +6,12 @@ import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 import { reviewHeader } from "./report.ts";
-import { DEFAULT_REVIEW_APPROVE_SCORE, reviewTaskHead } from "./hooks.ts";
+import {
+  DEFAULT_REVIEW_APPROVE_SCORE,
+  reviewTaskHead,
+  evidenceProfile,
+  isTerraMax,
+} from "./hooks.ts";
 
 const recentReviewTaskLimit = 50;
 
@@ -15,9 +20,16 @@ export const layerReadModel = ForkReadModel.layer;
 export const toolkit = Toolkit.make(
   Tool.make("t3_review_approvals", {
     description:
-      "Read Git heads with a finished review council and at least one approval, without acknowledging child results.",
-    parameters: Schema.Struct({ threadId: ThreadId }),
-    success: Schema.Struct({ isChild: Schema.Boolean, approvedHeads: Schema.Array(Schema.String) }),
+      "Read code council approvals and, for evidenceHead, the independently approved recording SHA-256. Does not acknowledge child results.",
+    parameters: Schema.Struct({
+      threadId: ThreadId,
+      evidenceHead: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/))),
+    }),
+    success: Schema.Struct({
+      isChild: Schema.Boolean,
+      approvedHeads: Schema.Array(Schema.String),
+      approvedRecording: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
     dependencies: [ForkReadModel, ServerSettingsService],
@@ -29,15 +41,16 @@ export const toolkit = Toolkit.make(
 );
 
 export const handlers = McpToolAccess.toLayer(toolkit, {
-  t3_review_approvals: McpToolAccess.reads(({ threadId }) =>
+  t3_review_approvals: McpToolAccess.reads(({ threadId, evidenceHead }) =>
     Effect.gen(function* () {
       const store = yield* ForkReadModel;
       const { isDelegatedChild } = yield* store.thread(threadId);
       const settings = yield* ServerSettingsService;
       const { delegation } = yield* settings.getSettings;
-      const profiles = (delegation.mainProfiles ?? Object.keys(delegation.profiles)).filter(
+      const reviewers = (delegation.mainProfiles ?? Object.keys(delegation.profiles)).filter(
         (name) => delegation.profiles[name]?.reviewLoop !== undefined,
       );
+      const profiles = reviewers.filter((name) => name !== evidenceProfile);
       const tasks = yield* store.childReviewTasks(threadId, profiles, recentReviewTaskLimit);
       const approvedHeads: string[] = [];
       for (const [head, reviews] of Map.groupBy(tasks, (task) => reviewTaskHead(task.prompt))) {
@@ -65,7 +78,37 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         if (votes.size === profiles.length && !outcomes.has("pending") && outcomes.has("approved"))
           approvedHeads.push(head);
       }
-      return { isChild: isDelegatedChild, approvedHeads };
+      const council = { isChild: isDelegatedChild, approvedHeads };
+      if (evidenceHead === undefined) return council;
+      const blocked = { ...council, approvedRecording: null };
+      if (isDelegatedChild || !reviewers.includes(evidenceProfile)) return blocked;
+      const attempts = yield* store.childReviewTasks(
+        threadId,
+        [evidenceProfile],
+        recentReviewTaskLimit,
+      );
+      const latest = attempts.find(({ prompt }) => reviewTaskHead(prompt) === evidenceHead);
+      if (latest?.status !== "completed" || !latest.result) return blocked;
+      const recording = /^RECORDING: ([a-f0-9]{64})$/.exec(
+        latest.prompt.split(/\r?\n/, 3)[2] ?? "",
+      )?.[1];
+      const header = reviewHeader(latest.result);
+      const score =
+        delegation.profiles[evidenceProfile]?.reviewLoop?.approveScore ??
+        DEFAULT_REVIEW_APPROVE_SCORE;
+      if (
+        !recording ||
+        header?.[1] !== "APPROVE" ||
+        Number(header[2]) < score ||
+        header[3]?.toLowerCase() !== evidenceHead ||
+        !latest.result
+          .slice(header[0].length)
+          .replaceAll("\r\n", "\n")
+          .startsWith(`RECORDING: ${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n`) ||
+        !isTerraMax(yield* store.reviewExecution(latest.id))
+      )
+        return blocked;
+      return { ...council, approvedRecording: recording };
     }).pipe(
       Effect.mapError(
         (cause) =>

@@ -125,6 +125,29 @@ describe("resolveDelegationRoute", () => {
           resolveDelegationModel({ provider, model: "gpt-5.4", profile: { model } }),
         );
         assert.equal(unavailable.code, "model_unavailable");
+        const terra = "gpt-6.1-terra";
+        const native = {
+          ...gemini,
+          slug: terra,
+          capabilities: {
+            optionDescriptors: [
+              {
+                type: "select",
+                id: "reasoningEffort",
+                label: "Reasoning",
+                options: [{ id: "max", label: "Max" }],
+              },
+            ],
+          },
+        } as const;
+        assert.deepEqual(
+          yield* resolveDelegationModel({
+            provider: { ...provider, models: [native] },
+            model: terra,
+            profile: { model: `openai:openai-codex/${terra}`, options: { thinking: "max" } },
+          }),
+          { instanceId: stack, model: terra, options: [{ id: "reasoningEffort", value: "max" }] },
+        );
       }),
   );
 

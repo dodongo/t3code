@@ -20,9 +20,10 @@ const layer = Layer.mergeAll(
   layerReadModel,
   ServerSettingsService.layerTest({
     delegation: {
-      mainProfiles: ["worker", "reviewer", "reviewer-neon", "reviewer-security"],
+      mainProfiles: ["worker", "reviewer", "reviewer-neon", "reviewer-security", "ft-reviewer"],
       profiles: {
         worker: profile,
+        "ft-reviewer": { ...profile, reviewLoop },
         disabled: { ...profile, reviewLoop },
         "reviewer-security": { ...profile, reviewLoop },
         reviewer: { ...profile, reviewLoop },
@@ -193,6 +194,59 @@ it.effect(
       expect(yield* call()).toMatchObject(passed);
       yield* finish("completed", changes.replace(head, head.toUpperCase()));
       yield* task("followup", "three", "running", null);
+      const digest = "c".repeat(64);
+      const recording = `RECORDING: ${digest}`;
+      const report = `${approve}\n${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n00:04 Confirmed account page`;
+      const check = () =>
+        tools
+          .handle("t3_review_approvals", { threadId: "main", evidenceHead: head })
+          .pipe(Effect.flatMap(Stream.runCollect));
+      yield* thread("ft", "ft-reviewer");
+      yield* task("ft", "ft", "completed", report);
+      const selection = {
+        instanceId: "pi",
+        model: "openai-codex/gpt-6.1-terra",
+        options: [{ id: "thinking", value: "max" }],
+      };
+      const run = (modelSelection = selection) =>
+        JSON.stringify({ modelSelection, activeAttemptId: "ft-attempt" });
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at=${time},payload_json=json_set(payload_json,'$.prompt',${`# Task: Verify\nHEAD: ${head}\n${recording}`}) WHERE subagent_id='ft'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json) VALUES ('ft-run','ft',1,'pi','completed',${time},${time},${run()})`;
+      const noProof = [{ result: { approvedHeads: [head], approvedRecording: null } }];
+      expect(yield* check()).toMatchObject(noProof);
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id,thread_id,provider_thread_id,node_id,run_attempt_id,ordinal,status,payload_json) VALUES ('turn','ft','ft','node','ft-attempt',1,'completed',${JSON.stringify({ model: selection.model })})`;
+      expect(yield* check()).toMatchObject([
+        { result: { approvedHeads: [head], approvedRecording: digest } },
+      ]);
+      for (const invalid of [
+        report.replace(digest, "d".repeat(64)),
+        report.replace("VIEWED: PASS", ""),
+        report.replace("AGENT-DEVICE: PASS", ""),
+        report.replace("4/5", "3/5"),
+        report.replace("APPROVE", "CHANGES"),
+      ]) {
+        yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${invalid}) WHERE subagent_id='ft'`;
+        expect(yield* check()).toMatchObject(noProof);
+      }
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${report}) WHERE subagent_id='ft'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run({ ...selection, options: [{ id: "thinking", value: "xhigh" }] })} WHERE run_id='ft-run'`;
+      expect(yield* check()).toMatchObject(noProof);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run()} WHERE run_id='ft-run'`;
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
+      expect(yield* check()).toMatchObject(noProof);
+      const stack = {
+        instanceId: "codex-stack",
+        model: "gpt-6.1-terra",
+        options: [{ id: "reasoningEffort", value: "max" }],
+      };
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run(stack)} WHERE run_id='ft-run'`;
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: stack.model })} WHERE provider_turn_id='turn'`;
+      expect(yield* check()).toMatchObject([
+        { result: { approvedHeads: [head], approvedRecording: digest } },
+      ]);
+      yield* thread("ft-retry", "ft-reviewer");
+      yield* task("ft-retry", "ft-retry", "running", null);
+      expect(yield* check()).toMatchObject(noProof);
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
       const before = yield* delivery;
       expect(yield* call()).toMatchObject(passed);

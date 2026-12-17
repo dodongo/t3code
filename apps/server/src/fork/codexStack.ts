@@ -139,7 +139,7 @@ export function codexStackRoleEnvironment(
   environment: ProviderAdapterRuntimePolicy["environment"],
   deniedSkills: ProviderAdapterRuntimePolicy["deniedSkills"],
 ) {
-  const role = name?.split("-", 1)[0];
+  const role = name === "ft-reviewer" ? "reviewer" : name?.split("-", 1)[0];
   if (
     (role !== "coworker" && role !== "reviewer") ||
     environment === undefined ||
