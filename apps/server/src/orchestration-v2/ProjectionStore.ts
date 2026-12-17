@@ -13145,12 +13145,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       // GROUP BY favors the project index. Use it for project lookups, but keep global reads
       // inside the active shell index without seeking thread payloads.
       const index =
-        projectIds === undefined
-          ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
-          : sql``;
+        groupIds !== undefined
+          ? sql`INDEXED BY orchestration_v2_projection_threads_active_group_idx`
+          : projectIds === undefined
+            ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+            : sql``;
       const field = (path: string) => {
         const raw = sql.literal(`json_extract(t.payload_json, '${path}')`);
-        if (projectIds !== undefined) return raw;
+        if (path === "$.group.id") return indexedField(path);
+        if (projectIds !== undefined || groupIds !== undefined) return raw;
         // An indexed root id proves json_valid. Otherwise let json_extract handle legacy
         // payloads and raise the same error for malformed JSON.
         return sql`CASE WHEN ${indexedField("$.lineage.rootThreadId")} IS NULL
@@ -13169,7 +13172,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
-          ${groupIds === undefined ? sql`` : sql`AND json_extract(t.payload_json, '$.group.id') IN (SELECT value FROM json_each(${encodeIdList(groupIds)}))`}
+          ${groupIds === undefined ? sql`` : sql`AND ${field("$.group.id")} IS NOT NULL AND ${field("$.group.id")} IN (SELECT value FROM json_each(${encodeIdList(groupIds)}))`}
       `;
       const belowCursor =
         before.threadId === undefined
