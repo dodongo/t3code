@@ -218,7 +218,16 @@ it.effect(
       expect(yield* check()).toMatchObject([
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
+      for (const lineBreak of ["  \n", "  \r\n"]) {
+        const markdown = report.replaceAll("\n", lineBreak);
+        yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${markdown}) WHERE subagent_id='ft'`;
+        expect(yield* check()).toMatchObject([
+          { result: { approvedHeads: [head], approvedRecording: digest } },
+        ]);
+      }
       for (const invalid of [
+        report.replace("VIEWED: PASS", "VIEWED: PASS  FAIL"),
+        report.replace("AGENT-DEVICE: PASS", "AGENT-DEVICE: PASS  FAIL"),
         withExecutedModelNote(report, selection.model, "other"),
         report.replace(digest, "d".repeat(64)),
         report.replace("VIEWED: PASS", ""),

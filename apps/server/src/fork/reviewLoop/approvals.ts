@@ -92,7 +92,8 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const recording = /^RECORDING: ([a-f0-9]{64})$/.exec(
         latest.prompt.split(/\r?\n/, 3)[2] ?? "",
       )?.[1];
-      const header = reviewHeader(latest.result);
+      const report = latest.result.replaceAll(/(?:  )?\r?\n/g, "\n");
+      const header = reviewHeader(report);
       const score =
         delegation.profiles[evidenceProfile]?.reviewLoop?.approveScore ??
         DEFAULT_REVIEW_APPROVE_SCORE;
@@ -101,10 +102,9 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         header?.[1] !== "APPROVE" ||
         Number(header[2]) < score ||
         header[3]?.toLowerCase() !== evidenceHead ||
-        header.input !== latest.result ||
-        !header.input
+        header.input !== report ||
+        !report
           .slice(header[0].length)
-          .replaceAll("\r\n", "\n")
           .startsWith(`RECORDING: ${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n`) ||
         !isTerraMax(yield* store.reviewExecution(latest.id))
       )
