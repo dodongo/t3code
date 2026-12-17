@@ -42,6 +42,35 @@ describe("partitionThreadList", () => {
     expect(active.pinnedAt).toBeUndefined();
   });
 
+  it.each(["individual", "group"])(
+    "keeps a group tied with another %s pin in place when members move",
+    (kind) => {
+      const group = { id: "G", name: "Projects" };
+      const pinnedAt = "2026-04-10T11:00:00.000Z";
+      const other = {
+        ...shell("loose", null),
+        environmentId: EnvironmentId.make("env-b"),
+        pinnedAt,
+        pinOrderKey: "m",
+        group: kind === "group" ? { id: "H", name: "Other" } : null,
+      };
+      const groupPins = new Map([[group.id, { orderKey: "m" }]]);
+      if (other.group) groupPins.set(other.group.id, { orderKey: "m" });
+      const order = (pinOrderKey: string) =>
+        partitionThreadList({
+          threads: [
+            other,
+            { ...shell("z", null), group, pinnedAt, pinOrderKey: "x" },
+            { ...shell("a", null), group, pinnedAt, pinOrderKey },
+          ],
+          groupPins,
+          now: "2026-04-10T12:00:00.000Z",
+        }).pinnedThreads.map((t) => t.id);
+      expect(order("b")).toEqual(["a", "z", "loose"]);
+      expect(order("z")).toEqual(["z", "a", "loose"]);
+    },
+  );
+
   it("moves a pinned group as one block without changing member pins", () => {
     const group = { id: "projects", name: "Projects" };
     const settled = { ...shell("old", null), group, settledOverride: "settled" as const };

@@ -312,12 +312,18 @@ export function sortPinnedThreadsByOrderKey<
   );
   const ordered = [...keyed, ...keyless];
   if (!groupPins?.size) return ordered;
+  const pinnedGroupId = (thread: T) =>
+    thread.group && groupPins.has(thread.group.id) ? thread.group.id : undefined;
   const placement = (thread: T) =>
     (thread.group && groupPins.get(thread.group.id)?.orderKey) ?? keys.get(thread);
   return ordered.sort((left, right) => {
     const a = placement(left);
     const b = placement(right);
-    return a === b ? 0 : b === undefined || (a !== undefined && a < b) ? -1 : 1;
+    if (a !== b) return b === undefined || (a !== undefined && a < b) ? -1 : 1;
+    const leftGroup = pinnedGroupId(left);
+    const rightGroup = pinnedGroupId(right);
+    if (leftGroup === rightGroup) return 0;
+    return rightGroup === undefined || (leftGroup !== undefined && leftGroup < rightGroup) ? -1 : 1;
   });
 }
 
