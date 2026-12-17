@@ -3279,8 +3279,11 @@ const make = Effect.gen(function* () {
         };
       }
       const existingWorkspace = yield* delegationWorkspace.readCheckout(requestedCwd);
-      const timeLimitSeconds =
-        input.timeLimitSeconds ?? taskTimeLimitSeconds(childProfile, modelSelection);
+      const timeLimitSeconds = taskTimeLimitSeconds(
+        childProfile,
+        modelSelection,
+        input.timeLimitSeconds,
+      );
       const delegatedFirstMessage = yield* buildFirstMessage(timeLimitSeconds);
       const response = yield* profiles.dispatchDelegation({
         scope,

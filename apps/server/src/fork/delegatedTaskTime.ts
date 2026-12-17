@@ -11,14 +11,20 @@ import { ForkReadModel } from "./ReadModel.ts";
 export function taskTimeLimitSeconds(
   profile: DelegationSettings["profiles"][string] | undefined,
   { instanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
+  requestedSeconds?: number,
 ) {
-  const byModel = profile?.timeLimitMinutesByModel;
-  const stackModel = `openai-codex/${model}`;
-  const key =
-    instanceId === CODEX_STACK_PROFILE_INSTANCE && byModel && Object.hasOwn(byModel, stackModel)
-      ? stackModel
-      : model;
-  const minutes = byModel && Object.hasOwn(byModel, key) ? byModel[key] : profile?.timeLimitMinutes;
+  const modelMinutes = (limits: Readonly<Record<string, number>> | undefined) => {
+    if (!limits) return undefined;
+    const stackModel = `openai-codex/${model}`;
+    if (instanceId === CODEX_STACK_PROFILE_INSTANCE && Object.hasOwn(limits, stackModel)) {
+      return limits[stackModel];
+    }
+    return Object.hasOwn(limits, model) ? limits[model] : undefined;
+  };
+  const fixed = modelMinutes(profile?.fixedTimeLimitMinutesByModel);
+  if (fixed !== undefined) return fixed * 60;
+  if (requestedSeconds !== undefined) return requestedSeconds;
+  const minutes = modelMinutes(profile?.timeLimitMinutesByModel) ?? profile?.timeLimitMinutes;
   return minutes === undefined ? undefined : minutes * 60;
 }
 

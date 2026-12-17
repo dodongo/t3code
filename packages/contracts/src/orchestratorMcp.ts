@@ -195,7 +195,7 @@ const OrchestratorMcpDelegationTarget = Schema.StructWithRest(
 const taskTimeLimitSeconds = Schema.optional(
   PositiveInt.check(Schema.isLessThanOrEqualTo(900)).annotate({
     description:
-      "Override this local child assignment's profile deadline in seconds. Only the parent can set it. Omit for the default.",
+      "Parent only: request a time limit in seconds for a local child. Fixed model limits take precedence. Omit for default.",
   }),
 );
 

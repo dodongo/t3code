@@ -165,7 +165,15 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
 );
 
 describe("orchestrator MCP toolkit", () => {
-  const scenarios = ["profile", "fork", "launch", "linked launch", "time limits", "peer"] as const;
+  const scenarios = [
+    "profile",
+    "fork",
+    "launch",
+    "linked launch",
+    "time limits",
+    "fixed limit",
+    "peer",
+  ] as const;
   it.effect.each(scenarios)("delegate_task: %s", (scenario) =>
     Effect.gen(function* () {
       const cwd = "/repo/attached-caller-worktree";
@@ -308,7 +316,11 @@ describe("orchestrator MCP toolkit", () => {
           profile: "reviewer",
           clientRequestId: "profile-review",
         };
-        if (scenario === "time limits") {
+        if (scenario === "time limits" || scenario === "fixed limit") {
+          const fixed = scenario === "fixed limit";
+          const initialSeconds = fixed ? 900 : 215;
+          const defaultSeconds = fixed ? 900 : 90;
+          const followUpSeconds = fixed ? 900 : 240;
           const defaults = {
             model: `openai:${model}`,
             providerInstanceId: reviewer,
@@ -352,6 +364,7 @@ describe("orchestrator MCP toolkit", () => {
                   ...defaults,
                   timeLimitMinutes: 3,
                   timeLimitMinutesByModel: { [model]: 1.5 },
+                  ...(fixed ? { fixedTimeLimitMinutesByModel: { [model]: 15 } } : {}),
                 },
               },
             },
@@ -380,7 +393,7 @@ describe("orchestrator MCP toolkit", () => {
             ).pipe(Effect.map((response) => response.structuredContent));
           yield* TestClock.adjust("11 seconds");
           expect(yield* readTime()).toEqual({
-            task: { elapsedSeconds: 11, limitSeconds: 215 },
+            task: { elapsedSeconds: 11, limitSeconds: initialSeconds },
           });
           const followUp = {
             threadId: childThreadId,
@@ -394,46 +407,52 @@ describe("orchestrator MCP toolkit", () => {
           const queued = (yield* orchestrator.getThreadProjection(childThreadId)).messages.find(
             (message) => message.id === delivery.messageId,
           );
-          expect(queued?.timeLimitSeconds).toBe(90);
+          expect(queued?.timeLimitSeconds).toBe(defaultSeconds);
           expect(queued?.senderThreadId).toBe(parentThreadId);
-          expect(queued?.text).toBe(`Return your work within 90 seconds.\n\n${followUp.message}`);
+          expect(queued?.text).toBe(
+            `Return your work within ${defaultSeconds} seconds.\n\n${followUp.message}`,
+          );
           yield* TestClock.adjust("3 seconds");
           expect(yield* readTime()).toEqual({
-            task: { elapsedSeconds: 14, limitSeconds: 215 },
+            task: { elapsedSeconds: 14, limitSeconds: initialSeconds },
           });
 
           const retriedSend = yield* invoke("t3_thread_send", followUp);
           expect(yield* decodeThreadSend(retriedSend.structuredContent)).toEqual(delivery);
           yield* TestClock.adjust("1 second");
           expect(yield* readTime()).toEqual({
-            task: { elapsedSeconds: 15, limitSeconds: 215 },
+            task: { elapsedSeconds: 15, limitSeconds: initialSeconds },
           });
           const extended = { ...followUp, clientRequestId: "extended", timeLimitSeconds: 240 };
           const extension = yield* invoke("t3_thread_send", extended);
           expect(extension.isError).not.toBe(true);
-          expect(yield* readTime()).toEqual({ task: { elapsedSeconds: 15, limitSeconds: 215 } });
+          expect(yield* readTime()).toEqual({
+            task: { elapsedSeconds: 15, limitSeconds: initialSeconds },
+          });
           const { delegation } = yield* settings.getSettings;
           yield* settings.updateSettings({
             delegation: { ...delegation, timeLimit: { firstMessageText: "Changed notice." } },
           });
           yield* TestClock.adjust("1 second");
           yield* invoke("t3_thread_send", { ...extended, timeLimitSeconds: 300 });
-          expect(yield* readTime()).toEqual({ task: { elapsedSeconds: 16, limitSeconds: 215 } });
+          expect(yield* readTime()).toEqual({
+            task: { elapsedSeconds: 16, limitSeconds: initialSeconds },
+          });
           const retried = yield* invoke("delegate_task", taskOnlyRequest);
           expect(yield* decodeDelegateTaskResult(retried.structuredContent)).toEqual({
             ...spawned,
             hasPendingChildRuns: true,
           });
           const child = yield* orchestrator.getThreadProjection(localChild(spawned.childThreadId));
-          expect(child.messages.at(-1)?.timeLimitSeconds).toBe(240);
+          expect(child.messages.at(-1)?.timeLimitSeconds).toBe(followUpSeconds);
           expect(child.messages.at(-1)?.text).toBe(
-            `Return your work within 240 seconds.\n\n${followUp.message}`,
+            `Return your work within ${followUpSeconds} seconds.\n\n${followUp.message}`,
           );
           expect(child.messages.filter((message) => message.id === delivery.messageId)).toEqual([
             queued,
           ]);
           expect(child.messages.find((message) => message.role === "user")?.text).toBe(
-            `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within 215 seconds.`,
+            `${userWordsSection}Task:\n${delegatedPrompt}\n\nReturn your work within ${initialSeconds} seconds.`,
           );
           return;
         }

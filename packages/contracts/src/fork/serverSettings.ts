@@ -107,6 +107,11 @@ const DelegationProfile = rejectUnknownProfileFields(
     inheritContext: Schema.optionalKey(Schema.Boolean),
     ...reviewLoopFields,
     timeLimitMinutes: Schema.optional(timeLimitMinutes),
+    fixedTimeLimitMinutesByModel: Schema.optionalKey(
+      Schema.Record(TrimmedNonEmptyString, timeLimitMinutes).annotate({
+        description: "Minutes by selected model ID that take precedence over caller overrides.",
+      }),
+    ),
     timeLimitMinutesByModel: Schema.optionalKey(
       Schema.Record(TrimmedNonEmptyString, timeLimitMinutes).annotate({
         description:

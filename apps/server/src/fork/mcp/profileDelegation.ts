@@ -933,11 +933,13 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             ),
           )
         : undefined;
-    const timeLimitSeconds =
-      input.timeLimitSeconds ??
-      (parentSend && profile !== undefined
-        ? taskTimeLimitSeconds(delegation?.profiles[profile], target.thread.modelSelection)
-        : undefined);
+    const timeLimitSeconds = parentSend
+      ? taskTimeLimitSeconds(
+          profile === undefined ? undefined : delegation?.profiles[profile],
+          target.thread.modelSelection,
+          input.timeLimitSeconds,
+        )
+      : undefined;
     const notices: Array<string> = [];
     if (
       delegation !== undefined &&
