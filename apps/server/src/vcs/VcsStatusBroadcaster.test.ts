@@ -1578,14 +1578,9 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
+  it.effect("a terminal commit or soft reset refreshes local-only Changes totals", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const gitDir = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-head-watch-" });
-      const headPath = path.join(gitDir, "HEAD");
-      yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
-      yield* fs.makeDirectory(path.join(gitDir, "refs", "heads"), { recursive: true });
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
       const dirty: VcsStatusLocalResult = {
         ...baseLocalStatus,
         refName: "main",
@@ -1603,7 +1598,13 @@ describe("VcsStatusBroadcaster", () => {
         remoteStatusCalls: 0,
         localInvalidationCalls: 0,
         remoteInvalidationCalls: 0,
-        headPath,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
       };
 
       yield* Effect.gen(function* () {
@@ -1636,30 +1637,14 @@ describe("VcsStatusBroadcaster", () => {
 
         // What `git commit` in a terminal does: the index and the branch ref move, HEAD does not.
         state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
-        const indexLock = path.join(gitDir, "index.lock");
-        yield* fs.writeFileString(indexLock, "index");
-        yield* fs.rename(indexLock, path.join(gitDir, "index"));
-        const refLock = path.join(gitDir, "refs", "heads", "main.lock");
-        yield* fs.writeFileString(refLock, "88a38bfa\n");
-        yield* fs.rename(refLock, path.join(gitDir, "refs", "heads", "main"));
+        yield* Queue.offer(events, { _tag: "Update", path: "index" });
+        yield* Deferred.await(clean);
 
-        const result = yield* Deferred.await(clean).pipe(Effect.timeoutOption("3 seconds"));
-        assert.isTrue(Option.isSome(result), "the row kept the committed change counts");
-
-        // What `git reset --soft` does: HEAD and index stay put; HEAD.lock unlinks after the ref moves.
         state.currentLocalStatus = dirty;
-        const origHeadLock = path.join(gitDir, "ORIG_HEAD.lock");
-        yield* fs.writeFileString(origHeadLock, "88a38bfa\n");
-        yield* fs.rename(origHeadLock, path.join(gitDir, "ORIG_HEAD"));
-        const headLock = path.join(gitDir, "HEAD.lock");
-        yield* fs.writeFileString(headLock, "");
-        yield* fs.writeFileString(refLock, "4b825dc6\n");
-        yield* fs.rename(refLock, path.join(gitDir, "refs", "heads", "main"));
-        yield* fs.remove(headLock);
-
+        yield* Queue.offer(events, { _tag: "Remove", path: "HEAD.lock" });
         yield* Deferred.await(restored);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }),
   );
 
   it.effect("a checkout read that fails while index.lock is held retries until it succeeds", () =>

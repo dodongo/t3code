@@ -1,27 +1,7 @@
 [
   {
-    "file": "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx",
-    "test": "steps find matches with Mod+G and Mod+Shift+G from the find input",
-    "reason": "Fails unchanged on the clean v0.1.17-nightly.20261216.6316 tag on macOS: the test sends Control, but thread-find shortcuts use Meta on macOS."
-  },
-  {
-    "file": "apps/web/src/components/chat/useChatShortcuts.browser.test.tsx",
-    "test": "lets the find input take Mod+Shift+G before the branch picker binding",
-    "reason": "Fails unchanged on the clean v0.1.17-nightly.20261216.6316 tag on macOS: the test sends Control, but thread-find shortcuts use Meta on macOS."
-  },
-  {
-    "file": "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
-    "test": "does not rewrite a file with mixed line endings reloaded from disk",
-    "reason": "Fails on clean nightly 6386 on macOS: Control+Home leaves the caret at the end, so x appends instead of prepending."
-  },
-  {
     "file": "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
     "test": "dismisses the floating toolbar on Escape and when the file reloads from disk",
     "reason": "Intermittent on clean nightly 6386 in Chromium: the selection toolbar is absent after Shift+ArrowDown and ArrowRight in a five-repeat run."
-  },
-  {
-    "file": "apps/server/src/mcp/OrchestratorMcpService.activity.test.ts",
-    "test": "readThread preserves emoji and pages the user reply before quoted excerpts",
-    "reason": "The fork deliberately sends compact assistant citations. All three quotes fit in the 1500-character page instead of crossing its boundary."
   }
 ]

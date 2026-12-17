@@ -7,8 +7,10 @@ import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, ThreadId } from "@t3tools/contracts";
+import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -22,6 +24,7 @@ import {
   type HttpMiddleware,
 } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { DeviceServiceState } from "@dotfiles/device/schemas";
 import * as Queue from "effect/Queue";
@@ -133,7 +136,23 @@ const makeFixture = Effect.fnUntraced(function* (beforeClose: Effect.Effect<void
   const settings = new Map<string, string>([
     [config.settingsPath, '{"enableDeviceSupport":true,"enableAgentDeviceAccess":true}'],
   ]);
-  const watchEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+  let revision = 0;
+  const directory: FileSystem.File.Info = {
+    type: "Directory",
+    mode: 0o700,
+    dev: 1n,
+    size: ByteSize.bytes(0),
+    mtime: Option.none(),
+    atime: Option.none(),
+    birthtime: Option.none(),
+    ino: Option.none(),
+    nlink: Option.none(),
+    uid: Option.none(),
+    gid: Option.none(),
+    rdev: Option.none(),
+    blksize: Option.none(),
+    blocks: Option.none(),
+  };
   const files = FileSystem.makeNoop({
     exists: (path) => Effect.sync(() => settings.has(path)),
     readFileString: (path) => Effect.fromNullishOr(settings.get(path)).pipe(Effect.orDie),
@@ -143,13 +162,13 @@ const makeFixture = Effect.fnUntraced(function* (beforeClose: Effect.Effect<void
       }),
     makeDirectory: () => Effect.void,
     chmod: () => Effect.void,
-    watch: (_path, options) =>
-      Stream.unwrap(
-        Effect.sync(() => {
-          options?.onReady?.();
-          return Stream.fromQueue(watchEvents);
-        }),
-      ),
+    lstat: () => Effect.succeed(directory),
+    stat: () =>
+      Effect.sync(() => ({
+        ...directory,
+        type: "File" as const,
+        mtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(revision))),
+      })),
     remove: (path) =>
       Effect.sync(() => {
         settings.delete(path);
@@ -303,10 +322,10 @@ const makeFixture = Effect.fnUntraced(function* (beforeClose: Effect.Effect<void
     local,
     settings,
     changeSettingsFile: (value: string) =>
-      Effect.andThen(
-        Effect.sync(() => settings.set(config.settingsPath, value)),
-        Queue.offer(watchEvents, { _tag: "Update", path: config.settingsPath }),
-      ),
+      Effect.sync(() => {
+        settings.set(config.settingsPath, value);
+        revision++;
+      }),
     openMcpSession: Effect.promise(() =>
       mcp(
         new Request("http://device.test/mcp", {
@@ -586,6 +605,19 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "revokes standalone agent access on the next file revision without directory events",
+    () =>
+      Effect.gen(function* () {
+        const { options, openMcpSession, changeSettingsFile } = yield* fixture;
+        expect((yield* openMcpSession).status).toBe(200);
+        expect((yield* options.device.state).agentAccessEnabled).toBe(true);
+        yield* changeSettingsFile('{"enableDeviceSupport":true,"enableAgentDeviceAccess":false}');
+        yield* TestClock.adjust("500 millis");
+        expect((yield* options.device.state).agentAccessEnabled).toBe(false);
+      }),
+  );
+
   it.effect("keeps the settings T3 Code pushed when the file is invalid after it leaves", () =>
     Effect.gen(function* () {
       const { connect, options, openMcpSession, changeSettingsFile } = yield* fixture;
@@ -606,7 +638,7 @@ it.layer(
           yield* changeSettingsFile("{invalid");
         }),
       );
-      yield* Effect.sleep("300 millis").pipe(TestClock.withLive);
+      yield* TestClock.adjust("1 second");
       expect((yield* options.device.state).onboardingCompleted).toBe(true);
     }),
   );
@@ -619,9 +651,7 @@ it.layer(
         Effect.gen(function* () {
           yield* connect;
           yield* changeSettingsFile('{"enableDeviceSupport":false}');
-          yield* Effect.sleep("50 millis").pipe(TestClock.withLive);
           yield* TestClock.adjust("1 second");
-          yield* Effect.sleep("200 millis").pipe(TestClock.withLive);
           yield* Effect.exit(options.caller(undefined).requireDeviceAccess);
           expect((yield* options.device.state).hostStatus).not.toBe("disabled");
         }),

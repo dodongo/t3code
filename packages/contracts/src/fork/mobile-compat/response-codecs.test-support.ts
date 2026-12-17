@@ -7,7 +7,7 @@ if (pinned.release.commit !== wire.release.commit || pinned.release.tag !== wire
 }
 
 const source = pinned.source.replace(
-  /\bfrom "(effect\/[^"]+)"/g,
+  /\bfrom "(effect(?:\/[^"]+)?)"/g,
   (_match, specifier: string) => `from ${JSON.stringify(import.meta.resolve(specifier))}`,
 );
 const url = `data:text/javascript,${encodeURIComponent(source)}`;

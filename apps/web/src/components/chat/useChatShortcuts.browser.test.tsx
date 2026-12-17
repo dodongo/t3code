@@ -635,6 +635,7 @@ it("runs a custom Cmd+E binding in the composer when Find is closed", async () =
 
 it("steps an open find before the branch picker even after focus leaves the input", async () => {
   const branchOpens: string[] = [];
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   const steps: number[] = [];
   await using screen = await render(
     <ChatWithFindBar branchOpens={branchOpens} steps={steps} />,

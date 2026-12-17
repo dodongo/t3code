@@ -1637,9 +1637,13 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level && (!xhtmlHeading || hasVisibleText(child)))
+      const content = text(child);
+      if (level && (!xhtmlHeading || hasVisibleText(child))) {
         yield `${"#".repeat(Math.min(6, level))} `;
-      yield* text(child);
+        const first = content.next();
+        if (!first.done && first.value !== LINE_START) yield first.value;
+      }
+      yield* content;
       yield "\n";
     } else if (
       child.hasText &&
@@ -1875,7 +1879,7 @@ function* table(node: XmlNode): Generator<TextPart, void> {
     const skipped = row.name === "tr" ? wordSkippedColumns(row) : 0;
     for (let index = 0; index < repeat; index++) {
       if (++rowCount > 10_000) throw new Truncation("Row limit");
-      if (rowCount === 1 && !node.odtTable) yield LINE_START;
+      if (rowCount === 1) yield LINE_START;
       let column = skipped;
       let gap = skipped;
       for (const cell of cells) {
