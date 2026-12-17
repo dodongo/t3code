@@ -1933,6 +1933,7 @@ it.effect.each(["completed", "stalled"] as const)(
           layerTest({
             state,
             capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 2 * 60_000,
             maxIdlePinMs: 4 * 60_000,
             prepareCompaction: () =>
               Deferred.succeed(started, undefined).pipe(
