@@ -1684,7 +1684,6 @@ export const ServerSettings = Schema.Struct({
   defaultSidebarRowLayoutSetAt: Schema.String.check(Schema.isMaxLength(64)).pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
   ),
-  voice: forkServerSettingsFields.voice,
   environmentIcon: ForwardCompatibleNullable(EnvironmentMachineKind).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2398,7 +2397,6 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(Schema.String, Schema.Array(Schema.String)),
   ),
   defaultSidebarRowLayoutSetAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
-  voice: forkServerSettingsPatchFields.voice,
   environmentIcon: Schema.optionalKey(Schema.NullOr(EnvironmentMachineKind)),
   environmentName: Schema.optionalKey(EnvironmentName),
   defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),

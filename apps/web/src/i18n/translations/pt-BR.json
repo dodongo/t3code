@@ -2016,7 +2016,6 @@
     "”?"
   ],
   "171d2bd28d10fcc1": "Já existe uma visualização com este nome.",
-  "1729510a38d64340": "Transcrição ao vivo",
   "172bd168010e1783": "Nenhum modelo de voz corresponde.",
   "172d26ad9ab3c6e3": ["Não foi possível remover ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Entrar no ", ["agent"]],
@@ -3554,7 +3553,6 @@
   ],
   "29489e2aaa5dfbda": "Acompanhar um pull request",
   "295506a7f56f39ef": "Pausada",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "Não foi possível desativar o merge automático",
   "296de0abdaad2844": [
     "A sessão deste dispositivo em ",
@@ -4490,7 +4488,6 @@
   "33a5b339776a29de": "Publicar atividade dos agentes",
   "33b60e0f1fb5dd0a": "Atualize as preferências do relay ou desvincule o T3 Connect.",
   "33c02c55555d380f": "Faltam arquivos necessários para iniciar esta instalação. Reinstale-a para corrigir o problema.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Menu de contexto",
   "33d18dda74f6d7b3": "Cancelar merge automático da pilha",
   "33d42c9d59f5feb3": "Não foi possível salvar suas configurações. Tente novamente.",
@@ -15457,7 +15454,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Conflitos de merge com ",
     {
@@ -16706,7 +16702,6 @@
   ],
   "b2f7638eb3def111": "Se a página final em localhost não carregar, cole a URL completa dela aqui.",
   "b2fa8f0ed78a0d2f": "Pesquisar temas da comunidade",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "Não foi possível abrir o link",
   "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
   "b30df6c651944a20": "Concluir automaticamente threads mescladas",
@@ -18003,7 +17998,6 @@
   "c147bd28217fd690": "Servidor",
   "c14ef1651db95d7f": "Abrir thread",
   "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "Mover para o grupo…",
   "c15fea239e040477": "Abrir o editor de mensagens para compactar e enviar",
   "c1600e511e771dce": ["O ambiente ", ["environmentId"], " não está conectado."],

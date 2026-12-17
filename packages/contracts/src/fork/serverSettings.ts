@@ -5,7 +5,6 @@ import {
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
 } from "../providerInstance.ts";
-import { VOICE_OFF, VoiceState } from "../speech.ts";
 import { agentWorktreeFields } from "./agentWorktrees.ts";
 import { delegationInstructionFields, PolicyInstructionText } from "./delegationInstructions.ts";
 import { reviewLoopFields } from "./reviewLoop.ts";
@@ -168,7 +167,6 @@ const McpAppAllowedServers = Schema.Array(TrimmedNonEmptyString).check(Schema.is
 export const forkServerSettingsFields = {
   mcpAppAllowedServers: Schema.optionalKey(McpAppAllowedServers),
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
-  voice: VoiceState.pipe(Schema.withDecodingDefault(Effect.succeed(VOICE_OFF))),
   delegation: DelegationSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed({ providerByVendor: {}, profiles: {} })),
   ),
@@ -178,7 +176,6 @@ export const forkServerSettingsFields = {
 export const forkServerSettingsPatchFields = {
   mcpAppAllowedServers: forkServerSettingsFields.mcpAppAllowedServers,
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
-  voice: Schema.optionalKey(VoiceState),
   delegation: Schema.optionalKey(DelegationSettings),
   usageBudgetCommand: Schema.optionalKey(UsageBudgetCommand),
 };

@@ -24,7 +24,7 @@ function shouldFinishDictationOnRelease(mode: "auto" | "hold" | "toggle", elapse
 type SpeechActions = {
   available: boolean;
   state: VoiceInputState;
-  start(): Promise<unknown>;
+  start(): Promise<void>;
   stop(): Promise<void>;
   bindRecording(): { stop(): Promise<void>; cancel(): void };
   cancel(): void;
@@ -135,7 +135,7 @@ type HoldPress = {
   modifiers: string[];
   startedAt: number;
   mode: "auto" | "hold" | "toggle";
-  starting: ReturnType<SpeechActions["start"]>;
+  starting: Promise<void>;
   recording: ReturnType<SpeechActions["bindRecording"]>;
 };
 

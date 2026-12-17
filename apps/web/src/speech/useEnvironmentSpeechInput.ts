@@ -273,17 +273,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
-  const grantedPressRef = useRef<{
-    readonly owner: string;
-    readonly environmentId: EnvironmentId;
-    readonly settle: (started: boolean) => void;
-  } | null>(null);
+  const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
+    null,
+  );
   // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
   const dropGrantedPress = (owner?: string) => {
     const press = grantedPressRef.current;
     if (!press || (owner !== undefined && press.owner !== owner)) return;
     grantedPressRef.current = null;
-    press.settle(false);
+    press.settle();
   };
   const latestSetupRef = useRef(setup);
   const latest = {
@@ -579,37 +577,42 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     },
   );
 
-  const start = useStableCallback(async (): Promise<boolean> => {
+  const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
-      return false;
+      return;
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
-    if (!rawAudio && setup.downloading) {
+    if (rawAudio) {
+      if (destinationSession) await destinationSession.start(createTarget());
+      return;
+    }
+    if (setup.downloading) {
       // An inline download already reports beside the mic.
       if (!setup.inline) setSetup((current) => ({ ...current, open: true }));
-      return false;
+      return;
     }
-    if (!rawAudio && !grantId) {
+    if (!grantId) {
       if (destination.localDefaultEnvironmentId) {
         // This press is the consent: the audio stays on this machine. Recording starts once the
         // grant's session exists, and the returned promise waits for it so a held shortcut's
         // release still lands after preparation.
         const environmentId = destination.localDefaultEnvironmentId;
         dropGrantedPress();
-        return new Promise<boolean>((settle) => {
-          const press = { owner: latestRef.current.input.ownerKey, environmentId, settle };
+        await new Promise<void>((settle) => {
+          const press = { owner: latestRef.current.input.ownerKey, settle };
           grantedPressRef.current = press;
           window.setTimeout(() => {
             if (grantedPressRef.current === press) dropGrantedPress();
           }, GRANT_RESUME_WINDOW_MS);
           chooseAudioDestination({ kind: "environment", environmentId });
         });
+        return;
       }
       if (destination.offerFirstRunSetup && latestRef.current.input.offerSetup !== false)
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
-      return false;
+      return;
     }
-    if (!destinationSession) return false;
-    if (!rawAudio && rawAudioChoice === null && input.acceptsAudio) {
+    if (!destinationSession) return;
+    if (rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
       toastManager.add({
         type: "info",
@@ -621,15 +624,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         },
       });
     }
-    const owner = latestRef.current.input.ownerKey;
-    if (voiceInputBlocksSubmission(destinationSession.state)) return false;
-    if (rawAudio || onDevice || cloudProvider) {
-      await destinationSession.start(createTarget());
-      const started = destinationSession.getSnapshot();
-      return started.target?.ownerKey === owner && started.state.phase === "recording";
-    }
-    if (!prepared) return false;
     const request = ++startRequestRef.current;
+    const owner = latestRef.current.input.ownerKey;
+    if (onDevice || cloudProvider) {
+      await destinationSession.start(createTarget());
+      return;
+    }
+    if (!prepared) return;
     setSetup(INITIAL_SETUP);
     const stillCurrent = () =>
       request === startRequestRef.current &&
@@ -667,31 +668,23 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
         return null;
       });
-      if (!probeCurrent() || !latestStatus) return false;
+      if (!probeCurrent() || !latestStatus) return;
       await handleStatus(latestStatus);
       if (!latestStatus.supported || latestStatus.state === "missing-model" || !probeCurrent())
-        return false;
+        return;
     }
 
-    if (voiceInputBlocksSubmission(destinationSession.state)) return false;
     await destinationSession.start(
       createTarget(),
       (latestStatus) => void handleStatus(latestStatus),
     );
-    const started = destinationSession.getSnapshot();
-    return started.target?.ownerKey === owner && started.state.phase === "recording";
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
   useEffect(() => {
     const press = grantedPressRef.current;
     if (!press) return;
-    const canResume =
-      press.owner === input.ownerKey &&
-      press.environmentId ===
-        (destination.environmentId ?? destination.localDefaultEnvironmentId) &&
-      !input.disabled &&
-      !rawAudio;
+    const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
     // The status probe decides between recording and the model download, so the press waits for it.
     if (
       canResume &&
@@ -699,13 +692,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     )
       return;
     grantedPressRef.current = null;
-    if (canResume) void start().then(press.settle, () => press.settle(false));
-    else press.settle(false);
+    if (canResume) void start().finally(press.settle);
+    else press.settle();
   }, [
     grantId,
     destinationSession,
-    destination.environmentId,
-    destination.localDefaultEnvironmentId,
     prepared,
     status,
     input.ownerKey,
@@ -730,7 +721,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof AudioWorkletNode !== "undefined",
-    hasDestination: grantId !== null,
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,

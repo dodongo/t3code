@@ -2000,7 +2000,6 @@
     "”?"
   ],
   "171d2bd28d10fcc1": "A view with this name already exists.",
-  "1729510a38d64340": "Live transcription",
   "172bd168010e1783": "No speech model matches.",
   "172d26ad9ab3c6e3": ["Could not remove ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Sign in to ", ["agent"]],
@@ -3514,7 +3513,6 @@
   ],
   "29489e2aaa5dfbda": "Watch a pull request",
   "295506a7f56f39ef": "Paused",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "Could not turn off auto-merge",
   "296de0abdaad2844": [
     "This device's session on ",
@@ -4451,7 +4449,6 @@
   "33a5b339776a29de": "Publish agent activity",
   "33b60e0f1fb5dd0a": "Update relay preferences or unlink T3 Connect.",
   "33c02c55555d380f": "This installation is missing files it needs to start. Reinstall it to fix it.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Context menu",
   "33d18dda74f6d7b3": "Cancel stack auto-merge",
   "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
@@ -15271,7 +15268,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Merge conflicts with ",
     {
@@ -16493,7 +16489,6 @@
   ],
   "b2f7638eb3def111": "If the final localhost page does not load, paste its full URL here.",
   "b2fa8f0ed78a0d2f": "Search community themes",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "Could not open the link",
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
   "b30df6c651944a20": "Auto-settle merged threads",
@@ -17764,7 +17759,6 @@
   "c147bd28217fd690": "Server",
   "c14ef1651db95d7f": "Open thread",
   "c153f5c952ec25fd": [["count"], " machines need attention"],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "Move to group…",
   "c15fea239e040477": "Open composer to compact and send",
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],

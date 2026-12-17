@@ -177,8 +177,6 @@ import type { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
-import { setVoiceThread, voiceThreadAtom } from "../../speech/voiceReplies";
-import { markSpokenReply } from "../../speech/voiceReplies.logic";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
@@ -1187,24 +1185,13 @@ export function useComposerSend(input: ComposerSendInput) {
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
-    const voiceThread = appAtomRegistry.get(voiceThreadAtom);
-    const spokenReply = voiceThread?.threadId === threadIdForSend;
-    if (spokenReply && voiceThread.environmentId !== environmentId)
-      void setVoiceThread(
-        appAtomRegistry,
-        { environmentId, threadId: threadIdForSend },
-        voiceThread.mode,
-      );
-    const outgoingMessageText = markSpokenReply(
-      formatOutgoingPrompt({
-        provider: ctxSelectedProvider,
-        model: ctxSelectedModel,
-        models: ctxSelectedProviderModels,
-        effort: ctxSelectedPromptEffort,
-        text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-      }),
-      spokenReply,
-    );
+    const outgoingMessageText = formatOutgoingPrompt({
+      provider: ctxSelectedProvider,
+      model: ctxSelectedModel,
+      models: ctxSelectedProviderModels,
+      effort: ctxSelectedPromptEffort,
+      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+    });
     if (
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false

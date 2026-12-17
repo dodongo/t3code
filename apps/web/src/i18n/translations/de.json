@@ -2016,7 +2016,6 @@
     "“ entfernen?"
   ],
   "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
-  "1729510a38d64340": "Live-Transkription",
   "172bd168010e1783": "Kein Sprachmodell passt.",
   "172d26ad9ab3c6e3": [["path"], " konnte nicht entfernt werden. ", ["message"]],
   "173661b658bcef5b": ["Bei ", ["agent"], " anmelden"],
@@ -3542,7 +3541,6 @@
   ],
   "29489e2aaa5dfbda": "Pull Request beobachten",
   "295506a7f56f39ef": "Pausiert",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "Auto-Merge konnte nicht deaktiviert werden",
   "296de0abdaad2844": [
     "Die Sitzung dieses Geräts auf ",
@@ -4484,7 +4482,6 @@
   "33a5b339776a29de": "Agentenaktivität veröffentlichen",
   "33b60e0f1fb5dd0a": "Relay-Einstellungen ändern oder T3 Connect trennen.",
   "33c02c55555d380f": "Dieser Installation fehlen Dateien, die zum Starten benötigt werden. Installiere sie erneut, um das Problem zu beheben.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Kontextmenü",
   "33d18dda74f6d7b3": "Auto-Merge für Stack abbrechen",
   "33d42c9d59f5feb3": "Deine Einstellungen konnten nicht gespeichert werden. Versuche es erneut.",
@@ -15467,7 +15464,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Merge-Konflikte mit ",
     {
@@ -16737,7 +16733,6 @@
   ],
   "b2f7638eb3def111": "Falls die abschließende localhost-Seite nicht lädt, füge hier ihre vollständige URL ein.",
   "b2fa8f0ed78a0d2f": "Community-Designs durchsuchen",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "Der Link konnte nicht geöffnet werden",
   "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
   "b30df6c651944a20": "Gemergte Threads automatisch erledigen",
@@ -18043,7 +18038,6 @@
   "c147bd28217fd690": "Server",
   "c14ef1651db95d7f": "Thread öffnen",
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "In Gruppe verschieben…",
   "c15fea239e040477": "Eingabefeld öffnen, um zu komprimieren und zu senden",
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],

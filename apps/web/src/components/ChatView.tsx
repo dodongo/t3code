@@ -441,8 +441,6 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { changeVoiceMode, threadVoiceMode, voiceThreadAtom } from "../speech/voiceReplies";
-import { nextShortcutVoiceMode } from "../speech/voiceReplies.logic";
 import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
@@ -3312,16 +3310,6 @@ export default function ChatView(props: ChatViewProps) {
       },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
-      },
-      "voice.cycle": ({ event }) => {
-        if (event.repeat) return;
-        const mode = threadVoiceMode(appAtomRegistry.get(voiceThreadAtom), routeThreadRef);
-        void changeVoiceMode(appAtomRegistry, routeThreadRef, nextShortcutVoiceMode(mode));
-      },
-      "voice.off": ({ event }) => {
-        if (appAtomRegistry.get(voiceThreadAtom) === null) return false;
-        if (event.repeat) return;
-        void changeVoiceMode(appAtomRegistry, routeThreadRef, "off");
       },
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)

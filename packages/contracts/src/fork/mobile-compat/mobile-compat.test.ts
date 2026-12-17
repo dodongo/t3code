@@ -22,8 +22,6 @@ const encodeSecretError = Schema.encodeSync(contracts.SecretRequestError);
 const decodePinnedSecretError = Schema.decodeUnknownSync(pinnedSecrets.SecretRequestError);
 
 const forwardCompatibleKeybindingCommands = [
-  "voice.cycle",
-  "voice.off",
   "composer.sendAndNextThread",
   "thread.popout",
   "chat.citeSelection",
@@ -429,8 +427,6 @@ it("lets stable mobile drop unknown keybinding commands without rejecting config
     modKey: false,
   };
   const rules = [
-    { command: "voice.cycle", shortcut },
-    { command: "voice.off", shortcut },
     { command: "composer.sendAndNextThread", shortcut },
     { command: "thread.popout", shortcut },
     { command: "chat.citeSelection", shortcut },

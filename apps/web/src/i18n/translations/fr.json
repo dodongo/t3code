@@ -2036,7 +2036,6 @@
     " » ?"
   ],
   "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
-  "1729510a38d64340": "Transcription en direct",
   "172bd168010e1783": "Aucun modèle vocal ne correspond.",
   "172d26ad9ab3c6e3": ["Impossible de supprimer ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Se connecter à ", ["agent"]],
@@ -3567,7 +3566,6 @@
   ],
   "29489e2aaa5dfbda": "Suivre une pull request",
   "295506a7f56f39ef": "En pause",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "Impossible de désactiver la fusion automatique",
   "296de0abdaad2844": [
     "La session de cet appareil sur ",
@@ -4509,7 +4507,6 @@
   "33a5b339776a29de": "Publier l’activité des agents",
   "33b60e0f1fb5dd0a": "Modifier les préférences du relais ou dissocier T3 Connect.",
   "33c02c55555d380f": "Il manque à cette installation des fichiers nécessaires à son démarrage. Réinstallez-la pour résoudre le problème.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Menu contextuel",
   "33d18dda74f6d7b3": "Annuler la fusion automatique de la pile",
   "33d42c9d59f5feb3": "Impossible d’enregistrer vos paramètres. Réessayez.",
@@ -15512,7 +15509,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Conflits de fusion avec ",
     {
@@ -16776,7 +16772,6 @@
   ],
   "b2f7638eb3def111": "Si la dernière page localhost ne se charge pas, collez son URL complète ici.",
   "b2fa8f0ed78a0d2f": "Rechercher des thèmes communautaires",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "Impossible d’ouvrir le lien",
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "b30df6c651944a20": "Clore automatiquement les fils fusionnés",
@@ -18074,7 +18069,6 @@
   "c147bd28217fd690": "Serveur",
   "c14ef1651db95d7f": "Ouvrir le fil",
   "c153f5c952ec25fd": [["count"], " machines demandent votre attention"],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "Déplacer vers un groupe…",
   "c15fea239e040477": "Ouvrir la zone de saisie pour compacter et envoyer",
   "c1600e511e771dce": ["L’environnement ", ["environmentId"], " n’est pas connecté."],

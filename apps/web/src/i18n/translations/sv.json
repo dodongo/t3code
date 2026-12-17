@@ -2001,7 +2001,6 @@
     "”?"
   ],
   "171d2bd28d10fcc1": "Det finns redan en vy med det här namnet.",
-  "1729510a38d64340": "Live-transkribering",
   "172bd168010e1783": "Ingen talmodell matchar.",
   "172d26ad9ab3c6e3": ["Kunde inte ta bort ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Logga in på ", ["agent"]],
@@ -3535,7 +3534,6 @@
   ],
   "29489e2aaa5dfbda": "Bevaka en pull request",
   "295506a7f56f39ef": "Pausad",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "Kunde inte inaktivera automatisk merge",
   "296de0abdaad2844": [
     "Den här enhetens session på ",
@@ -4475,7 +4473,6 @@
   "33a5b339776a29de": "Publicera agentaktivitet",
   "33b60e0f1fb5dd0a": "Ändra reläinställningar eller koppla från T3 Connect.",
   "33c02c55555d380f": "Den här installationen saknar filer som behövs för att starta. Installera om den för att åtgärda problemet.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Snabbmeny",
   "33d18dda74f6d7b3": "Avbryt automatisk merge för stacken",
   "33d42c9d59f5feb3": "Dina inställningar kunde inte sparas. Försök igen.",
@@ -15352,7 +15349,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Merge-konflikter med ",
     {
@@ -16580,7 +16576,6 @@
   ],
   "b2f7638eb3def111": "Om den sista localhost-sidan inte laddas klistrar du in dess fullständiga URL här.",
   "b2fa8f0ed78a0d2f": "Sök teman från communityn",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "Kunde inte öppna länken",
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
   "b30df6c651944a20": "Markera mergade trådar som klara automatiskt",
@@ -17872,7 +17867,6 @@
   "c147bd28217fd690": "Server",
   "c14ef1651db95d7f": "Öppna tråd",
   "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "Flytta till grupp…",
   "c15fea239e040477": "Öppna inmatningsfältet för att komprimera och skicka",
   "c1600e511e771dce": ["Miljön ", ["environmentId"], " är inte ansluten."],

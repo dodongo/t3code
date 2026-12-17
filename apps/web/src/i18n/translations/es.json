@@ -2018,7 +2018,6 @@
     "»?"
   ],
   "171d2bd28d10fcc1": "Ya existe una vista con este nombre.",
-  "1729510a38d64340": "Transcripción en directo",
   "172bd168010e1783": "Ningún modelo de voz coincide.",
   "172d26ad9ab3c6e3": ["No se pudo quitar ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Iniciar sesión en ", ["agent"]],
@@ -3547,7 +3546,6 @@
   ],
   "29489e2aaa5dfbda": "Seguir una pull request",
   "295506a7f56f39ef": "En pausa",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "No se pudo desactivar la fusión automática",
   "296de0abdaad2844": [
     "La sesión de este dispositivo en ",
@@ -4494,7 +4492,6 @@
   "33a5b339776a29de": "Publicar la actividad de los agentes",
   "33b60e0f1fb5dd0a": "Cambia las preferencias del relé o desvincula T3 Connect.",
   "33c02c55555d380f": "A esta instalación le faltan archivos necesarios para iniciarse. Reinstálala para solucionar el problema.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Menú contextual",
   "33d18dda74f6d7b3": "Cancelar la fusión automática de la pila",
   "33d42c9d59f5feb3": "No se pudieron guardar tus ajustes. Vuelve a intentarlo.",
@@ -15454,7 +15451,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Conflictos de fusión con ",
     {
@@ -16712,7 +16708,6 @@
   ],
   "b2f7638eb3def111": "Si la última página de localhost no carga, pega aquí su URL completa.",
   "b2fa8f0ed78a0d2f": "Buscar temas de la comunidad",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "No se pudo abrir el enlace",
   "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",
   "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
@@ -18015,7 +18010,6 @@
   "c147bd28217fd690": "Servidor",
   "c14ef1651db95d7f": "Abrir hilo",
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "Mover a un grupo…",
   "c15fea239e040477": "Abrir el cuadro de mensaje para compactar y enviar",
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],

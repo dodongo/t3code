@@ -307,7 +307,6 @@ it("tests the selected model after download and preserves its transcript across 
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
           available: true,
-          hasDestination: true,
           rawAudio: false,
           status,
           transcriptionEnvironmentId: target.environmentId,
@@ -337,7 +336,6 @@ it("tests the selected model after download and preserves its transcript across 
           freezesEditor: false,
           start: async () => {
             input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
-            return true;
           },
           submitAfterDictation: () => {},
           stop: async () => {},
@@ -473,7 +471,6 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
           const [state, setState] = useState<VoiceInputState>(idle);
           return {
             available: true,
-            hasDestination: true,
             rawAudio: false,
             status,
             transcriptionEnvironmentId: target.environmentId,
@@ -501,10 +498,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             busyElsewhere: false,
             blocksSubmission: false,
             freezesEditor: false,
-            start: async () => {
-              setState(silent);
-              return true;
-            },
+            start: async () => setState(silent),
             submitAfterDictation: () => {},
             stop: async () => {},
             prewarm: () => {},

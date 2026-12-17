@@ -118,7 +118,6 @@ describe("delegation profiles", () => {
 describe("fork server settings", () => {
   it("decodes defaults without adding them to a patch", () => {
     expect(decodeServerSettings({})).toMatchObject({
-      voice: { mode: "off", threadId: null, setAt: "" },
       delegation: { profiles: {}, providerByVendor: {} },
       usageBudgetCommand: [],
     });
@@ -133,17 +132,13 @@ describe("fork server settings", () => {
     expect(decodeServerSettingsPatch(input).delegation).not.toHaveProperty("idleCheck");
   });
 
-  it("round-trips voice and usage budget settings and patches", () => {
+  it("round-trips usage budget settings and patches", () => {
     const fields = {
-      voice: { mode: "oneWay", threadId: "thread:voice", setAt: "2026-10-01T00:00:00.000Z" },
       usageBudgetCommand: ["budget", "--json"],
     };
     expect(encodeServerSettings(decodeServerSettings(fields))).toMatchObject(fields);
     expect(encodeServerSettingsPatch(decodeServerSettingsPatch(fields))).toEqual(fields);
-    for (const invalid of [
-      { voice: { ...fields.voice, mode: "auto" } },
-      { usageBudgetCommand: [""] },
-    ]) {
+    for (const invalid of [{ usageBudgetCommand: [""] }]) {
       expect(() => decodeServerSettings(invalid)).toThrow();
       expect(() => decodeServerSettingsPatch(invalid)).toThrow();
     }

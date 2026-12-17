@@ -2145,7 +2145,6 @@
     "”?"
   ],
   "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
-  "1729510a38d64340": "Transkrypcja na żywo",
   "172bd168010e1783": "Żaden model mowy nie pasuje.",
   "172d26ad9ab3c6e3": ["Nie udało się usunąć ", ["path"], ". ", ["message"]],
   "173661b658bcef5b": ["Zaloguj się do ", ["agent"]],
@@ -3763,7 +3762,6 @@
   ],
   "29489e2aaa5dfbda": "Obserwuj pull request",
   "295506a7f56f39ef": "Wstrzymane",
-  "29669f4f7d5721d6": "Voice mode could not be saved",
   "296b1f443c82bfd8": "Nie udało się wyłączyć automatycznego scalania",
   "296de0abdaad2844": [
     "Sesja tego urządzenia na ",
@@ -4736,7 +4734,6 @@
   "33a5b339776a29de": "Publikuj aktywność agenta",
   "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie T3 Connect.",
   "33c02c55555d380f": "W tej instalacji brakuje plików potrzebnych do uruchomienia. Zainstaluj ją ponownie, aby rozwiązać problem.",
-  "33cc39ab18f3f4f3": "Voice replies failed",
   "33d049d4935616a6": "Menu kontekstowe",
   "33d18dda74f6d7b3": "Anuluj automatyczne scalanie stacku",
   "33d42c9d59f5feb3": "Nie udało się zapisać ustawień. Spróbuj ponownie.",
@@ -16461,7 +16458,6 @@
       }
     ]
   ],
-  "a6e683a619cd53d4": "Two-way voice stopped listening",
   "a6ec8d86cc659ddc": [
     "Scalenie koliduje z ",
     {
@@ -17857,7 +17853,6 @@
   ],
   "b2f7638eb3def111": "Jeśli końcowa strona localhost się nie ładuje, wklej jej pełny adres URL tutaj.",
   "b2fa8f0ed78a0d2f": "Szukaj motywów społeczności",
-  "b2fe96535430aeaf": "Voice: Turn Off",
   "b3036052b23a9f21": "Nie udało się otworzyć linku",
   "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Pójdzie z każdą odpowiedzią, którą wybierzesz.",
   "b30df6c651944a20": "Automatyczne dokańczanie scalonych wątków",
@@ -19272,7 +19267,6 @@
       }
     ]
   ],
-  "c15e285ccca6cbe1": "Voice: Switch One-Way and Two-Way",
   "c15e52da0ef2e91b": "Przenieś do grupy…",
   "c15fea239e040477": "Otwórz kompozytor, aby skompaktować i wysłać",
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],

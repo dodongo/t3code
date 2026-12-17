@@ -4,8 +4,6 @@ import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import * as CuHandlers from "../../mcp/toolkits/cu/handlers.ts";
 import { CuToolkit } from "../../mcp/toolkits/cu/tools.ts";
 import * as CuaDriver from "../../mcp/toolkits/cu/cuaDriver.ts";
-import { VoiceToolkit } from "../../mcp/toolkits/voice/tools.ts";
-import * as VoiceHandlers from "../../mcp/toolkits/voice/handlers.ts";
 import * as ReviewApprovals from "../reviewLoop/approvals.ts";
 import { layerFill, PreviewFillToolkit } from "./previewFill.ts";
 import * as ThreadPrune from "../threadPrune/toolkit.ts";
@@ -17,7 +15,6 @@ export const registrations = (register: typeof toolkitRegistration) => ({
   previewFill: register(PreviewFillToolkit, layerFill).pipe(
     Layer.provide(OrchestratorMcpService.layer),
   ),
-  voice: register(VoiceToolkit, VoiceHandlers.layer),
   cu: register(CuToolkit, CuHandlers.layer).pipe(
     Layer.provide(OrchestratorMcpService.layer),
     Layer.provide(CuaDriver.layerLive),
