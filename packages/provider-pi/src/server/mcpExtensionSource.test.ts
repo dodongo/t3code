@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import * as NodeURL from "node:url";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 
 import {
   PI_T3_COMPACTION_EXTENSION_SOURCE,
@@ -165,67 +165,6 @@ describe("Pi Code Mode apps", () => {
       assert.isTrue(bridge.tools.some((tool) => tool.name === "mcp__t3-code__preview_snapshot"));
     },
   );
-  it.each(["metadata", "refresh", "removal"])("handles app %s", async (scenario) => {
-    const name = "mcp__codemode__open";
-    const result = { content: [], _meta: { token: "ui-only" } };
-    let uri = "ui://voice/v1";
-    const bridge = await loadMcpBridge({
-      modern: true,
-      activatesOnRegistration: true,
-      appClient: {
-        listTools: async () =>
-          uri
-            ? [
-                {
-                  name: "open",
-                  inputSchema: { type: "object" },
-                  _meta: { ui: { resourceUri: uri }, "codemode/appToolNames": { open: "open" } },
-                },
-              ]
-            : [],
-        callTool: async () => result,
-      },
-    });
-    bridge.restoreActiveTools(["mcp__codemode__codemode"]);
-    const discover = () => bridge.appStart!({ systemPrompt: "" }, { ui: { notify: assert.fail } });
-    await discover();
-    const original = bridge.tools.find((tool) => tool.name === name)!;
-    if (scenario === "metadata") {
-      const output = await original.execute("call", {});
-      assert.notInclude(JSON.stringify([output.content, output.structuredContent]), "ui-only");
-      assert.deepInclude(output, {
-        details: {
-          server: "voice",
-          tool: "open",
-          resourceUri: uri,
-          appAlias: "open",
-          appResult: result,
-        },
-      });
-      return;
-    }
-    if (scenario === "removal") {
-      uri = "";
-      await discover();
-      assert.notInclude(bridge.declaredTools(), name);
-      uri = "ui://voice/v1";
-    } else {
-      uri = "ui://voice/v2";
-      await expect(original.execute("stale", {})).rejects.toThrow(/app changed/);
-    }
-    await discover();
-    assert.include(bridge.declaredTools(), name);
-    assert.deepInclude(await bridge.callModelTool(name, {}), {
-      details: {
-        server: "voice",
-        tool: "open",
-        resourceUri: uri,
-        appAlias: "open",
-        appResult: result,
-      },
-    });
-  });
-
   it("shares discovery for simultaneous app requests and limits work per pipe", async () => {
     let listings = 0;
     const bridge = await loadMcpBridge({
@@ -274,40 +213,40 @@ describe("Pi Code Mode apps", () => {
     );
   });
 
-  it("scopes app actions to the local names of the launching server", async () => {
+  it("lists apps lazily without model aliases and scopes app actions to the launching server", async () => {
     const uri = "ui://voice/ui%3A%2F%2Fvoice%2Fplayer";
     const calls: string[] = [];
-    let discovered = false;
+    let listings = 0;
     const names = { open: "voice__open", speak: "voice__speak", secret: "secret" };
     const bridge = await loadMcpBridge({
       modern: true,
       activatesOnRegistration: true,
       appClient: {
-        listTools: async () =>
-          !discovered
-            ? []
-            : [
-                { name: "codemode" },
-                ...Object.entries(names).map(([local, name]) => ({
-                  name,
-                  inputSchema: { type: "object" },
-                  _meta: {
-                    "codemode/appToolNames": names,
-                    ui:
-                      local === "open"
-                        ? { resourceUri: uri }
-                        : { visibility: [local === "secret" ? "model" : "app"] },
-                  },
-                })),
-                {
-                  name: "other",
-                  inputSchema: { type: "object" },
-                  _meta: {
-                    "codemode/appToolNames": { other: "other" },
-                    ui: { resourceUri: "ui://other/page" },
-                  },
-                },
-              ],
+        listTools: async () => {
+          listings++;
+          return [
+            { name: "codemode" },
+            ...Object.entries(names).map(([local, name]) => ({
+              name,
+              inputSchema: { type: "object" },
+              _meta: {
+                "codemode/appToolNames": names,
+                ui:
+                  local === "open"
+                    ? { resourceUri: uri }
+                    : { visibility: [local === "secret" ? "model" : "app"] },
+              },
+            })),
+            {
+              name: "other",
+              inputSchema: { type: "object" },
+              _meta: {
+                "codemode/appToolNames": { other: "other" },
+                ui: { resourceUri: "ui://other/page" },
+              },
+            },
+          ];
+        },
         callTool: async (name: string) => {
           calls.push(name);
           return {
@@ -319,29 +258,58 @@ describe("Pi Code Mode apps", () => {
         readResource: async (resource: string) => ({ contents: [{ uri: resource }] }),
       },
     });
-    await bridge.appStart!({ systemPrompt: "" }, { ui: { notify: assert.fail } });
-    assert.notInclude(bridge.declaredTools(), "mcp__codemode__voice__open");
+    const event = { systemPrompt: "" };
+    const ctx = {
+      model: { api: "openai-completions" },
+      ui: { notify: assert.fail },
+      isProjectTrusted: () => true,
+    };
     bridge.restoreActiveTools(["mcp__codemode__codemode"]);
-    await bridge.appStart!({ systemPrompt: "" }, { ui: { notify: assert.fail } });
-    assert.notInclude(bridge.declaredTools(), "mcp__codemode__voice__open");
-    discovered = true;
-    await bridge.appStart!({ systemPrompt: "" }, { ui: { notify: assert.fail } });
-    assert.include(bridge.declaredTools(), "mcp__codemode__voice__open");
-    assert.notInclude(bridge.declaredTools(), "mcp__codemode__voice__speak");
-    assert.notInclude(bridge.callableTools(), "mcp__codemode__voice__open");
-    const result = await bridge.callModelTool("mcp__codemode__voice__open", {});
-    assert.deepEqual(result.structuredContent, {
-      content: [{ type: "text", text: "ok" }],
-      structuredContent: { text: "hello" },
+    await bridge.startTurn(event, ctx);
+    assert.equal(listings, 0);
+    const listing = await bridge.requestApp({ id: "list", server: "voice", method: "tools/list" });
+    assert.deepInclude(listing, {
+      success: true,
+      data: [
+        { name: "open", inputSchema: { type: "object" }, _meta: { ui: { resourceUri: uri } } },
+        { name: "speak", inputSchema: { type: "object" }, _meta: { ui: { visibility: ["app"] } } },
+        {
+          name: "secret",
+          inputSchema: { type: "object" },
+          _meta: { ui: { visibility: ["model"] } },
+        },
+      ],
     });
+    const switched = { ...ctx, model: { api: "anthropic-messages" } };
+    await bridge.handlers.get("model_select")!(event, switched);
+    await bridge.startTurn(event, switched);
+    assert.equal(listings, 1);
+    for (const alias of Object.values(names)) {
+      const directName = "mcp__codemode__" + alias;
+      assert.notInclude(
+        bridge.tools.map((tool) => tool.name),
+        directName,
+      );
+      assert.notInclude(bridge.declaredTools(), directName);
+      assert.notInclude(bridge.callableTools(), directName);
+      assert.isTrue((await bridge.callModelTool(directName, {})).isError);
+    }
     const request = (method: string, args = {}) =>
       bridge.requestApp({ id: "a", server: "voice", method, ...args });
-    assert.deepInclude(await request("resources/read", { uri }), {
-      success: true,
-      data: { contents: [{ uri }] },
-    });
+    assert.deepInclude(
+      await request("resources/read", { uri, tool: "open", appAlias: names.open }),
+      {
+        success: true,
+        data: { contents: [{ uri }] },
+      },
+    );
     assert.deepInclude(await request("tools/call", { tool: "speak", arguments: {} }), {
       success: true,
+      data: {
+        content: [{ type: "text", text: "ok" }],
+        structuredContent: { text: "hello" },
+        _meta: { private: true },
+      },
     });
     for (const tool of ["other", "secret", "codemode", "voice__speak"]) {
       assert.deepInclude(await request("tools/call", { tool }), { success: false });
@@ -352,7 +320,7 @@ describe("Pi Code Mode apps", () => {
     assert.deepInclude(await request("resources/read", { uri, tool: "open", appAlias: "other" }), {
       success: false,
     });
-    assert.deepEqual(calls, ["voice__open", "voice__speak"]);
+    assert.deepEqual(calls, ["voice__speak"]);
   });
 });
 
