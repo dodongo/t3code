@@ -224,6 +224,7 @@ export interface ComposerPromptEditorProps {
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
+  dictationPreview?: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
   ariaLabel?: string | undefined;
@@ -1338,6 +1339,7 @@ function ComposerPromptEditorTiptapInner(
     disabled,
     workspaceUnavailable = false,
     placeholder,
+    dictationPreview,
     ariaLabel,
     suggestionListId,
     activeSuggestionId,
@@ -1498,6 +1500,25 @@ function ComposerPromptEditorTiptapInner(
       previousSnapshot.value !== nextValue,
       isHistoryTransaction(transaction),
     );
+  };
+
+  const decorations = ({ doc }: EditorState) => {
+    if (!dictationPreview) return null;
+    const end = Selection.atEnd(doc).to;
+    const text = (value && !/\s$/.test(value) ? " " : "") + dictationPreview;
+    return DecorationSet.create(doc, [
+      Decoration.widget(
+        end,
+        (view) => {
+          const preview = view.dom.ownerDocument.createElement("span");
+          preview.className = "pointer-events-none select-none text-muted-foreground";
+          preview.dir = "auto";
+          preview.textContent = text;
+          return preview;
+        },
+        { key: `dictation:${text}`, marks: [] },
+      ),
+    ]);
   };
 
   const editorAttributes = {
@@ -1682,6 +1703,7 @@ function ComposerPromptEditorTiptapInner(
       enablePasteRules: false,
       editorProps: {
         attributes: editorAttributes,
+        decorations,
         handleDOMEvents: {
           // Chromium shares one document undo stack across inputs, so undoing past another field's
           // edits can fire historyUndo/historyRedo on an unfocused composer.
@@ -2142,8 +2164,12 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
   useLayoutEffect(() => {
     if (!editor?.isInitialized) return;
-    editor.view.setProps({ attributes: editorAttributes });
-  }, [editor, editorAttributes]);
+    editor.view.setProps({ attributes: editorAttributes, decorations });
+    if (dictationPreview && editor.state.selection.to === Selection.atEnd(editor.state.doc).to) {
+      const scroller = editor.view.dom;
+      scroller.scrollTo({ top: scroller.scrollHeight });
+    }
+  }, [editor, editorAttributes, decorations, dictationPreview]);
 
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;
@@ -2676,7 +2702,7 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {isEmpty && !dictationPreview && contextRecords.size === 0 && placeholder ? (
               <div
                 dir="auto"
                 className={cn(
