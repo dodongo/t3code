@@ -41,7 +41,7 @@ import * as BackgroundCompactionService from "../../orchestration-v2/BackgroundC
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderSwitchService from "../../orchestration-v2/ProviderSwitchService.ts";
 import { RuntimePolicyV2 } from "../../orchestration-v2/RuntimePolicy.ts";
@@ -108,7 +108,7 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
         ),
       ),
     ),
-    Layer.mock(ProviderAdapterRegistryV2)({ get: () => Effect.succeed(adapter) }),
+    ProviderAdapterRegistry.layerSingle(adapter),
     Layer.mock(ProviderSessionManagerV2)({ get: () => Effect.succeedNone }),
     Layer.mock(ProviderSwitchService.ProviderSwitchServiceV2)({}),
     Layer.mock(RuntimePolicyV2)({
