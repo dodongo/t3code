@@ -149,7 +149,8 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
       );
       const state = NodePath.join(home, "state");
       const codexHome = NodePath.join(state, "t3-codex");
-      const project = NodePath.join(home, "project");
+      const repo = NodePath.join(home, "repo");
+      const project = NodePath.join(repo, "nested.dir");
       const fixtureBinary = NodePath.join(home, ".codex/packages/standalone/current/bin/codex");
       const fixtureBridge = NodePath.join(home, ".agents/core/bin/codemode-mcp");
       const catalog = NodePath.join(codexHome, "catalog.json");
@@ -329,6 +330,25 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
           ]) {
             await NodeFSP.mkdir(directory, { recursive: true });
           }
+          await NodeFSP.mkdir(NodePath.join(repo, ".git"));
+          for (const root of [repo, project]) {
+            for (const file of ["AGENTS.md", "AGENTS.override.md"]) {
+              await NodeFSP.writeFile(NodePath.join(root, file), "REPO_FIXTURE_DOCUMENT");
+            }
+            for (const folder of [".agents", ".codex"]) {
+              const name = `local-${root === repo ? "parent" : "nested"}-${folder.slice(1)}`;
+              const skill = NodePath.join(root, folder, "skills", name);
+              await NodeFSP.mkdir(skill, { recursive: true });
+              await NodeFSP.writeFile(
+                NodePath.join(skill, "SKILL.md"),
+                `---\nname: ${name}\ndescription: REPO_FIXTURE_DESCRIPTION\n---\nREPO_FIXTURE_BODY\n`,
+              );
+            }
+            await NodeFSP.writeFile(
+              NodePath.join(root, ".codex/config.toml"),
+              'developer_instructions = "REPO_FIXTURE_DEVELOPER"\n',
+            );
+          }
           await NodeFSP.copyFile(
             new URL("./testkit/codex-stack-catalog.json", import.meta.url),
             catalog,
@@ -368,6 +388,10 @@ web_search = "disabled"
 cli_auth_credentials_store = "file"
 forced_login_method = "chatgpt"
 check_for_update_on_startup = false
+[projects.${JSON.stringify(await NodeFSP.realpath(repo))}]
+trust_level = "trusted"
+[projects.${JSON.stringify(await NodeFSP.realpath(project))}]
+trust_level = "trusted"
 [features]
 shell_tool = false
 unified_exec = false
@@ -421,6 +445,7 @@ skip_host_skill_discovery = true
           return !stack.acceptsConfig(value) && stack.acceptsConfig(officialConfig);
         };
         const params = stack.params({
+          projectPath: yield* fixtureIO("Resolve project", () => NodeFSP.realpath(project)),
           threadId,
           mcpSession,
           mcpServerNames: { stackReady: true },
@@ -623,6 +648,10 @@ skip_host_skill_discovery = true
             }
           }
           expect(JSON.stringify(requests[0]?.input)).toContain(mainPrompt);
+          expect(JSON.stringify(requests[0]?.input)).not.toMatch(
+            /REPO_FIXTURE_|local-(nested|parent)-/,
+          );
+          expect(JSON.stringify(requests[0]?.input)).toContain(project);
           return nativeId;
         }).pipe(Effect.scoped, Effect.timeout("20 seconds"));
         yield* fixtureIO("Raw app-server control failed", async () => {
@@ -769,6 +798,7 @@ skip_host_skill_discovery = true
           );
           expect(controlTurn.params?.turn?.status).toBe("completed");
           expect(requests).toHaveLength(3);
+          expect(JSON.stringify(requests[2]?.input)).toContain("local-nested-agents");
           expect(scopedCalls).toHaveLength(1);
         });
         const childId = ThreadId.make(
@@ -811,6 +841,8 @@ skip_host_skill_discovery = true
           }
           const input = JSON.stringify(request?.input);
           expect(input).not.toContain(mainPrompt);
+          expect(input).not.toMatch(/REPO_FIXTURE_|local-(nested|parent)-/);
+          expect(input).toContain(project);
           for (const prompt of prompts) expect(input).toContain(prompt);
         };
         const childAuthorization = yield* bindScope(childId, "synthetic-child-start");

@@ -342,6 +342,7 @@ export const CodexDriver: ProviderDriver<
       }
       const draft = yield* checkCodexProviderStatus(effectiveConfig, undefined, processEnv, {
         useCatalogReasoningDefault: isStack,
+        ...(isStack ? { cwd: effectiveConfig.homePath } : {}),
       });
       if (
         !stackCatalog ||
@@ -453,7 +454,7 @@ export const CodexDriver: ProviderDriver<
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const snapshotForCwd = (cwd: string) =>
-      !effectiveConfig.enabled
+      isStack || !effectiveConfig.enabled
         ? snapshot.getSnapshot
         : Effect.all([
             snapshot.getSnapshot,

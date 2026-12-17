@@ -171,6 +171,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const catalog = path.join(codexHome, "catalog.json");
       yield* fs.makeDirectory(codexHome, { recursive: true });
       yield* fs.writeFileString(catalog, '{"models":[]}');
+      const skillProbes: unknown[] = [];
       let cacheReads = 0;
       const readFileString: typeof fs.readFileString = (file, encoding) => {
         if (file === path.join(codexHome, "models_cache.json")) {
@@ -247,7 +248,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
                       const frame = JSON.parse(line) as {
                         id?: number;
                         method: keyof typeof responses;
+                        params?: unknown;
                       };
+                      if (frame.method === "skills/list") skillProbes.push(frame.params);
                       return frame.id === undefined
                         ? Effect.void
                         : Queue.offer(
@@ -295,6 +298,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(FileSystem.FileSystem, { ...fs, readFileString }),
       );
       const snapshot = yield* instance.snapshot.refresh;
+      if (scenario.reasoningDefault) {
+        const initial = skillProbes.length;
+        expect(initial).toBeGreaterThan(0);
+        yield* instance.snapshotForCwd!(home).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        if (scenario.ordinary) expect(skillProbes.at(-1)).toMatchObject({ cwds: [home] });
+        else {
+          expect(skillProbes).toHaveLength(initial);
+          for (const probe of skillProbes) expect(probe).toMatchObject({ cwds: [codexHome] });
+        }
+      }
       if (scenario.chatgpt) {
         if (scenario.ordinary) expect(cacheReads).toBeGreaterThan(0);
         else expect(cacheReads).toBe(0);

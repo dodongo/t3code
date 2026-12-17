@@ -7,7 +7,10 @@ import * as Hex from "effect/encoding/Hex";
 import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
-import type { V2HooksListResponse } from "effect-codex-app-server/schema";
+import type {
+  V2HooksListResponse,
+  V2TurnStartParams__AdditionalContextEntry,
+} from "effect-codex-app-server/schema";
 
 const terra = "gpt-6.1-terra";
 const rawWindow = Math.ceil(272_000 / 0.95);
@@ -35,6 +38,7 @@ interface ThreadInput {
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
   readonly delegatedInstructions?: string | undefined;
+  readonly projectPath: string;
 }
 
 const isIsolated = Schema.is(
@@ -228,6 +232,8 @@ export const makeCodexStack = Path.Path.pipe(
       const delegatedBase =
         scopedRole === undefined ? undefined : input.delegatedInstructions?.trim();
       const config: Record<string, Schema.Json> = {
+        project_root_markers: [],
+        projects: { [input.projectPath]: { trust_level: "untrusted" } },
         "features.async_compaction": false,
         "tools.update_plan.enabled": false,
         ...(input.reasoningEffort === undefined
@@ -286,7 +292,7 @@ export const makeCodexStack = Path.Path.pipe(
         };
       }
       return {
-        ...(policy?.cwd == null ? {} : { cwd: policy.cwd }),
+        cwd: policy?.cwd ?? input.projectPath,
         ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
         ...(delegatedBase
           ? {
@@ -302,6 +308,17 @@ export const makeCodexStack = Path.Path.pipe(
     };
     return {
       params,
+      configCwd: options.settings.homePath,
+      turn: (
+        cwd: string,
+        context: Readonly<Record<string, V2TurnStartParams__AdditionalContextEntry>> | undefined,
+      ) => ({
+        environments: [] as const,
+        additionalContext: {
+          ...context,
+          t3_code_cwd: { kind: "application" as const, value: cwd.replaceAll(/[\r\n<>]/gu, "?") },
+        },
+      }),
       readWindow: (read: FileSystem.FileSystem["readFileString"]) =>
         profile === undefined
           ? Effect.undefined

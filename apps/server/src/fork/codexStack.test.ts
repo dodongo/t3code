@@ -47,6 +47,7 @@ const mcpSession = {
   tools,
 };
 const input = {
+  projectPath: "/resolved/project",
   threadId,
   mcpSession,
   mcpServerNames: { stackReady: true },
@@ -297,6 +298,8 @@ describe("codexStack", () => {
         model: "gpt-5.4",
         developerInstructions: "thread instructions",
         config: {
+          project_root_markers: [],
+          projects: { "/resolved/project": { trust_level: "untrusted" } },
           "features.async_compaction": false,
           "tools.update_plan.enabled": false,
           model_reasoning_effort: "high",
@@ -428,6 +431,7 @@ describe("codexStack", () => {
         ).not.toHaveProperty([server]);
       expect(
         build?.({
+          projectPath: input.projectPath,
           threadId,
           mcpSession,
           mcpServerNames: input.mcpServerNames,

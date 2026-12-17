@@ -697,7 +697,12 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
     digest: yield* Digest.Digest,
-    fileSystem: yield* FileSystem.FileSystem,
+    fileSystem: {
+      ...(yield* FileSystem.FileSystem),
+      ...(options.runtime?.instanceId === "codex-stack"
+        ? { realPath: (path: string) => Effect.succeed(path) }
+        : {}),
+    },
     idAllocator: yield* IdAllocator.IdAllocatorV2,
     serverConfig,
     sampleUsage:
@@ -822,7 +827,7 @@ describe("CodexAdapter Stack lifecycle", () => {
     additionalContextLimit: 65_536,
   };
   const readyHookEntry = {
-    cwd: runtimePolicy.cwd,
+    cwd: codexHome,
     hooks: [sessionStart, { ...preCompact, enabled: false }, preCompact],
     warnings: [],
     errors: [],
@@ -963,7 +968,7 @@ describe("CodexAdapter Stack lifecycle", () => {
         client: {
           onRequest: (rpc, params, _controller, fallback) => {
             if (rpc === "hooks/list") {
-              assert.deepEqual(params, { cwds: [runtimePolicy.cwd] });
+              assert.deepEqual(params, { cwds: [codexHome] });
               return Effect.succeed(
                 hooksReady ? readyHooks : { data: [rejectedHooks["untrusted hook"]] },
               );

@@ -1217,6 +1217,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   environment?: NodeJS.ProcessEnv,
   options?: {
     readonly managedAuth?: ServerProvider["auth"];
+    readonly cwd?: string;
     readonly useCatalogReasoningDefault?: boolean;
   },
 ): Effect.fn.Return<
@@ -1256,7 +1257,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     binaryPath: codexSettings.binaryPath,
     homePath: codexSettings.homePath,
     launchArgs: resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment),
-    cwd: process.cwd(),
+    cwd: options?.cwd ?? process.cwd(),
     environment: resolvedEnvironment,
     ...(managedAuth ? { skipNativeUsage: true } : {}),
     ...(useCatalogReasoningDefault ? { useCatalogReasoningDefault } : {}),

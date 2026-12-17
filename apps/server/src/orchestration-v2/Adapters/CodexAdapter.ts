@@ -2516,7 +2516,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ),
                   );
           return stack.params(
-            { ...params, delegatedInstructions },
+            {
+              ...params,
+              delegatedInstructions,
+              projectPath: yield* fileSystem
+                .realPath(params.runtimePolicy?.cwd ?? process.cwd())
+                .pipe(
+                  Effect.mapError((cause) =>
+                    toProtocolError("Cannot resolve Codex Stack project directory.", cause),
+                  ),
+                ),
+            },
             params.modelSelection === undefined
               ? undefined
               : stackWindow?.(
@@ -2736,8 +2746,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           } satisfies CodexMcpServerNames;
         });
         // Read per thread: a workspace's project config can add its own servers.
-        const readMcpServerNames = (cwd: string | null | undefined) =>
-          ensureInitialized.pipe(
+        const readMcpServerNames = (project: string | null | undefined) => {
+          const cwd = stack?.configCwd ?? project;
+          return ensureInitialized.pipe(
             Effect.andThen(
               client.request("config/read", {
                 ...(cwd == null ? {} : { cwd }),
@@ -2755,6 +2766,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 : configuredServers(config, cwd),
             ),
           );
+        };
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -9165,20 +9177,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const config = yield* client
-              .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
-              .pipe(
-                Effect.map((response) => response.config),
-                Effect.catch(() =>
-                  Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-                ),
-                withAppServerDeadline("config/read"),
-              );
+            const cwd = stack?.configCwd ?? turnInput.runtimePolicy.cwd;
+            const config = yield* client.request("config/read", { cwd, includeLayers: false }).pipe(
+              Effect.map((response) => response.config),
+              Effect.catch(() =>
+                Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+              ),
+              withAppServerDeadline("config/read"),
+            );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames =
-              config === undefined
-                ? undefined
-                : yield* configuredServers(config, turnInput.runtimePolicy.cwd);
+              config === undefined ? undefined : yield* configuredServers(config, cwd);
             const pinned = loadedConfig.get(threadId);
             const reasoningEffort = codexReasoningEffort(models, turnInput.modelSelection);
             const profile = stack
@@ -9228,7 +9237,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   })),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
-            const turnStartParams = yield* buildCodexTurnStartParams({
+            const turn = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               reasoningEffort,
               nativeThreadId: threadId,
@@ -9247,6 +9256,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
+            const turnStartParams = stack
+              ? {
+                  ...turn,
+                  ...stack.turn(
+                    turnInput.runtimePolicy.cwd ?? process.cwd(),
+                    turn.additionalContext,
+                  ),
+                }
+              : turn;
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
