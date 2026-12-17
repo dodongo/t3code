@@ -1530,11 +1530,7 @@ describe("VcsStatusBroadcaster", () => {
 
   it.effect("a terminal checkout publishes the new branch without waiting for a poll", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const gitDir = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-head-watch-" });
-      const headPath = path.join(gitDir, "HEAD");
-      yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
       const state = {
         currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
         currentRemoteStatus: remoteStatusWithPr as VcsStatusRemoteResult | null,
@@ -1543,7 +1539,8 @@ describe("VcsStatusBroadcaster", () => {
         localInvalidationCalls: 0,
         remoteInvalidationCalls: 0,
         remoteStatusRefreshUpstreamValues: [] as Array<boolean | undefined>,
-        headPath,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: watchingFileSystem(events),
       };
 
       yield* Effect.gen(function* () {
@@ -1568,17 +1565,13 @@ describe("VcsStatusBroadcaster", () => {
         // What `git switch -c repro` does to HEAD, with the test clock never advanced.
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
         state.currentRemoteStatus = { ...baseRemoteStatus, hasUpstream: false };
-        const lockPath = path.join(gitDir, "HEAD.lock");
-        yield* fs.writeFileString(lockPath, "ref: refs/heads/repro\n");
-        yield* fs.rename(lockPath, headPath);
+        yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
         yield* Deferred.await(checkedOut);
 
         assert.deepStrictEqual(
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
           [null, null],
         );
-        // A checkout must not trigger a network fetch. Its two HEAD.lock events can arrive apart
-        // and refresh twice.
         assert.deepStrictEqual(
           [...new Set(state.remoteStatusRefreshUpstreamValues.slice(1))],
           [false],
