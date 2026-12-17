@@ -89,9 +89,9 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       );
       const latest = attempts.find(({ prompt }) => reviewTaskHead(prompt) === evidenceHead);
       if (latest?.status !== "completed" || !latest.result) return blocked;
-      const recording = /^RECORDING: ([a-f0-9]{64})$/.exec(
-        latest.prompt.split(/\r?\n/, 3)[2] ?? "",
-      )?.[1];
+      const [, , recordingLine, replayLine] = latest.prompt.split(/\r?\n/, 4);
+      const recording = /^RECORDING: ([a-f0-9]{64})$/.exec(recordingLine ?? "")?.[1];
+      const replay = replayLine === "REPLAY: COMMANDS" ? "COMMANDS" : "AGENT-DEVICE";
       const report = normalizeEvidenceReport(latest.result);
       const header = reviewHeader(report);
       const score =
@@ -104,7 +104,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         header[3]?.toLowerCase() !== evidenceHead ||
         header.input !== report ||
         !report.startsWith(
-          `RECORDING: ${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n`,
+          `RECORDING: ${recording}\nVIEWED: PASS\n${replay}: PASS\n`,
           header[0].length,
         ) ||
         !isTerraMax(yield* store.reviewExecution(latest.id))
