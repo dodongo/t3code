@@ -1954,34 +1954,40 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const snapshot = host.snapshotMcpApp;
         if (
           completed &&
-          !isError &&
+          !turn.interrupted &&
           snapshot &&
           toolName === "mcp__codemode__codemode" &&
           Array.isArray(apps) &&
           apps.length > 0
         ) {
+          const entries = apps.slice(0, 8).flatMap((app: unknown, index: number) => {
+            const server = recordString(app, "server");
+            const tool = recordString(app, "tool");
+            const appAlias = recordString(app, "appAlias");
+            const appResult = recordField(app, "appResult");
+            const input = recordField(app, "args");
+            const resourceUri = mcpAppToolResourceUri({ ui: app });
+            if (
+              !server ||
+              !tool ||
+              !appAlias ||
+              !resourceUri?.startsWith("ui://" + encodeURIComponent(server) + "/") ||
+              !Predicate.isObject(input) ||
+              Array.isArray(input) ||
+              !isAppResult(appResult) ||
+              appResult.isError ||
+              !isBoundedStructuredToolValue(app)
+            )
+              return [];
+            return [{ server, tool, appAlias, resourceUri, input, appResult, index }];
+          });
+          const pages = Map.groupBy(entries, ({ server, tool, appAlias, resourceUri }) =>
+            JSON.stringify([server, tool, appAlias, resourceUri]),
+          );
           const capture = Effect.forEach(
-            apps,
-            Effect.fnUntraced(function* (app: unknown, index: number) {
-              const server = recordString(app, "server");
-              const tool = recordString(app, "tool");
-              const appAlias = recordString(app, "appAlias");
-              const appResult = recordField(app, "appResult");
-              const input = recordField(app, "args");
-              const resourceUri = mcpAppToolResourceUri({ ui: app });
-              if (
-                !server ||
-                !tool ||
-                !appAlias ||
-                !resourceUri?.startsWith("ui://" + encodeURIComponent(server) + "/") ||
-                !Predicate.isObject(input) ||
-                Array.isArray(input) ||
-                !isAppResult(appResult) ||
-                appResult.isError ||
-                !isBoundedStructuredToolValue(app)
-              )
-                return;
-              const id = toolCallId + ":app:" + index;
+            pages.values(),
+            Effect.fnUntraced(function* (page) {
+              const { server, tool, appAlias, resourceUri } = page[0]!;
               const name = server + "." + tool;
               const reference = yield* appRequest(
                 turn.turnInput.providerThread,
@@ -2013,30 +2019,33 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ),
               );
               if (!reference) return;
-              yield* emitItemNode(
-                turn,
-                id,
-                "tool_call",
-                "completed",
-                startedAt,
-                emittedAt,
-                toolCallId,
-              );
-              yield* emit({
-                type: "turn_item.updated",
-                driver: PI_PROVIDER,
-                turnItem: {
-                  ...baseItemFields(turn, id, startedAt, emittedAt, toolCallId),
-                  status: "completed",
-                  completedAt: emittedAt,
-                  title: name,
-                  type: "dynamic_tool",
-                  ...mcpToolPresentation({ toolName: name }),
-                  toolName: name,
-                  input,
-                  output: { [MCP_APP_OUTPUT_KEY]: reference, result: appResult },
-                },
-              });
+              for (const { index, input, appResult } of page) {
+                const id = toolCallId + ":app:" + index;
+                yield* emitItemNode(
+                  turn,
+                  id,
+                  "tool_call",
+                  "completed",
+                  startedAt,
+                  emittedAt,
+                  toolCallId,
+                );
+                yield* emit({
+                  type: "turn_item.updated",
+                  driver: PI_PROVIDER,
+                  turnItem: {
+                    ...baseItemFields(turn, id, startedAt, emittedAt, toolCallId),
+                    status: "completed",
+                    completedAt: emittedAt,
+                    title: name,
+                    type: "dynamic_tool",
+                    ...mcpToolPresentation({ toolName: name }),
+                    toolName: name,
+                    input,
+                    output: { [MCP_APP_OUTPUT_KEY]: reference, result: appResult },
+                  },
+                });
+              }
             }),
             { concurrency: 4, discard: true },
           );

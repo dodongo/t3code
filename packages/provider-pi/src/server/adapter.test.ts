@@ -2859,7 +2859,7 @@ describe("PiAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("captures Pi apps for the owning thread and fails closed on disallowed servers", () =>
+  it.effect.each([false, true])("captures only allowed Pi apps with script isError=%s", (isError) =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const blocked = yield* Deferred.make<void>();
@@ -2907,18 +2907,22 @@ describe("PiAdapter", () => {
         toolName,
         args: { code: "script" },
         result: {
-          content: [{ type: "text", text: "ok" }],
+          content: [{ type: "text", text: isError ? "later failure" : "ok" }],
           details: {
             apps: [
               app,
               { ...app, server: "denied", resourceUri: "ui://denied/page" },
               { ...app, args: { text: "again" } },
               { ...app, resourceUri: "ui://other/page" },
-              { ...app, appResult: { content: [], isError: true } },
+              ...Array.from({ length: 4 }, () => ({
+                ...app,
+                appResult: { content: [], isError: true },
+              })),
+              { ...app, tool: "past-limit" },
             ],
           },
         },
-        isError: false,
+        isError,
       });
       const nextTool = () =>
         takeEvent(
@@ -2928,7 +2932,8 @@ describe("PiAdapter", () => {
       if (parent.type !== "turn_item.updated" || parent.turnItem.type !== "dynamic_tool")
         return yield* Effect.die("Expected CodeMode");
       assert.equal(parent.turnItem.toolName, toolName);
-      assert.equal(parent.turnItem.output, "ok");
+      assert.equal(parent.turnItem.status, isError ? "failed" : "completed");
+      assert.equal(parent.turnItem.output, isError ? "later failure" : "ok");
       yield* Deferred.await(blocked);
       yield* fake.emit({
         type: "tool_execution_start",
@@ -2960,7 +2965,7 @@ describe("PiAdapter", () => {
       assert.sameDeepMembers(inputs, [app.args, { text: "again" }]);
       assert.lengthOf(
         fake.allRequests().filter((request) => request.type === "t3_mcp_app"),
-        2,
+        1,
       );
       const apps = runtime.mcpApps!;
       const input = { providerThread, server: "voice" };
