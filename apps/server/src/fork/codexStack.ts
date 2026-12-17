@@ -19,7 +19,6 @@ const catalogWindows = Schema.fromJsonString(
     models: Schema.Array(
       Schema.Struct({
         slug: Schema.String,
-        default_reasoning_level: Schema.optional(Schema.NullOr(Schema.String)),
         context_window: Schema.optional(Schema.NullOr(Schema.Int)),
         max_context_window: Schema.optional(Schema.NullOr(Schema.Int)),
         effective_context_window_percent: Schema.optional(Schema.NullOr(Schema.Int)),
@@ -345,16 +344,10 @@ export const makeCodexStack = Path.Path.pipe(
                   effective_context_window_percent,
                   auto_compact_token_limit,
                 } = target;
-                return (
-                  model: string,
-                  effort: string | undefined,
-                  policy: ProviderAdapterRuntimePolicy | undefined,
-                ) => {
+                return (model: string, policy: ProviderAdapterRuntimePolicy | undefined) => {
                   if (model !== terra) return undefined;
                   const extended =
-                    policy?.mainOrchestrator &&
-                    policy.delegationProfile === undefined &&
-                    (effort ?? target.default_reasoning_level) === "high";
+                    policy?.mainOrchestrator && policy.delegationProfile === undefined;
                   const raw = extended
                     ? Math.min(rawWindow, max_context_window ?? context_window)
                     : context_window;

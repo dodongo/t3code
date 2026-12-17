@@ -136,7 +136,7 @@ describe("codexStack", () => {
         expect(accepts?.({ ...config, ...patch })).toBe(false);
     }),
   );
-  it.effect("budgets the current Terra effort against this session's catalog", () =>
+  it.effect("keeps the coordinator Terra window across effort changes within catalog limits", () =>
     Effect.gen(function* () {
       const stack = (yield* makeCodexStack)(options);
       if (!stack) throw new Error("missing profile");
@@ -151,7 +151,7 @@ describe("codexStack", () => {
           models: [
             {
               slug: model,
-              default_reasoning_level: "high",
+              default_reasoning_level: "low",
               context_window: 101_053,
               max_context_window: max,
               effective_context_window_percent: 95,
@@ -160,38 +160,38 @@ describe("codexStack", () => {
           ],
         });
         const window = yield* stack.readWindow(() => Effect.succeed(catalog));
-        expect(window?.(model, "high", policy)).toMatchObject({ maxTokens, autoCompactThreshold });
-        expect(window?.(model, undefined, policy)).toMatchObject({
-          maxTokens,
-          autoCompactThreshold,
-        });
-        const params = stack.params(
-          { ...input, modelSelection: { model }, runtimePolicy: policy },
-          window?.(model, "high", policy),
-        );
-        expect(params.config).toMatchObject({
-          model_context_window: max,
-          model_auto_compact_token_limit: autoCompactThreshold,
-        });
-        expect(window?.(model, "medium", policy)).toEqual({
-          maxTokens: 96_000,
-          autoCompactThreshold: 83_713,
-        });
-        expect(window?.(model, "high", runtimePolicy)).toEqual({
-          maxTokens: 96_000,
-          autoCompactThreshold: 83_713,
-        });
-        expect(window?.("other", "high", policy)).toBeUndefined();
-        for (const ordinaryWindow of [
-          window?.(model, "medium", policy),
-          window?.(model, "high", runtimePolicy),
-          window?.(model, "high", { ...policy, delegationProfile: "reviewer" }),
-          window?.("other", "high", policy),
+        const coordinatorWindow = window?.(model, policy);
+        expect(coordinatorWindow).toEqual({ extendedRaw: max, maxTokens, autoCompactThreshold });
+        const coordinator = { ...input, modelSelection: { model }, runtimePolicy: policy };
+        const params = stack.params(coordinator, coordinatorWindow);
+        for (const reasoningEffort of [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra",
+          undefined,
         ]) {
-          const ordinary = stack.params(
-            { ...input, modelSelection: { model }, runtimePolicy: policy },
-            ordinaryWindow,
-          );
+          const next = stack.params({ ...coordinator, reasoningEffort }, coordinatorWindow);
+          expect(next.config.model_reasoning_effort).toBe(reasoningEffort);
+          expect(next.config.model_context_window).toBe(max);
+          expect(next.config.model_auto_compact_token_limit).toBe(autoCompactThreshold);
+          if (reasoningEffort !== undefined)
+            expect(stack.needsReload(params, next, true)).toBe(false);
+        }
+        expect(window?.(model, runtimePolicy)).toEqual({
+          maxTokens: 96_000,
+          autoCompactThreshold: 83_713,
+        });
+        expect(window?.("other", policy)).toBeUndefined();
+        for (const ordinaryWindow of [
+          window?.(model, undefined),
+          window?.(model, runtimePolicy),
+          window?.(model, { ...policy, delegationProfile: "reviewer" }),
+          window?.("other", policy),
+        ]) {
+          const ordinary = stack.params(coordinator, ordinaryWindow);
           expect(ordinary.config).not.toHaveProperty("model_context_window");
           expect(ordinary.config).not.toHaveProperty("model_auto_compact_token_limit");
           expect(stack.needsReload(params, ordinary, true)).toBe(true);

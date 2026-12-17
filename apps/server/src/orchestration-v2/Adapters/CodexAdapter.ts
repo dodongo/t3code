@@ -2529,11 +2529,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             params.modelSelection === undefined
               ? undefined
-              : stackWindow?.(
-                  params.modelSelection.model,
-                  params.reasoningEffort,
-                  params.runtimePolicy,
-                ),
+              : stackWindow?.(params.modelSelection.model, params.runtimePolicy),
           );
         });
         const codexReasoningEffort = (
@@ -9854,12 +9850,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
           ...(stackWindow
             ? {
-                getPolicyContextWindow: (selection, policy) =>
-                  stackWindow(
-                    selection.model,
-                    getModelSelectionStringOptionValue(selection, "reasoningEffort"),
-                    policy,
-                  ),
+                getPolicyContextWindow: (selection, policy) => stackWindow(selection.model, policy),
               }
             : {}),
           canReuseContextUsage: canReuseCodexContextUsage,
