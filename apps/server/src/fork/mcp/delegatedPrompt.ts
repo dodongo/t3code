@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { buildDelegatedFirstMessage, renderInheritedText } from "../../mcp/delegatedContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -18,9 +19,6 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
   threadManagementFailure: (error: unknown) => OrchestratorMcpFailure,
 ) {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const { thread } = yield* threadManagement
-    .getThreadRecords(callerThreadId, [])
-    .pipe(Effect.mapError(threadManagementFailure));
   const pending = new Map(
     userWords.map((quote, index) => {
       const words = quote.trim().split(/\s+/u);
@@ -33,79 +31,114 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
       ] as const;
     }),
   );
-  const hasLaunch =
-    thread.delegatedFrom != null ||
-    (thread.createdBy === "agent" &&
-      thread.creationSource === "mcp" &&
-      thread.lineage.relationshipToParent === null &&
-      thread.forkedFrom === null);
   const verbatim: string[] = [];
-  let beforePosition = Number.POSITIVE_INFINITY;
-  while (pending.size > 0) {
-    const page = yield* threadManagement
-      .getTimelinePage(callerThreadId, { beforePosition, view: "delegation", limit: 100 })
+  const work = new Map<ThreadId, Map<number, number>>();
+  const visited = new Map<ThreadId, Map<number, number>>();
+  const enqueue = (threadId: ThreadId, index: number, until: number) => {
+    const seen = visited.get(threadId) ?? new Map<number, number>();
+    if ((seen.get(index) ?? -Infinity) >= until) return;
+    seen.set(index, until);
+    visited.set(threadId, seen);
+    const through = work.get(threadId) ?? new Map<number, number>();
+    through.set(index, until);
+    work.set(threadId, through);
+  };
+  for (const index of pending.keys()) enqueue(callerThreadId, index, Infinity);
+  for (const [threadId, through] of work) {
+    work.delete(threadId);
+    for (const index of through.keys()) if (!pending.has(index)) through.delete(index);
+    if (through.size === 0) continue;
+    const { thread } = yield* threadManagement
+      .getThreadRecords(threadId, [])
       .pipe(Effect.mapError(threadManagementFailure));
-    const first = page.items[0];
-    if (first === undefined) break;
-    const userRows = page.items.flatMap(({ item, sourceThreadId }) =>
-      item.type === "user_message" ? [{ messageId: item.messageId, sourceThreadId }] : [],
-    );
-    const launchRow = hasLaunch && !page.hasEarlier ? userRows[0] : undefined;
-    const idsBySource = new Map<ThreadId, MessageId[]>();
-    for (const { messageId, sourceThreadId } of userRows) {
-      const ids = idsBySource.get(sourceThreadId) ?? [];
-      ids.push(messageId);
-      idsBySource.set(sourceThreadId, ids);
-    }
-    const messagesBySource = new Map(
-      yield* Effect.forEach(idsBySource, ([source, ids]) =>
-        threadManagement.getMessagesById(source, ids).pipe(
-          Effect.map((messages) => [source, messages] as const),
-          Effect.mapError(threadManagementFailure),
+    if (threadId !== callerThreadId && thread.lineage.relationshipToParent === "subagent") continue;
+    const hasLaunch =
+      thread.delegatedFrom != null ||
+      (thread.createdBy === "agent" &&
+        thread.creationSource === "mcp" &&
+        thread.lineage.relationshipToParent === null &&
+        thread.forkedFrom === null);
+    let beforePosition = Number.POSITIVE_INFINITY;
+    while (through.size > 0) {
+      const page = yield* threadManagement
+        .getTimelinePage(threadId, { beforePosition, view: "delegation", limit: 100 })
+        .pipe(Effect.mapError(threadManagementFailure));
+      const first = page.items[0];
+      if (first === undefined) break;
+      const userRows = page.items.flatMap(({ item, sourceThreadId }) =>
+        item.type === "user_message" ? [{ messageId: item.messageId, sourceThreadId }] : [],
+      );
+      const launchRow = hasLaunch && !page.hasEarlier ? userRows[0] : undefined;
+      const idsBySource = new Map<ThreadId, MessageId[]>();
+      for (const { messageId, sourceThreadId } of userRows) {
+        const ids = idsBySource.get(sourceThreadId) ?? [];
+        ids.push(messageId);
+        idsBySource.set(sourceThreadId, ids);
+      }
+      const messagesBySource = new Map(
+        yield* Effect.forEach(idsBySource, ([source, ids]) =>
+          threadManagement.getMessagesById(source, ids).pipe(
+            Effect.map((messages) => [source, messages] as const),
+            Effect.mapError(threadManagementFailure),
+          ),
         ),
-      ),
-    );
-    for (const row of userRows.reverse()) {
-      const { messageId, sourceThreadId } = row;
-      const message = messagesBySource.get(sourceThreadId)?.get(messageId);
-      if (
-        message?.role !== "user" ||
-        message.notification !== undefined ||
-        message.delegatedCompletion !== undefined ||
-        message.creationSource === "server"
-      )
-        continue;
-      const sources =
-        message.createdBy === "user"
+      );
+      for (const row of userRows.reverse()) {
+        const { messageId, sourceThreadId } = row;
+        const message = messagesBySource.get(sourceThreadId)?.get(messageId);
+        if (
+          message?.role !== "user" ||
+          message.notification !== undefined ||
+          message.delegatedCompletion !== undefined ||
+          message.creationSource === "server"
+        )
+          continue;
+        const human = message.createdBy === "user";
+        const sender = message.senderThreadId;
+        const send = /^message:mcp:[^:]*:thread-send:/u.test(message.id);
+        const launch = row === launchRow && !send;
+        const externalLaunch = launch && sender === undefined;
+        const parent =
+          thread.lineage.relationshipToParent === "subagent" &&
+          sender === thread.lineage.parentThreadId;
+        const peer =
+          send && thread.lineage.relationshipToParent === null && thread.delegatedFrom == null;
+        if (
+          !human &&
+          (message.createdBy !== "agent" ||
+            message.creationSource !== "mcp" ||
+            sourceThreadId !== threadId ||
+            (!launch && !parent && !peer))
+        )
+          continue;
+        const sources = human
           ? [
               message.text,
               ...collectAssistantCitations(message.text).flatMap(({ citation }) =>
                 citation.comment === undefined ? [] : [citation.comment],
               ),
             ]
-          : message.createdBy === "agent" &&
-              message.creationSource === "mcp" &&
-              sourceThreadId === callerThreadId &&
-              (row === launchRow ||
-                (thread.lineage.relationshipToParent === "subagent" &&
-                  message.senderThreadId === thread.lineage.parentThreadId))
-            ? forwardedUserWords(
-                message.text,
-                row !== launchRow && /^message:mcp:[^:]*:thread-send:/u.test(message.id),
-              )
-            : [];
-      for (const source of sources) {
-        for (const [index, pattern] of pending) {
-          const match = pattern.exec(source)?.[0];
-          if (match === undefined) continue;
-          verbatim[index] = match;
-          pending.delete(index);
+          : forwardedUserWords(message.text, parent && send);
+        const at = DateTime.toEpochMillis(message.createdAt);
+        for (const source of sources) {
+          for (const [index, until] of through) {
+            if (at > until) continue;
+            const match = pending.get(index)?.exec(source)?.[0];
+            if (match === undefined) continue;
+            if (human || (threadId === callerThreadId && (externalLaunch || parent))) {
+              verbatim[index] = match;
+              pending.delete(index);
+              through.delete(index);
+            } else if (sender !== undefined && sender !== threadId) {
+              enqueue(sender, index, at);
+            }
+          }
         }
+        if (through.size === 0) break;
       }
-      if (pending.size === 0) return verbatim;
+      if (!page.hasEarlier) break;
+      beforePosition = first.position;
     }
-    if (!page.hasEarlier) break;
-    beforePosition = first.position;
   }
   const missing = pending.keys().next();
   if (!missing.done) {
