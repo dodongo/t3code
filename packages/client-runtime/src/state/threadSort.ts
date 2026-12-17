@@ -269,8 +269,7 @@ export function sortPinnedThreadsByOrderKey<
   if (threads.length < 2) return [...threads];
   const memberKeys = groupMemberKeys(threads, threads, (thread) => thread.pinOrderKey ?? null);
   const keyOf = (thread: T) =>
-    (thread.group && groupPins?.get(thread.group.id)?.orderKey) ??
-    (memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null));
+    memberKeys.has(thread) ? memberKeys.get(thread)! : (thread.pinOrderKey ?? null);
   const keyed: T[] = [];
   const keyless: T[] = [];
   const keys = new Map<T, string>();
@@ -311,7 +310,15 @@ export function sortPinnedThreadsByOrderKey<
       timestamps.get(left)! - timestamps.get(right)! ||
       identityTiebreak(left, right),
   );
-  return [...keyed, ...keyless];
+  const ordered = [...keyed, ...keyless];
+  if (!groupPins?.size) return ordered;
+  const placement = (thread: T) =>
+    (thread.group && groupPins.get(thread.group.id)?.orderKey) ?? keys.get(thread);
+  return ordered.sort((left, right) => {
+    const a = placement(left);
+    const b = placement(right);
+    return a === b ? 0 : b === undefined || (a !== undefined && a < b) ? -1 : 1;
+  });
 }
 
 interface GroupedOrderRow {

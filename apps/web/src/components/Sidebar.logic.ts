@@ -592,6 +592,8 @@ export function planSidebarThreadDrop(input: {
   >;
   readonly pinnedOrder: readonly string[];
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
+  readonly pinnedMemberKeysById?: ReadonlyMap<string, string | null | undefined> | undefined;
+  readonly activeGroupPinned?: boolean;
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
@@ -626,6 +628,7 @@ export function planSidebarThreadDrop(input: {
       const own = keysById.get(activeKey);
       const heir =
         target.heir !== undefined &&
+        !input.activeGroupPinned &&
         activeSection === target.section &&
         own != null &&
         (target.section === "pinned" || keysById.get(target.heir) != null)
@@ -666,13 +669,19 @@ export function planSidebarThreadDrop(input: {
       const from = above?.findIndex((id) => placed.get(id) == null) ?? -1;
       const run = above && from !== -1 ? [...above.slice(from), activeKey] : [activeKey];
       const { before, after } = target.bounds;
-      const open = from > 0 || (above && after !== null && placed.get(after) == null);
+      const insidePin = target.section === "pinned" && input.pinnedMemberKeysById !== undefined;
+      const open = from >= 0 || (above && after !== null && placed.get(after) == null);
       const keys =
-        from === 0 || run.some((id) => !writable.has(id))
+        (from === 0 && !insidePin) || run.some((id) => !writable.has(id))
           ? null
           : orderKeysWithin(
               {
-                before: above && from > 0 ? above[from - 1]! : before,
+                before:
+                  insidePin && (from === 0 || above?.length === 0)
+                    ? null
+                    : above && from > 0
+                      ? above[from - 1]!
+                      : before,
                 after: open ? null : after,
               },
               placed,
@@ -751,7 +760,7 @@ export function planSidebarThreadDrop(input: {
       ) {
         return { kind: "none" };
       }
-      const assignments = arrange(order, pinnedKeysById);
+      const assignments = arrange(order, input.pinnedMemberKeysById ?? pinnedKeysById);
       if (assignments === null) return { kind: "none" };
       if (activeSection === "pinned") {
         return assignments.length === 0

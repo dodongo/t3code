@@ -651,6 +651,18 @@ function useSidebarThreads(input: {
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
+  const pinnedMemberKeysById = new Map(
+    threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
+  );
+  const pinnedKeysById = partition.groupPins.size
+    ? new Map(pinnedMemberKeysById)
+    : pinnedMemberKeysById;
+  if (partition.groupPins.size) {
+    for (const thread of pinnedThreads) {
+      const pin = thread.group && partition.groupPins.get(thread.group.id);
+      if (pin) pinnedKeysById.set(threadShellKey(thread), pin.orderKey);
+    }
+  }
   return {
     ...partition,
     threads,
@@ -703,17 +715,8 @@ function useSidebarThreads(input: {
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
-    pinnedKeysById: new Map(
-      threads.map(
-        (thread) =>
-          [
-            threadShellKey(thread),
-            (thread.group && partition.groupPins.get(thread.group.id)?.orderKey) ??
-              thread.pinOrderKey ??
-              null,
-          ] as const,
-      ),
-    ),
+    pinnedMemberKeysById,
+    pinnedKeysById,
     activeKeysById: new Map([
       ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
       ...[
@@ -1462,6 +1465,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sectionByThreadKey,
     pinnedKeys,
     activeKeys,
+    pinnedMemberKeysById,
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
@@ -2662,6 +2666,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       target,
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
+      pinnedMemberKeysById:
+        target.group !== null && groupPins.has(target.group) ? pinnedMemberKeysById : undefined,
+      activeGroupPinned: thread.group != null && groupPins.has(thread.group.id),
       reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
@@ -2762,7 +2769,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       keysAtDrop:
         target.section === "active"
           ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
-          : pinnedKeysById,
+          : pinnedMemberKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
       ...(group ? { group } : {}),
     };

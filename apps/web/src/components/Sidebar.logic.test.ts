@@ -799,6 +799,54 @@ describe("Working shelf (beta)", () => {
         expect(orderKey !== null && orderKey > "b" && orderKey < "n").toBe(true);
       });
 
+      it("keeps a group pin in place when members change their own order", () => {
+        const pins = new Map([["G", { orderKey: "m" }]]);
+        const threads = ["a", "z"].map((id, i) => ({
+          id,
+          group: { id: "G" },
+          createdAt: "2026-03-09T00:00:00.000Z",
+          pinOrderKey: i === 0 ? "b" : "x",
+        }));
+        const list = [
+          marker("pinned-header"),
+          row("left", "pinned"),
+          { kind: "group", key: "heading", section: "pinned", group: "G" } as const,
+          ...threads.map(
+            ({ id }) => ({ kind: "thread", key: id, section: "pinned", group: "G" }) as const,
+          ),
+          marker("pinned-divider"),
+        ];
+        for (const [drag, over] of [
+          ["z", "a"],
+          ["a", "z"],
+        ] as const) {
+          const target = resolveSidebarDropTarget(list, drag, over)!;
+          const plan = planSidebarThreadDrop({
+            activeKey: drag,
+            activeSection: "pinned",
+            target,
+            pinnedOrder: ["left", "a", "z"],
+            activeOrder: [],
+            activeKeysById: new Map(),
+            pinnedKeysById: new Map([
+              ["left", "k"],
+              ["a", "m"],
+              ["z", "m"],
+            ]),
+            pinnedMemberKeysById: new Map(threads.map((t) => [t.id, t.pinOrderKey])),
+            activeGroupPinned: true,
+            reorderableKeys: new Set(["a", "z"]),
+          });
+          expect(plan.kind).toBe("reorder-pinned");
+          if (plan.kind !== "reorder-pinned") throw Error(plan.kind);
+          expect(plan.assignments.map(({ id }) => id)).toEqual([drag]);
+          const moved = threads.map((t) =>
+            t.id === drag ? { ...t, pinOrderKey: plan.assignments[0]!.orderKey } : t,
+          );
+          expect(sortPinnedThreadsByOrderKey(moved, pins).map((t) => t.id)).toEqual(["z", "a"]);
+        }
+      });
+
       it("moves threads in a pinned group that has unpinned members", () => {
         const thread = (id: string, hour: number, pinOrderKey: string | null, group?: string) => ({
           id,
