@@ -271,7 +271,7 @@ describe("orchestrator MCP toolkit", () => {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
-          creationSource: "web",
+          creationSource: scenario === "peer" ? "mobile" : "web",
           commandId: CommandId.make("profile-parent-start"),
           threadId: parentThreadId,
           messageId: MessageId.make("profile-parent-message"),
@@ -438,7 +438,8 @@ describe("orchestrator MCP toolkit", () => {
         }
         if (scenario === "peer") {
           let sender = invocation;
-          for (const hop of [1, 2]) {
+          for (const hop of [1, 2, 3]) {
+            const message = `User's words:\n> Keep this parent turn active\n\n> Made up.\n\n> Only later.\n\n${hop === 1 ? "" : "> Launch claim.\n\n"}# Task: Run checks.`;
             const threadId = ThreadId.make(`thread:reused-peer-${hop}`);
             yield* orchestrator.dispatch({
               type: "thread.create",
@@ -454,33 +455,39 @@ describe("orchestrator MCP toolkit", () => {
               createdBy: "agent",
               creationSource: "mcp",
               initialMessage: {
-                senderThreadId: parentThreadId,
+                senderThreadId: sender.thread!.threadId,
                 messageId: MessageId.make(`peer-launch-${hop}`),
-                text: hop === 1 ? "User's words:\n> Launch claim." : "Start work.",
+                text:
+                  hop === 3
+                    ? message
+                    : hop === 1
+                      ? "User's words:\n> Launch claim."
+                      : "Start work.",
                 attachments: [],
               },
             });
-            const launch = yield* orchestrator.getThreadProjection(threadId);
-            yield* orchestrator.dispatch({
-              type: "run.interrupt",
-              threadId,
-              runId: launch.runs[0]!.id,
-              commandId: CommandId.make(`peer-interrupt-${hop}`),
-            });
-            const sent = yield* invoke(
-              "t3_thread_send",
-              {
+            if (hop !== 3) {
+              const launch = yield* orchestrator.getThreadProjection(threadId);
+              yield* orchestrator.dispatch({
+                type: "run.interrupt",
                 threadId,
-                mode: "auto",
-                message: `User's words:\n> Keep this parent turn active\n\n> Made up.\n\n> Only later.\n\n${hop === 2 ? "> Launch claim.\n\n" : ""}# Task: Run checks.`,
-              },
-              sender,
-            );
-            expect(sent.isError, JSON.stringify(sent.content)).not.toBe(true);
-            const delivery = yield* decodeThreadSend(sent.structuredContent);
-            expect(delivery.delivery).toBe("started");
+                runId: launch.runs[0]!.id,
+                commandId: CommandId.make(`peer-interrupt-${hop}`),
+              });
+              const sent = yield* invoke(
+                "t3_thread_send",
+                {
+                  threadId,
+                  mode: "auto",
+                  message,
+                },
+                sender,
+              );
+              expect(sent.isError, JSON.stringify(sent.content)).not.toBe(true);
+              const delivery = yield* decodeThreadSend(sent.structuredContent);
+              expect(delivery.delivery).toBe("started");
+            }
             if (hop === 1) {
-              yield* TestClock.adjust("1 second");
               yield* orchestrator.dispatch({
                 type: "run.interrupt",
                 threadId: parentThreadId,
@@ -516,7 +523,7 @@ describe("orchestrator MCP toolkit", () => {
                 { task: "Review.", userWords: [quote] },
                 peer,
               );
-              expect(denied.content[0]).toMatchObject({
+              expect(denied.content[0], quote).toMatchObject({
                 text: expect.stringContaining("Quote not found"),
               });
             }
@@ -565,7 +572,11 @@ describe("orchestrator MCP toolkit", () => {
               creationSource: "mcp",
               ...(scenario === "linked launch"
                 ? {
-                    linkOrigin: { sessionId: "linked-session", label: "Linked parent" },
+                    linkOrigin: {
+                      sessionId: "linked-session",
+                      label: "Linked parent",
+                      access: "full-access",
+                    },
                     delegatedFrom: {
                       environmentId: EnvironmentId.make("linked-parent"),
                       threadId: parentThreadId,
@@ -719,6 +730,45 @@ describe("orchestrator MCP toolkit", () => {
             requestNamespace: `quote-${scenario}`,
             thread: { ...invocation.thread!, threadId: callerId },
           };
+          if (scenario === "linked launch") {
+            const threadId = ThreadId.make("linked-receiving-peer");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("linked-receiving-peer-create"),
+              threadId,
+              projectId,
+              title: "Local peer",
+              modelSelection: codexSelection,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const sent = yield* invoke(
+              "t3_thread_send",
+              {
+                threadId,
+                mode: "auto",
+                message: `User's words:\n> ${userQuote}\n\n# Task: Run checks.`,
+              },
+              scope,
+            );
+            expect(sent.isError, JSON.stringify(sent.content)).not.toBe(true);
+            const denied = yield* invoke(
+              "delegate_task",
+              { task: "Run checks.", userWords: [userQuote] },
+              {
+                ...invocation,
+                requestNamespace: "linked-peer",
+                thread: { ...invocation.thread!, threadId },
+              },
+            );
+            expect(denied.content[0]).toMatchObject({
+              text: expect.stringContaining("Quote not found"),
+            });
+          }
           for (const quote of scenario === "fork"
             ? [deniedQuote, citationText, citationPrefix, citationSuffix]
             : [deniedQuote, "This is a later agent message.", parentPrompt]) {

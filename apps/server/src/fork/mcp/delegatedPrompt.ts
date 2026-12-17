@@ -2,6 +2,7 @@ import {
   type DelegationSettings,
   idleCompactionOf,
   type MessageId,
+  type OrchestrationV2ConversationMessage as Message,
   type ThreadId,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
@@ -9,6 +10,8 @@ import {
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { buildDelegatedFirstMessage, renderInheritedText } from "../../mcp/delegatedContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
@@ -32,26 +35,53 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
     }),
   );
   const verbatim: string[] = [];
-  const work = new Map<ThreadId, Map<number, number>>();
-  const visited = new Map<ThreadId, Map<number, number>>();
-  const enqueue = (threadId: ThreadId, index: number, until: number) => {
-    const seen = visited.get(threadId) ?? new Map<number, number>();
-    if ((seen.get(index) ?? -Infinity) >= until) return;
-    seen.set(index, until);
-    visited.set(threadId, seen);
-    const through = work.get(threadId) ?? new Map<number, number>();
-    through.set(index, until);
-    work.set(threadId, through);
-  };
-  for (const index of pending.keys()) enqueue(callerThreadId, index, Infinity);
-  for (const [threadId, through] of work) {
-    work.delete(threadId);
+  const sequences = new Map<MessageId, number>();
+  const sequenceOf = Effect.fnUntraced(function* (message: Message) {
+    const cached = sequences.get(message.id);
+    if (cached !== undefined) return cached;
+    const first = yield* threadManagement
+      .streamStoredEventsFrom({
+        threadId: message.threadId,
+        eventType: "message.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.payload.id === message.id &&
+            event.payload.text === message.text,
+        ),
+        Stream.runHead,
+        Effect.mapError(threadManagementFailure),
+      );
+    if (Option.isNone(first)) return undefined;
+    sequences.set(message.id, first.value.sequence);
+    return first.value.sequence;
+  });
+  const earlier = Effect.fnUntraced(function* (a: Message, b: Message) {
+    if (DateTime.isLessThan(a.updatedAt, b.createdAt)) return true;
+    if (DateTime.isGreaterThan(a.createdAt, b.createdAt)) return false;
+    const left = yield* sequenceOf(a);
+    const right = yield* sequenceOf(b);
+    return left !== undefined && right !== undefined && left < right;
+  });
+  type Bounds = Map<number, Message | undefined>;
+  const visited = new Map<ThreadId, Bounds>();
+  let searches = 0;
+  const search: (
+    threadId: ThreadId,
+    through: Bounds,
+  ) => Effect.Effect<void, OrchestratorMcpFailure> = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    through: Bounds,
+  ) {
     for (const index of through.keys()) if (!pending.has(index)) through.delete(index);
-    if (through.size === 0) continue;
+    if (through.size === 0 || searches >= 64) return;
+    searches++;
     const { thread } = yield* threadManagement
       .getThreadRecords(threadId, [])
       .pipe(Effect.mapError(threadManagementFailure));
-    if (threadId !== callerThreadId && thread.lineage.relationshipToParent === "subagent") continue;
+    if (threadId !== callerThreadId && thread.lineage.relationshipToParent === "subagent") return;
     const hasLaunch =
       thread.delegatedFrom != null ||
       (thread.createdBy === "agent" &&
@@ -83,6 +113,7 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
           ),
         ),
       );
+      const senders = new Map<ThreadId, Bounds>();
       for (const row of userRows.reverse()) {
         const { messageId, sourceThreadId } = row;
         const message = messagesBySource.get(sourceThreadId)?.get(messageId);
@@ -119,27 +150,36 @@ export const verifyDelegationUserWords = Effect.fnUntraced(function* (
               ),
             ]
           : forwardedUserWords(message.text, parent && send);
-        const at = DateTime.toEpochMillis(message.createdAt);
         for (const source of sources) {
           for (const [index, until] of through) {
-            if (at > until) continue;
             const match = pending.get(index)?.exec(source)?.[0];
-            if (match === undefined) continue;
+            if (match === undefined || (until !== undefined && !(yield* earlier(message, until))))
+              continue;
             if (human || (threadId === callerThreadId && (externalLaunch || parent))) {
               verbatim[index] = match;
               pending.delete(index);
               through.delete(index);
-            } else if (sender !== undefined && sender !== threadId) {
-              enqueue(sender, index, at);
+            } else if (sender !== undefined && sender !== threadId && sender !== callerThreadId) {
+              const seen = visited.get(sender) ?? new Map<number, Message>();
+              const previous = seen.get(index);
+              if (previous !== undefined && !(yield* earlier(previous, message))) continue;
+              seen.set(index, message);
+              visited.set(sender, seen);
+              const bounds = senders.get(sender) ?? new Map<number, Message>();
+              bounds.set(index, message);
+              senders.set(sender, bounds);
             }
           }
         }
         if (through.size === 0) break;
       }
+      for (const [sender, bounds] of senders) yield* search(sender, bounds);
+      for (const index of through.keys()) if (!pending.has(index)) through.delete(index);
       if (!page.hasEarlier) break;
       beforePosition = first.position;
     }
-  }
+  });
+  yield* search(callerThreadId, new Map([...pending.keys()].map((index) => [index, undefined])));
   const missing = pending.keys().next();
   if (!missing.done) {
     return yield* new OrchestratorMcpFailure({
