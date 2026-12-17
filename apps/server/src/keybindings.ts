@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "./config.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
+import { withoutRetiredForkKeybindings } from "./fork/retiredKeybindings.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -510,6 +511,12 @@ const make = Effect.gen(function* () {
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
+      }
+
+      const rawEntries = decodeRawKeybindingsEntriesExit(yield* readRawConfig);
+      if (rawEntries._tag === "Success") {
+        const keptEntries = withoutRetiredForkKeybindings(rawEntries.value);
+        if (keptEntries.length < rawEntries.value.length) yield* writeConfigAtomically(keptEntries);
       }
 
       const runtimeConfig = yield* loadRuntimeCustomKeybindingsConfig();

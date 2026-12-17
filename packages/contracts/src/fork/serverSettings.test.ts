@@ -138,9 +138,8 @@ describe("fork server settings", () => {
     };
     expect(encodeServerSettings(decodeServerSettings(fields))).toMatchObject(fields);
     expect(encodeServerSettingsPatch(decodeServerSettingsPatch(fields))).toEqual(fields);
-    for (const invalid of [{ usageBudgetCommand: [""] }]) {
-      expect(() => decodeServerSettings(invalid)).toThrow();
-      expect(() => decodeServerSettingsPatch(invalid)).toThrow();
-    }
+    const invalid = { usageBudgetCommand: [""] };
+    expect(() => decodeServerSettings(invalid)).toThrow();
+    expect(() => decodeServerSettingsPatch(invalid)).toThrow();
   });
 });
