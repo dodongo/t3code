@@ -1087,7 +1087,6 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       "ls-files",
       ...end,
     ]);
-    // HEAD lacks untracked.txt, so check-ignore runs; the last diff-tree checks .gitattributes.
     assert.deepStrictEqual(commands, [
       ...start,
       "diff-tree",
@@ -1095,7 +1094,6 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       "cat-file",
       "add",
       "write-tree",
-      "diff-tree",
       "ls-files",
       ...end,
     ]);

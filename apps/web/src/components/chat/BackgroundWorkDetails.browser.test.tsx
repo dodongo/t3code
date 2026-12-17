@@ -242,7 +242,9 @@ it("labels codemode work by its script and shows the whole script in details", a
     )
     .toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
-  const tasks = page.getByRole("dialog").getByRole("region", { name: "Tasks" });
+  const tasks = page
+    .getByRole("region", { name: "Background work" })
+    .getByRole("region", { name: "Tasks" });
   await expect.element(tasks.getByText("Codemode", { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(tasks.element().textContent).toContain(script));
 });

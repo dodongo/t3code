@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { ThreadNow } from "./ThreadNow";
 
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
@@ -127,10 +128,10 @@ it("opens a live delegated child without enabling background Stop", async () => 
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect.element(stop).toBeDisabled();
   await page.getByRole("button", { name: "Details", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Background work" });
-  const commands = dialog.getByRole("region", { name: "Commands" });
+  const details = page.getByRole("region", { name: "Background work" });
+  const commands = details.getByRole("region", { name: "Commands" });
   await expect.element(commands.getByText("Codemode", { exact: true })).toBeVisible();
-  const subagents = dialog.getByRole("region", { name: "Subagents" });
+  const subagents = details.getByRole("region", { name: "Subagents" });
   await subagents.getByRole("button", { name: /Review/ }).click();
   await vi.waitFor(() =>
     expect(
@@ -206,7 +207,7 @@ function RestoreBranchHarness(props: {
     <>
       {lifecycle.childInputNow?.description}
       {lifecycle.childInputNow?.actions}
-      {lifecycle.workNow?.actions}
+      <ThreadNow attention={null} goal={null} work={lifecycle.workNow} />
       <button
         type="button"
         disabled={lifecycle.isRestoringThreadBranch}
