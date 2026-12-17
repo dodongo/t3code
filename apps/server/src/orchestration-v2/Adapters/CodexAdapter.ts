@@ -2520,7 +2520,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...params,
               delegatedInstructions,
               projectPath: yield* fileSystem
-                .realPath(params.runtimePolicy?.cwd ?? process.cwd())
+                .realPath(params.runtimePolicy?.cwd ?? stack.configCwd)
                 .pipe(
                   Effect.mapError((cause) =>
                     toProtocolError("Cannot resolve Codex Stack project directory.", cause),
@@ -2722,33 +2722,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        const configuredServers = Effect.fnUntraced(function* (
-          config: CodexSchema.V2ConfigReadResponse__Config,
-          cwd: string | null | undefined,
+        const readThreadConfig = Effect.fnUntraced(function* (
+          project: string | null | undefined,
+          initialize: boolean,
         ) {
-          const serverNames = codexMcpServerNames(config.mcp_servers);
-          if (!stack) return serverNames;
-          const stackReady =
-            stack.acceptsConfig(config) &&
-            (yield* client.request("hooks/list", cwd == null ? {} : { cwds: [cwd] }).pipe(
-              Effect.map((response) => stack.acceptsHooks(response, cwd)),
-              Effect.catch(() =>
-                Effect.logDebug("Codex hooks list failed.").pipe(Effect.as(false)),
-              ),
-              withAppServerDeadline("hooks/list"),
-            ));
-          return {
-            ...serverNames,
-            stackReady,
-            stackPinsReasoningEffort:
-              Predicate.hasProperty(config.features, "reasoning_effort_override") &&
-              config.features.reasoning_effort_override !== false,
-          } satisfies CodexMcpServerNames;
-        });
-        // Read per thread: a workspace's project config can add its own servers.
-        const readMcpServerNames = (project: string | null | undefined) => {
           const cwd = stack?.configCwd ?? project;
-          return ensureInitialized.pipe(
+          const config = yield* (initialize ? ensureInitialized : Effect.void).pipe(
             Effect.andThen(
               client.request("config/read", {
                 ...(cwd == null ? {} : { cwd }),
@@ -2760,13 +2739,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
             ),
             withAppServerDeadline("config/read"),
-            Effect.flatMap((config) =>
-              config === undefined
-                ? Effect.succeed(NO_CODEX_MCP_SERVER_NAMES)
-                : configuredServers(config, cwd),
-            ),
           );
-        };
+          if (config === undefined) return undefined;
+          const serverNames = codexMcpServerNames(config.mcp_servers);
+          if (!stack) return { config, serverNames };
+          const stackReady =
+            stack.acceptsConfig(config) &&
+            (yield* client.request("hooks/list", cwd == null ? {} : { cwds: [cwd] }).pipe(
+              Effect.map((response) => stack.acceptsHooks(response, cwd)),
+              Effect.catch(() =>
+                Effect.logDebug("Codex hooks list failed.").pipe(Effect.as(false)),
+              ),
+              withAppServerDeadline("hooks/list"),
+            ));
+          return {
+            config,
+            serverNames: {
+              ...serverNames,
+              stackReady,
+              stackPinsReasoningEffort:
+                Predicate.hasProperty(config.features, "reasoning_effort_override") &&
+                config.features.reasoning_effort_override !== false,
+            } satisfies CodexMcpServerNames,
+          };
+        });
+        const readMcpServerNames = (project: string | null | undefined) =>
+          readThreadConfig(project, true).pipe(
+            Effect.map((settings) => settings?.serverNames ?? NO_CODEX_MCP_SERVER_NAMES),
+          );
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -9177,17 +9177,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const cwd = stack?.configCwd ?? turnInput.runtimePolicy.cwd;
-            const config = yield* client.request("config/read", { cwd, includeLayers: false }).pipe(
-              Effect.map((response) => response.config),
-              Effect.catch(() =>
-                Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-              ),
-              withAppServerDeadline("config/read"),
-            );
-            const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames =
-              config === undefined ? undefined : yield* configuredServers(config, cwd);
+            const settings = yield* readThreadConfig(turnInput.runtimePolicy.cwd, false);
+            const configuredReasoningSummary =
+              settings?.config.model_reasoning_summary ?? undefined;
+            const mcpServerNames = settings?.serverNames;
             const pinned = loadedConfig.get(threadId);
             const reasoningEffort = codexReasoningEffort(models, turnInput.modelSelection);
             const profile = stack
@@ -9259,10 +9252,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const turnStartParams = stack
               ? {
                   ...turn,
-                  ...stack.turn(
-                    turnInput.runtimePolicy.cwd ?? process.cwd(),
-                    turn.additionalContext,
-                  ),
+                  ...stack.turn(turnInput.runtimePolicy.cwd, turn.additionalContext),
                 }
               : turn;
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };

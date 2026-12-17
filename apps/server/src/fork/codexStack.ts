@@ -310,13 +310,20 @@ export const makeCodexStack = Path.Path.pipe(
       params,
       configCwd: options.settings.homePath,
       turn: (
-        cwd: string,
+        cwd: string | null,
         context: Readonly<Record<string, V2TurnStartParams__AdditionalContextEntry>> | undefined,
       ) => ({
         environments: [] as const,
         additionalContext: {
           ...context,
-          t3_code_cwd: { kind: "application" as const, value: cwd.replaceAll(/[\r\n<>]/gu, "?") },
+          ...(cwd === null
+            ? {}
+            : {
+                t3_code_cwd: {
+                  kind: "application" as const,
+                  value: cwd.replaceAll(/[\r\n<>]/gu, "?"),
+                },
+              }),
         },
       }),
       readWindow: (read: FileSystem.FileSystem["readFileString"]) =>

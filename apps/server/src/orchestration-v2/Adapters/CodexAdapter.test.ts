@@ -1038,6 +1038,33 @@ describe("CodexAdapter Stack lifecycle", () => {
     }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
   );
 
+  it.effect("keeps the server directory out of Stack threads without a workspace", () =>
+    Effect.gen(function* () {
+      const scenario = "stack-no-workspace";
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set(credential(ThreadId.make(`thread-${scenario}`), "synthetic-source"));
+      const { controller, thread } = yield* openCodexHarness({
+        scenario,
+        runtime,
+        runtimePolicy: { cwd: null },
+        client: {
+          onRequest: (method, _params, _controller, fallback) => {
+            if (method === "hooks/list") return Effect.succeed(readyHooks);
+            if (method === "config/read")
+              return Effect.succeed({ config: readyConfig, origins: {} });
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("No workspace", { runtimePolicy: { cwd: null } });
+      const start = controller.requests().find(({ method }) => method === "thread/start");
+      assert.nestedPropertyVal(start?.params, "cwd", codexHome);
+      const turn = controller.requests().find(({ method }) => method === "turn/start");
+      assert.deepNestedInclude(turn?.params, { environments: [] });
+      assert.notNestedProperty(turn?.params, "additionalContext.t3_code_cwd");
+    }).pipe(Effect.scoped, Effect.provide(layerStackTest)),
+  );
+
   it.effect("retries an archived Stack fork with only the target binding", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
