@@ -4144,15 +4144,75 @@ describe("PiAdapter", () => {
 
   it.effect("releases a settled async run when Pi never wakes the idle session", () =>
     Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* settleAsyncRunAfterTurn(fake);
-      // Pi events are handled in order, so this status shows the snapshot was handled.
-      yield* fake.emit({
-        type: "extension_ui_request",
-        id: "status-barrier",
-        method: "setStatus",
-        statusKey: "barrier",
-        statusText: "done",
+      const { fake, harness } = yield* settleAsyncRunAfterTurn(false);
+      yield* fake.emit(pi.status("barrier", "done", "status-barrier"));
+      yield* harness.awaitEventOf("provider_session.updated", (e) =>
+        (e.providerSession.extensionStatuses ?? []).some((s) => s.key === "barrier"),
+      );
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      const beforeAdjust = afterEvents(harness);
+      yield* TestClock.adjust(Duration.seconds(5));
+      assert.isFalse(
+        (yield* harness.awaitEventOf("background_work.updated", beforeAdjust)).pending,
+      );
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  piTest(
+    "persists edit patches and write content on file change items",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* beginTurn(thread, fake);
+      const patch = "--- @a.ts\n+++ @a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+      const fc = (fileName: string, status: string) =>
+        awaitItem(harness, "file_change", (i) => i.fileName === fileName && i.status === status);
+      yield* fake.emitAll(
+        pi.toolStart("call_edit", "edit", {
+          path: "@a.ts",
+          edits: [{ oldText: "old", newText: "new" }],
+        }),
+        pi.toolEnd(
+          "call_edit",
+          "edit",
+          textResult("Successfully replaced 1 block(s) in @a.ts.", {
+            details: { diff: "-1 old\n+1 new", patch, firstChangedLine: 1 },
+          }),
+        ),
+        pi.toolStart("call_write", "write", { path: "@@b.ts", content: "export {};\n" }),
+        pi.toolEnd("call_write", "write", textResult("Successfully wrote to @@b.ts")),
+        pi.toolStart("call_edit_failed", "edit", {
+          path: "c.ts",
+          edits: [{ oldText: "missing", newText: "new" }],
+        }),
+        pi.toolEnd("call_edit_failed", "edit", textResult("Could not find the text in c.ts."), {
+          isError: true,
+        }),
+      );
+      assert.equal(
+        (yield* fc("a.ts", "completed")).diffStr,
+        "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+      );
+      assert.equal((yield* fc("@b.ts", "completed")).newStr, "export {};\n");
+      assert.equal((yield* fc("c.ts", "failed")).diffStr, "Could not find the text in c.ts.");
+    }),
+  );
+
+  piTest(
+    "follows an extension rewind",
+    Effect.gen(function* () {
+      const root = { type: "model_change", id: "root", parentId: null };
+      const pair = (u: string, a: string, p: string) => [
+        {
+          type: "message",
+          id: u,
+          parentId: p,
+          message: { role: "user", content: [{ type: "text", text: u }] },
+        },
+        { type: "message", id: a, parentId: u, message: { role: "assistant", content: [] } },
+      ];
+      const { fake, harness, thread } = yield* openPi({
+        setup: (f) => f.queueEntries({ entries: [root], leafId: "root" }),
       });
       yield* takeEvent(
         (event) =>
