@@ -112,6 +112,77 @@ const verifyUpgrade = (legacy: boolean) =>
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("runMigrations", () => {
+  it.effect.each(["narrow-index", "dropped-index"] as const)(
+    "upgrades the fork's %s database to the complete upstream index history",
+    (scenario) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 150 });
+        yield* runForkMigrations();
+        yield* sql`INSERT INTO fork_followup_ownership VALUES ('owner', 'source', 41)`;
+        yield* sql`UPDATE effect_sql_migrations SET created_at = '2026-12-16' WHERE migration_id = 150`;
+        yield* sql`DROP INDEX orchestration_v2_projection_threads_active_group_idx`;
+        if (scenario === "narrow-index") {
+          yield* sql`
+            CREATE INDEX orchestration_v2_projection_threads_active_group_idx
+            ON orchestration_v2_projection_threads (
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.group.id') END
+            )
+            WHERE deleted_at IS NULL AND archived_at IS NULL
+              AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.group.id') END) IS NOT NULL
+          `;
+        } else {
+          yield* sql`
+            INSERT INTO effect_sql_migrations (migration_id, name)
+            VALUES (151, 'DropActiveThreadGroupIndex')
+          `;
+          yield* sql`
+            CREATE TRIGGER block_legacy_migration_delete BEFORE DELETE ON effect_sql_migrations
+            WHEN old.migration_id = 151 BEGIN SELECT RAISE(ABORT, 'keep legacy marker'); END
+          `;
+          const failure = yield* Effect.flip(runMigrations());
+          assert.equal(failure._tag, "SqlError");
+          assert.deepEqual(
+            yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 151`,
+            [{ name: "DropActiveThreadGroupIndex" }],
+          );
+          assert.isEmpty(
+            yield* sql`
+            SELECT 1 FROM pragma_index_xinfo('orchestration_v2_projection_threads_active_group_idx')
+          `,
+          );
+          yield* sql`DROP TRIGGER block_legacy_migration_delete`;
+        }
+        const options = { toMigrationInclusive: 150 };
+        assert.isTrue((yield* checkMigrations(150)).hasPending);
+        assert.deepEqual(yield* runMigrations(options), []);
+        assert.isFalse((yield* checkMigrations(150)).hasPending);
+        assert.deepEqual(
+          yield* sql`
+            SELECT name FROM pragma_index_xinfo('orchestration_v2_projection_threads_active_group_idx')
+            WHERE "key" = 1 ORDER BY seqno
+          `,
+          [{ name: null }, { name: "updated_at" }, { name: "thread_id" }],
+        );
+        assert.deepEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id > 150),
+        );
+        assert.deepEqual(
+          yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 151`,
+          [{ name: "WebhookTaskDueIndex" }],
+        );
+        assert.deepEqual(
+          yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 150`,
+          [{ created_at: "2026-12-16" }],
+        );
+        assert.deepEqual(yield* sql`SELECT * FROM fork_followup_ownership`, [
+          { owner_task_id: "owner", source_task_id: "source", handoff_sequence: 41 },
+        ]);
+        assert.deepEqual(yield* runMigrations(), []);
+        assert.isFalse((yield* checkMigrations()).hasPending);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect("accepts databases with the retired delegated deadline migration", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

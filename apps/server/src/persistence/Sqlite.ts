@@ -1,4 +1,3 @@
-import { sweepForkReportSequences } from "./runForkMigrations.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,6 +12,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy, runMigrations } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { sweepForkReportSequences } from "./runForkMigrations.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -92,12 +92,14 @@ const makeLayerSetup = <E, R>(
       yield* sql`PRAGMA synchronous = NORMAL;`;
       // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
       yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
-      // Keep statement journals and sort spills off the disk.
-      // Large statements and open savepoints can increase peak memory use.
-      yield* sql`PRAGMA temp_store = MEMORY;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      if (hasPending) yield* migrate;
+      if (hasPending) {
+        // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
+        yield* sql`PRAGMA temp_store = FILE;`;
+        yield* migrate;
+      }
+      yield* sql`PRAGMA temp_store = MEMORY;`;
       if (options?.sweepReports) yield* sweepForkReportSequences();
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
