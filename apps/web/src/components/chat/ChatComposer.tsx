@@ -2308,6 +2308,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
+    readsActivity: "external",
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -4924,11 +4925,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : undefined
                     }
                     editorRef={composerEditorRef}
-                    dictationPreview={
-                      speechInput.preview
-                        ? (speechInput.preview.committed + speechInput.preview.tentative).trim()
-                        : ""
-                    }
+                    dictationSession={speechInput.previewSession}
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}

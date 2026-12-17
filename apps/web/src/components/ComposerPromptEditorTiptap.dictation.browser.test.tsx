@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import {
   ComposerPromptEditorTiptap,
   type ComposerPromptEditorHandle,
@@ -13,7 +13,22 @@ it.each([false, true])(
   async (richTextEnabled) => {
     const editorRef = createRef<ComposerPromptEditorHandle>();
     const onChange = vi.fn();
-    const ui = (value: string, dictationPreview: string) => (
+    const listeners = new Set<() => void>();
+    let preview = { committed: "", tentative: "" };
+    const session = {
+      subscribeActivity(listener: () => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      getActivity: () => ({ preview }),
+    };
+    const speak = async (tentative: string, committed = "") => {
+      await act(() => {
+        preview = { committed, tentative };
+        for (const listener of listeners) listener();
+      });
+    };
+    const ui = (value: string, recording = true) => (
       <ComposerPromptEditorTiptap
         editorRef={editorRef}
         value={value}
@@ -23,28 +38,40 @@ it.each([false, true])(
         skills={[]}
         disabled={false}
         placeholder="Type a message"
-        dictationPreview={dictationPreview}
+        dictationSession={recording ? session : undefined}
         onChange={onChange}
         onPaste={() => {}}
       />
     );
-    await using screen = await render(ui("", ""));
+    await using screen = await render(ui(""));
     const editor = screen.getByRole("textbox");
-    await screen.rerender(ui("", "check the bill"));
+    await speak("check the bill");
     expect(editor.element().textContent).toBe("check the bill");
     expect(screen.container.textContent).not.toContain("Type a message");
-    await screen.rerender(ui("", "check the build"));
+    const widget = editor.element().querySelector(".ProseMirror-widget");
+    await speak("the build", "check ");
+    expect(editor.element().querySelector(".ProseMirror-widget")).toBe(widget);
     expect(editor.element().textContent).toBe("check the build");
     expect(editorRef.current?.readSnapshot().value).toBe("");
     expect(onChange).not.toHaveBeenCalled();
-    await screen.rerender(ui("", ""));
+    await speak("");
     expect(screen.container.textContent).toContain("Type a message");
-    await screen.rerender(ui("Please ", "check the build"));
+    const long = "speech ".repeat(500);
+    await speak(long);
+    const box = editor.element();
+    expect(box.scrollTop).toBeGreaterThan(0);
+    box.scrollTo({ top: 0 });
+    await speak(long + "end");
+    expect(box.scrollTop).toBe(0);
+    await screen.rerender(ui("Please "));
+    await speak("check the build");
     expect(editor.element().textContent).toBe("Please check the build");
     await editor.click();
     await userEvent.keyboard("{End}X");
     expect(editorRef.current?.readSnapshot().value).toBe("Please X");
-    await screen.rerender(ui("Please X", ""));
+    expect(editor.element().textContent).toBe("Please X check the build");
+    await screen.rerender(ui("Please X", false));
+    expect(listeners.size).toBe(0);
     expect(editor.element().textContent).toBe("Please X");
   },
 );

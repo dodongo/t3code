@@ -42,6 +42,7 @@ import {
   type AssistantCitation,
   type ComposerContextClipboardFragment,
   type ServerProviderSkill,
+  type SpeechStreamText,
 } from "@t3tools/contracts";
 import {
   serializeAssistantCitation,
@@ -60,6 +61,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -224,7 +226,12 @@ export interface ComposerPromptEditorProps {
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
-  dictationPreview?: string;
+  dictationSession?:
+    | {
+        subscribeActivity: (listener: () => void) => () => void;
+        getActivity: () => { readonly preview: SpeechStreamText | null };
+      }
+    | undefined;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
   ariaLabel?: string | undefined;
@@ -1124,6 +1131,8 @@ function installSteadyIdleCaret(editor: TiptapEditor) {
   };
 }
 
+const noSubscription = () => () => {};
+
 const SILENT_SELECTION_META = "composerSilentSelection";
 
 const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
@@ -1339,7 +1348,7 @@ function ComposerPromptEditorTiptapInner(
     disabled,
     workspaceUnavailable = false,
     placeholder,
-    dictationPreview,
+    dictationSession,
     ariaLabel,
     suggestionListId,
     activeSuggestionId,
@@ -1502,21 +1511,29 @@ function ComposerPromptEditorTiptapInner(
     );
   };
 
+  const dictationPreview = useSyncExternalStore(
+    dictationSession?.subscribeActivity ?? noSubscription,
+    () => {
+      const preview = dictationSession?.getActivity().preview;
+      return preview ? (preview.committed + preview.tentative).trim() : "";
+    },
+  );
   const decorations = ({ doc }: EditorState) => {
     if (!dictationPreview) return null;
-    const end = Selection.atEnd(doc).to;
-    const text = (value && !/\s$/.test(value) ? " " : "") + dictationPreview;
+    const end = Selection.atEnd(doc).$to;
+    const separator = end.parentOffset > 0 && !/\s$/.test(end.nodeBefore?.text ?? "") ? " " : "";
     return DecorationSet.create(doc, [
       Decoration.widget(
-        end,
+        end.pos,
         (view) => {
-          const preview = view.dom.ownerDocument.createElement("span");
-          preview.className = "pointer-events-none select-none text-muted-foreground";
-          preview.dir = "auto";
-          preview.textContent = text;
-          return preview;
+          const widget = view.dom.ownerDocument.createElement("span");
+          widget.className = "pointer-events-none select-none text-muted-foreground";
+          widget.dir = "auto";
+          widget.dataset.dictation = separator;
+          widget.textContent = separator + dictationPreview;
+          return widget;
         },
-        { key: `dictation:${text}`, marks: [] },
+        { key: "dictation" + separator, marks: [] },
       ),
     ]);
   };
@@ -2163,12 +2180,15 @@ function ComposerPromptEditorTiptapInner(
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
   useLayoutEffect(() => {
-    if (!editor?.isInitialized) return;
+    if (!editor || editor.isDestroyed) return;
+    const box = editor.view.dom;
+    const widget = dictationPreview ? box.querySelector<HTMLElement>("[data-dictation]") : null;
+    const text = (widget?.dataset.dictation ?? "") + dictationPreview;
+    const changed = dictationPreview && widget?.textContent !== text;
+    const follow = changed && box.scrollHeight - box.clientHeight - box.scrollTop <= 2;
+    if (changed && widget) widget.textContent = text;
     editor.view.setProps({ attributes: editorAttributes, decorations });
-    if (dictationPreview && editor.state.selection.to === Selection.atEnd(editor.state.doc).to) {
-      const scroller = editor.view.dom;
-      scroller.scrollTo({ top: scroller.scrollHeight });
-    }
+    if (follow) box.scrollTo({ top: box.scrollHeight });
   }, [editor, editorAttributes, decorations, dictationPreview]);
 
   const readSnapshot = () => {
