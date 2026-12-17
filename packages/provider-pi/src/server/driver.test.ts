@@ -157,6 +157,18 @@ const create = (
   });
 
 it.layer(layerTest)("PiDriver workspace discovery", (it) => {
+  it.effect("declares skill deny list and session environment support before loading", () =>
+    Effect.gen(function* () {
+      const { spawner, launches } = yield* makePiSpawner();
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.isTrue(instance.orchestrationAdapter.supportsSkillDenyList);
+      assert.isTrue(instance.orchestrationAdapter.supportsSessionEnvironment);
+      assert.lengthOf(launches, 0);
+    }),
+  );
+
   it.effect("requests extension status only on usage refresh in the isolated instance probe", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();

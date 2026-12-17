@@ -22,6 +22,7 @@ import { ChildProcessSpawner } from "effect/process";
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import { resolveCodexStackProfile } from "../../fork/codexStack.ts";
+import { ForkHooks } from "../../fork/ForkHooks.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -303,10 +304,13 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
+    const enforcesRuntimePolicy = yield* ForkHooks.codexStackEnforcesRuntimePolicy(instanceId);
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
       checksVersionAtHandshake: true,
+      supportsSkillDenyList: enforcesRuntimePolicy,
+      supportsSessionEnvironment: enforcesRuntimePolicy,
       requiresInstallationWhileRunning: true,
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),

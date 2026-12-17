@@ -15,9 +15,14 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
-import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
+import {
+  LazyProviderAdapterPolicyMismatchError,
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "./lazyAdapter.ts";
 import {
   ProviderAdapter,
+  ProviderAdapterOpenSessionError,
   type ProviderAdapterOpenSessionInput,
   type ProviderAdapterSessionRuntime,
 } from "./ProviderAdapter.ts";
@@ -397,4 +402,75 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
     yield* withStatic.openSession(OPEN_INPUT);
     assert.deepStrictEqual(yield* withStatic.getCapabilities(), loadedCapabilities);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "declares runtime policy support before loading and refuses an adapter that disagrees",
+  () =>
+    Effect.gen(function* () {
+      type PolicySupport = {
+        readonly supportsSkillDenyList?: boolean;
+        readonly supportsSessionEnvironment?: boolean;
+      };
+      const make = (declared: PolicySupport, loaded: PolicySupport) => {
+        let loads = 0;
+        return makeLazyProviderAdapter({
+          instanceId: INSTANCE_ID,
+          driver: DRIVER,
+          ...declared,
+          getCapabilities: () => Effect.succeed(CAPABILITIES),
+          planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+          loadModule: () => Promise.resolve(),
+          create: () =>
+            Effect.sync(() => {
+              loads += 1;
+              return ProviderAdapter.of({
+                instanceId: INSTANCE_ID,
+                driver: DRIVER,
+                ...loaded,
+                getCapabilities: () => Effect.succeed(CAPABILITIES),
+                planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+                openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
+              });
+            }),
+        }).pipe(Effect.map((adapter) => ({ adapter, loads: () => loads })));
+      };
+
+      const enforced = yield* make(
+        { supportsSkillDenyList: true, supportsSessionEnvironment: true },
+        { supportsSkillDenyList: true, supportsSessionEnvironment: true },
+      );
+      assert.isTrue(enforced.adapter.supportsSkillDenyList);
+      assert.isTrue(enforced.adapter.supportsSessionEnvironment);
+      assert.strictEqual(enforced.loads(), 0);
+      yield* enforced.adapter.openSession(OPEN_INPUT);
+      assert.strictEqual(enforced.loads(), 1);
+
+      const undeclared = yield* make({}, {});
+      assert.isUndefined(undeclared.adapter.supportsSkillDenyList);
+      assert.isUndefined(undeclared.adapter.supportsSessionEnvironment);
+      yield* undeclared.adapter.openSession(OPEN_INPUT);
+
+      const mismatches = [
+        [{ supportsSkillDenyList: true }, {}, "supportsSkillDenyList", true],
+        [{}, { supportsSkillDenyList: true }, "supportsSkillDenyList", false],
+        [{ supportsSessionEnvironment: true }, {}, "supportsSessionEnvironment", true],
+        [{}, { supportsSessionEnvironment: true }, "supportsSessionEnvironment", false],
+      ] as const;
+      for (const [declared, loaded, field, declaredValue] of mismatches) {
+        const { adapter, loads } = yield* make(declared, loaded);
+        const failure = Option.getOrUndefined(
+          Exit.findErrorOption(yield* Effect.exit(adapter.openSession(OPEN_INPUT))),
+        );
+        assert.instanceOf(failure, ProviderAdapterOpenSessionError);
+        assert.instanceOf(failure?.cause, LazyProviderAdapterPolicyMismatchError);
+        assert.deepInclude(failure?.cause as LazyProviderAdapterPolicyMismatchError, {
+          field,
+          declared: declaredValue,
+          loaded: !declaredValue,
+        });
+        yield* Effect.exit(adapter.openSession(OPEN_INPUT));
+        assert.strictEqual(loads(), 2);
+      }
+    }).pipe(Effect.scoped),
 );

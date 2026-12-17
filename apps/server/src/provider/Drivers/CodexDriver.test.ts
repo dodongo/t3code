@@ -42,6 +42,7 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
+import { ForkHooks } from "../../fork/ForkHooks.ts";
 import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1265,5 +1266,47 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, true]);
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
+  );
+
+  it.effect.each([
+    { instanceId: "codex-stack", stackHook: true, setupMode: "existing", enforces: true },
+    { instanceId: "codex-stack", stackHook: true, setupMode: "managed", enforces: true },
+    { instanceId: "codex-stack", stackHook: false, setupMode: "existing", enforces: false },
+    { instanceId: "codex", stackHook: true, setupMode: "existing", enforces: false },
+    { instanceId: "codex", stackHook: true, setupMode: "managed", enforces: false },
+  ] as const)(
+    "declares runtime policy support for $instanceId ($setupMode, stack hook $stackHook) before loading",
+    ({ instanceId, stackHook, setupMode, enforces }) =>
+      Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make(instanceId),
+          displayName: "Codex policy",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode },
+        }).pipe(
+          stackHook
+            ? Effect.provideService(ForkHooks, {
+                agentWorkspace: ForkHooks.keepAgentWorktree,
+                beforeAgentRun: () => Effect.void,
+                beforeQueuedDelivery: () => Effect.void,
+                runtimeInstructions: () => Effect.undefined,
+                codexStack: (() => undefined) as never,
+              })
+            : (effect) => effect,
+        );
+        expect(instance.orchestrationAdapter.supportsSkillDenyList === true).toBe(enforces);
+        expect(instance.orchestrationAdapter.supportsSessionEnvironment === true).toBe(enforces);
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+        Effect.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-driver-policy-secrets-" }),
+            ),
+          ),
+        ),
+        Effect.scoped,
+      ),
   );
 });

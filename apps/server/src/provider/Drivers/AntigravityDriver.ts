@@ -1331,6 +1331,8 @@ export const AntigravityDriver: ProviderDriver<
       instanceId,
       driver: DRIVER,
       checksVersionAtHandshake: true,
+      supportsSkillDenyList: true,
+      supportsSessionEnvironment: true,
       getCapabilities: () =>
         supportsNativeGoals.pipe(
           Effect.map((nativeGoals) => ({

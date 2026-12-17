@@ -25,6 +25,25 @@ import type { ProviderTextGeneration } from "./textGeneration.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
+/**
+ * The adapter a lazy wrapper loaded disagrees with the runtime policy support the wrapper declared
+ * before loading. Refusing it keeps orchestration from trusting a guarantee the adapter cannot keep.
+ */
+export class LazyProviderAdapterPolicyMismatchError extends Schema.TaggedError<LazyProviderAdapterPolicyMismatchError>()(
+  "LazyProviderAdapterPolicyMismatchError",
+  {
+    driver: Schema.String,
+    instanceId: Schema.String,
+    field: Schema.Literals(["supportsSkillDenyList", "supportsSessionEnvironment"]),
+    declared: Schema.Boolean,
+    loaded: Schema.Boolean,
+  },
+) {
+  override get message(): string {
+    return `Provider instance ${this.instanceId} (${this.driver}) declared ${this.field}=${this.declared} but its adapter reports ${this.loaded}.`;
+  }
+}
+
 class ProviderModuleLoadError extends Schema.TaggedError<ProviderModuleLoadError>()(
   "ProviderModuleLoadError",
   { cause: Schema.Defect() },
@@ -51,6 +70,11 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly requiresInstallationWhileRunning?: boolean;
   readonly viewedIdlePolicy?: NonNullable<ProviderAdapter["Service"]["viewedIdlePolicy"]>;
   readonly retired?: Effect.Effect<void>;
+  /**
+   * Policy support orchestration checks before the adapter loads. Must match the loaded adapter.
+   */
+  readonly supportsSkillDenyList?: boolean;
+  readonly supportsSessionEnvironment?: boolean;
   /**
    * Capabilities reported until the adapter loads. Omit to load the adapter on the first call.
    */
@@ -107,6 +131,23 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
         const scope = yield* Scope.fork(ownerScope);
         const adapter = yield* loadModule.pipe(
           Effect.flatMap(options.create),
+          Effect.tap((adapter) => {
+            for (const field of ["supportsSkillDenyList", "supportsSessionEnvironment"] as const) {
+              const declared = options[field] === true;
+              const loaded = adapter[field] === true;
+              if (declared !== loaded)
+                return Effect.fail(
+                  new LazyProviderAdapterPolicyMismatchError({
+                    driver: options.driver,
+                    instanceId: options.instanceId,
+                    field,
+                    declared,
+                    loaded,
+                  }),
+                );
+            }
+            return Effect.void;
+          }),
           Scope.provide(scope),
           Effect.provide(services),
           Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
@@ -131,6 +172,8 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     ...(options.viewedIdlePolicy && { viewedIdlePolicy: options.viewedIdlePolicy }),
     ...(options.requiresInstallationWhileRunning && { requiresInstallationWhileRunning: true }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),
+    ...(options.supportsSkillDenyList && { supportsSkillDenyList: true }),
+    ...(options.supportsSessionEnvironment && { supportsSessionEnvironment: true }),
     // Once loaded, the adapter is authoritative: it can learn capabilities from the live runtime.
     getCapabilities: Effect.fn("ProviderAdapter.lazyGetCapabilities")(function* () {
       if (loaded !== undefined) return yield* loaded.getCapabilities();

@@ -114,6 +114,8 @@ export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/
     Effect.serviceOption(this),
     (hooks) => Option.getOrUndefined(hooks)?.codexStack,
   );
+  static readonly codexStackEnforcesRuntimePolicy = (instanceId: string) =>
+    Effect.map(this.codexStack, (stack) => stack !== undefined && instanceId === "codex-stack");
   static readonly inlinePublisher = Effect.fn("ForkHooks.inlinePublisher")(function* ({
     caller,
   }: Caller) {
