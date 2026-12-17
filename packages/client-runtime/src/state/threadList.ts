@@ -241,7 +241,6 @@ export function partitionThreadList<T extends PartitionableThread>(
     const isSnoozed = supportsSnooze && effectiveSnoozed(thread, { now: input.now });
     const groupPinned = thread.group != null && input.groupPins?.has(thread.group.id) === true;
     const isSettled =
-      !groupPinned &&
       supportsSettlement &&
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(key) !== true;

@@ -19,25 +19,38 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
 }
 
 describe("partitionThreadList", () => {
-  it("pins settled and new group members without changing their state or waking snoozed threads", () => {
+  it("pins open group members while settled and snoozed members keep their sections", () => {
     const group = { id: "group-a", name: "Projects" };
     const settled = { ...shell("settled", null), group, settledOverride: "settled" as const };
+    const settledPin = {
+      ...shell("settled-pin", null),
+      group,
+      settledOverride: "settled" as const,
+      pinnedAt: "2026-04-10T11:00:00.000Z",
+    };
     const active = { ...shell("active", null), group };
     const sleeping = { ...shell("asleep", "2026-04-12T09:00:00.000Z"), group };
     const pinned = { ...shell("pin", null), group, pinnedAt: "2026-04-10T11:00:00.000Z" };
     const now = "2026-04-10T12:00:00.000Z";
     const groupPins = new Map([[group.id, { orderKey: "b" }]]);
-    expect(partitionThreadList({ threads: [settled], now, groupPins }).pinnedThreads).toEqual([
-      settled,
-    ]);
-    const threads = [settled, active, sleeping, pinned];
+    const allSettled = partitionThreadList({ threads: [settled, settledPin], now, groupPins });
+    expect(allSettled.pinnedThreads).toEqual([]);
+    expect(allSettled.settledThreads).toEqual(expect.arrayContaining([settled, settledPin]));
+    const threads = [settled, settledPin, active, sleeping, pinned];
     const result = partitionThreadList({ threads, now, groupPins });
-    expect(result.pinnedThreads).toHaveLength(3);
-    expect(result.pinnedThreads).toEqual(expect.arrayContaining([active, settled, pinned]));
+    expect(result.pinnedThreads).toHaveLength(2);
+    expect(result.pinnedThreads).toEqual(expect.arrayContaining([active, pinned]));
     expect(result.snoozedThreads).toEqual([sleeping]);
-    expect(result.settledThreads).toEqual([]);
+    expect(result.settledThreads).toEqual(expect.arrayContaining([settled, settledPin]));
+    expect(result.settledThreads).toHaveLength(2);
+    const unsettled = partitionThreadList({
+      threads: [{ ...settled, settledOverride: null }],
+      now,
+      groupPins,
+    });
+    expect(unsettled.pinnedThreads.map((thread) => thread.id)).toEqual([settled.id]);
     const released = partitionThreadList({ threads, now });
-    expect(released.settledThreads).toEqual([settled]);
+    expect(released.settledThreads).toEqual(result.settledThreads);
     expect(released.pinnedThreads).toContain(pinned);
     expect(active.pinnedAt).toBeUndefined();
   });
@@ -88,9 +101,10 @@ describe("partitionThreadList", () => {
         now: "2026-04-10T12:00:00.000Z",
         groupPins: new Map([[group.id, { orderKey }]]),
       }).pinnedThreads;
-    expect(ordered("B")[2]).toBe(other);
+    expect(ordered("B")).toEqual([member, other]);
     expect(ordered("X")[0]).toBe(other);
-    expect(ordered("X")).toEqual(expect.arrayContaining([settled, member]));
+    expect(ordered("X")).toEqual([other, member]);
+    expect(ordered("X")).not.toContain(settled);
     expect(member.pinOrderKey).toBe("A");
     expect(settled.pinnedAt).toBeUndefined();
   });

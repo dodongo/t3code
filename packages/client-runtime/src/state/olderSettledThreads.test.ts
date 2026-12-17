@@ -366,7 +366,7 @@ describe("createOlderSettledThreadAtoms", () => {
         },
       ]);
 
-      // A new snapshot reads again, a failed page shows until a retry reads it.
+      // A new snapshot reads again; a failed page shows until a retry reads it.
       const onePage = atoms.pagesAtom(scope, 1);
       registry.mount(onePage);
       setShell({ snapshot, generation: 2 });
@@ -387,51 +387,6 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
-    }),
-  );
-
-  it.effect("keeps pinned group pages separate from unfiltered pages", () =>
-    Effect.gen(function* () {
-      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
-      const scope = { environmentId, projectIds: null };
-      setShell({
-        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
-        generation: 1,
-      });
-      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads: [], counts: [] }));
-      const all = atoms.pagesAtom(scope, 1);
-      registry.mount(all);
-      yield* until(all, (pages) => pages.reads.length > 0);
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({
-          snapshotSequence: 3,
-          threads: Array.from({ length: 25 }, (_, i) => row("pinned-" + i, { settledDay: 42 - i })),
-          counts: [],
-        }),
-      );
-      const scopePins = { ...scope, groupIds: ["projects"] };
-      const pins = atoms.pagesAtom(scopePins, "all");
-      registry.mount(pins);
-      yield* Queue.offer(
-        replies,
-        Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "pin read failed" })),
-      );
-      const failed = yield* until(pins, (pages) => pages.status !== "pending");
-      expect(failed.status).toBe("failed");
-      expect(registry.get(all).status).toBe("ready");
-      atoms.retryPages(registry, scopePins, "all");
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({
-          snapshotSequence: 3,
-          threads: [row("last", { settledDay: 9 })],
-          counts: [],
-        }),
-      );
-      const grouped = yield* until(pins, (pages) => pages.status === "ready");
-      expect(grouped.reads[1]?.threads[0]?.id).toBe("last");
-      expect(requests.at(-1)).toMatchObject({ groupIds: ["projects"] });
     }),
   );
 

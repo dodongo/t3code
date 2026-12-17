@@ -4744,7 +4744,6 @@ export type OrchestrationV2OlderSettledCursor = typeof OrchestrationV2OlderSettl
 
 export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   before: OrchestrationV2OlderSettledCursor,
-  groupIds: Schema.optionalKey(Schema.Array(ThreadGroupId)),
   /** Every project when absent. */
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** 0 reads only the counts. */

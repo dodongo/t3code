@@ -3505,7 +3505,6 @@ it.effect("SQL list older settled threads below a cursor", () =>
           creationSource: "web",
           id: id(input.name),
           projectId: ProjectId.make(input.project ?? "project:a"),
-          ...(input.name === "c" ? { group: { id: "projects", name: "Projects" } } : {}),
           title: input.name,
           providerInstanceId,
           modelSelection,
@@ -3553,11 +3552,6 @@ it.effect("SQL list older settled threads below a cursor", () =>
       projectIds?: ReadonlyArray<ProjectId>,
     ) => store.listOlderSettledThreads({ before, projectIds, limit });
     const before = { settledAt: DateTime.formatIso(at(10)) };
-    assert.deepEqual(
-      (yield* store.listOlderSettledThreads({ before, limit: 25, groupIds: ["projects"] }))
-        .threadIds,
-      [id("c")],
-    );
     const traced = traceSqlStatements();
     const first = yield* list(before, 2).pipe(Effect.withTracer(traced.tracer));
     assert.deepEqual(first, { threadIds: [id("a"), id("b")], counts: [] });
@@ -3574,34 +3568,6 @@ it.effect("SQL list older settled threads below a cursor", () =>
       .map((row) => row.detail)
       .join("\n");
     assert.include(olderPlan, "orchestration_v2_projection_threads_active_shell_idx");
-    for (const projectIds of [undefined, [ProjectId.make("project:a")]]) {
-      for (const limit of [0, 25]) {
-        const grouped = traceSqlStatements();
-        const result = yield* store
-          .listOlderSettledThreads({ before, projectIds, groupIds: ["projects"], limit })
-          .pipe(Effect.withTracer(grouped.tracer));
-        assert.deepEqual(
-          result,
-          limit === 0
-            ? { threadIds: [], counts: [{ projectId: ProjectId.make("project:a"), count: 1 }] }
-            : { threadIds: [id("c")], counts: [] },
-        );
-        const query = grouped.statements.find((statement) =>
-          statement.includes("FROM orchestration_v2_projection_threads t"),
-        );
-        assert.isDefined(query);
-        const plan = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`, [
-          ...(projectIds ?? []),
-          '["projects"]',
-          before.settledAt,
-          ...(limit === 0 ? [] : [limit]),
-        ]);
-        assert.match(
-          plan.map((row) => row.detail).join("\n"),
-          /SEARCH t USING INDEX orchestration_v2_projection_threads_active_group_idx \(<expr>=\?\)/,
-        );
-      }
-    }
     assert.sameDeepMembers(
       [...(yield* list(before, 0)).counts],
       [

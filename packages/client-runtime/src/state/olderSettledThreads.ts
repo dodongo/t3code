@@ -36,7 +36,6 @@ export interface OlderSettled {
 
 /** The scope's projects in one environment, or null for all of them. */
 export interface OlderSettledScope {
-  readonly groupIds?: readonly string[];
   readonly environmentId: EnvironmentId;
   readonly projectIds: ReadonlyArray<ProjectId> | null;
 }
@@ -73,7 +72,7 @@ export function sortOlderSettledScopes(
 ): ReadonlyArray<OlderSettledScope> {
   return scopes
     .map((scope) => ({
-      ...scope,
+      environmentId: scope.environmentId,
       projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
     }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
@@ -259,12 +258,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     execute: Effect.fn("OlderSettledThreads.readPage")(function* (input: {
       readonly generation: number;
       readonly projectIds: ReadonlyArray<ProjectId> | null;
-      readonly groupIds?: readonly string[];
       readonly before: OrchestrationV2OlderSettledCursor;
     }) {
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
-        ...(input.groupIds ? { groupIds: input.groupIds } : {}),
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
         compactShell: true,
@@ -326,20 +323,18 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-older-settled:${environmentId}`));
   });
 
-  const pagesKey = (scope: OlderSettledScope, pages: number | "all") =>
+  const pagesKey = (scope: OlderSettledScope, pages: number) =>
     JSON.stringify([
       scope.environmentId,
       scope.projectIds === null ? null : [...scope.projectIds].sort(),
       pages,
-      scope.groupIds ?? null,
     ]);
 
   const pagesAtom = Atom.family((key: string) => {
-    const [environmentId, projectIds, pages, groupIds] = JSON.parse(key) as [
+    const [environmentId, projectIds, pages] = JSON.parse(key) as [
       EnvironmentId,
       ReadonlyArray<ProjectId> | null,
-      number | "all",
-      readonly string[] | null,
+      number,
     ];
     let previous = NO_PAGES;
     const keep = (next: OlderSettledPages): OlderSettledPages => {
@@ -362,16 +357,11 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
       const reads: OrchestrationV2ThreadFamily[] = [];
-      for (let index = 0; pages === "all" || index < pages; index += 1) {
+      for (let index = 0; index < pages; index += 1) {
         const result = get(
           pageReadAtom({
             environmentId,
-            input: {
-              generation: state.generation,
-              projectIds,
-              before: frontier,
-              ...(groupIds ? { groupIds } : {}),
-            },
+            input: { generation: state.generation, projectIds, before: frontier },
           }),
         );
         const page = selectEnvironmentQueryData(result);
@@ -457,7 +447,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   const retryPages = (
     registry: AtomRegistry.AtomRegistry,
     scope: OlderSettledScope,
-    pages: number | "all",
+    pages: number,
   ) => {
     const state = shellStateValue(registry.get(shellStateAtom(scope.environmentId)));
     const result = registry.get(pagesAtom(pagesKey(scope, pages)));
@@ -469,7 +459,6 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
           generation: state.generation,
           projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
           before: result.frontier,
-          ...(scope.groupIds ? { groupIds: scope.groupIds } : {}),
         },
       }),
     );
@@ -480,7 +469,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     olderSettledAtom,
     /** Each scope's cut, counts and first `pages` pages. */
     shelfAtom: (
-      scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number | "all" }>,
+      scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
     ) =>
       shelfAtom(
         JSON.stringify(
@@ -489,13 +478,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       ),
     retryPages,
     /** The first `pages` pages below the cut for one scope, read in order. */
-    pagesAtom: (scope: OlderSettledScope, pages: number | "all") =>
-      pagesAtom(pagesKey(scope, pages)),
+    pagesAtom: (scope: OlderSettledScope, pages: number) => pagesAtom(pagesKey(scope, pages)),
     /** Their rows, for `createThreadFamilyAtoms(...).mountRows`, under `rowsKey`. */
-    pageRowsAtom: (scope: OlderSettledScope, pages: number | "all") =>
-      pageRowsAtom(pagesKey(scope, pages)),
-    rowsKey: (scope: OlderSettledScope, pages: number | "all") =>
-      `older-settled:${pagesKey(scope, pages)}`,
+    pageRowsAtom: (scope: OlderSettledScope, pages: number) => pageRowsAtom(pagesKey(scope, pages)),
+    rowsKey: (scope: OlderSettledScope, pages: number) => `older-settled:${pagesKey(scope, pages)}`,
     /** `orchestration.searchThreads` for a search that asks for older settled rows. */
     searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
       searchAtom(JSON.stringify([environmentId, search])),

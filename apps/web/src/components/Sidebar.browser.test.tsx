@@ -1359,7 +1359,11 @@ describe("sidebar thread group collapse", () => {
     "expands a group in Snoozed without collapsing it in %s",
     async (section) => {
       using stack = new DisposableStack();
-      for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
+      for (const key of [
+        "t3code:sidebar:collapsed-groups",
+        "t3code:sidebar:snoozed-expanded",
+        "t3code:sidebar:settled-expanded",
+      ]) {
         const previous = window.localStorage.getItem(key);
         stack.defer(() =>
           previous === null
@@ -1369,16 +1373,10 @@ describe("sidebar thread group collapse", () => {
       }
       window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
       window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
+      window.localStorage.setItem("t3code:sidebar:settled-expanded", "true");
 
       const proj = project("t3code");
       const group = { id: "shared-group", name: "Shared Group" };
-      const retryPins = vi.fn();
-      const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
-      using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
-        ...originalShelf(input),
-        pinsFailed: section === "pinned",
-        retryPins,
-      }));
       const thread = (id: string, snoozed: boolean) =>
         makeThreadFixture({
           environmentId: proj.environmentId,
@@ -1386,7 +1384,9 @@ describe("sidebar thread group collapse", () => {
           projectId: proj.id,
           title: id,
           group,
-          ...(section === "pinned" && !snoozed ? { settledOverride: "settled" as const } : {}),
+          ...(section === "pinned" && id === "active-2"
+            ? { settledOverride: "settled" as const }
+            : {}),
           ...(snoozed
             ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
             : {}),
@@ -1441,19 +1441,19 @@ describe("sidebar thread group collapse", () => {
       await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
       expect(heading(section).getAttribute("aria-expanded")).toBe("true");
       if (section === "pinned") {
-        const retry = screen.container.querySelector<HTMLButtonElement>(
-          '[data-sidebar-row="pinned:retry"]',
-        );
-        expect(retry).not.toBeNull();
-        await userEvent.click(retry!);
-        expect(retryPins).toHaveBeenCalledOnce();
-        await userEvent.click(
-          screen.container.querySelector<HTMLButtonElement>(
-            '[data-sidebar-action-for="group:pinned:shared-group"]',
-          )!,
-        );
-        await expect.element(page.getByRole("menuitem", { name: "Reopen group" })).toBeVisible();
-        await expect.element(page.getByRole("menuitem", { name: "Unpin group" })).toBeVisible();
+        const groupMenu = async (shelf: string, settleLabel: string) => {
+          await userEvent.click(
+            screen.container.querySelector<HTMLButtonElement>(
+              `[data-sidebar-action-for="group:${shelf}:shared-group"]`,
+            )!,
+          );
+          await expect.element(page.getByRole("menuitem", { name: settleLabel })).toBeVisible();
+          await expect.element(page.getByRole("menuitem", { name: "Unpin group" })).toBeVisible();
+          await userEvent.keyboard("{Escape}");
+        };
+        await groupMenu("pinned", "Settle group");
+        await expect.element(heading("settled")).toBeInTheDocument();
+        await groupMenu("settled", "Reopen group");
       }
     },
   );

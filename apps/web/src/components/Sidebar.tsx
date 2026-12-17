@@ -568,12 +568,6 @@ function useSidebarThreads(input: {
     partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
-    pinnedGroupIds: [...partition.groupPins.keys()],
-    groupedEnvironments: new Set(
-      [...serverConfigs].flatMap(([id, config]) =>
-        config.settings?.threadGroupsEnabled ? [id] : [],
-      ),
-    ),
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
       scopedProjectKeys,
@@ -705,12 +699,7 @@ function useSidebarThreads(input: {
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(
-      [
-        ...settledThreads,
-        ...pinnedThreads.filter((thread) => thread.settledOverride === "settled"),
-      ].map(threadShellKey),
-    ),
+    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
@@ -2485,7 +2474,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
-      !olderSettledShelf.pinsFailed &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -4277,19 +4265,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       switch (item.marker) {
                         case "pinned-header":
-                          if (olderSettledShelf.pinsFailed)
-                            items.push(
-                              <li key="pinned:retry" className="list-none">
-                                <button
-                                  type="button"
-                                  data-sidebar-row="pinned:retry"
-                                  className={REVEAL_ROW_CLASS_NAME}
-                                  onClick={olderSettledShelf.retryPins}
-                                >
-                                  {gt`Could not load older threads. Retry`}
-                                </button>
-                              </li>,
-                            );
                           items.push(
                             <SidebarDragBoundary
                               key="pinned-header"
