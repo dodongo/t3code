@@ -44,6 +44,21 @@ it.effect("maps Pi's sanitized status to model-scoped Codex windows", () =>
   }),
 );
 
+it.effect("names the account by the extension's digest so other hosts can share its row", () =>
+  Effect.gen(function* () {
+    const account = "0123456789abcdef0123456789abcdef";
+    const limits = yield* piCodexLimits(() =>
+      Effect.succeed(JSON.stringify({ status: "ok", primary, secondary, account })),
+    );
+    assert.isTrue(isLimits(limits));
+    assert.equal(limits.credentialFingerprint, account);
+    const unnamed = yield* piCodexLimits(() =>
+      Effect.succeed(JSON.stringify({ status: "ok", primary, secondary })),
+    );
+    assert.notProperty(unnamed, "credentialFingerprint");
+  }),
+);
+
 it.effect("distinguishes an absent extension or non-OAuth account from a probe failure", () =>
   Effect.gen(function* () {
     for (const status of [undefined, '{"status":"unsupported"}']) {
@@ -55,6 +70,7 @@ it.effect("distinguishes an absent extension or non-OAuth account from a probe f
       Effect.succeed("private"),
       Effect.succeed('{"status":"error"}'),
       Effect.succeed('{"status":"ok","primary":null,"secondary":null}'),
+      Effect.succeed(JSON.stringify({ status: "ok", primary, secondary, account: "private" })),
       Effect.succeed(
         JSON.stringify({ status: "ok", primary: { ...primary, usedPercent: 101 }, secondary }),
       ),

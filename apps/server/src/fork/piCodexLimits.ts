@@ -15,7 +15,12 @@ const Window = Schema.NullOr(
 const decode = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Union([
-      Schema.Struct({ status: Schema.Literal("ok"), primary: Window, secondary: Window }),
+      Schema.Struct({
+        status: Schema.Literal("ok"),
+        primary: Window,
+        secondary: Window,
+        account: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\da-f]{32}$/u))),
+      }),
       Schema.Struct({ status: Schema.Literal("unsupported") }),
     ]),
   ),
@@ -43,6 +48,7 @@ export const piCodexLimits: PiUsageLimits["Service"] = Effect.fn("PiCodexLimits.
         const limits = codexRateLimitsToLimits({ snapshot: status.value, checkedAt });
         return {
           ...limits,
+          ...(status.value.account ? { credentialFingerprint: status.value.account } : {}),
           windows: limits.windows.map((window) => ({
             ...window,
             label: `Codex ${window.label}`,
