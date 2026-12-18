@@ -183,24 +183,29 @@ it.effect("links the one open pull request to each thread that pushed its branch
 
 it.effect("keeps watching while none or several are open, across restarts, for a day", () => {
   const calls: Array<string> = [];
-  let open: ReadonlyArray<number> = [];
+  let open: ReadonlyArray<unknown> = [];
   return Effect.gen(function* () {
     yield* createThreads;
     const { service } = yield* make;
     yield* record(service);
     yield* service.sweep;
-    open = [4, 5];
+    open = [pullRequest(4), pullRequest(5)];
+    yield* service.sweep;
+    open = [
+      pullRequest(4),
+      { id: 5, toRef: { repository: { slug: "bad slug", project: { key: "TEAM" } } } },
+    ];
     yield* service.sweep;
     assert.deepStrictEqual(yield* linkedNumbers(threadId), []);
     const restarted = (yield* make).service;
-    open = [6];
+    open = [pullRequest(6)];
     yield* restarted.sweep;
     assert.deepStrictEqual(yield* linkedNumbers(threadId), [6]);
     yield* record(restarted);
     open = [];
     yield* TestClock.adjust("25 hours");
     yield* restarted.sweep;
-    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(calls.length, 4);
     const fs = yield* FileSystem.FileSystem;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     assert.strictEqual(yield* fs.readFileString(`${stateDir}/pushed-branches.json`), "[]");
@@ -208,7 +213,7 @@ it.effect("keeps watching while none or several are open, across restarts, for a
     Effect.provide(
       makeLayer({
         calls,
-        respond: () => ({ status: 200, body: { values: open.map(pullRequest) } }),
+        respond: () => ({ status: 200, body: { values: open } }),
       }),
     ),
   );

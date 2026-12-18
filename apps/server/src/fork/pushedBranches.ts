@@ -209,12 +209,11 @@ export const make = Effect.gen(function* () {
     );
     if (found._tag === "None") return [];
     retries.delete(groupKey(first));
-    const keys = found.value.flatMap(({ url }) => {
-      const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
-      return link === undefined ? [] : [{ ...link, url }];
-    });
-    const [key] = keys;
-    if (keys.length !== 1 || key === undefined) return [];
+    const [only] = found.value;
+    if (found.value.length !== 1 || only === undefined) return [];
+    const link = sourceControlDefinitions.parseChangeRequestUrl(only.url)?.link;
+    if (link === undefined) return [];
+    const key = { ...link, url: only.url };
     const linked = yield* Effect.forEach(group, (entry) =>
       Effect.gen(function* () {
         const thread = yield* orchestrator.getThreadShell(entry.threadId);
