@@ -63,6 +63,8 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ForkReadModel } from "../../fork/ReadModel.ts";
+import { ForkHooks } from "../../fork/ForkHooks.ts";
+import { makeCodemodeTasks } from "../../fork/mcp/codemodeTasks.ts";
 import { layerWithReadModel } from "../../fork/live.ts";
 import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -1587,6 +1589,30 @@ describe("CodexAdapter Stack lifecycle", () => {
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("reports pending Codemode work only for the owning Codex thread", () =>
+    Effect.gen(function* () {
+      const owner = ThreadId.make("thread-codemode-test");
+      let pending = true;
+      const { harness, thread } = yield* openCodexHarness({ scenario: "codemode-test" }).pipe(
+        Effect.provideService(ForkHooks, {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          codemodeTasks: {
+            ...(yield* makeCodemodeTasks),
+            pending: (threadId) => pending && threadId === owner,
+          },
+        }),
+      );
+      const providerThread = thread.currentProviderThread();
+      const hasPending = harness.session.hasPendingBackgroundWorkForThread!;
+      assert.isTrue(yield* hasPending(providerThread));
+      assert.isFalse(
+        yield* hasPending({ ...providerThread, appThreadId: ThreadId.make("sibling") }),
+      );
+      assert.isFalse(yield* hasPending({ ...providerThread, appThreadId: null }));
+      pending = false;
+      assert.isFalse(yield* hasPending(providerThread));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);

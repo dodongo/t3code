@@ -2376,6 +2376,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const appRouting = yield* mcpAppRouting;
   const codexStack = yield* ForkHooks.codexStack;
+  const codemodeTasks = Option.getOrUndefined(
+    yield* Effect.serviceOption(ForkHooks),
+  )?.codemodeTasks;
   const enforcesRuntimePolicy = yield* ForkHooks.codexStackEnforcesRuntimePolicy(
     adapterOptions.instanceId,
   );
@@ -9870,6 +9873,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
+            const { appThreadId } = providerThread;
+            if (appThreadId !== null && codemodeTasks?.pending(appThreadId)) return true;
             const contexts = [
               ...(yield* Ref.get(activeTurns)).values(),
               ...(yield* Ref.get(settledTurns)).values(),

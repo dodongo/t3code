@@ -85,6 +85,8 @@ import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
+import { ForkHooks } from "../../fork/ForkHooks.ts";
+import { makeCodemodeTasks } from "../../fork/mcp/codemodeTasks.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
@@ -3028,7 +3030,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
   });
 
   it.effect(
-    "lets native compaction finish first, prepares an idle fork and preserves post-cut work and rollback",
+    "waits for native compaction and Codemode work, then applies an idle fork with post-cut work and rollback",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -3113,7 +3115,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           NodePath.join(configDir, "settings.json"),
           '{"precomputeCompactionEnabled":false}',
         );
+        const owner = ThreadId.make("codemode-compaction-owner");
+        let codemodePending = false;
         const h = yield* makeClaudeHarness({
+          threadId: owner,
           environment: { CLAUDE_CONFIG_DIR: configDir },
           backgroundCompaction: true,
           settings: {
@@ -3193,7 +3198,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                     .pipe(Effect.orDie)
                 : Effect.void,
           },
-        });
+        }).pipe(
+          Effect.provideService(ForkHooks, {
+            ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+            codemodeTasks: {
+              ...(yield* makeCodemodeTasks),
+              pending: (threadId) => codemodePending && threadId === owner,
+            },
+          }),
+        );
         yield* h.startTurn("Run the steps");
 
         const prepare = h.runtime.prepareCompaction!({
@@ -3338,6 +3351,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           sourcePath,
           `${[...beforeCut, afterCut[0]].join("\n")}\n${afterCut[1]!.slice(0, 40)}`,
         );
+        const closesBeforeApply = h.claude.closeCount();
+        codemodePending = true;
+        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(h.claude.closeCount(), closesBeforeApply);
+        codemodePending = false;
         const applied = yield* h.runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
         const retained = applied?.nativeMetadata?.claudeAttachmentBudget;
@@ -8220,6 +8238,49 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("retains a Claude query until its thread's pending Codemode work ends", () =>
+    Effect.gen(function* () {
+      const owner = ThreadId.make("codemode-owner");
+      let pending = true;
+      const h = yield* makeClaudeHarness({ threadId: owner }).pipe(
+        Effect.provideService(ForkHooks, {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          codemodeTasks: {
+            ...(yield* makeCodemodeTasks),
+            pending: (threadId) => pending && threadId === owner,
+          },
+        }),
+      );
+      yield* h.startTurn("Start a Codemode task.");
+      yield* h.finishTurn();
+      const thread = h.lastProviderThread();
+      const hasPending = h.runtime.hasPendingBackgroundWorkForThread!;
+      const replacement = h.startTurn("Continue in a fresh session.", {
+        providerTurnOrdinal: 2,
+        providerThread: {
+          ...thread,
+          nativeThreadRef: { ...thread.nativeThreadRef!, nativeId: "replacement-session" },
+        },
+      });
+      const blocked = yield* replacement.pipe(Effect.flip);
+      assert.equal(
+        makeProviderFailure({ cause: blocked, class: "provider_error" }).message,
+        new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+      );
+      assert.equal(h.claude.closeCount(), 0);
+      assert.isTrue(yield* hasPending(thread));
+      assert.isTrue(yield* hasPending(thread, { includeSubagents: true }));
+      const sibling = { ...thread, appThreadId: ThreadId.make("sibling") };
+      assert.isFalse(yield* hasPending(sibling));
+      assert.isFalse(yield* hasPending(sibling, { includeSubagents: true }));
+      assert.isFalse(yield* hasPending({ ...thread, appThreadId: null }));
+      pending = false;
+      assert.isFalse(yield* hasPending(thread));
+      yield* replacement;
+      assert.equal(h.claude.processCount(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

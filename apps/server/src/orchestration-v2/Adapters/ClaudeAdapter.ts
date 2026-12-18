@@ -246,6 +246,7 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
+import { ForkHooks } from "../../fork/ForkHooks.ts";
 import { mcpAppRouting } from "../../fork/mcp/mcpAppServerPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -5899,6 +5900,7 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
 
 interface ClaudeLiveQueryContext {
+  readonly threadId: ThreadId;
   // What the process was opened with; a background compaction runs its copy the same way.
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
@@ -6469,6 +6471,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     if (announced?.delete(name) && announced.size === 0) announcedMcpSignIns.delete(threadId);
   };
   const appRouting = yield* mcpAppRouting;
+  const codemodeTasks = Option.getOrUndefined(
+    yield* Effect.serviceOption(ForkHooks),
+  )?.codemodeTasks;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const usesStack = usesClaudeAgentStack(adapterOptions.settings.binaryPath, path);
   const loadModelCatalog = (
@@ -15065,8 +15070,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const liveProcessRunsBackgroundWork = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
-          options?: { readonly forGoalCheck?: boolean },
+          options?: { readonly forGoalCheck?: boolean; readonly nativeOnly?: boolean },
         ) {
+          if (!options?.nativeOnly && codemodeTasks?.pending(live.threadId)) return true;
           const roster = rosterForNativeThread(
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
             live.nativeThreadId,
@@ -15700,6 +15706,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
+            threadId: turnInput.threadId,
             options: queryOptions,
             queryPolicy,
             nativeThreadId,
@@ -16880,6 +16887,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           providerThread: OrchestrationV2ProviderThread,
           options?: { readonly includeSubagents?: boolean },
         ) {
+          const { appThreadId } = providerThread;
+          if (appThreadId !== null && codemodeTasks?.pending(appThreadId)) return true;
           const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
           if (requestedNativeThreadId === undefined || requestedNativeThreadId === null) {
             return false;
@@ -16890,7 +16899,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               live?.nativeThreadId === nativeThreadId &&
               !live.stopping &&
-              (yield* liveProcessRunsBackgroundWork(live))
+              (yield* liveProcessRunsBackgroundWork(live, { nativeOnly: true }))
             )
               return true;
           }
