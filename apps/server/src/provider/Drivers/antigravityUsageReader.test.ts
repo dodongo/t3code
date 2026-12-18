@@ -205,6 +205,10 @@ describe("readAntigravityUsage", () => {
             2,
             new Uint8Array(protoBytes(9, [...protoNumber(1, 1132), ...protoNumber(2, 12)])),
           ]);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            3,
+            new Uint8Array(protoBytes(9, [...protoNumber(1, 1467), ...protoNumber(2, 13)])),
+          ]);
           // A model-less step that only learns its model by merging with a named generation.
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
             5,
@@ -228,6 +232,18 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          for (const [idx, name] of [
+            "gemini-4-neon-xhigh",
+            "gemini-3.1-pro-high",
+            "gemini-4-neon-max",
+          ].entries()) {
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              idx + 6,
+              new Uint8Array(
+                protoBytes(1, [...protoText(19, name), ...protoBytes(4, protoNumber(2, 20))]),
+              ),
+            ]);
+          }
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
@@ -238,8 +254,12 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.7-flash-control", "gemini-3.7-flash"],
           ["gemini-3.8-flash-medium", "gemini-3.8-flash"],
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
+          ["gemini-4-neon", undefined],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
           ["gemini-4-neon-h", "gemini-4-neon"],
+          ["gemini-4-neon-xhigh", "gemini-4-neon"],
+          ["gemini-3.1-pro-high", "gemini-3.1-pro-preview"],
+          ["gemini-4-neon-max", "gemini-4-neon"],
         ],
       );
       const table = parseRateTable({
@@ -247,13 +267,16 @@ describe("readAntigravityUsage", () => {
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
+        "gemini-3.1-pro-preview": { input_cost_per_token: 3e-6, output_cost_per_token: 15e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(5).fill("modelPriced"),
+        Array(9).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
+      for (const [index, expected] of [
+        7.5e-6, 8.25e-6, 6e-6, 26e-6, 75e-6, 40e-6, 40e-6, 60e-6, 40e-6,
+      ].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),

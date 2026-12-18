@@ -150,6 +150,7 @@ const MODEL_IDS: Record<number, string> = {
   1419: "gemini-4-argon",
   1427: "gemini-4-carbon",
   1437: "gemini-4-carbon",
+  1467: "gemini-4-neon",
   1525: "gemini-4-hydrogen",
   1526: "gemini-4-hydrogen",
   1527: "gemini-4-hydrogen",
@@ -165,8 +166,8 @@ const MODEL_IDS: Record<number, string> = {
 // Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
 export const antigravityRateModel = (model: string) => {
   const base =
-    model.startsWith("gemini-") && model.endsWith("-h")
-      ? model.slice(0, -2)
+    model.startsWith("gemini-") && /-(?:h|xhigh|max)$/.test(model)
+      ? model.slice(0, model.lastIndexOf("-"))
       : model.replace(
           /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
           "",
@@ -181,8 +182,8 @@ export const antigravityRateModel = (model: string) => {
           ? "gemini-4-argon"
           : model === "gemini-pro-orchestrator"
             ? "gemini-4-carbon"
-            : base === "gemini-3-flash"
-              ? "gemini-3-flash-preview"
+            : base === "gemini-3-flash" || base === "gemini-3.1-pro"
+              ? `${base}-preview`
               : base;
 };
 

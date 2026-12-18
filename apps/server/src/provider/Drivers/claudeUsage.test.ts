@@ -121,7 +121,7 @@ describe("Claude advisor iterations", () => {
       },
       reportedCostUsd: null,
       speed: "standard",
-      dedupeKey: "msg_1:req_1",
+      dedupeKey: "msg_1:",
     };
     const expected = [
       executor,

@@ -158,9 +158,9 @@ const setup = Effect.gen(function* () {
 });
 
 // One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string) => {
+const writeAntigravityStep = async (conversations: string, name: string) => {
   await NodeFSP.mkdir(conversations, { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, name));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
@@ -176,6 +176,20 @@ const writeAntigravityStep = async (conversations: string) => {
   } finally {
     db.close();
   }
+};
+
+const writeAntigravityProfiles = async (stateDir: string) => {
+  const profile = NodePath.join(
+    stateDir,
+    "providers",
+    "antigravity",
+    "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+  );
+  const direct = NodePath.join(profile, "antigravity-acp", "conversations");
+  const stack = NodePath.join(profile, "agent-stack", "antigravity-acp", "conversations");
+  await writeAntigravityStep(direct, "profile.db");
+  await writeAntigravityStep(stack, "stack.db");
+  return [direct, stack];
 };
 
 const layerCursorUsageAccounts = <E, R>(
@@ -891,6 +905,57 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("prices Claude by the matching Bedrock route and counts each message once", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      const model = "claude-opus-5-5";
+      const regional = `us.anthropic.${model}`;
+      const line = (id: string, output_tokens: number, requestedModel?: string) =>
+        encodeUnknownJsonString({
+          type: "assistant",
+          timestamp: "2026-08-01T10:00:00Z",
+          requestId: requestedModel ? `req_${id}` : undefined,
+          requestedModel,
+          message: { id, model, usage: { output_tokens } },
+        });
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          transcript,
+          [
+            line("msg_1", 1),
+            line("msg_1", 20, regional),
+            line("msg_2", 10, "us.anthropic.another-model"),
+          ].join("\n") + "\n",
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const [bucket] = summary.buckets;
+        assert.lengthOf(summary.buckets, 1);
+        assert.strictEqual(bucket?.records, 2);
+        assert.strictEqual(bucket?.model, model);
+        assert.strictEqual(bucket?.costUsd, 50);
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, summary.buckets);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-claude-regional",
+            home,
+            settings,
+            ratesDocument: {
+              [model]: { input_cost_per_token: 0, output_cost_per_token: 1 },
+              [regional]: { input_cost_per_token: 0, output_cost_per_token: 2 },
+              "us.anthropic.another-model": { input_cost_per_token: 0, output_cost_per_token: 3 },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "reads Pi per-model usage and auxiliary costs once across forks and repeated entries",
     () =>
@@ -982,7 +1047,7 @@ describe("UsageService", () => {
           const pi = first.buckets.filter((bucket) => bucket.provider === "pi");
           assert.strictEqual(
             pi.reduce((total, bucket) => total + bucket.costUsd, 0),
-            44,
+            60,
           );
           assert.strictEqual(
             pi.reduce((total, bucket) => total + totalTokens(bucket.totals), 0),
@@ -1010,14 +1075,14 @@ describe("UsageService", () => {
           assert.strictEqual(assistant?.cacheSavingsUsd, 18);
           const warm = pi.find((bucket) => bucket.model === "openai/actual-model");
           assert.strictEqual(warm?.costSource, "modelPriced");
-          assert.strictEqual(warm?.costUsd, 38);
+          assert.strictEqual(warm?.costUsd, 54);
           assert.deepStrictEqual(warm?.categoryCostUsd, {
-            input: 10,
-            cacheRead: 2,
-            cacheWrite: 6,
+            input: 20,
+            cacheRead: 5,
+            cacheWrite: 9,
             output: 20,
           });
-          assert.strictEqual(warm?.cacheSavingsUsd, 18);
+          assert.strictEqual(warm?.cacheSavingsUsd, 35);
           assert.strictEqual(
             first.sources.filter((source) => source.fingerprint.provider === "pi").length,
             1,
@@ -1038,7 +1103,7 @@ describe("UsageService", () => {
             grown.buckets
               .filter((bucket) => bucket.provider === "pi")
               .reduce((total, bucket) => total + bucket.costUsd, 0),
-            45,
+            61,
           );
           yield* service.awaitPersisted;
           const restarted = yield* UsageService.make;
@@ -1050,6 +1115,12 @@ describe("UsageService", () => {
               prefix: "usage-pi-fork",
               home,
               ratesDocument: {
+                "openai/actual-model": {
+                  input_cost_per_token: 2,
+                  output_cost_per_token: 4,
+                  cache_read_input_token_cost: 0.25,
+                  cache_creation_input_token_cost: 3,
+                },
                 "actual-model": {
                   input_cost_per_token: 1,
                   output_cost_per_token: 4,
@@ -1595,33 +1666,22 @@ describe("UsageService", () => {
       const { settings, home } = yield* setup;
       const prefix = "usage-service-antigravity-default-profile-test";
       const stateDir = NodePath.join(home, prefix, "userdata");
-      const profile = NodePath.join(
+      const roots = yield* Effect.promise(() => writeAntigravityProfiles(stateDir));
+      const retained = NodePath.join(
         stateDir,
         "providers",
         "antigravity",
-        // sha256("antigravity"), the default instance's profile key.
-        "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
-      );
-      const conversations = NodePath.join(profile, "antigravity-acp", "conversations");
-      const stackConversations = NodePath.join(
-        profile,
+        "removed",
         "agent-stack",
         "antigravity-acp",
         "conversations",
       );
-      yield* Effect.promise(async () => {
-        await writeAntigravityStep(conversations);
-        await writeAntigravityStep(stackConversations);
-        await NodeFSP.rename(
-          NodePath.join(stackConversations, "profile.db"),
-          NodePath.join(stackConversations, "stack.db"),
-        );
-      });
+      yield* Effect.promise(() => writeAntigravityStep(retained, "previous.db"));
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* ServerConfig.ServerConfig).stateDir, stateDir);
         const service = yield* UsageService.make;
         const summary = yield* service.readSummary(WINDOW);
-        for (const dir of [conversations, stackConversations]) {
+        for (const dir of [...roots, retained]) {
           const root = yield* Effect.promise(() => NodeFSP.realpath(dir));
           assert.include(
             summary.sources
@@ -1650,30 +1710,9 @@ describe("UsageService", () => {
       Effect.gen(function* () {
         const { settings, home } = yield* setup;
         const prefix = "usage-service-antigravity-denied-test";
-        const profile = NodePath.join(
-          home,
-          prefix,
-          "userdata",
-          "providers",
-          "antigravity",
-          // sha256("antigravity"), the default instance's profile key.
-          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+        const roots = yield* Effect.promise(() =>
+          writeAntigravityProfiles(NodePath.join(home, prefix, "userdata")),
         );
-        const conversations = NodePath.join(profile, "antigravity-acp", "conversations");
-        const stackConversations = NodePath.join(
-          profile,
-          "agent-stack",
-          "antigravity-acp",
-          "conversations",
-        );
-        yield* Effect.promise(async () => {
-          await writeAntigravityStep(conversations);
-          await writeAntigravityStep(stackConversations);
-          await NodeFSP.rename(
-            NodePath.join(stackConversations, "profile.db"),
-            NodePath.join(stackConversations, "stack.db"),
-          );
-        });
         const denied = {
           ...settings,
           providerInstances: {
@@ -1691,7 +1730,7 @@ describe("UsageService", () => {
         yield* Effect.gen(function* () {
           const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
           assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "antigravity"));
-          for (const dir of [conversations, stackConversations]) {
+          for (const dir of roots) {
             assert.notInclude(
               summary.sources.map((source) => source.fingerprint.resolvedHomePath),
               yield* Effect.promise(() => NodeFSP.realpath(dir)),
@@ -3053,7 +3092,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("keeps usage that only an older server's v20 snapshot holds", () =>
+  it.effect("keeps usage saved only in v20 when v21 and current snapshots also exist", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
@@ -3080,7 +3119,16 @@ describe("UsageService", () => {
         const current = yield* UsageService.make;
         assert.strictEqual(totalOutputTokens(yield* current.readSummary(WINDOW)), 10);
         yield* current.awaitPersisted;
-        yield* Effect.promise(() => NodeFSP.writeFile(legacyPath, legacySnapshot));
+        yield* Effect.promise(async () => {
+          const document = decodeUnknownJsonString(
+            await NodeFSP.readFile(cachePath, "utf8"),
+          ) as object;
+          await NodeFSP.writeFile(
+            NodePath.join(stateDir, "usage-scan-cache-v21.json"),
+            encodeUnknownJsonString({ ...document, version: 21 }),
+          );
+          await NodeFSP.writeFile(legacyPath, legacySnapshot);
+        });
 
         const merged = yield* UsageService.make;
         assert.strictEqual(totalOutputTokens(yield* merged.readSummary(WINDOW)), 15);

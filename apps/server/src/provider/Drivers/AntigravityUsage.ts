@@ -243,7 +243,7 @@ const make = Effect.gen(function* () {
       if (
         yield* fileSystem
           .exists(path.join(stackRoot, "conversations"))
-          .pipe(Effect.orElseSucceed(() => false))
+          .pipe(Effect.orElseSucceed(() => true))
       ) {
         roots.push(stackRoot);
       }

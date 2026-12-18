@@ -78,8 +78,13 @@ function parseClaudeRecord(parsed: unknown): readonly UsageRecord[] {
 
   const messageId = typeof messageRecord["id"] === "string" ? messageRecord["id"] : null;
   const requestId = typeof record["requestId"] === "string" ? record["requestId"] : null;
-  const dedupeKey =
-    messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`;
+  const dedupeKey = messageId ? `${messageId}:` : requestId ? `:${requestId}` : null;
+  const requested = record["requestedModel"];
+  const rateModel =
+    typeof requested === "string" &&
+    /^(?:[a-z0-9-]+\.)?anthropic\.(.+)$/.exec(requested)?.[1] === model
+      ? requested
+      : undefined;
 
   const cost = record["costUSD"];
 
@@ -87,6 +92,7 @@ function parseClaudeRecord(parsed: unknown): readonly UsageRecord[] {
     provider: "claude",
     timestampMs,
     model,
+    ...(rateModel === undefined ? {} : { rateModel }),
     sessionId: typeof record["sessionId"] === "string" ? record["sessionId"] : "",
     totals: tokenTotals(usageRecord),
     ...cacheCreation1h(usageRecord),
@@ -129,6 +135,7 @@ export const claudeUsageFormat: TranscriptUsageFormat<void> = {
     type: true,
     timestamp: true,
     requestId: true,
+    requestedModel: true,
     sessionId: true,
     costUSD: true,
     message: { id: true, model: true, usage: true },

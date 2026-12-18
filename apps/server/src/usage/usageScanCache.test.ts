@@ -322,6 +322,30 @@ describe("scan cache round trip", () => {
     });
   });
 
+  it("re-parses v21 Claude pricing and preserves deleted messages under the new identity", () => {
+    const original = cacheWith([
+      [
+        "/a.jsonl",
+        100,
+        [
+          record({ dedupeKey: "msg_1:req_1" }),
+          record({ dedupeKey: "msg_1:req_1:advisor:0" }),
+          record({ dedupeKey: ":req_2" }),
+        ],
+      ],
+    ]);
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const restored = decodeScanCache({ ...encoded, version: 21 }, TEST_FORMAT_MAP);
+    const entry = restored.get("/a.jsonl");
+    expect(entry?.size).toBe(-1);
+    expect(entry?.position.resumeOffset).toBe(0);
+    expect(entry?.records.map((row) => row.dedupeKey)).toEqual([
+      "msg_1:",
+      "msg_1::advisor:0",
+      ":req_2",
+    ]);
+  });
+
   it("re-parses v20 Grok transcripts and keeps their saved usage", () => {
     const original = cacheWith([
       ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5" })]],

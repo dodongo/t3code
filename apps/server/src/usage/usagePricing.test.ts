@@ -257,6 +257,16 @@ describe("usage pricing", () => {
     expect(lookupRate(table, "anthropic/Claude-Fable-5-1[1m]")).toBeNull();
   });
 
+  it("does not substitute a direct rate for an unlisted regional route", () => {
+    const table = parseRateTable({ "claude-opus-5-5": rate(1e-5) });
+    const routed = { ...record("claude-opus-5-5"), rateModel: "eu.anthropic.claude-opus-5-5" };
+    expect(priceUsage(table, routed).costSource).toBe("unpriced");
+    expect(priceUsage(table, { ...routed, reportedCostUsd: 0.12 })).toMatchObject({
+      costSource: "providerReported",
+      costUsd: 0.12,
+    });
+  });
+
   it("adds a bare alias when every qualified entry has the same rate", () => {
     const table = parseRateTable({
       "provider-a/example-model": rate(1),

@@ -375,8 +375,12 @@ export type PricedRecord = Pick<
 >;
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
-  const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
-  return rate ?? lookupRate(table, record.model);
+  const { model, rateModel } = record;
+  if (rateModel === undefined) return lookupRate(table, model);
+  if (model.endsWith(`/${rateModel}`))
+    return lookupRate(table, model) ?? lookupRate(table, rateModel);
+  const rate = lookupRate(table, rateModel);
+  return rateModel.endsWith(`.anthropic.${model}`) ? rate : (rate ?? lookupRate(table, model));
 }
 
 export interface PricedUsage {
