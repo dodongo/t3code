@@ -1,0 +1,185 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  EventId,
+  MessageId,
+  ProviderThreadId,
+  RunId,
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type OrchestrationV2ProviderThread,
+} from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpServerRequest } from "effect/http";
+import { TestClock } from "effect/testing";
+import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
+import { scope, threadId } from "../../mcp/toolkits/core.test-support.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { ForkHooks } from "../ForkHooks.ts";
+import { makeCodemodeTasks } from "../mcp/codemodeTasks.ts";
+
+const stores = EventSink.layer.pipe(
+  Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+  Layer.provide(Sqlite.layerMemory),
+  Layer.provideMerge(
+    Layer.effect(
+      ForkHooks,
+      Effect.gen(function* () {
+        return { ...(yield* ForkHooks), codemodeTasks: yield* makeCodemodeTasks };
+      }),
+    ).pipe(Layer.provide(ForkHooks.noop)),
+  ),
+  Layer.provideMerge(IdAllocator.layer),
+  Layer.provide(ThreadViewers.layer),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("keeps Codemode work across provider updates and queues one result to its owner", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    const { codemodeTasks } = yield* ForkHooks;
+    if (!codemodeTasks) return yield* Effect.die("missing task hooks");
+    const messages: unknown[] = [];
+    const handle = codemodeTasks.bind({
+      sink,
+      projections,
+      ids,
+      threads: {
+        dispatch: (command) => {
+          messages.push(command);
+          return Effect.succeed({ sequence: 1, storedEvents: [] });
+        },
+      },
+    });
+    const now = yield* DateTime.now;
+    const providerInstanceId = ProviderInstanceId.make("codex-stack");
+    const driver = ProviderDriverKind.make("codex");
+    const id = ProviderThreadId.make("provider:thread");
+    const { thread } = idleThreadProjection({
+      ...liveThreadShell(threadId),
+      providerInstanceId,
+      activeProviderThreadId: id,
+    });
+    const runId = RunId.make("run:mcp-test");
+    const provider: OrchestrationV2ProviderThread = {
+      id,
+      driver,
+      providerInstanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      nativeMetadata: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const update = {
+      id: EventId.make("provider"),
+      type: "provider-thread.updated",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: provider,
+    } as const;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("created"),
+          threadId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread,
+        },
+        update,
+        {
+          id: EventId.make("started"),
+          threadId,
+          occurredAt: now,
+          type: "run.created",
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection: thread.modelSelection,
+            providerThreadId: id,
+            userMessageId: MessageId.make("prompt"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      ],
+    });
+    const taskId = "codemode-00000000-0000-0000-0000-000000000000";
+    const post = (body: unknown, providerSessionId = "owner") =>
+      handle(
+        HttpServerRequest.fromWeb(
+          new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify(body) }),
+        ),
+        { ...scope, thread: { threadId, providerSessionId, providerInstanceId } },
+      ).pipe(Effect.map((response) => response.status));
+    const running = { taskId, status: "running", timeoutMs: 250 };
+    const success = { taskId, status: "succeeded", text: "hello" };
+    expect(yield* projections.getThreadShell(threadId)).toMatchObject({
+      activeRunId: runId,
+      activeProviderThreadId: id,
+      archivedAt: null,
+      deletedAt: null,
+    });
+    expect(
+      (yield* projections.getThreadRecords(threadId, ["providerThreads"])).providerThreads,
+    ).toMatchObject([{ id, status: "active", providerInstanceId }]);
+    expect(yield* post({})).toBe(400);
+    expect(yield* post(running)).toBe(204);
+    expect(yield* post(running)).toBe(409);
+    expect(yield* post(success, "other")).toBe(404);
+    expect(codemodeTasks.pending(threadId)).toBe(true);
+    yield* sink.write({
+      events: [{ ...update, id: EventId.make("idle"), payload: { ...provider, status: "idle" } }],
+    });
+    const pending = projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.map((records) => records.providerThreads[0]?.pendingBackgroundTasks));
+    expect(yield* pending).toMatchObject([{ taskId, runId, awaited: true }]);
+    expect(yield* post(success)).toBe(204);
+    expect(yield* post(success)).toBe(404);
+    expect(messages).toMatchObject([
+      {
+        threadId,
+        type: "message.dispatch",
+        text: `Codemode ${taskId} completed:\nhello`,
+        notification: { sourceRunId: runId, outcome: "completed" },
+        dispatchMode: { type: "queue_after_active" },
+      },
+    ]);
+    expect(codemodeTasks.pending(threadId)).toBe(false);
+    expect(yield* pending).toEqual([]);
+    expect(yield* post({ ...running, taskId: taskId.slice(0, -1) + "1" })).toBe(204);
+    yield* TestClock.adjust(60251);
+    expect(messages[1]).toMatchObject({ notification: { sourceRunId: runId, outcome: "failed" } });
+    expect(codemodeTasks.pending(threadId)).toBe(false);
+  }).pipe(Effect.provide(stores)),
+);

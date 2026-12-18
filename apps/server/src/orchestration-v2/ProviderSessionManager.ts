@@ -72,6 +72,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -517,6 +518,7 @@ export const layerWithOptions = (
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
+      const codemode = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.codemodeTasks;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
@@ -576,6 +578,7 @@ export const layerWithOptions = (
             { omitSettledSubagents: true },
           );
           if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+          if (codemode?.pending(threadId)) return true;
           const runIds = new Set<RunId>();
           for (const task of subagents) {
             const delivery = task.completionDelivery?.state;

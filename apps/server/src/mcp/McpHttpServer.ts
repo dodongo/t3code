@@ -514,6 +514,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const codemode = Option.getOrUndefined(forkHooks)?.codemodeRequest;
+    if (codemode && request.headers["x-t3-codemode"] === "1")
+      return yield* codemode(request, admitted);
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
