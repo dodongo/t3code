@@ -32,11 +32,15 @@ import {
   TerminalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
-import { BackgroundWorkDetailsPanel, BackgroundWorkDetailsTrigger } from "./BackgroundWorkDetails";
+import {
+  backgroundWorkTurnItem,
+  BackgroundWorkDetailsPanel,
+  BackgroundWorkDetailsTrigger,
+} from "./BackgroundWorkDetails";
 import { UserExclamationIcon } from "../UserExclamationIcon";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -254,6 +258,7 @@ interface BackgroundWorkNowInput {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly renderTaskAction?: (task: OrchestrationV2PendingBackgroundTask) => ReactNode;
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
@@ -270,18 +275,23 @@ function backgroundWorkNowItem(
   resolve: MessageResolver,
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
-  const presentation = presentPendingBackgroundWork(input.tasks, resolve);
+  const presentation = presentPendingBackgroundWork(
+    input.tasks.map((task) =>
+      task.kind === "background_task" && task.startedAt && !task.needsUserAction
+        ? { ...task, detached: true, awaited: undefined }
+        : task,
+    ),
+    resolve,
+  );
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
-    const itemKey =
-      input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
-    // Same key derivePendingBackgroundWork gives turn-item tasks; subagent items carry progress.
-    const item = input.turnItems.findLast(
-      (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
-    );
+    const pending = input.tasks.find((pending) => pending.taskId === task.taskId)!;
+    const item = backgroundWorkTurnItem(pending, input.turnItems);
+    const taskStart = pending.kind === "background_task" ? pending.startedAt : undefined;
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
+      pending,
       taskId: task.taskId,
       kind: task.kind,
       label:
@@ -295,7 +305,11 @@ function backgroundWorkNowItem(
           task.label
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
-      startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
+      startedAtMs: taskStart
+        ? Date.parse(taskStart)
+        : item?.startedAt
+          ? DateTime.toEpochMillis(item.startedAt)
+          : null,
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
     };
   });
@@ -364,7 +378,11 @@ function backgroundWorkNowItem(
           turnItems={input.turnItems}
           lineLabel={forUser ? undefined : only?.task.label}
         />
-        {input.showStop ? (
+        {input.renderTaskAction ? (
+          only ? (
+            input.renderTaskAction(only.pending)
+          ) : null
+        ) : input.showStop ? (
           <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
             {input.stopping ? (
               <T>Stopping...</T>
@@ -382,6 +400,7 @@ function backgroundWorkNowItem(
         tasks={input.tasks}
         turnItems={input.turnItems}
         onOpenThread={onOpenThread}
+        renderTaskAction={only ? undefined : input.renderTaskAction}
         lineLabel={forUser ? undefined : only?.task.label}
       />
     ),
