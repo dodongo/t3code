@@ -98,7 +98,6 @@ export const WorkGroupSection = memo(function WorkGroupSection({
         key={`${routeThreadKey}:${anchorKey}`}
         anchorKey={anchorKey}
         entries={groupedEntries}
-        groupedEntries={groupedEntries}
         workspaceRoot={workspaceRoot}
       />
     );
@@ -185,12 +184,10 @@ function useWorkGroupViewedImages(
 function ExpandedWorkGroupEntries({
   anchorKey,
   entries,
-  groupedEntries,
   workspaceRoot,
 }: {
   anchorKey: string;
   entries: TimelineWorkEntry[];
-  groupedEntries: ReadonlyArray<TimelineWorkEntry>;
   workspaceRoot: string | undefined;
 }) {
   const { workGroupViewState: viewState, onToggleWorkEntry } = use(TimelineRowCtx);
@@ -214,7 +211,7 @@ function ExpandedWorkGroupEntries({
     });
   }
 
-  const viewedImages = useWorkGroupViewedImages(groupedEntries);
+  const viewedImages = useWorkGroupViewedImages(entries);
   const groupView = {
     state: viewState,
     viewedImages,
