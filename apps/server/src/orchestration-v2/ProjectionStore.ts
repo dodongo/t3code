@@ -4205,7 +4205,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         SELECT json_extract(input.payload_json, '$.inputIntent')
                         FROM orchestration_v2_projection_turn_items AS input
                         WHERE input.rowid = item.rowid
-                      ) = 'queued_turn' END
+                      ) IS 'queued_turn' END
                       AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
                     )
                     AND (
@@ -9968,9 +9968,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT ${candidateColumns}
               FROM json_each(${encodeIdList(heldInput)}) AS wanted
               CROSS JOIN orchestration_v2_projection_turn_items AS item
-                INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
-                ON item.run_id = wanted.value AND item.thread_id = ${threadId}
-              WHERE item.inline_work_output >= 0 AND item.type = 'notification'
+                INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+                ON item.thread_id = ${threadId} AND item.run_id = wanted.value
+              WHERE item.type = 'notification'
               UNION ALL
               SELECT ${candidateColumns}
               FROM orchestration_v2_projection_turn_items AS item
@@ -11437,7 +11437,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
           AND (${row}.type = 'notification' OR (
             ${row}.type = 'user_message'
-            AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
+            AND json_extract(${row}.payload_json, '$.inputIntent') IS 'queued_turn'
           ))
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
@@ -12069,9 +12069,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) + (
         SELECT COUNT(*)
         FROM orchestration_v2_projection_turn_items held
-          INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
-        WHERE held.run_id = counts.run_key
-          AND held.inline_work_output >= 0 AND held.type = 'notification'
+          INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+        WHERE held.thread_id = r.thread_id AND held.run_id = counts.run_key
+          AND held.type = 'notification'
       ) ELSE 0 END`;
 
     // Siblings share one range read, through the last run any of them inherits.

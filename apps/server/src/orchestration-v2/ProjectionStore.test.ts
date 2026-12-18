@@ -7174,7 +7174,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           parent_item_id, ordinal, type, status, updated_at, payload_json
         ) VALUES (
           ${laterCancelledId}, ${threadId}, ${cancelledRunId}, NULL, NULL, NULL, NULL, 1202,
-          'notification', 'completed', ${nowIso},
+          'user_message', 'completed', ${nowIso},
           ${encodeUnknownJsonString({
             createdBy: "user",
             creationSource: "web",
@@ -7192,13 +7192,67 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             startedAt: nowIso,
             completedAt: nowIso,
             updatedAt: nowIso,
-            type: "notification",
-            source: { kind: "monitor" },
-            outcome: "completed",
-            summary: "cancelled",
+            type: "user_message",
+            messageId: "message:bounded-sql-history:cancelled:1202",
+            inputIntent: "queued_turn",
+            text: "cancelled",
+            attachments: [],
           })}
         )
       `;
+      const forkThreadId = ThreadId.make("thread:bounded-sql-history:held-notification-fork");
+      const beforeNotice = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+        rowLimit: sqlPageLimit,
+      });
+      yield* projectionStore.apply({
+        id: EventId.make("event:bounded-sql-history:held-notification-fork"),
+        type: "thread.created",
+        threadId: forkThreadId,
+        occurredAt: now,
+        payload: {
+          ...beforeNotice.projection.thread,
+          id: forkThreadId,
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
+          forkedFrom: { type: "run", threadId, runId: cancelledRunId },
+        },
+      });
+      const sourceItemCount = (yield* projectionStore.getThreadShell(threadId))!.itemCount;
+      const forkVisibleItemCount = (yield* projectionStore.getThreadShell(forkThreadId))!
+        .visibleItemCount;
+      const noticeId = TurnItemId.make("turn-item:bounded-sql-history:cancelled:notification");
+      const anchorId = TurnItemId.make(laterCancelledId);
+      yield* projectionStore.apply({
+        id: EventId.make("event:bounded-sql-history:held-notification"),
+        type: "turn-item.updated",
+        threadId,
+        runId: cancelledRunId,
+        occurredAt: now,
+        payload: {
+          id: noticeId,
+          threadId,
+          runId: cancelledRunId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1_202,
+          status: "pending",
+          title: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: now,
+          type: "notification",
+          source: { kind: "background_task" },
+          sourceRunId: RunId.make("run:bounded-sql-history:1000"),
+          outcome: "completed",
+          summary: "Codemode task completed",
+        },
+      });
       // A steer that fell back to the queue keeps its queued-turn item while its
       // run waits. End on cancelled for the checks below.
       for (const status of ["queued", "cancelled"] as const) {
@@ -7210,6 +7264,38 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const cancelledSuffixSnapshot = yield* projectionStore.getThreadSnapshotWindow(threadId, {
           rowLimit: sqlPageLimit,
         });
+        for (const windowThreadId of [threadId, forkThreadId]) {
+          const anchored = yield* projectionStore.getThreadSnapshotWindow(windowThreadId, {
+            rowLimit: sqlPageLimit,
+            anchorItemId: anchorId,
+            anchorThreadId: threadId,
+          });
+          assert.isFalse(
+            anchored.projection.turnItems.some((item) => item.id === noticeId),
+            status,
+          );
+          assert.isFalse(
+            anchored.projection.visibleTurnItems.some((row) => row.sourceItemId === noticeId),
+            status,
+          );
+        }
+        const local = yield* committed(
+          projectionStore.getTimelinePage(threadId, {
+            view: "activity",
+            limit: sqlPageLimit,
+          }),
+        );
+        assert.strictEqual(local.totalItems, sourceItemCount, status);
+        assert.strictEqual(
+          (yield* projectionStore.getThreadShell(threadId))?.itemCount,
+          sourceItemCount,
+          status,
+        );
+        assert.strictEqual(
+          (yield* projectionStore.getThreadShell(forkThreadId))?.visibleItemCount,
+          forkVisibleItemCount,
+          status,
+        );
         const cancelledSuffixPage = buildBoundedThreadProjection({
           policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: undefined },
           projection: cancelledSuffixSnapshot.projection,
@@ -7244,6 +7330,27 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         startedCancelledSnapshot.projection.visibleTurnItems.some((row) =>
           String(row.sourceItemId).includes(":cancelled:"),
         ),
+      );
+      assert.isTrue(
+        startedCancelledSnapshot.projection.visibleTurnItems.some(
+          (row) => row.sourceItemId === noticeId,
+        ),
+      );
+      const deliveredFork = yield* projectionStore.getThreadSnapshotWindow(forkThreadId, {
+        rowLimit: sqlPageLimit,
+        anchorItemId: anchorId,
+        anchorThreadId: threadId,
+      });
+      assert.isTrue(
+        deliveredFork.projection.visibleTurnItems.some((row) => row.sourceItemId === noticeId),
+      );
+      assert.strictEqual(
+        (yield* projectionStore.getThreadShell(threadId))?.itemCount,
+        sourceItemCount + 102,
+      );
+      assert.strictEqual(
+        (yield* projectionStore.getThreadShell(forkThreadId))?.visibleItemCount,
+        forkVisibleItemCount + 102,
       );
       yield* setCancelledStartedAt(null);
 
