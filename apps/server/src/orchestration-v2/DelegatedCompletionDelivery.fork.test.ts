@@ -634,7 +634,7 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect.each(["strong", "weak", "stale run"])(
+it.effect.each(["strong", "weak", "workflow", "stale run"])(
   "limits Stop to the owning Claude native subagent: %s",
   (scenario) =>
     Effect.gen(function* () {
@@ -712,6 +712,7 @@ it.effect.each(["strong", "weak", "stale run"])(
           driver: claude,
           providerInstanceId,
           providerThreadId: providerThread.id,
+          ...(scenario === "workflow" ? { workflow: { phases: [], agents: [] } } : {}),
           nativeTaskRef: {
             driver: claude,
             nativeId: nativeTaskId,
@@ -758,7 +759,7 @@ it.effect.each(["strong", "weak", "stale run"])(
       } else {
         assert.equal(
           result._tag === "Failure" ? result.failure.reason : null,
-          scenario === "weak" ? "unsupported" : "not_running",
+          scenario === "stale run" ? "not_running" : "unsupported",
         );
         assert.isEmpty(effects);
       }

@@ -41,6 +41,9 @@ export const makeStopBackgroundTask = (tasks: Effect.Success<typeof makeCodemode
     ) {
       return yield* new OrchestrationV2StopBackgroundTaskError({ reason: "not_running" });
     }
+    if (agent.workflow !== undefined) {
+      return yield* new OrchestrationV2StopBackgroundTaskError({ reason: "unsupported" });
+    }
     if (
       agent.origin === "app_owned" &&
       agent.childThreadId !== null &&

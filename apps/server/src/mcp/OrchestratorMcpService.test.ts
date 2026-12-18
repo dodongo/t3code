@@ -301,6 +301,17 @@ const emptyDispatchResult: Orchestrator.OrchestratorV2DispatchResult = {
   storedEvents: [],
 };
 
+const recordTaskCancellation =
+  (
+    dispatched: Ref.Ref<ReadonlyArray<OrchestrationV2ServerCommand>>,
+  ): Orchestrator.OrchestratorV2Shape["cancelDelegatedTask"] =>
+  (input) =>
+    "stopDescendants" in input
+      ? input
+          .stopDescendants(() => Effect.die("No remote descendants in this test"))
+          .pipe(Effect.andThen(Ref.update(dispatched, (commands) => [...commands, input.command])))
+      : Effect.die("MCP cancellation must check descendants against its mode limit");
+
 const subagentUpdatedEvent = (
   sequence: number,
   payload: OrchestrationV2Subagent,
@@ -1321,10 +1332,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     ),
                   ),
                 stopDelegatedTasks: () => Effect.void,
-                cancelDelegatedTask: ({ command, stopDescendants }) =>
-                  stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
-                    Effect.andThen(Ref.update(dispatched, (commands) => [...commands, command])),
-                  ),
+                cancelDelegatedTask: recordTaskCancellation(dispatched),
               }),
           }),
         ),
@@ -1394,10 +1402,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     ),
                   ),
                 stopDelegatedTasks: () => Effect.void,
-                cancelDelegatedTask: ({ command, stopDescendants }) =>
-                  stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
-                    Effect.andThen(Ref.update(dispatched, (commands) => [...commands, command])),
-                  ),
+                cancelDelegatedTask: recordTaskCancellation(dispatched),
               }),
           }),
         ),
@@ -1549,10 +1554,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                   Ref.update(dispatched, (commands) => [...commands, command]).pipe(
                     Effect.as(emptyDispatchResult),
                   ),
-                cancelDelegatedTask: ({ command, stopDescendants }) =>
-                  stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
-                    Effect.andThen(Ref.update(dispatched, (commands) => [...commands, command])),
-                  ),
+                cancelDelegatedTask: recordTaskCancellation(dispatched),
                 stopDelegatedTasks: () =>
                   Effect.gen(function* () {
                     const limit = yield* DispatchModeLimit;
