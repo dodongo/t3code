@@ -96,10 +96,20 @@ function buildBackgroundSections(
       const description = task.description?.trim();
       const describedApart = !!description && description !== command?.trim();
       const script = item ? codemodeScript(item) : undefined;
+      const leaseId =
+        task.kind === "background_task" &&
+        !task.nativeItemId &&
+        !item &&
+        !command &&
+        description === "Codemode script"
+          ? /^codemode-([0-9a-f]{8})-/u.exec(task.taskId)?.[1]
+          : undefined;
       const title = script
         ? item?.title?.trim() || kindLabel(task.kind)
         : describedApart
-          ? description
+          ? leaseId
+            ? `${description} · ${leaseId}`
+            : description
           : command
             ? gt({ context: "title of a background shell command" })`Command`
             : kindLabel(task.kind);
