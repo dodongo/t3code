@@ -183,6 +183,15 @@ it("offers Details for a task the line already shows only when the line is cut o
 
 it("labels codemode work by its script and shows the whole script in details", async () => {
   const script = 'const r = await tools.bash({ command: "git status" });\nreturn r.output;';
+  const task = {
+    taskId: "k9pai4iac",
+    nativeItemId: "toolu_1",
+    kind: "background_task" as const,
+    startedAt: DateTime.makeUnsafe(Date.now() - 10_000),
+    canStop: true as const,
+    description: 'const r = await tools.bash({ command: "git status" }); return r.output;',
+  };
+  const renderTaskAction = vi.fn((_task: unknown) => <button type="button">Cancel script</button>);
   await using screen = await render(
     <ThreadNow
       attention={null}
@@ -191,15 +200,8 @@ it("labels codemode work by its script and shows the whole script in details", a
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make("thread"),
-          tasks: [
-            {
-              taskId: "k9pai4iac",
-              nativeItemId: "toolu_1",
-              kind: "background_task",
-              description:
-                'const r = await tools.bash({ command: "git status" }); return r.output;',
-            },
-          ],
+          tasks: [task],
+          renderTaskAction,
           turnItems: [
             {
               id: TurnItemId.make("codemode-1"),
@@ -234,10 +236,13 @@ it("labels codemode work by its script and shows the whole script in details", a
       }
     />,
   );
+  await expect.element(page.getByText(/^1[0-9]s$/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Cancel script" })).toBeVisible();
+  expect(renderTaskAction.mock.calls[0]?.[0]).toBe(task);
   await expect
     .element(
       page.getByText(
-        'Waiting · const r = await tools.bash({ command: "git status" }); return r.output;',
+        'Running · const r = await tools.bash({ command: "git status" }); return r.output;',
       ),
     )
     .toBeVisible();
