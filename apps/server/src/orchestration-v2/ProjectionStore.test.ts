@@ -7174,7 +7174,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           parent_item_id, ordinal, type, status, updated_at, payload_json
         ) VALUES (
           ${laterCancelledId}, ${threadId}, ${cancelledRunId}, NULL, NULL, NULL, NULL, 1202,
-          'user_message', 'completed', ${nowIso},
+          'notification', 'completed', ${nowIso},
           ${encodeUnknownJsonString({
             createdBy: "user",
             creationSource: "web",
@@ -7192,11 +7192,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             startedAt: nowIso,
             completedAt: nowIso,
             updatedAt: nowIso,
-            type: "user_message",
-            messageId: "message:bounded-sql-history:cancelled:1202",
-            inputIntent: "queued_turn",
-            text: "cancelled",
-            attachments: [],
+            type: "notification",
+            source: { kind: "monitor" },
+            outcome: "completed",
+            summary: "cancelled",
           })}
         )
       `;
