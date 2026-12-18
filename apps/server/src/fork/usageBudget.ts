@@ -118,7 +118,6 @@ export const readUsageBudget = Effect.fn("readUsageBudget")(function* (
       sinceTime: DateTime.formatIso(from),
       untilTime: DateTime.formatIso(to),
       awaitRefresh: true,
-      maxStaleMs: 4_000,
     }).pipe(
       Effect.mapError((cause) => new UsageBudgetError({ detail: "usage scan failed", cause })),
     );

@@ -637,6 +637,15 @@ describe("UsageService", () => {
         assert.strictEqual(reset?.hour.costUsd, 3);
         assert.strictEqual(reset?.day.costUsd, 0);
         assert.isNull(reset?.cacheHitPercent);
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            NodePath.join(sessions, "a.jsonl"),
+            `${encodeUnknownJsonString(receipt("2026-11-02T05:00:00.000Z", 4))}\n`,
+          ),
+        );
+        const updated = yield* readUsageBudget(command(), readSummary);
+        assert.strictEqual(updated?.day.costUsd, 4);
+        assert.strictEqual(updated?.hour.costUsd, 7);
       }).pipe(
         DateTime.withCurrentZoneNamed("America/New_York"),
         Effect.provide(
