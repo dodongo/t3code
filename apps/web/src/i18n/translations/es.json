@@ -6202,6 +6202,7 @@
   "43fcfd1dcb02d09d": "Versiones",
   "43fd78982dfdb01f": "Descripción",
   "43fdbec826d8c6be": ["Protocolo de ", ["provider"]],
+  "44034b9453bec1ff": "Error en la tarea de Codemode",
   "440885a7fd44b6c8": ["Añade ", ["label"], " a esta app para conectarte."],
   "4409a4deca3eda41": "Listar proyectos",
   "4411516c61edff34": "Terminar más tarde",
@@ -20417,6 +20418,7 @@
     ". ",
     ["summary"]
   ],
+  "d9883792503659c3": "Tarea de Codemode completada",
   "d99058ae41ef9e3f": "La vista previa de texto enriquecido está limitada a 500 páginas.",
   "d998de7c5cbaf5b8": [
     [

@@ -1,5 +1,6 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
+import { singleCodemodeResultId } from "@t3tools/shared/orchestrationV2Timeline";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
@@ -693,7 +694,13 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           id: item.id,
           createdAt,
           runId: item.runId,
-          label: item.summary,
+          label: singleCodemodeResultId(item)
+            ? (input.resolve ?? mSource)(
+                item.outcome === "completed"
+                  ? msg("Codemode task completed")
+                  : msg("Codemode task failed"),
+              )
+            : item.summary,
           tone: "info",
           itemType: item.type,
           structuredPayload: item,
