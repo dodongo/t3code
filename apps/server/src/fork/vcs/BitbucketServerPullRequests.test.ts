@@ -152,6 +152,36 @@ it.effect(
   },
 );
 
+it.effect.each([
+  { state: "OPEN", expected: { state: "open", mergedAt: null, closedAt: null } },
+  {
+    state: "MERGED",
+    expected: { state: "merged", mergedAt: "2023-11-14T22:13:20.100Z", closedAt: null },
+  },
+  {
+    state: "DECLINED",
+    expected: { state: "closed", mergedAt: null, closedAt: "2023-11-14T22:13:20.100Z" },
+  },
+] as const)("reads a $state pull request's state and closing time", ({ state, expected }) =>
+  Effect.gen(function* () {
+    const api = yield* getApi;
+    const result = yield* api.getChangeRequest(ref);
+    assert.deepStrictEqual(
+      { state: result.state, mergedAt: result.mergedAt, closedAt: result.closedAt },
+      expected,
+    );
+  }).pipe(
+    provide(async (input) => {
+      assert.strictEqual(input, `${pulls}/17`);
+      return success({
+        ...pull,
+        state,
+        ...(state !== "OPEN" && { closedDate: 1700000000100 }),
+      });
+    }),
+  ),
+);
+
 it.effect("reads personal repositories with the original user slug", () =>
   Effect.gen(function* () {
     const api = yield* getApi;

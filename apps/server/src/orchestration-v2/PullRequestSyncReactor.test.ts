@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   RunId,
   ThreadId,
   TurnItemId,
@@ -1043,6 +1044,71 @@ describe("PullRequestSyncReactor", () => {
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
+  );
+
+  it.effect.each([
+    {
+      name: "a pull request the host cannot find",
+      error: new PullRequestOperationError({
+        operation: "summary",
+        detail: "pull request 9 not found",
+        reason: "not-found",
+      }),
+    },
+    {
+      name: "a host whose CLI is missing",
+      error: new PullRequestUnavailableError({ reason: "cli-missing" }),
+    },
+  ])("keeps the snapshot and rereads $name only at the slow cadence", ({ error }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const fixture = yield* makeHarness({
+          threads: [makeThread("one", { pullRequests: [makeLink(9, { state: "open" })] })],
+          summary: () => Effect.fail(error),
+        });
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          const readMinutes = [0];
+          for (let minute = 1; minute <= 31; minute++) {
+            const before = (yield* Ref.get(fixture.summaryCalls)).length;
+            yield* sweepAgain(fixture, reactor);
+            if ((yield* Ref.get(fixture.summaryCalls)).length > before) readMinutes.push(minute);
+          }
+          assert.deepStrictEqual(readMinutes, [0, 15, 30]);
+          assert.deepStrictEqual(yield* Ref.get(fixture.syncCommands), []);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
+  it.effect("rereads a closed pull request for a day after it closes, then stops", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const fixture = yield* makeHarness({
+        threads: [
+          makeThread("closed", {
+            pullRequests: [
+              makeLink(4, { state: "closed", closedAt: "2026-08-28T11:00:00.000Z" }),
+              makeLink(5, { state: "closed", closedAt: "2026-08-27T11:00:00.000Z" }),
+            ],
+          }),
+        ],
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, { state: "closed", updatedAt: "2026-08-28T11:00:00.000Z" }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+          [4],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   );
 
   it.effect("reads open links fresh only for a thread that ran a merge command", () =>
