@@ -48,7 +48,14 @@ const stores = EventSink.layer.pipe(
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
-it.effect("keeps Codemode work across provider updates and queues one result to its owner", () =>
+const providerInstanceId = ProviderInstanceId.make("codex-stack");
+const id = ProviderThreadId.make("provider:thread");
+const runId = RunId.make("run:mcp-test");
+const taskId = "codemode-00000000-0000-0000-0000-000000000000";
+const running = { taskId, status: "running", timeoutMs: 250 };
+const success = { taskId, status: "succeeded", text: "hello" };
+
+const setup = ({ failures = 0, pausePublication = false } = {}) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -56,8 +63,6 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     const { codemodeTasks } = yield* ForkHooks;
     if (!codemodeTasks) return yield* Effect.die("missing task hooks");
     const messages: unknown[] = [];
-    let failures = 0;
-    let pausePublication = false;
     const published = yield* Deferred.make<void>();
     const handle = codemodeTasks.bind({
       sink: {
@@ -89,15 +94,12 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       },
     });
     const now = yield* DateTime.now;
-    const providerInstanceId = ProviderInstanceId.make("codex-stack");
     const driver = ProviderDriverKind.make("codex");
-    const id = ProviderThreadId.make("provider:thread");
     const { thread } = idleThreadProjection({
       ...liveThreadShell(threadId),
       providerInstanceId,
       activeProviderThreadId: id,
     });
-    const runId = RunId.make("run:mcp-test");
     const provider: OrchestrationV2ProviderThread = {
       id,
       driver,
@@ -160,7 +162,6 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
         },
       ],
     });
-    const taskId = "codemode-00000000-0000-0000-0000-000000000000";
     const request = (body: unknown, providerSessionId = "owner") =>
       handle(
         HttpServerRequest.fromWeb(
@@ -170,8 +171,29 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       );
     const post = (body: unknown, owner?: string) =>
       request(body, owner).pipe(Effect.map((response) => response.status));
-    const running = { taskId, status: "running", timeoutMs: 250 };
-    const success = { taskId, status: "succeeded", text: "hello" };
+    const pending = projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.map((records) => records.providerThreads[0]?.pendingBackgroundTasks));
+    return {
+      codemodeTasks,
+      ids,
+      messages,
+      now,
+      pending,
+      post,
+      projections,
+      provider,
+      published,
+      request,
+      sink,
+      update,
+    };
+  });
+
+it.effect("keeps Codemode work across provider updates and queues one result to its owner", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, messages, pending, post, projections, provider, sink, update } =
+      yield* setup();
     expect(yield* projections.getThreadShell(threadId)).toMatchObject({
       activeRunId: runId,
       activeProviderThreadId: id,
@@ -191,9 +213,6 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     yield* sink.write({
       events: [{ ...update, id: EventId.make("idle"), payload: { ...provider, status: "idle" } }],
     });
-    const pending = projections
-      .getThreadRecords(threadId, ["providerThreads"])
-      .pipe(Effect.map((records) => records.providerThreads[0]?.pendingBackgroundTasks));
     expect(yield* pending).toMatchObject([{ taskId, runId, awaited: true }]);
     expect(yield* post(success)).toBe(204);
     expect(yield* post(success)).toBe(404);
@@ -209,18 +228,37 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     expect(codemodeTasks.pending(threadId)).toBe(false);
     expect(codemodeTasks.pendingForSession(ProviderSessionId.make("session-test"))).toBe(false);
     expect(yield* pending).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("clears a registration if the request closes before streaming", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, pending, request } = yield* setup();
     expect((yield* Effect.scoped(request(running))).status).toBe(200);
     expect(codemodeTasks.pending(threadId)).toBe(false);
     expect(yield* pending).toEqual([]);
-    pausePublication = true;
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("clears a registration interrupted during publication", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, messages, pending, published, request } = yield* setup({
+      pausePublication: true,
+    });
     const registering = yield* Effect.forkScoped(Effect.scoped(request(running)));
     yield* Deferred.await(published);
     expect(yield* pending).toHaveLength(1);
     yield* Fiber.interrupt(registering);
     expect(codemodeTasks.pending(threadId)).toBe(false);
     expect(yield* pending).toEqual([]);
-    expect(messages).toHaveLength(1);
-    const deadline = yield* request({ ...running, taskId: taskId.slice(0, -1) + "1" });
+    expect(messages).toHaveLength(0);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("fails work that misses its delivery deadline", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, messages, request } = yield* setup();
+    const deadline = yield* request(running);
     if (deadline.body._tag !== "Stream")
       return yield* Effect.die("missing delivery deadline stream");
     const expiring = yield* Effect.forkScoped(
@@ -228,8 +266,14 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     );
     yield* TestClock.adjust(60251);
     yield* Fiber.join(expiring);
-    expect(messages[1]).toMatchObject({ notification: { sourceRunId: runId, outcome: "failed" } });
+    expect(messages[0]).toMatchObject({ notification: { sourceRunId: runId, outcome: "failed" } });
     expect(codemodeTasks.pending(threadId)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("publishes concurrent task changes and clears a burst with one write", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, pending, post, sink } = yield* setup();
     const burst = Array.from({ length: 6 }, (_, i) => taskId.slice(0, -1) + (i + 3));
     const writes = yield* Effect.scoped(
       Effect.gen(function* () {
@@ -253,6 +297,28 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     });
     expect(finishes).toEqual(Array(6).fill(204));
     expect(yield* pending).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("releases a slot at the per-thread limit after completion", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, pending, post } = yield* setup();
+    for (let n = 0; n < 16; n++) {
+      expect(yield* post({ ...running, taskId: taskId.slice(0, -1) + n.toString(16) })).toBe(200);
+    }
+    const next = { ...running, taskId: taskId.slice(0, -2) + "10" };
+    expect(yield* post(next)).toBe(429);
+    expect(yield* pending).toHaveLength(16);
+    expect(yield* post(success)).toBe(204);
+    expect(yield* post(next)).toBe(200);
+    expect(yield* pending).toHaveLength(16);
+    codemodeTasks.stop(threadId);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("releases the session when the provider closes", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, post, provider, sink, update } = yield* setup();
     expect(yield* post(running)).toBe(200);
     yield* sink.write({
       events: [
@@ -260,32 +326,54 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       ],
     });
     expect(codemodeTasks.pending(threadId)).toBe(false);
-    yield* sink.write({ events: [{ ...update, id: EventId.make("reopened") }] });
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("accepts the same timeout range as the Codemode worker", () =>
+  Effect.gen(function* () {
+    const { post } = yield* setup();
     expect(yield* post({ ...running, timeoutMs: 2147483648 })).toBe(400);
     expect(yield* post({ ...running, timeoutMs: 2147483647 })).toBe(200);
     expect(yield* post(success)).toBe(204);
-    for (const attempts of [0, 3]) {
-      const before = messages.length;
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect.each([0, 3])(
+  "reports a broken lease once after %i failed delivery attempts",
+  (attempts) =>
+    Effect.gen(function* () {
+      const { codemodeTasks, messages, pending, post, request } = yield* setup({
+        failures: attempts,
+      });
       const disconnected = yield* request(running);
       if (disconnected.body._tag !== "Stream") return yield* Effect.die("missing task lease");
-      failures = attempts;
       for (let i = 0; i < attempts; i++) expect(yield* post(success)).toBe(503);
       expect(codemodeTasks.pending(threadId)).toBe(true);
       yield* Stream.runHead(disconnected.body.stream.pipe(Stream.orDie));
       expect(codemodeTasks.pending(threadId)).toBe(false);
-      expect(messages[before]).toMatchObject({
+      expect(messages[0]).toMatchObject({
         notification: { sourceRunId: runId, outcome: "failed" },
       });
       expect(yield* pending).toEqual([]);
       yield* TestClock.adjust(60251);
-      expect(messages).toHaveLength(before + 1);
-    }
+      expect(messages).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("stops work for the matching credential only", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, post } = yield* setup();
     expect(yield* post(running)).toBe(200);
     codemodeTasks.stop(threadId, "another-session");
     expect(codemodeTasks.pending(threadId)).toBe(true);
     codemodeTasks.stop(threadId, "owner");
     expect(codemodeTasks.pending(threadId)).toBe(false);
-    const messagesBeforeStop = messages.length;
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("closes the lease without a notification when the run is stopped", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, ids, messages, now, pending, post, request, sink } = yield* setup();
     yield* Effect.scoped(
       Effect.gen(function* () {
         const stopped = { ...running, taskId: taskId.slice(0, -1) + "2" };
@@ -330,7 +418,7 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       }),
     );
     yield* TestClock.adjust(60251);
-    expect(messages).toHaveLength(messagesBeforeStop);
+    expect(messages).toHaveLength(0);
     expect(yield* pending).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(stores)),
 );
