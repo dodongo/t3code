@@ -634,6 +634,137 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+it.effect.each(["strong", "weak", "stale run"])(
+  "limits Stop to the owning Claude native subagent: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make(`thread:native-stop:${scenario}`);
+      const runId = RunId.make(`run:native-stop:${scenario}`);
+      const rootNodeId = NodeId.make("node:native-stop-root");
+      const taskId = NodeId.make("node:native-stop-task");
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId: ProjectId.make(`project:native-stop:${scenario}`),
+        runId,
+        rootNodeId,
+        taskId,
+        deliveryState: "disposed",
+        now,
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const providerThread = projection.providerThreads.find(
+        (thread) => thread.ownerNodeId === rootNodeId,
+      );
+      const task = projection.subagents.find((task) => task.id === taskId);
+      assert.isDefined(providerThread);
+      assert.isDefined(task);
+      const claude = ProviderDriverKind.make("claudeAgent");
+      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+      const providerSessionId = ProviderSessionId.make("session:native-stop-owner");
+      const providerTurnId = ProviderTurnId.make("turn:native-stop-owner");
+      const nativeTaskId = "claude-native-task-id";
+      const base = { threadId, occurredAt: now, providerInstanceId };
+      yield* projections.apply({
+        ...base,
+        type: "provider-thread.updated",
+        id: EventId.make("event:native-stop-provider-thread"),
+        payload: {
+          ...providerThread,
+          driver: claude,
+          providerInstanceId,
+          providerSessionId,
+          nativeThreadRef: {
+            driver: claude,
+            nativeId: "claude-native-thread-id",
+            strength: "strong",
+          },
+        },
+      });
+      yield* projections.apply({
+        ...base,
+        type: "provider-turn.updated",
+        id: EventId.make("event:native-stop-provider-turn"),
+        payload: {
+          id: providerTurnId,
+          providerThreadId: providerThread.id,
+          nodeId: rootNodeId,
+          runAttemptId: RunAttemptId.make("attempt:native-stop-owner"),
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* projections.apply({
+        ...base,
+        type: "subagent.updated",
+        id: EventId.make("event:native-stop-task"),
+        runId,
+        nodeId: taskId,
+        payload: {
+          ...task,
+          origin: "provider_native",
+          driver: claude,
+          providerInstanceId,
+          providerThreadId: providerThread.id,
+          nativeTaskRef: {
+            driver: claude,
+            nativeId: nativeTaskId,
+            strength: scenario === "weak" ? "weak" : "strong",
+          },
+          status: "running",
+          result: null,
+          completedAt: null,
+        },
+      });
+
+      const commandId = CommandId.make("command:native-stop");
+      const stop = makeStopBackgroundTask(yield* makeCodemodeTasks);
+      const result = yield* Effect.result(
+        stop(
+          {
+            kind: "subagent",
+            threadId,
+            runId: scenario === "stale run" ? RunId.make("run:native-stop-stale") : runId,
+            taskId,
+          },
+          orchestrator,
+          Effect.succeed(commandId),
+        ),
+      );
+      const effects = yield* outbox.listByCommandId(commandId);
+      if (scenario === "strong") {
+        assert.equal(result._tag, "Success");
+        assert.deepEqual(
+          effects.map(({ threadId, request }) => ({ threadId, request })),
+          [
+            {
+              threadId,
+              request: {
+                type: "provider-turn.interrupt",
+                providerSessionId,
+                providerThreadId: providerThread.id,
+                providerTurnId,
+                subagent: { id: taskId, nativeTaskId },
+              },
+            },
+          ],
+        );
+      } else {
+        assert.equal(
+          result._tag === "Failure" ? result.failure.reason : null,
+          scenario === "weak" ? "unsupported" : "not_running",
+        );
+        assert.isEmpty(effects);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
   "delegated task deadline ownership: %s run",
   (kind) =>
