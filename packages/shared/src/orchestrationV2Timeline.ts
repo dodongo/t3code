@@ -65,6 +65,13 @@ function isHeldRun(run: TimelineRun): boolean {
   return run.status === "queued" || (run.status === "cancelled" && run.startedAt == null);
 }
 
+function isQueuedInput(item: TimelineTurnItem): boolean {
+  return (
+    item.type === "notification" ||
+    (item.type === "user_message" && item.inputIntent === "queued_turn")
+  );
+}
+
 export function isOrchestrationV2TurnItemVisible(input: {
   readonly item: TimelineTurnItem;
   readonly runs: ReadonlyArray<TimelineRun>;
@@ -78,12 +85,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
 
   // A steer can return to the queue before delivery. Keep its retained item out
   // of conversation history until its run starts; cancelled undelivered inputs stay hidden.
-  if (
-    item.type === "user_message" &&
-    item.inputIntent === "queued_turn" &&
-    run !== undefined &&
-    isHeldRun(run)
-  ) {
+  if (isQueuedInput(item) && run !== undefined && isHeldRun(run)) {
     return false;
   }
 
@@ -126,12 +128,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
   return (item) => {
     const status = item.runId === null ? undefined : statuses.get(item.runId);
     if (status === "rolled_back") return false;
-    if (
-      (status === "queued" || status === "cancelled") &&
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn"
-    )
-      return false;
+    if ((status === "queued" || status === "cancelled") && isQueuedInput(item)) return false;
     return !(
       item.type === "run_interrupt_result" &&
       item.runId !== null &&
@@ -140,6 +137,38 @@ export function createOrchestrationV2TurnItemVisibility(input: {
       !interruptRuns.has(item.runId)
     );
   };
+}
+
+export type TimelinePrompt =
+  | Extract<OrchestrationV2TurnItem, { type: "notification" }>
+  | { readonly type: "user_message"; readonly runId: OrchestrationV2Run["id"] | null };
+
+export function isCodemodeResultNotification(
+  prompt: Extract<TimelinePrompt, { type: "notification" }>,
+) {
+  return (
+    prompt.source.kind === "background_task" &&
+    prompt.sourceRunId !== undefined &&
+    (prompt.outcome === "failed" || prompt.outcome === "completed") &&
+    prompt.id.startsWith("turn-item:message:codemode%3A")
+  );
+}
+
+/** A result-only wake needs no visible reply. A steer alone never establishes such a wake. */
+export function codemodeOnlyRunIds(prompts: ReadonlyArray<TimelinePrompt>) {
+  const resultRuns = new Set<OrchestrationV2Run["id"]>();
+  const otherRuns = new Set<OrchestrationV2Run["id"]>();
+  for (const prompt of prompts) {
+    if (prompt.runId === null) continue;
+    if (prompt.type === "notification" && isCodemodeResultNotification(prompt)) {
+      if (prompt.providerTurnId === null && prompt.sourceRunId !== prompt.runId)
+        resultRuns.add(prompt.runId);
+    } else {
+      otherRuns.add(prompt.runId);
+    }
+  }
+  for (const id of otherRuns) resultRuns.delete(id);
+  return resultRuns;
 }
 
 const INTERIM_NARRATION_START_RE =

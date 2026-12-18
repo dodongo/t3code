@@ -228,6 +228,7 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       {
         threadId,
         type: "message.dispatch",
+        messageId: `codemode:${provider.providerSessionId}:${taskId}`,
         text: `Codemode ${taskId} completed:\nhello`,
         notification: { sourceRunId: runId, outcome: "completed" },
         dispatchMode: { type: "queue_after_active" },

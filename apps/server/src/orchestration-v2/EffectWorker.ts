@@ -377,6 +377,9 @@ export const layerExecutor: Layer.Layer<
                 providerThreadId: effect.request.providerThreadId,
                 providerTurnId: effect.request.providerTurnId,
                 messageId: effect.request.messageId,
+                ...(effect.request.requireSteerReceipt
+                  ? { requireSteerReceipt: true as const }
+                  : {}),
                 ...(effect.request.modelSelection === undefined
                   ? {}
                   : { modelSelection: effect.request.modelSelection }),
@@ -384,7 +387,11 @@ export const layerExecutor: Layer.Layer<
               .pipe(
                 Effect.tap(() =>
                   Effect.gen(function* () {
-                    if (effect.request.type !== "provider-turn.steer") return;
+                    if (
+                      effect.request.type !== "provider-turn.steer" ||
+                      effect.request.requireSteerReceipt
+                    )
+                      return;
                     const messageId = effect.request.messageId;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -405,17 +412,23 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
+                    const messageId = effect.request.messageId;
+                    if (effect.request.requireSteerReceipt) {
+                      return yield* Effect.logWarning(
+                        "Steer failed, recover unread messages when the turn ends",
+                        { threadId: effect.threadId, messageId, error },
+                      );
+                    }
+                    if (!error.turnCompleted && !error.steerDeclined) return yield* error;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
-                      { messageIds: [effect.request.messageId] },
+                      { messageIds: [messageId] },
                     );
-                    const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;

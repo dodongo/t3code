@@ -151,6 +151,11 @@ export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/
   });
 }
 
+export const ResultRecoveryOrder = Context.Reference<ReadonlyMap<MessageId, number> | undefined>(
+  "t3/fork/ResultRecoveryOrder",
+  { defaultValue: () => undefined },
+);
+
 export const SteerQueueFallback = Context.Reference<boolean>("t3/fork/SteerQueueFallback", {
   defaultValue: () => false,
 });

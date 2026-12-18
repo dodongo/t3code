@@ -72,6 +72,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
+    requireSteerReceipt: Schema.optional(Schema.Literal(true)),
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
@@ -307,7 +308,7 @@ export interface EffectOutboxV2Shape {
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** Each message's first steer effect: it records which runs were queued before the message. */
+  /** First steer per message in original delivery order, including the preceding queue boundary. */
   readonly firstSteers: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -673,6 +674,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND json_extract(payload_json, '$.messageId') IN ${sql.in(messageIds)}
                 GROUP BY json_extract(payload_json, '$.messageId')
               )
+              ORDER BY rowid
             `
         ).pipe(
           NodeSqliteClient.readOnly,

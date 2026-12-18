@@ -80,18 +80,29 @@ describe.each([
     hidden: string[];
   }>([
     ...ordinaryStatuses.map((status) => ({ status, hidden: [] })),
-    { status: "queued", hidden: ["queued"] },
-    { status: "cancelled", hidden: ["queued"] },
+    { status: "queued", hidden: ["queued", "notice"] },
+    { status: "cancelled", hidden: ["queued", "notice"] },
     { status: "cancelled", startedAt: "2026-11-23T06:11:54.535Z", hidden: [] },
     {
       status: "rolled_back",
-      hidden: ["queued", "start", "steer", "promoted", "legacy", "assistant", "request", "result"],
+      hidden: [
+        "queued",
+        "notice",
+        "start",
+        "steer",
+        "promoted",
+        "legacy",
+        "assistant",
+        "request",
+        "result",
+      ],
     },
   ])(
     "keeps the correct transcript rows for $status runs (started $startedAt)",
     ({ status, startedAt, hidden }) => {
       const rows = [
         { id: "queued", type: "user_message", inputIntent: "queued_turn", runId, nodeId },
+        { id: "notice", type: "notification", runId, nodeId },
         { id: "start", type: "user_message", inputIntent: "turn_start", runId, nodeId },
         { id: "steer", type: "user_message", inputIntent: "steer", runId, nodeId },
         {
@@ -128,6 +139,7 @@ describe.each([
       expect(rows.filter((item) => isVisible({ ...input, item })).map((item) => item.id)).toEqual(
         [
           "queued",
+          "notice",
           "start",
           "steer",
           "promoted",

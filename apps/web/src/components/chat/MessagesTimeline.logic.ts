@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
+import { codemodeOnlyRunIds, type TimelinePrompt } from "@t3tools/shared/orchestrationV2Timeline";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
@@ -1155,7 +1156,6 @@ function isBlankSettledReply(message: ChatMessage): boolean {
   );
 }
 
-/** A settled empty reply says nothing once its run has a real one. */
 function withoutSupersededBlankReplies(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyArray<TimelineEntry> {
@@ -1163,21 +1163,24 @@ function withoutSupersededBlankReplies(
     entry.kind === "message" && isBlankSettledReply(entry.message);
   if (!timelineEntries.some(isBlank)) return timelineEntries;
   const answeredRunIds = new Set<RunId>();
+  const prompts: TimelinePrompt[] = [];
   for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.runId != null &&
-      !isBlank(entry)
-    ) {
-      answeredRunIds.add(entry.message.runId);
+    if (entry.kind === "work") {
+      const item = entry.entry.projectedItem?.item;
+      if (item?.type === "notification") prompts.push(item);
+    } else if (entry.kind === "message" && entry.message.runId != null) {
+      if (entry.message.role === "user")
+        prompts.push({ type: "user_message", runId: entry.message.runId });
+      if (entry.message.role === "assistant" && !isBlank(entry))
+        answeredRunIds.add(entry.message.runId);
     }
   }
+  const resultRunIds = codemodeOnlyRunIds(prompts);
   const kept = timelineEntries.filter(
     (entry) =>
       entry.kind !== "message" ||
       entry.message.runId == null ||
-      !answeredRunIds.has(entry.message.runId) ||
+      (!answeredRunIds.has(entry.message.runId) && !resultRunIds.has(entry.message.runId)) ||
       !isBlank(entry),
   );
   return kept.length === timelineEntries.length ? timelineEntries : kept;

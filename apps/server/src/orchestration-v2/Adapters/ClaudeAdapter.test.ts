@@ -4044,6 +4044,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
+      assert.isUndefined(h.harness.session.supportsSteerReceipts);
       const turn = yield* h.startTurn("Run the slow build.");
       yield* h.steerTurn(turn, "Steer read", { messageId: MessageId.make("message-steer-read") });
       yield* h.steerTurn(turn, "Steer unread", {

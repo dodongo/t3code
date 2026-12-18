@@ -669,6 +669,8 @@ export function resumeTurnInput(input: ProviderAdapterResumeTurnInput): Provider
 }
 
 export interface ProviderAdapterSteerInput {
+  /** Keep this message pending until read. The orchestrator recovers it even if steering fails. */
+  readonly requireSteerReceipt?: true;
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -840,6 +842,8 @@ export interface ProviderBackgroundWorkOptions {
 }
 
 export interface ProviderAdapterSessionRuntime {
+  /** Reports steer.updated when a required message is read, never just because it was sent. */
+  readonly supportsSteerReceipts?: true;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;

@@ -7,6 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { codemodeOnlyRunIds, type TimelinePrompt } from "@t3tools/shared/orchestrationV2Timeline";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
@@ -482,7 +483,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           .map((row, position) => ({ ...row, position }))
           .filter(
             (row) =>
-              row.item.type === "dynamic_tool" &&
+              (row.item.type === "dynamic_tool" || row.item.type === "notification") &&
               row.item.runId !== null &&
               emptyReplyRunIds.has(row.item.runId),
           ),
@@ -518,7 +519,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           );
         // Answers rendered inside question cards must not appear as separate matches.
         const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
+        const prompts: TimelinePrompt[] = [];
         for (const payload of payloads) {
+          if (toolPayloads.length > 0 && payload.type === "user_message")
+            prompts.push({ type: "user_message", runId: payload.runId });
           if (payload.type !== "user_input_request") continue;
           const { item } = yield* decode(payload);
           if (item.type === "user_input_request" && item.questionAnswer)
@@ -528,6 +532,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
         for (const payload of toolPayloads) {
           const { item } = yield* decode(payload);
+          if (item.type === "notification") prompts.push(item);
           if (
             item.type === "dynamic_tool" &&
             ((item.status === "completed" && htmlRenderFromToolItem(item)) ||
@@ -535,6 +540,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
+        const resultRunIds = codemodeOnlyRunIds(prompts);
         const rows =
           data.rendered ??
           payloads.filter(
@@ -555,7 +561,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
+              (embeddedResultRunIds.has(decoded.item.runId) ||
+                (decoded.item.runId !== null &&
+                  resultRunIds.has(decoded.item.runId) &&
+                  !decoded.item.streaming &&
+                  !decoded.item.attachments?.length))
                 ? []
                 : yield* Cache.get(
                     key.text.length <= 32_768 ? textCache.text : textCache.largeText,

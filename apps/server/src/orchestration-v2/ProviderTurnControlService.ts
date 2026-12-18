@@ -64,6 +64,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerThreadId: ProviderThreadId;
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
+    readonly requireSteerReceipt?: true;
     readonly modelSelection?: ModelSelection;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
@@ -421,6 +422,8 @@ export const layer: Layer.Layer<
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
+          if (input.requireSteerReceipt && loaded.session.value.supportsSteerReceipts !== true)
+            return;
           const { message, run } = loaded.context;
           if (message === undefined || run === undefined) {
             return yield* new ProviderTurnControlError({
@@ -437,6 +440,7 @@ export const layer: Layer.Layer<
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
+              ...(input.requireSteerReceipt ? { requireSteerReceipt: true as const } : {}),
               runId: run.id,
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,

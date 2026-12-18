@@ -1,14 +1,25 @@
 import {
   CommandId,
   MessageId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type TurnItemId,
   type ProviderThreadId,
   type ProviderSessionId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import {
+  collectAssistantCitations,
+  expandAssistantCitationsForProvider,
+} from "@t3tools/shared/assistantCitations";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -22,11 +33,13 @@ import { HttpServerResponse, type HttpServerRequest } from "effect/http";
 import type { McpInvocationScope, McpThreadCaller } from "../../mcp/McpInvocationContext.ts";
 import type { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { queuedRunsInDeliveryOrder } from "../../orchestration-v2/QueuedRunOrder.ts";
 import type { ThreadManagementServiceShape } from "../../orchestration-v2/ThreadManagementService.ts";
 
 const taskId = Schema.String.check(
   Schema.isPattern(/^codemode-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/),
 );
+const isTaskId = Schema.is(taskId);
 const decode = Schema.decodeUnknownOption(
   Schema.Union([
     Schema.Struct({
@@ -59,7 +72,7 @@ interface Task {
   readonly id: string;
   readonly runId: RunId;
   readonly provider: ProviderThreadId;
-  readonly session: OrchestrationV2ProviderThread["providerSessionId"];
+  readonly session: ProviderSessionId;
   readonly done: Deferred.Deferred<"stopped" | "finished">;
   readonly lock: Semaphore.Semaphore;
   readonly publication: Semaphore.Semaphore;
@@ -247,9 +260,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             );
           if (current && active.get(task.id) === task) {
             const summary = `Codemode ${task.id} ${failed ? "failed" : "completed"}`;
-            const messageId = MessageId.make(
-              `codemode:${task.caller.providerSessionId}:${task.id}`,
-            );
+            const messageId = MessageId.make(`codemode:${task.session}:${task.id}`);
             yield* threads.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(`provider-continuation:${messageId}`),
@@ -350,7 +361,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             p.providerInstanceId === caller.providerInstanceId,
         );
         const publication = yield* RcMap.get(publications, caller.threadId);
-        if (!provider || active.has(body.taskId)) return 409;
+        if (provider?.providerSessionId == null || active.has(body.taskId)) return 409;
         const siblings = active
           .values()
           .filter((t) => t.caller.threadId === caller.threadId)
@@ -436,6 +447,124 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         ),
       );
   };
+  const resultSession = (
+    id: MessageId,
+    message: Pick<
+      OrchestrationV2ConversationMessage,
+      "createdBy" | "creationSource" | "notification"
+    >,
+  ) => {
+    if (
+      message.notification?.source.kind !== "background_task" ||
+      message.notification.sourceRunId === undefined ||
+      (message.notification.outcome !== "completed" && message.notification.outcome !== "failed") ||
+      message.createdBy !== "agent" ||
+      message.creationSource !== "server" ||
+      !id.startsWith("codemode:")
+    )
+      return;
+    const end = id.lastIndexOf(":");
+    if (end > "codemode:".length && isTaskId(id.slice(end + 1)))
+      return id.slice("codemode:".length, end);
+  };
+  const unreadResults = Effect.fn("CodemodeTasks.unreadResults")(function* (
+    threadId: ThreadId,
+    pending: ReadonlyArray<OrchestrationV2TurnItem>,
+    projections: Services["projections"],
+    ids: Services["ids"],
+  ) {
+    const results = new Map<TurnItemId, OrchestrationV2ConversationMessage>();
+    const runIds = pending.flatMap((item) =>
+      item.type === "notification" && item.source.kind === "background_task" && item.runId !== null
+        ? [item.runId]
+        : [],
+    );
+    if (runIds.length === 0) return results;
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRunIds: [...new Set(runIds)],
+      messageRoles: ["user"],
+    });
+    for (const message of messages) {
+      if (resultSession(message.id, message) !== undefined) {
+        results.set(ids.derive.userTurnItem({ messageId: message.id }), message);
+      }
+    }
+    return results;
+  });
+  const resultQueuePosition = (
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+    messageId: MessageId,
+    afterRunOrdinal: number,
+    order: ReadonlyMap<MessageId, number> | undefined,
+  ) => {
+    const noticeIds = new Set(
+      projection.messages.flatMap((message) =>
+        message.notification !== undefined && message.delegatedCompletion === undefined
+          ? [message.id]
+          : [],
+      ),
+    );
+    const index = order?.get(messageId) ?? -1;
+    const next = queuedRunsInDeliveryOrder(projection).find(
+      (run) =>
+        run.ordinal > afterRunOrdinal &&
+        noticeIds.has(run.userMessageId) &&
+        (order?.get(run.userMessageId) ?? Infinity) > index,
+    );
+    return next?.queuePosition ?? next?.ordinal;
+  };
+  const batchQueuedResults = (
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+    first: OrchestrationV2Run,
+  ) => {
+    if (!first.userMessageId.startsWith("codemode:") || first.queueHeld) return;
+    const messages = new Map(projection.messages.map((message) => [message.id, message]));
+    const head = messages.get(first.userMessageId);
+    if (head?.notification === undefined) return;
+    const session = resultSession(head.id, head);
+    if (session === undefined) return;
+    const [next, ...rest] = queuedRunsInDeliveryOrder(projection);
+    if (next?.id !== first.id) return;
+    const absorbed: OrchestrationV2Run[] = [];
+    const parts = [head.text];
+    let length = expandAssistantCitationsForProvider(head.text).length;
+    let failures = head.notification.outcome === "failed" ? 1 : 0;
+    for (const run of rest) {
+      const message = messages.get(run.userMessageId);
+      if (
+        run.queueHeld ||
+        run.providerThreadId !== first.providerThreadId ||
+        !modelSelectionsEqual(run.modelSelection, first.modelSelection) ||
+        message?.notification === undefined ||
+        resultSession(message.id, message) !== session ||
+        message.notification.sourceRunId !== head.notification.sourceRunId ||
+        message.followsThreadSelection !== head.followsThreadSelection
+      )
+        break;
+      parts.push(message.text);
+      length =
+        collectAssistantCitations(message.text).length === 0
+          ? length + 2 + message.text.length
+          : expandAssistantCitationsForProvider(parts.join("\n\n")).length;
+      if (length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+        parts.pop();
+        break;
+      }
+      if (message.notification.outcome === "failed") failures++;
+      absorbed.push(run);
+    }
+    if (!absorbed.length) return;
+    const message: OrchestrationV2ConversationMessage = {
+      ...head,
+      text: parts.join("\n\n"),
+      notification: {
+        ...head.notification,
+        outcome: failures ? "failed" : "completed",
+        summary: `Codemode: ${absorbed.length + 1} results (${failures} failed)`,
+      },
+    };
+    return { message, absorbed };
+  };
   return {
     sessionLeases,
     overlay,
@@ -445,5 +574,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     stop,
     stopTask,
     bind,
+    resultSession,
+    unreadResults,
+    resultQueuePosition,
+    batchQueuedResults,
   };
 });

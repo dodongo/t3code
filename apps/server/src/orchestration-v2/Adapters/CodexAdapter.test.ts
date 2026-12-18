@@ -2352,9 +2352,25 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    {
+      codex: "records a required steer after its request failed",
+      recorded: true,
+      rejected: true,
+      end: "completed" as const,
+      requireSteerReceipt: true,
+    },
+    {
+      codex: "rejects a steer requiring a receipt",
+      recorded: false,
+      rejected: true,
+      end: "completed" as const,
+      requireSteerReceipt: true,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
+      const requireSteerReceipt = "requireSteerReceipt" in scenario;
       const steerMessageId = MessageId.make("message-steer-delivery");
+      let lateReceipt: Effect.Effect<void, CodexError.CodexAppServerError> = Effect.void;
       const release = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCodexHarness({
         scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
@@ -2391,23 +2407,36 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   });
                 })
               : Effect.void;
-            return record.pipe(
-              Effect.andThen(Deferred.succeed(release, undefined)),
-              Effect.andThen(
-                scenario.rejected
-                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
-                  : fallback(),
-              ),
-            );
+            if (scenario.rejected) {
+              lateReceipt = record;
+              return Effect.fail(codexRpcError(method, -32600, "steer response failed"));
+            }
+            return record.pipe(Effect.andThen(fallback()));
           },
         },
       });
+      assert.isTrue(harness.session.supportsSteerReceipts);
       const turn = yield* thread.startTurn("Work.");
-      yield* turn.awaitStarted();
-      const steered = yield* turn
-        .steer("Use the smaller change.", { messageId: steerMessageId })
+      const providerTurn = yield* turn.awaitStarted();
+      const steered = yield* harness.session
+        .steerTurn({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId: providerTurn.id,
+          ...(requireSteerReceipt ? { requireSteerReceipt: true as const } : {}),
+          message: {
+            messageId: steerMessageId,
+            createdBy: "user",
+            creationSource: "web",
+            text: "Use the smaller change.",
+            attachments: [],
+          },
+        })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      yield* lateReceipt;
+      yield* Deferred.succeed(release, undefined);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({
@@ -2417,7 +2446,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         })),
         [
           { messageId: steerMessageId, status: "pending", runId: turn.runId },
-          ...(scenario.rejected || scenario.recorded
+          ...((scenario.rejected && !requireSteerReceipt) || scenario.recorded
             ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
             : []),
         ],

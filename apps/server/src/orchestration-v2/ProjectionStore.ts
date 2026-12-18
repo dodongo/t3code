@@ -522,6 +522,11 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "firstUserMessageItemForMessageId",
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
+export const pendingSteerFilter = {
+  turnItemTypes: ["user_message", "notification"],
+  turnItemStatuses: ["pending"],
+} as const satisfies ProjectionRecordFilter;
+
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only provider threads visible to this thread with pending background tasks. */
@@ -4186,7 +4191,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR run.status <> 'rolled_back'
                     )
                     AND NOT (
-                      item.type = 'user_message'
+                      item.type IN ('user_message', 'notification')
                       AND (
                         COALESCE(run.status IN ('queued', 'cancelled'), 0)
                         OR (
@@ -4201,11 +4206,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                       -- Read the intent through a second cursor. Naming item.payload_json in this
                       -- filter stops the window index of migration 139 from covering a scan.
-                      AND (
+                      AND CASE WHEN item.type = 'notification' THEN 1 ELSE (
                         SELECT json_extract(input.payload_json, '$.inputIntent')
                         FROM orchestration_v2_projection_turn_items AS input
                         WHERE input.rowid = item.rowid
-                      ) = 'queued_turn'
+                      ) IS 'queued_turn' END
                       AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
                     )
                     AND (
@@ -6903,10 +6908,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
                   WHERE status IN ('pending', 'running', 'waiting')
                 )
-                  AND item.type = 'user_message' AND item.status = 'pending'
+                  AND item.type IN ('user_message', 'notification') AND item.status = 'pending'
                   AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
                   AND CASE WHEN json_valid(item.payload_json)
-                    THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
+                    THEN CASE item.type
+                      WHEN 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
+                      WHEN 'notification' THEN json_extract(item.payload_json, '$.source.kind') = 'background_task'
+                    END
                     ELSE 0 END
               `;
             case "delegated-completions":
@@ -8800,8 +8808,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               {
                 messageRoles: ["user"],
                 delegatedTaskMessagesOnly: true,
-                turnItemTypes: ["user_message"],
-                turnItemStatuses: ["pending"],
+                ...pendingSteerFilter,
               },
             );
             // Spells migration 84's order and predicate so the window walks that index.
@@ -9961,6 +9968,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND item.type = 'user_message' AND json_valid(item.payload_json)
                 AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
                 AND item.run_id IN (SELECT value FROM json_each(${encodeIdList(heldInput)}))
+              UNION ALL
+              SELECT ${candidateColumns}
+              FROM json_each(${encodeIdList(heldInput)}) AS wanted
+              CROSS JOIN orchestration_v2_projection_turn_items AS item
+                INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+                ON item.thread_id = ${threadId} AND item.run_id = wanted.value
+              WHERE item.type = 'notification'
               UNION ALL
               SELECT ${candidateColumns}
               FROM orchestration_v2_projection_turn_items AS item
@@ -11424,9 +11438,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const visibleRow = (row: Statement.Fragment, run: Statement.Fragment) => sql`
         (${run}.status IS NULL OR ${run}.status <> 'rolled_back')
         AND NOT (
-          ${row}.type = 'user_message'
-          AND COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
-          AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
+          COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
+          AND (${row}.type = 'notification' OR (
+            ${row}.type = 'user_message'
+            AND json_extract(${row}.payload_json, '$.inputIntent') IS 'queued_turn'
+          ))
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
       // The prompt must start the turn the window is inside. A later turn start, such as a
@@ -11459,7 +11475,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
               AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
-              AND boundary_run.status NOT IN ('rolled_back', 'queued')
+              AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
                 WHERE prior_input.run_id = boundary.run_id
@@ -12045,21 +12061,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
 
     // A started run delivered its queued input. Only held rows need the run payload.
-    const undeliveredInputCount = sql`(
-      SELECT COUNT(*)
-      FROM orchestration_v2_projection_turn_items held
-        INDEXED BY orchestration_v2_projection_turn_items_queued_input_idx
-      WHERE held.run_id = counts.run_key
-        AND held.type = 'user_message'
-        AND json_valid(held.payload_json)
-        AND json_extract(held.payload_json, '$.inputIntent') = 'queued_turn'
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS started
-          WHERE started.run_id = held.run_id
-            AND started.status <> 'queued'
-            AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
-        )
-    )`;
+    const undeliveredInputCount = sql`CASE
+      WHEN r.status = 'queued' OR json_extract(r.payload_json, '$.startedAt') IS NULL THEN (
+        SELECT COUNT(*)
+        FROM orchestration_v2_projection_turn_items held
+          INDEXED BY orchestration_v2_projection_turn_items_queued_input_idx
+        WHERE held.run_id = counts.run_key
+          AND held.type = 'user_message'
+          AND json_valid(held.payload_json)
+          AND json_extract(held.payload_json, '$.inputIntent') = 'queued_turn'
+      ) + (
+        SELECT COUNT(*)
+        FROM orchestration_v2_projection_turn_items held
+          INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+        WHERE held.thread_id = r.thread_id AND held.run_id = counts.run_key
+          AND held.type = 'notification'
+      ) ELSE 0 END`;
 
     // Siblings share one range read, through the last run any of them inherits.
     const selectShellForkRuns = (forks: ReadonlyArray<ShellForkRow>) => {

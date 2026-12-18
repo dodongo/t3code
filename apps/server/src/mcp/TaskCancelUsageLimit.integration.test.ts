@@ -17,6 +17,9 @@ import {
   TurnItemId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -723,7 +726,11 @@ it.effect("task_status from another thread names the thread that owns the task",
   ),
 );
 
-it.effect.each(["after the failure reaction", "before the failure reaction"] as const)(
+it.effect.each([
+  "after the failure reaction",
+  "before the failure reaction",
+  "before the failure reaction with an unread result",
+] as const)(
   "keeps the next provider's prompt queued when a limited task is cancelled %s",
   (timing) => {
     const alternateInstanceId = ProviderInstanceId.make("claude_alternate");
@@ -822,7 +829,19 @@ it.effect.each(["after the failure reaction", "before the failure reaction"] as 
       assert.isDefined(active);
       assert.isDefined(limited);
       assert.isDefined(available);
+      yield* TestClock.adjust(1);
       const now = yield* DateTime.now;
+      const messageId = MessageId.make(
+        "codemode:session:codemode-00000000-0000-0000-0000-000000000000",
+      );
+      const notice = {
+        source: { kind: "background_task" },
+        sourceRunId: active.id,
+        outcome: "completed",
+        summary: "Codemode task completed",
+      } as const;
+      const sender = { createdBy: "agent", creationSource: "server" } as const;
+      const target = { threadId, runId: active.id, nodeId: active.rootNodeId! };
       const failure = [
         {
           id: EventId.make(`${threadId}:error`),
@@ -932,10 +951,57 @@ it.effect.each(["after the failure reaction", "before the failure reaction"] as 
           yield* Fiber.join(observed);
         });
       const commandId = CommandId.make(`${threadId}:cancel-task`);
-      if (timing === "before the failure reaction") {
+      if (timing !== "after the failure reaction") {
+        const pending: ReadonlyArray<OrchestrationV2DomainEvent> =
+          timing === "before the failure reaction with an unread result"
+            ? [
+                {
+                  id: EventId.make(`${threadId}:pending-message`),
+                  type: "message.updated",
+                  ...target,
+                  occurredAt: now,
+                  payload: {
+                    ...target,
+                    ...sender,
+                    id: messageId,
+                    role: "user",
+                    notification: notice,
+                    text: notice.summary,
+                    attachments: [],
+                    streaming: false,
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${threadId}:pending-notice`),
+                  type: "turn-item.updated",
+                  ...target,
+                  occurredAt: now,
+                  payload: {
+                    ...target,
+                    ...sender,
+                    ...notice,
+                    id: derive.userTurnItem({ messageId }),
+                    type: "notification",
+                    providerThreadId: active.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    status: "pending",
+                    title: null,
+                    startedAt: now,
+                    completedAt: null,
+                    updatedAt: now,
+                  },
+                },
+              ]
+            : [];
         yield* eventSink.write({
           commandId,
           events: [
+            ...pending,
             ...failure,
             {
               id: EventId.make(`${threadId}:cancelled`),
@@ -970,6 +1036,11 @@ it.effect.each(["after the failure reaction", "before the failure reaction"] as 
       assert.equal(after.runs.find((run) => run.id === limited.id)?.status, "cancelled");
       assert.equal(after.runs.find((run) => run.id === available.id)?.status, "queued");
       assert.notEqual(after.runs.find((run) => run.id === available.id)?.queueHeld, true);
+      if (timing === "before the failure reaction with an unread result") {
+        const requeued = after.runs.find((run) => run.userMessageId === messageId);
+        assert.equal(requeued?.status, "queued");
+        assert.notEqual(requeued?.queueHeld, true);
+      }
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -979,6 +1050,15 @@ it.effect.each(["after the failure reaction", "before the failure reaction"] as 
             { ...adapter, instanceId: alternateInstanceId },
           ]),
           { runEffectWorker: false },
+        ).pipe(
+          Layer.provide(
+            Layer.effect(
+              ForkHooks,
+              Effect.gen(function* () {
+                return { ...(yield* ForkHooks), codemodeTasks: yield* makeCodemodeTasks };
+              }),
+            ).pipe(Layer.provide(ForkHooks.noop)),
+          ),
         ),
       ),
     );
