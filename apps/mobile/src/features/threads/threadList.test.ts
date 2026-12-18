@@ -1316,6 +1316,40 @@ describe("Working section beta", () => {
     ]);
   });
 
+  it.each([
+    ["pinned", "2026-06-01T00:00:00.000Z"],
+    ["active", null],
+  ] as const)(
+    "keeps the status of the Working member of a %s group on its collapsed heading",
+    (section, idlePinnedAt) => {
+      const group = { id: "g", name: "Group" };
+      const modelSelection = makeRawThreadShell({}).modelSelection;
+      const runner = makeThread({
+        id: ThreadId.make("runner"),
+        title: "runner",
+        group,
+        modelSelection,
+        runtime: running,
+      });
+      const idle = makeThread({
+        id: ThreadId.make("idle"),
+        title: "idle",
+        group,
+        modelSelection,
+        pinnedAt: idlePinnedAt,
+      });
+      const layout = build({ threads: [idle, runner], toggledGroupKeys: new Set([group.id]) });
+      expect(layout.workingCount).toBe(1);
+      expect(
+        layout.groupHeadings?.map(({ heading }) => [
+          heading.section,
+          heading.collapsed,
+          heading.dot,
+        ]),
+      ).toEqual([[section, true, "working"]]);
+    },
+  );
+
   it("folds unpinned working threads into a collapsed shelf", () => {
     const layout = build();
     expect(ids(layout)).toEqual([

@@ -831,6 +831,7 @@ export function buildThreadListItems(input: {
     listed: ReadonlyArray<EnvironmentThreadShell>,
     shape: Pick<ThreadListItem, "variant" | "snoozed" | "pinned">,
     loaded: ReadonlyArray<EnvironmentThreadShell> | null = listed,
+    statusThreads?: ReadonlyArray<EnvironmentThreadShell>,
   ) => {
     // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
     const grouped =
@@ -843,6 +844,7 @@ export function buildThreadListItems(input: {
             startIndex: items.length,
             toggledGroupKeys: input.toggledGroupKeys,
             selectedThreadKey,
+            statusThreads,
           });
     groupHeadings.push(...grouped.headings);
     for (const thread of grouped.threads) {
@@ -859,7 +861,13 @@ export function buildThreadListItems(input: {
       });
     }
   };
-  push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  push(
+    "pinned",
+    orderedPinned,
+    { variant: "card", snoozed: false, pinned: true },
+    orderedPinned,
+    partition.workingThreads,
+  );
   const builtFolders =
     projectFolders === null
       ? null
@@ -876,7 +884,13 @@ export function buildThreadListItems(input: {
       pinned: false,
     });
   } else {
-    push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
+    push(
+      "active",
+      orderedActive,
+      { variant: "card", snoozed: false, pinned: false },
+      orderedActive,
+      partition.workingThreads,
+    );
   }
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
