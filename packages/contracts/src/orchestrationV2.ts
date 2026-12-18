@@ -1363,7 +1363,12 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     }),
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("command") }),
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("monitor") }),
-    Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
+    Schema.Struct({
+      ...PendingBackgroundTaskFields,
+      kind: Schema.Literal("background_task"),
+      /** The owning provider thread's instance, populated in derived pending work. */
+      providerInstanceId: Schema.optional(ProviderInstanceId),
+    }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
   ({ taskId, runId, description, parentTaskId }) => ({

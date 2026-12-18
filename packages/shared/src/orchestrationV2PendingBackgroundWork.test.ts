@@ -4,8 +4,32 @@ import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
+  hasPendingProviderWork,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
+
+describe("hasPendingProviderWork", () => {
+  const owner = ProviderInstanceId.make("claude-owner");
+  it.each([
+    ["the instance's subagent", true, { taskId: "s", kind: "subagent", providerInstanceId: owner }],
+    [
+      "the instance's tool call",
+      true,
+      { taskId: "t", kind: "background_task", providerInstanceId: owner },
+    ],
+    ["a tool call without an owner", false, { taskId: "w", kind: "background_task" }],
+    ["a subagent without an owner", false, { taskId: "u", kind: "subagent" }],
+    [
+      "another instance's tool call",
+      false,
+      { taskId: "o", kind: "background_task", providerInstanceId: ProviderInstanceId.make("o") },
+    ],
+    ["a command", false, { taskId: "c", kind: "command" }],
+  ] as const)("with %s pending, the instance still runs: %s", (_case, live, task) => {
+    expect(hasPendingProviderWork([task], owner)).toBe(live);
+    expect(hasPendingProviderWork([task], undefined)).toBe(false);
+  });
+});
 
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([
@@ -38,11 +62,19 @@ describe("derivePendingBackgroundWork", () => {
           title: null,
         },
         { id: "unknown-item", type: "subagent", status: "running", title: null },
+        {
+          id: "owned-call",
+          owningProviderInstanceId: owner,
+          type: "dynamic_tool",
+          status: "running",
+          title: null,
+        },
       ],
     });
     expect(tasks).toEqual([
       { taskId: "owned-item", kind: "subagent", providerInstanceId: owner },
       { taskId: "unknown-item", kind: "subagent" },
+      { taskId: "owned-call", kind: "background_task", providerInstanceId: owner },
     ]);
   });
 
@@ -60,12 +92,18 @@ describe("derivePendingBackgroundWork", () => {
               kind: "subagent",
               providerInstanceId: ProviderInstanceId.make("other"),
             },
+            { taskId: "roster-call", kind: "background_task" },
+            { taskId: "roster-command", kind: "command" },
           ],
         },
       ],
       turnItems: [],
     });
-    expect(tasks).toEqual([{ taskId: "roster-item", kind: "subagent", providerInstanceId: owner }]);
+    expect(tasks).toEqual([
+      { taskId: "roster-item", kind: "subagent", providerInstanceId: owner },
+      { taskId: "roster-call", kind: "background_task", providerInstanceId: owner },
+      { taskId: "roster-command", kind: "command" },
+    ]);
   });
 
   it("returns empty while the latest run is not settled", () => {

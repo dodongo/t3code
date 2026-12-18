@@ -128,7 +128,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
-  hasPendingBackgroundSubagent,
+  hasPendingProviderWork,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
@@ -11364,8 +11364,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
   });
 
-  // A native background subagent keeps working, and delegating, after the latest run settles.
-  const backgroundSubagentOutlivesRun = (run: OrchestrationV2Run) =>
+  // A native background subagent or tool call keeps working, and delegating, after the latest run settles.
+  const backgroundWorkOutlivesRun = (run: OrchestrationV2Run) =>
     projectionStore.getThreadShell(run.threadId).pipe(
       Effect.map(
         (shell) =>
@@ -11373,7 +11373,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           shell.archivedAt === null &&
           shell.activeRunId === null &&
           shell.latestRunId === run.id &&
-          hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, run.providerInstanceId),
+          hasPendingProviderWork(shell.pendingBackgroundTasks, run.providerInstanceId),
       ),
       Effect.mapError(
         (cause) => new OrchestratorProjectionError({ threadId: run.threadId, cause }),
@@ -11399,7 +11399,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         parentRun === undefined ||
-        !(isActiveRun(parentRun) || (yield* backgroundSubagentOutlivesRun(parentRun)))
+        !(isActiveRun(parentRun) || (yield* backgroundWorkOutlivesRun(parentRun)))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -20738,7 +20738,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               if (
                 run === undefined ||
                 run.providerInstanceId !== parentRun.providerInstanceId ||
-                !(isActiveRun(run) || (yield* backgroundSubagentOutlivesRun(run))) ||
+                !(isActiveRun(run) || (yield* backgroundWorkOutlivesRun(run))) ||
                 (yield* stopReachedRun(command, parentThreadId, run.id))
               )
                 return "parent_stopped";

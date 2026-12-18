@@ -87,14 +87,17 @@ export function deriveBlockedOnThreadWait(input: {
   return hasWait;
 }
 
-/** A provider instance's background subagent outlives its run and still calls tools. */
-export function hasPendingBackgroundSubagent(
+/** A provider instance's background subagent or tool call outlives its run and still calls tools. */
+export function hasPendingProviderWork(
   tasks: ReadonlyArray<PendingBackgroundWorkTask> | undefined,
   providerInstanceId: OrchestrationV2ProviderThread["providerInstanceId"] | undefined,
 ): boolean {
   return (
     tasks?.some(
-      (task) => task.kind === "subagent" && task.providerInstanceId === providerInstanceId,
+      (task) =>
+        (task.kind === "subagent" || task.kind === "background_task") &&
+        task.providerInstanceId !== undefined &&
+        task.providerInstanceId === providerInstanceId,
     ) ?? false
   );
 }
@@ -294,7 +297,13 @@ function pendingTaskFromTurnItem(
     case "command_execution":
       return { ...named, kind: item.monitor === true ? "monitor" : "command" };
     default:
-      return { ...named, kind: "background_task" };
+      return {
+        ...named,
+        kind: "background_task",
+        ...(item.owningProviderInstanceId === undefined
+          ? {}
+          : { providerInstanceId: item.owningProviderInstanceId }),
+      };
   }
 }
 
@@ -376,7 +385,7 @@ export function derivePendingBackgroundWork(input: {
       const description = (item && codemodeDescription(item)) ?? rawDescription?.trim();
       byTaskId.set(task.taskId, {
         ...named,
-        ...(task.kind === "subagent"
+        ...(task.kind === "subagent" || task.kind === "background_task"
           ? { providerInstanceId: providerThread.providerInstanceId }
           : {}),
         ...(description === undefined || description.length === 0 ? {} : { description }),
