@@ -500,8 +500,12 @@ const layerRepositoryIdentityResolver = Layer.effect(
   }),
 ).pipe(Layer.provide(layerSourceControlProviderRegistry), Layer.provide(ProcessRunner.layer));
 
+const layerPullRequestProviderRegistry = PullRequestProviderRegistry.layer.pipe(
+  Layer.provide(Fork.layerHostPullRequests),
+);
+
 const layerPullRequestService = PullRequestService.layer.pipe(
-  Layer.provide(PullRequestProviderRegistry.layer.pipe(Layer.provide(Fork.layerHostPullRequests))),
+  Layer.provide(layerPullRequestProviderRegistry),
   Layer.provide(PullRequestFilesViewed.layer),
   Layer.provide(PullRequestReadCache.layer),
   Layer.provide(layerSourceControlProviderRegistry),
@@ -1056,6 +1060,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(layerPullRequestProviderRegistry),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(

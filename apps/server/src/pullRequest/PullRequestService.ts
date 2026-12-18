@@ -742,6 +742,14 @@ function withRateLimitBackoff(
         }),
     getViewerPermissions: interactive("getViewerPermissions", api.getViewerPermissions),
     getDiff: wrap("getDiff", api.getDiff),
+    ...(api.listOpenChangeRequestsFromBranch === undefined
+      ? {}
+      : {
+          listOpenChangeRequestsFromBranch: wrap(
+            "listOpenChangeRequestsFromBranch",
+            api.listOpenChangeRequestsFromBranch,
+          ),
+        }),
     ...(api.getDiffFilePaths === undefined
       ? {}
       : { getDiffFilePaths: wrap("getDiffFilePaths", api.getDiffFilePaths) }),

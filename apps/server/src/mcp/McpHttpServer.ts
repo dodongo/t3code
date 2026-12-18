@@ -1908,6 +1908,7 @@ export const layerForkTools = Layer.mergeAll(
   forkTools.reviewApprovals,
   forkTools.threadPrune,
   forkTools.taskTime,
+  forkTools.recordPushedBranch,
   layerThreadProjectMove,
 );
 

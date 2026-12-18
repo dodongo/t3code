@@ -1,0 +1,297 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type RepositoryIdentity,
+} from "@t3tools/contracts";
+import { definition } from "@t3tools/source-control-bitbucket/shared/definition";
+import { ProcessRunner, type ProcessRunOutput } from "@t3tools/shared/processRunner";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import { ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerConfig from "../config.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as Registry from "../pullRequest/PullRequestProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as Drivers from "../sourceControl/builtInDrivers.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import { make } from "./pushedBranches.ts";
+import { layer as bitbucketServerLayer } from "./vcs/BitbucketServerPullRequests.ts";
+
+const host = "bitbucket.example.test";
+const projectId = ProjectId.make("project-1");
+const threadId = ThreadId.make("thread-1");
+const otherThreadId = ThreadId.make("thread-2");
+const identity: RepositoryIdentity = {
+  canonicalKey: `${host}/team/widgets`,
+  provider: definition.kind,
+  displayName: "team/widgets",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: `ssh://${host}/team/widgets.git`,
+  },
+};
+const branchQuery =
+  "projects/TEAM/repos/widgets/pull-requests?at=refs%2Fheads%2Ftopic&direction=OUTGOING&state=OPEN&order=NEWEST&start=0&limit=25";
+const pullRequest = (id: number) => ({
+  id,
+  toRef: { repository: { slug: "widgets", project: { key: "TEAM" } } },
+});
+const output = (value: unknown, code = 0): ProcessRunOutput => ({
+  stdout: JSON.stringify(value),
+  stderr: "",
+  code: ChildProcessSpawner.ExitCode(code),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+
+const makeLayer = (options: {
+  readonly respond: () => { readonly status: number; readonly body: unknown };
+  readonly identity?: RepositoryIdentity | null;
+  readonly calls: Array<string>;
+}) => {
+  const databaseLayer = Layer.fresh(SqlitePersistence.layerMemory);
+  const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-pushed-branches-" });
+  const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const projects = RuntimeLayer.layerProjectService.pipe(
+    Layer.provideMerge(ProjectEnrichmentService.layer),
+    Layer.provideMerge(
+      Layer.succeed(WorkspacePaths.WorkspacePaths, {
+        normalizeWorkspaceRoot: (root) => Effect.succeed(root),
+        resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
+          Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
+      }),
+    ),
+    Layer.provideMerge(
+      repositoryIdentityResolverTestLayer(() =>
+        Effect.succeed(options.identity === undefined ? identity : options.identity),
+      ),
+    ),
+    Layer.provideMerge(
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    ),
+    Layer.provideMerge(databaseLayer),
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provide(config),
+    Layer.provide(platform),
+  );
+  const registry = Layer.effect(Registry.PullRequestProviderRegistry, Registry.make).pipe(
+    Layer.provide(Layer.succeed(Drivers.SourceControlDrivers, Drivers.fromInstances([]))),
+    Layer.provide(bitbucketServerLayer),
+  );
+  const runner = Layer.succeed(ProcessRunner, {
+    run: ({ args }) => {
+      if (args.length === 1) return Effect.succeed(output({ version: 1, host }));
+      const { path } = JSON.parse(args[1]!) as { readonly path: string };
+      options.calls.push(path);
+      return Effect.sync(() => output(options.respond()));
+    },
+  });
+  return Layer.mergeAll(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "pushed-branches" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer, runEffectWorker: false },
+    ),
+    projects,
+    registry,
+  ).pipe(Layer.provideMerge(runner), Layer.provideMerge(config), Layer.provideMerge(platform));
+};
+
+const createThreads = Effect.gen(function* () {
+  const projects = yield* ProjectService.ProjectService;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* projects.create({
+    commandId: CommandId.make("command:project:create"),
+    projectId,
+    title: "Widgets",
+    workspaceRoot: "/work/widgets",
+  });
+  for (const id of [threadId, otherThreadId]) {
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`command:thread:create:${id}`),
+      threadId: id,
+      projectId,
+      title: "Thread",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+  }
+});
+
+const linkedNumbers = (id: ThreadId) =>
+  Orchestrator.OrchestratorV2.pipe(
+    Effect.flatMap((orchestrator) => orchestrator.getThreadShell(id)),
+    Effect.map((thread) => (thread?.pullRequests ?? []).map((link) => link.number)),
+  );
+
+const record = (service: Effect.Success<typeof make>["service"], id = threadId) =>
+  service.record({ threadId: id, cwd: "/work/widgets", remote: "origin", branch: "topic" });
+
+it.effect("links the one open pull request to each thread that pushed its branch", () => {
+  const calls: Array<string> = [];
+  return Effect.gen(function* () {
+    yield* createThreads;
+    const { service } = yield* make;
+    assert.deepStrictEqual(yield* record(service), {
+      host,
+      repository: "team/widgets",
+      branch: "topic",
+      expiresAt: "1970-01-02T00:00:00.000Z",
+    });
+    yield* record(service, otherThreadId);
+    yield* service.sweep;
+    assert.deepStrictEqual(calls, [branchQuery]);
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
+    assert.deepStrictEqual(yield* linkedNumbers(otherThreadId), [4]);
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 1);
+  }).pipe(
+    Effect.provide(
+      makeLayer({ calls, respond: () => ({ status: 200, body: { values: [pullRequest(4)] } }) }),
+    ),
+  );
+});
+
+it.effect("keeps watching while none or several are open, across restarts, for a day", () => {
+  const calls: Array<string> = [];
+  let open: ReadonlyArray<number> = [];
+  return Effect.gen(function* () {
+    yield* createThreads;
+    const { service } = yield* make;
+    yield* record(service);
+    yield* service.sweep;
+    open = [4, 5];
+    yield* service.sweep;
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), []);
+    const restarted = (yield* make).service;
+    open = [6];
+    yield* restarted.sweep;
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [6]);
+    yield* record(restarted);
+    open = [];
+    yield* TestClock.adjust("25 hours");
+    yield* restarted.sweep;
+    assert.strictEqual(calls.length, 3);
+    const fs = yield* FileSystem.FileSystem;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    assert.strictEqual(yield* fs.readFileString(`${stateDir}/pushed-branches.json`), "[]");
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        calls,
+        respond: () => ({ status: 200, body: { values: open.map(pullRequest) } }),
+      }),
+    ),
+  );
+});
+
+it.effect("does not link a pull request again or to an archived thread", () => {
+  const calls: Array<string> = [];
+  return Effect.gen(function* () {
+    yield* createThreads;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("command:thread:archive"),
+      threadId: otherThreadId,
+    });
+    const { service } = yield* make;
+    yield* record(service);
+    yield* service.sweep;
+    yield* record(service);
+    yield* record(service, otherThreadId);
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 2);
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
+    assert.deepStrictEqual(yield* linkedNumbers(otherThreadId), []);
+  }).pipe(
+    Effect.provide(
+      makeLayer({ calls, respond: () => ({ status: 200, body: { values: [pullRequest(4)] } }) }),
+    ),
+  );
+});
+
+it.effect("backs off after a failed lookup", () => {
+  const calls: Array<string> = [];
+  return Effect.gen(function* () {
+    yield* createThreads;
+    const { service } = yield* make;
+    yield* record(service);
+    yield* service.sweep;
+    yield* TestClock.adjust("1 minute");
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 1);
+    yield* TestClock.adjust("1 minute");
+    yield* service.sweep;
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        calls,
+        respond: () =>
+          calls.length === 1
+            ? { status: 500, body: {} }
+            : { status: 200, body: { values: [pullRequest(4)] } },
+      }),
+    ),
+  );
+});
+
+it.effect("skips other remotes and folders outside a hosted repository", () =>
+  Effect.gen(function* () {
+    const cases = [
+      [null, "no hosted repository"],
+      [
+        { ...identity, locator: { ...identity.locator, remoteName: "upstream" } },
+        "origin is not the repository remote upstream",
+      ],
+      [
+        { ...identity, canonicalKey: "github.com/team/widgets", provider: "github" },
+        "no branch pull request lookup for this host",
+      ],
+    ] as const;
+    for (const [caseIdentity, skipped] of cases) {
+      const result = yield* Effect.gen(function* () {
+        return yield* record((yield* make).service);
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            calls: [],
+            identity: caseIdentity as RepositoryIdentity | null,
+            respond: () => ({ status: 200, body: { values: [] } }),
+          }),
+        ),
+      );
+      assert.deepStrictEqual(result, { skipped });
+    }
+  }),
+);

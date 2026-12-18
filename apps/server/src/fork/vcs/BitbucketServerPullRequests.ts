@@ -53,6 +53,21 @@ const decodePage = Schema.decodeUnknownSync(
     nextPageStart: Schema.optional(Schema.Int),
   }),
 );
+const decodeOutgoing = Schema.decodeUnknownSync(
+  Schema.Struct({
+    values: Schema.Array(
+      Schema.Struct({
+        id: Schema.Int.check(Schema.isGreaterThan(0)),
+        toRef: Schema.Struct({
+          repository: Schema.Struct({
+            slug: TrimmedNonEmptyString,
+            project: Schema.Struct({ key: TrimmedNonEmptyString }),
+          }),
+        }),
+      }),
+    ),
+  }),
+);
 const decodeProbe = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -281,6 +296,29 @@ const make = Effect.gen(function* () {
             cursorAdvance: next - start,
           };
         });
+      },
+      listOpenChangeRequestsFromBranch: ({ host, repository, branch }) => {
+        const target = serverRepository(repository);
+        if (!target || branch.length === 0)
+          return Effect.fail(failure("Invalid Bitbucket Server branch listing."));
+        const query = new URLSearchParams({
+          at: `refs/heads/${branch}`,
+          direction: "OUTGOING",
+          state: "OPEN",
+          order: "NEWEST",
+          start: "0",
+          limit: "25",
+        });
+        return read(host, `${target.apiPath}/pull-requests?${query}`, (value) =>
+          decodeOutgoing(value).values.map(({ id, toRef }) => {
+            const base = pullRequestPath(
+              `${toRef.repository.project.key}/${toRef.repository.slug}`,
+              id,
+            );
+            if (!base) throw new Error("Invalid target repository");
+            return { url: `https://${host}/${base.webPath}` };
+          }),
+        );
       },
       getChangeRequest: ({ host, repository, number }) => {
         const target = pullRequestPath(repository, number);

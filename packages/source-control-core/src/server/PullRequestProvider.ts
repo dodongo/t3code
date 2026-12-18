@@ -441,6 +441,14 @@ export interface PullRequestProviderApi {
     },
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
+  /**
+   * Open change requests whose head is `branch` of `repository`, with the URL of each one, which
+   * names the repository it targets.
+   */
+  readonly listOpenChangeRequestsFromBranch?: (
+    input: ProviderRepositoryRef & { readonly branch: string },
+  ) => Effect.Effect<ReadonlyArray<{ readonly url: string }>, PullRequestProviderError>;
+
   /** Newest `limit` rows total across repositories, under one cursor boundary. */
   readonly listChangeRequestsAcross?: (input: {
     readonly cwd: string;

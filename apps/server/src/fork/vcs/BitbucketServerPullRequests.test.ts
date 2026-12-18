@@ -179,6 +179,46 @@ it.effect("reads personal repositories with the original user slug", () =>
   ),
 );
 
+it.effect("lists a branch's open pull requests at the repositories they target", () =>
+  Effect.gen(function* () {
+    const api = yield* getApi;
+    const found = yield* api.listOpenChangeRequestsFromBranch!({
+      ...ref,
+      repository: "~reader.one/widgets",
+      branch: "feature/a+b",
+    });
+    assert.deepStrictEqual(found, [
+      { url: `https://${host}/projects/TEAM/repos/widgets/pull-requests/4` },
+      { url: `https://${host}/users/Reader.One/repos/widgets/pull-requests/5` },
+    ]);
+    const invalid = yield* Effect.flip(
+      api.listOpenChangeRequestsFromBranch!({ ...ref, repository: "a/b/c", branch: "topic" }),
+    );
+    assert.strictEqual(invalid.detail, "Invalid Bitbucket Server branch listing.");
+    const unexpected = yield* Effect.flip(
+      api.listOpenChangeRequestsFromBranch!({ ...ref, branch: "bad" }),
+    );
+    assert.strictEqual(unexpected.detail, "Invalid or incomplete Bitbucket Server response.");
+  }).pipe(
+    provide(async (path) => {
+      if (path.includes("bad"))
+        return success({
+          values: [{ id: 6, toRef: { repository: { slug: "a/b", project: { key: "X" } } } }],
+        });
+      assert.strictEqual(
+        path,
+        "projects/~reader.one/repos/widgets/pull-requests?at=refs%2Fheads%2Ffeature%2Fa%2Bb&direction=OUTGOING&state=OPEN&order=NEWEST&start=0&limit=25",
+      );
+      return success({
+        values: [
+          { id: 4, toRef: { repository: { slug: "widgets", project: { key: "TEAM" } } } },
+          { id: 5, toRef: { repository: { slug: "widgets", project: { key: "~Reader.One" } } } },
+        ],
+      });
+    }),
+  ),
+);
+
 it.effect("admits four concurrent reads and drains queued requests", () => {
   const release = Promise.withResolvers<void>();
   let calls = 0;
