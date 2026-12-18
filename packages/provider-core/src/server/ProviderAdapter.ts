@@ -833,6 +833,12 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
+export interface ProviderBackgroundWorkOptions {
+  readonly includeSubagents?: boolean;
+  /** Only work whose completion needs the provider event subscription. */
+  readonly providerEventsOnly?: boolean;
+}
+
 export interface ProviderAdapterSessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -855,7 +861,7 @@ export interface ProviderAdapterSessionRuntime {
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
-    options?: { readonly includeSubagents?: boolean },
+    options?: ProviderBackgroundWorkOptions,
   ) => Effect.Effect<boolean>;
   /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the

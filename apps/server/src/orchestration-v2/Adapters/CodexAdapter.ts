@@ -9879,9 +9879,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return false;
           }),
           // Untraced: the run's event stream calls this once per provider event.
-          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
+          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (
+            providerThread,
+            options?: ProviderAdapter.ProviderBackgroundWorkOptions,
+          ) {
             const { appThreadId } = providerThread;
-            if (appThreadId !== null && codemodeTasks?.pending(appThreadId)) return true;
+            if (
+              !options?.providerEventsOnly &&
+              appThreadId !== null &&
+              codemodeTasks?.pending(appThreadId)
+            )
+              return true;
             const contexts = [
               ...(yield* Ref.get(activeTurns)).values(),
               ...(yield* Ref.get(settledTurns)).values(),

@@ -1617,6 +1617,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       const providerThread = thread.currentProviderThread();
       const hasPending = harness.session.hasPendingBackgroundWorkForThread!;
       assert.isTrue(yield* hasPending(providerThread));
+      assert.isFalse(yield* hasPending(providerThread, { providerEventsOnly: true }));
       assert.isFalse(
         yield* hasPending({ ...providerThread, appThreadId: ThreadId.make("sibling") }),
       );

@@ -801,6 +801,9 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const automaticCheckpoints = yield* ForkHooks.automaticCheckpoints;
+    const codemodeTasks = Option.getOrUndefined(
+      yield* Effect.serviceOption(ForkHooks),
+    )?.codemodeTasks;
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
@@ -1822,7 +1825,9 @@ export const layer: Layer.Layer<
             return false;
           }
           return yield* input.session
-            .hasPendingBackgroundWorkForThread(yield* Ref.get(latestProviderThread))
+            .hasPendingBackgroundWorkForThread(yield* Ref.get(latestProviderThread), {
+              providerEventsOnly: true,
+            })
             .pipe(Effect.catchCause(() => Effect.succeed(false)));
         });
         const shouldStopProviderEventIngestion = Effect.gen(function* () {
@@ -2282,7 +2287,8 @@ export const layer: Layer.Layer<
               yield* Ref.set(latestProviderThread, event.providerThread);
               rootSnapshotPendingWork =
                 event.pendingBackgroundWork === true ||
-                (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0;
+                (codemodeTasks?.hasProviderTasks(event.providerThread) ??
+                  (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0);
             } else if (event.providerThread.id !== input.providerThread.id) {
               if (event.pendingBackgroundWork === true) {
                 childSnapshotPendingWork.add(event.providerThread.id);

@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type ProviderThreadId,
   type ProviderSessionId,
@@ -65,13 +66,17 @@ interface Services {
 export const makeCodemodeTasks = Effect.gen(function* () {
   const publications = yield* RcMap.make({ lookup: (_: ThreadId) => Semaphore.make(1) });
   const active = new Map<string, Task>();
+  const acceptsCodemode = (thread: OrchestrationV2ProviderThread) =>
+    thread.providerInstanceId === "codex-stack" || thread.providerInstanceId === "claudeAgent";
+  const isProviderTask = (task: OrchestrationV2PendingBackgroundTask) =>
+    !task.taskId.startsWith("codemode-") || task.description !== "Codemode script";
+  const hasProviderTasks = (thread: OrchestrationV2ProviderThread) =>
+    acceptsCodemode(thread)
+      ? (thread.pendingBackgroundTasks?.some(isProviderTask) ?? false)
+      : (thread.pendingBackgroundTasks?.length ?? 0) > 0;
   const overlay = (thread: OrchestrationV2ProviderThread): OrchestrationV2ProviderThread => {
-    if (thread.providerInstanceId !== "codex-stack" && thread.providerInstanceId !== "claudeAgent")
-      return thread;
-    const tasks = thread.pendingBackgroundTasks ?? [];
-    const others = tasks.filter(
-      (task) => !task.taskId.startsWith("codemode-") || task.description !== "Codemode script",
-    );
+    if (!acceptsCodemode(thread)) return thread;
+    const others = (thread.pendingBackgroundTasks ?? []).filter(isProviderTask);
     if (thread.status === "active" || thread.status === "idle") {
       for (const task of active.values()) {
         if (task.provider === thread.id && task.session === thread.providerSessionId) {
@@ -223,7 +228,11 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           return current ? 204 : 409;
         }),
       );
-    return (request: HttpServerRequest.HttpServerRequest, invocation: McpInvocationScope) =>
+    return (
+      request: HttpServerRequest.HttpServerRequest,
+      invocation: McpInvocationScope,
+      refreshCredential: Effect.Effect<boolean>,
+    ) =>
       Effect.gen(function* () {
         const caller = invocation.thread;
         if (
@@ -308,8 +317,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           active.get(task.id) !== task
         )
           return 409;
+        const deadlineMs = Math.min(2_147_483_647, body.timeoutMs + 60000);
         const wait = Deferred.await(task.done).pipe(
-          Effect.timeoutOption(Math.min(2_147_483_647, body.timeoutMs + 60000)),
+          Effect.timeoutOption(deadlineMs),
           Effect.flatMap((done) =>
             Option.isSome(done)
               ? Effect.void
@@ -321,9 +331,20 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           ),
           Effect.ignore({ log: true }),
         );
+        const hourMs = 60 * 60 * 1_000;
+        const lease =
+          deadlineMs <= hourMs
+            ? wait
+            : Effect.raceFirst(
+                wait,
+                refreshCredential.pipe(
+                  Effect.delay(hourMs),
+                  Effect.repeat({ while: (valid) => valid }),
+                ),
+              );
         return eventStreamResponse(
           Stream.make("ready").pipe(
-            Stream.concat(Stream.fromEffectDrain(wait)),
+            Stream.concat(Stream.fromEffectDrain(lease)),
             Stream.ensuring(
               finish(task, true, "Codemode lost its connection before reporting a result.").pipe(
                 Effect.ignore({ log: true }),
@@ -340,5 +361,5 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         ),
       );
   };
-  return { overlay, pending, pendingForSession, stop, bind };
+  return { overlay, hasProviderTasks, pending, pendingForSession, stop, bind };
 });

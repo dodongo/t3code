@@ -8303,6 +8303,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       );
       assert.equal(h.claude.closeCount(), 0);
       assert.isTrue(yield* hasPending(thread));
+      assert.isFalse(yield* hasPending(thread, { providerEventsOnly: true }));
       assert.isTrue(yield* hasPending(thread, { includeSubagents: true }));
       const sibling = { ...thread, appThreadId: ThreadId.make("sibling") };
       assert.isFalse(yield* hasPending(sibling));

@@ -63,6 +63,7 @@ const setup = ({ failures = 0, pausePublication = false } = {}) =>
     const { codemodeTasks } = yield* ForkHooks;
     if (!codemodeTasks) return yield* Effect.die("missing task hooks");
     const messages: unknown[] = [];
+    const credentials = { valid: true, checks: 0 };
     const published = yield* Deferred.make<void>();
     const handle = codemodeTasks.bind({
       sink: {
@@ -168,6 +169,10 @@ const setup = ({ failures = 0, pausePublication = false } = {}) =>
           new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify(body) }),
         ),
         { ...scope, thread: { threadId, providerSessionId, providerInstanceId } },
+        Effect.sync(() => {
+          credentials.checks++;
+          return credentials.valid;
+        }),
       );
     const post = (body: unknown, owner?: string) =>
       request(body, owner).pipe(Effect.map((response) => response.status));
@@ -176,6 +181,7 @@ const setup = ({ failures = 0, pausePublication = false } = {}) =>
       .pipe(Effect.map((records) => records.providerThreads[0]?.pendingBackgroundTasks));
     return {
       codemodeTasks,
+      credentials,
       ids,
       messages,
       now,
@@ -253,6 +259,53 @@ it.effect("clears a registration interrupted during publication", () =>
     expect(yield* pending).toEqual([]);
     expect(messages).toHaveLength(0);
   }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("ignores only HTTP-only rosters when deciding to keep the provider stream", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, post, provider } = yield* setup();
+    expect(yield* post(running)).toBe(200);
+    const active = codemodeTasks.overlay(provider);
+    expect(active.pendingBackgroundTasks).toMatchObject([{ taskId }]);
+    expect(codemodeTasks.hasProviderTasks(active)).toBe(false);
+    expect(
+      codemodeTasks.hasProviderTasks({
+        ...active,
+        providerInstanceId: ProviderInstanceId.make("pi"),
+      }),
+    ).toBe(true);
+    expect(
+      codemodeTasks.hasProviderTasks({
+        ...active,
+        pendingBackgroundTasks: [
+          ...(active.pendingBackgroundTasks ?? []),
+          { taskId: "native", kind: "background_task" },
+        ],
+      }),
+    ).toBe(true);
+    expect(yield* post(success)).toBe(204);
+    expect(codemodeTasks.hasProviderTasks(active)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect.each([true, false])(
+  "renews the credential only for a live delivery lease (valid: %s)",
+  (valid) =>
+    Effect.gen(function* () {
+      const { codemodeTasks, credentials, post, request } = yield* setup();
+      const lease = yield* request({ ...running, timeoutMs: 2147483647 });
+      if (lease.body._tag !== "Stream") return yield* Effect.die("missing delivery lease");
+      const drain = yield* Effect.forkScoped(Stream.runDrain(lease.body.stream.pipe(Stream.orDie)));
+      yield* TestClock.adjust("1 hour");
+      expect(credentials.checks).toBe(1);
+      credentials.valid = valid;
+      yield* TestClock.adjust("1 hour");
+      expect(codemodeTasks.pending(threadId)).toBe(valid);
+      expect(yield* post(success)).toBe(valid ? 204 : 404);
+      yield* Fiber.join(drain);
+      yield* TestClock.adjust("1 hour");
+      expect(credentials.checks).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(stores)),
 );
 
 it.effect("fails work that misses its delivery deadline", () =>

@@ -16885,10 +16885,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Untraced: the run's event stream calls this once per provider event.
         const hasPendingBackgroundWorkForThread = Effect.fnUntraced(function* (
           providerThread: OrchestrationV2ProviderThread,
-          options?: { readonly includeSubagents?: boolean },
+          options?: ProviderAdapter.ProviderBackgroundWorkOptions,
         ) {
           const { appThreadId } = providerThread;
-          if (appThreadId !== null && codemodeTasks?.pending(appThreadId)) return true;
+          if (
+            !options?.providerEventsOnly &&
+            appThreadId !== null &&
+            codemodeTasks?.pending(appThreadId)
+          )
+            return true;
           const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
           if (requestedNativeThreadId === undefined || requestedNativeThreadId === null) {
             return false;
