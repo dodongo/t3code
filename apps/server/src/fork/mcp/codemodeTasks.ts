@@ -361,7 +361,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const task: Task = {
           publication,
-          startedAt: new Date(Math.min(now, body.startedAtMs ?? now)).toISOString(),
+          startedAt: DateTime.formatIso(
+            DateTime.makeUnsafe(Math.min(now, body.startedAtMs ?? now)),
+          ),
           stopAck: body.stopAck === true,
           acknowledged: Deferred.makeUnsafe(),
           publish: Effect.suspend(() => publish(task)).pipe(Effect.ignore({ log: true })),
