@@ -10,7 +10,7 @@ export function claudeMcpEnvironment(
   const authorization = server.headers?.Authorization;
   if (authorization === undefined) return {};
   return {
-    T3_CODEMODE_BACKGROUND: "claude",
+    T3_CODEMODE_BACKGROUND: "explicit",
     T3_MCP_URL: server.url,
     T3_MCP_BEARER_TOKEN: authorization.replace(/^Bearer /i, ""),
   };
