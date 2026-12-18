@@ -1494,6 +1494,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
+  promptOnly?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -2376,9 +2377,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const appRouting = yield* mcpAppRouting;
   const codexStack = yield* ForkHooks.codexStack;
-  const codemodeTasks = Option.getOrUndefined(
-    yield* Effect.serviceOption(ForkHooks),
-  )?.codemodeTasks;
+  const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+  const codemodeTasks = hooks?.codemodeTasks;
   const enforcesRuntimePolicy = yield* ForkHooks.codexStackEnforcesRuntimePolicy(
     adapterOptions.instanceId,
   );
@@ -3308,7 +3308,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           });
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
-            ...(input.hasPrompt ? { promptPending: true } : {}),
+            ...(input.hasPrompt ? { promptPending: true, promptOnly: true } : {}),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -6582,6 +6582,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (context === undefined) {
               return;
             }
+            if (payload.item.type !== "userMessage") context.promptOnly = false;
 
             if (payload.item.type === "contextCompaction") {
               yield* emitCompactionItem(
@@ -6754,6 +6755,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
+            if (payload.item.type !== "userMessage") {
+              const active = (yield* Ref.get(activeTurns)).get(payload.turnId);
+              if (active) active.promptOnly = false;
+            }
             if (payload.item.type === "contextCompaction")
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
@@ -7148,9 +7153,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
         );
 
+        const requestingTool = Effect.fnUntraced(function* (
+          lookup: Effect.Effect<ActiveCodexTurnContext | undefined>,
+        ) {
+          const context = yield* lookup;
+          if (context) context.promptOnly = false;
+          return context;
+        });
+
         yield* client.handleServerRequest("item/commandExecution/requestApproval", (payload) =>
           Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
+            const context = yield* requestingTool(awaitActiveTurn(payload.turnId));
             if (context === undefined) {
               return yield* toProtocolError(
                 `No active Codex turn context for approval turn ${payload.turnId}.`,
@@ -7233,7 +7246,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerRequest("item/fileChange/requestApproval", (payload) =>
           Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
+            const context = yield* requestingTool(awaitActiveTurn(payload.turnId));
             if (context === undefined) {
               return yield* toProtocolError(
                 `No active Codex turn context for file change approval turn ${payload.turnId}.`,
@@ -7306,7 +7319,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerRequest("item/permissions/requestApproval", (payload) =>
           Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
+            const context = yield* requestingTool(awaitActiveTurn(payload.turnId));
             if (context === undefined) {
               return yield* toProtocolError(
                 `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
@@ -7380,8 +7393,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const context =
               payload.turnId === undefined || payload.turnId === null
-                ? yield* awaitRegisteredTurn(findActiveTurnByNativeThreadId(payload.threadId))
-                : yield* awaitActiveTurn(payload.turnId);
+                ? yield* requestingTool(
+                    awaitRegisteredTurn(findActiveTurnByNativeThreadId(payload.threadId)),
+                  )
+                : yield* requestingTool(awaitActiveTurn(payload.turnId));
             if (context === undefined) {
               yield* Effect.logWarning(
                 "Cancelled an MCP elicitation without an active Codex turn context.",
@@ -7529,7 +7544,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerRequest("execCommandApproval", (payload) =>
           Effect.gen(function* () {
-            const context = yield* findActiveTurnByNativeThreadId(payload.conversationId);
+            const context = yield* requestingTool(
+              findActiveTurnByNativeThreadId(payload.conversationId),
+            );
             if (context === undefined) {
               return yield* toProtocolError(
                 `No active Codex turn context for exec approval thread ${payload.conversationId}.`,
@@ -7603,7 +7620,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerRequest("applyPatchApproval", (payload) =>
           Effect.gen(function* () {
-            const context = yield* findActiveTurnByNativeThreadId(payload.conversationId);
+            const context = yield* requestingTool(
+              findActiveTurnByNativeThreadId(payload.conversationId),
+            );
             if (context === undefined) {
               return yield* toProtocolError(
                 `No active Codex turn context for apply patch approval thread ${payload.conversationId}.`,
@@ -7672,7 +7691,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerRequest("item/tool/requestUserInput", (payload) =>
           Effect.gen(function* () {
-            const context = yield* awaitActiveTurn(payload.turnId);
+            const context = yield* requestingTool(awaitActiveTurn(payload.turnId));
             if (context === undefined) {
               return yield* toProtocolError(
                 `No active Codex turn context for user input request turn ${payload.turnId}.`,
@@ -7789,6 +7808,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ) {
                 failure = { ...failure, class: "transport_error" };
               }
+              const { context } = input;
+              const rejectedReasoningHistory =
+                context.promptOnly &&
+                context.promptPending === false &&
+                !context.modelOutputSinceLateInterrupt &&
+                !context.turnRetryAttempts &&
+                !input.providerRetry &&
+                input.failureErrorInfo === "other" &&
+                input.failureMessage !== undefined &&
+                hooks?.rejectedReasoningHistory?.(
+                  input.failureMessage,
+                  context.input.modelSelection.model,
+                ) &&
+                !(yield* Ref.get(interruptingNativeTurns)).has(context.nativeTurnId);
               const failureItemId = codexFailureItemId(input.context);
               const matchesNotification =
                 previousFailure &&
@@ -7811,6 +7844,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
                 ...(failureItemId === undefined ? {} : { failureItemId }),
                 status: terminalStatus,
+                ...(rejectedReasoningHistory ? { rejectedReasoningHistory: true } : {}),
                 ...(httpStatus === 429 ? { rateLimited: true } : {}),
                 failure:
                   failure.class === "usage_limit"
@@ -8821,6 +8855,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (context === undefined) {
               return;
             }
+            if (payload.turn.items.some((item) => item.type !== "userMessage"))
+              context.promptOnly = false;
             const nativeStatus = mapCodexTurnStatus(payload.turn.status);
             const status =
               nativeStatus === "completed" &&
@@ -10252,6 +10288,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
+              activeTurn.promptOnly = false;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
               const pendingSteer = {
                 type: "steer.updated",

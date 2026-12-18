@@ -64,6 +64,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ForkReadModel } from "../../fork/ReadModel.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
+import { rejectedReasoningHistory } from "../../fork/codexReasoningHistory.ts";
 import { makeCodemodeTasks } from "../../fork/mcp/codemodeTasks.ts";
 import { layerWithReadModel } from "../../fork/live.ts";
 import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
@@ -4287,6 +4288,89 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
 });
 
 describe("CodexAdapter retries, failure classification, reasoning & media", () => {
+  it.effect.each([
+    "prompt only",
+    "tool started",
+    "tool completed",
+    "approval",
+    "assistant text",
+    "current effort",
+    "other model",
+    "other value",
+    "other code",
+    "other status",
+  ])("marks rejected reasoning history only before execution: %s", (scenario) =>
+    Effect.gen(function* () {
+      const model = scenario === "other model" ? "different" : CODEX_TEST_MODEL_SELECTION.model;
+      const value = scenario === "other value" ? "high" : "disabled";
+      const error = {
+        message: JSON.stringify({
+          type: "error",
+          error: {
+            message: `Unsupported value: '${value}' is not supported with the '${model}' model. Supported values are: 'low', 'medium', and 'high'.`,
+            type: "invalid_request_error",
+            param:
+              scenario === "current effort" ? "reasoning.effort" : "input[19].reasoning.effort",
+            code: scenario === "other code" ? "invalid_value" : "unsupported_value",
+          },
+          status: scenario === "other status" ? 500 : 400,
+        }),
+        codexErrorInfo: "other",
+      };
+      const { thread } = yield* openCodexHarness({
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  type: "userMessage",
+                  id: turnId,
+                  content: [{ type: "text", text: "Continue.", text_elements: [] }],
+                },
+              });
+              if (scenario === "tool started" || scenario === "tool completed") {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "cmd",
+                  command: "echo 1",
+                  status: scenario === "tool started" ? "inProgress" : "completed",
+                });
+              }
+              if (scenario === "approval") {
+                yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "cmd",
+                  command: "echo 1",
+                  startedAtMs: 0,
+                });
+              }
+              if (scenario === "assistant text")
+                yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+              yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
+              yield* controller.completeTurn({ threadId, turnId, status: "failed", error });
+            }),
+        },
+      }).pipe(
+        Effect.provideService(ForkHooks, {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          rejectedReasoningHistory,
+        }),
+      );
+      const turn = yield* thread.startTurn("Continue.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(
+        terminal.status === "failed" && terminal.rejectedReasoningHistory === true,
+        scenario === "prompt only",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   const capacityError = {
     message: "Selected model is at capacity. Please try a different model.",
     codexErrorInfo: "serverOverloaded",

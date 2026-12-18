@@ -261,6 +261,7 @@ export const ProviderAdapterEvent = Schema.Union([
     failureItemId: Schema.optional(TurnItemId),
     status: Schema.Literal("failed"),
     failure: OrchestrationV2ProviderFailure,
+    rejectedReasoningHistory: Schema.optional(Schema.Literal(true)),
     rateLimited: Schema.optional(Schema.Boolean),
     modelCooldown: Schema.optional(
       Schema.Struct({

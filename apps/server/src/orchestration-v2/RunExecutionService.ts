@@ -29,6 +29,7 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -742,17 +743,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     threadId: ThreadId,
     nodeIds: ReadonlyArray<NodeId>,
   ) => Effect.Effect<UnsettledWork, ProjectionStoreV2Error>;
-  /**
-   * Runs the turn in a fresh native session when its start found the native session gone,
-   * returning that session's thread, or undefined to let the start fail.
-   */
-  readonly recoverLostNativeSession?: (
+  readonly recoverNativeSession?: (
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-    error: ProviderAdapter.ProviderAdapterError,
-  ) => Effect.Effect<
-    OrchestrationV2ProviderThread | undefined,
-    ProviderAdapter.ProviderAdapterError
-  >;
+    error: ProviderAdapter.ProviderAdapterError | "rejected_reasoning_history",
+    onReplaced: (thread: OrchestrationV2ProviderThread) => Effect.Effect<void>,
+  ) => Effect.Effect<boolean, ProviderAdapter.ProviderAdapterError>;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
@@ -1354,6 +1349,14 @@ export const layer: Layer.Layer<
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
+        const acceptedPrompt = yield* Deferred.make<ProviderAdapter.ProviderAdapterTurnInput>();
+        let currentAttempt = input.attempt;
+        const onReplaced = (thread: OrchestrationV2ProviderThread) => {
+          const nativeThreadId = thread.nativeThreadRef?.nativeId;
+          if (nativeThreadId != null) currentAttempt = { ...currentAttempt, nativeThreadId };
+          return Ref.set(latestProviderThread, thread);
+        };
+        let rejectedTurnId: ProviderTurnId | undefined;
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
@@ -1473,7 +1476,7 @@ export const layer: Layer.Layer<
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
                 providerThread,
-                attempt: input.attempt,
+                attempt: currentAttempt,
                 ...(input.shouldFinalizeRun === undefined
                   ? {}
                   : {
@@ -2331,6 +2334,50 @@ export const layer: Layer.Layer<
               event.type === "idle_flush"
                 ? flushIdleSnapshots(event.at)
                 : Effect.gen(function* () {
+                    if (
+                      (event.type === "provider_turn.updated" &&
+                        event.providerTurn.id === rejectedTurnId) ||
+                      (event.type === "turn.terminal" && event.providerTurnId === rejectedTurnId)
+                    )
+                      return;
+                    if (
+                      event.type === "turn.terminal" &&
+                      event.status === "failed" &&
+                      event.rejectedReasoningHistory &&
+                      !event.childTurnsContinue &&
+                      rejectedTurnId === undefined &&
+                      input.recoverNativeSession &&
+                      event.providerThreadId === input.providerThread.id &&
+                      event.providerTurnId === (yield* Ref.get(eventRouting)).rootProviderTurnId &&
+                      !(yield* Ref.get(rootTerminalSeen))
+                    ) {
+                      const prompt = yield* Deferred.await(acceptedPrompt);
+                      const pending = usage.finish();
+                      if (pending) yield* flushUsage(pending);
+                      const result = yield* Effect.result(
+                        input.recoverNativeSession(
+                          prompt,
+                          "rejected_reasoning_history",
+                          onReplaced,
+                        ),
+                      );
+                      if (result._tag === "Failure") {
+                        return yield* ingestEvent(
+                          yield* routeEvent({
+                            ...event,
+                            failure: makeProviderFailure({
+                              cause: result.failure,
+                              class: "provider_error",
+                            }),
+                          }),
+                        );
+                      }
+                      if (result.success) {
+                        rejectedTurnId = event.providerTurnId;
+                        rootTurnOwnershipChecked = false;
+                        return;
+                      }
+                    }
                     yield* ingestEvent(yield* routeEvent(event));
                   }),
             Effect.gen(function* () {
@@ -2536,7 +2583,7 @@ export const layer: Layer.Layer<
                       rootNode: input.rootNode,
                       checkpointScope: input.checkpointScope,
                       providerThread,
-                      attempt: input.attempt,
+                      attempt: currentAttempt,
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running",
@@ -2710,20 +2757,19 @@ export const layer: Layer.Layer<
                   .startTurn(turnInput)
                   .pipe(
                     Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
+                      input.recoverNativeSession === undefined
                         ? Effect.fail(error)
                         : input
-                            .recoverLostNativeSession(turnInput, error)
+                            .recoverNativeSession(turnInput, error, onReplaced)
                             .pipe(
                               Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
+                                recovered ? Effect.void : Effect.fail(error),
                               ),
                             ),
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.tap(() => Deferred.succeed(acceptedPrompt, turnInput)),
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
@@ -2751,7 +2797,7 @@ export const layer: Layer.Layer<
                           rootNode: input.rootNode,
                           checkpointScope: input.checkpointScope,
                           providerThread,
-                          attempt: input.attempt,
+                          attempt: currentAttempt,
                           writeIfRunCurrent: {
                             activeAttemptId: input.attempt.id,
                             expectedStatus: "running",

@@ -531,7 +531,18 @@ export const layer: Layer.Layer<
           );
       const isCurrentAttemptInStatus = (expectedStatus: OrchestrationV2Run["status"]) =>
         isCurrentAttemptIn([expectedStatus]);
+      const interrupt = {
+        requestId: idAllocator.derive.runSignalTurnItem({
+          runId: input.runId,
+          signal: "interrupt-request",
+        }),
+        resultId: idAllocator.derive.runSignalTurnItem({
+          runId: input.runId,
+          signal: "interrupt-result",
+        }),
+      };
       return {
+        interrupt,
         isCurrentAttemptInStatus,
         loadInheritedBackgroundTurnItems: () =>
           projectionStore
@@ -565,17 +576,7 @@ export const layer: Layer.Layer<
         shouldFinalizeRun: () => isCurrentAttemptIn(["starting", "running"]),
         hasUnpairedRunInterruptRequest: () =>
           projectionStore
-            .hasUnpairedRunInterruptRequest(
-              input.threadId,
-              idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "interrupt-request",
-              }),
-              idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "interrupt-result",
-              }),
-            )
+            .hasUnpairedRunInterruptRequest(input.threadId, interrupt.requestId, interrupt.resultId)
             .pipe(Effect.catchCause(() => Effect.succeed(false))),
         hasWorkspaceMoved: () =>
           projectionStore.getThread(input.threadId).pipe(
@@ -3359,29 +3360,53 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      // The start, not the resume, found the native session gone (resume was skipped for a loaded
-      // thread), and nothing was prompted. Recover as a failed resume does, within this run.
-      const recoverLostNativeSession = Effect.fn(
-        "ProviderTurnStartService.recoverLostNativeSession",
-      )(
+      const recoverNativeSession = Effect.fn("ProviderTurnStartService.recoverNativeSession")(
         function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-          error: ProviderAdapter.ProviderAdapterError,
+          error: ProviderAdapter.ProviderAdapterError | "rejected_reasoning_history",
+          onReplaced: (thread: OrchestrationV2ProviderThread) => Effect.Effect<void>,
         ) {
+          if (resumeFellBack) return false;
+          if (error === "rejected_reasoning_history") {
+            const previous = projection.runs.findLast(
+              (source) =>
+                source.ordinal < run.ordinal &&
+                source.ordinal >= contextBoundary &&
+                source.status !== "rolled_back" &&
+                nativeInputRunIds.has(source.id),
+            );
+            if (
+              session.driver !== "codex" ||
+              !sameNativeThread ||
+              previous === undefined ||
+              previous.modelSelection.model === run.modelSelection.model ||
+              attempt.reason !== "initial" ||
+              run.freshContext ||
+              run.manualContinuationOfRunId !== undefined ||
+              run.restartContinuationOfRunId !== undefined ||
+              isDelegatedAppThread(projection.thread) ||
+              slashCommand ||
+              goalCommand ||
+              isProviderCommand(providerMessage) ||
+              (yield* runControls.hasUnpairedRunInterruptRequest())
+            )
+              return false;
+          } else if (!nativeSessionLoadFailed(error) || outcomeUnknown(error)) return false;
           if (
-            resumeFellBack ||
-            !nativeSessionLoadFailed(error) ||
-            outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))
           )
-            return undefined;
+            return false;
           yield* Effect.logWarning("Recovering provider context in a fresh native session", {
             driver: session.driver,
             providerThreadId: providerThread.id,
             runId,
-            reason: "native_session_lost_on_start",
-            errorTag: error._tag,
+            ...(error === "rejected_reasoning_history"
+              ? { reason: error }
+              : {
+                  reason: "native_session_lost_on_start",
+                  errorTag: error._tag,
+                }),
           });
           const replacement = yield* session.ensureThread({
             threadId: projection.thread.id,
@@ -3396,7 +3421,7 @@ export const layer: Layer.Layer<
             replacement.nativeThreadRef?.nativeId == null ||
             replacement.nativeThreadRef.nativeId === runningProviderThread.nativeThreadRef?.nativeId
           )
-            return undefined;
+            return false;
           const freshContext = handoffContextForThread(replacement);
           const { nativeMetadata: _lostMetadata, ...running } = runningProviderThread;
           const recoveredThread: OrchestrationV2ProviderThread = {
@@ -3415,6 +3440,7 @@ export const layer: Layer.Layer<
             runId: run.id,
             activeAttemptId: attempt.id,
             expectedStatus: "running",
+            unlessInterruptRequested: runControls.interrupt,
             events: [
               ...recoveryEventList,
               ...(yield* Effect.forEach(
@@ -3448,8 +3474,9 @@ export const layer: Layer.Layer<
               )),
             ],
           });
-          if (!recoveryWrite.committed) return undefined;
+          if (!recoveryWrite.committed) return false;
           resumeFellBack = true;
+          yield* onReplaced(recoveredThread);
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
@@ -3457,8 +3484,14 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
-          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
-          return recoveredThread;
+          yield* startWithHandoffs({
+            ...turnInput,
+            providerThread: recoveredThread,
+            nativeThreadHasTurns: false,
+            providerTurnOrdinal:
+              turnInput.providerTurnOrdinal + (error === "rejected_reasoning_history" ? 1 : 0),
+          });
+          return true;
         },
         Effect.mapError((cause) =>
           cause._tag === "ProviderAdapterTurnStartError"
@@ -3494,7 +3527,7 @@ export const layer: Layer.Layer<
           },
           baseline,
         ),
-        recoverLostNativeSession,
+        recoverNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.childThreadId === null ? [] : [subagent.childThreadId],
