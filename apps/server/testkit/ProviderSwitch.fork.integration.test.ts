@@ -25,7 +25,8 @@ import * as Stream from "effect/Stream";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import { ProjectId } from "@t3tools/contracts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
@@ -62,6 +63,7 @@ function makeTestAdapter(input: {
   readonly modelSelection: ModelSelection;
   readonly responseByRunOrdinal: Readonly<Record<number, string>>;
   readonly responseByThreadId?: Readonly<Record<string, Readonly<Record<number, string>>>>;
+  readonly rejectReasoningHistory?: "once" | "always";
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
   readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
   readonly failStartOnce?: Ref.Ref<boolean>;
@@ -326,8 +328,13 @@ function makeTestAdapter(input: {
                     : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),
                 },
               ]);
+              const rejectedReasoningHistory =
+                turnInput.runOrdinal === 2 &&
+                (input.rejectReasoningHistory === "always" ||
+                  (input.rejectReasoningHistory === "once" &&
+                    (yield* Ref.get(input.capturedTurns)).length === 2));
               const providerTurnId = ProviderTurnId.make(
-                `provider-turn:${input.driver}:${turnInput.threadId}:${turnInput.runOrdinal}`,
+                `provider-turn:${input.driver}:${turnInput.threadId}:${turnInput.runOrdinal}:${turnInput.providerTurnOrdinal}`,
               );
               if (
                 turnInput.runOrdinal === (input.holdRunOrdinal ?? 1) &&
@@ -393,7 +400,9 @@ function makeTestAdapter(input: {
                 input.rejectedNativeThreads !== undefined &&
                 (yield* Ref.get(input.rejectedNativeThreads)).has(nativeThreadId);
               const terminalStatus =
-                input.failedRunOrdinals?.has(turnInput.runOrdinal) || rejectedHistory
+                input.failedRunOrdinals?.has(turnInput.runOrdinal) ||
+                rejectedHistory ||
+                rejectedReasoningHistory
                   ? "failed"
                   : input.interruptedRunOrdinals?.has(turnInput.runOrdinal)
                     ? "interrupted"
@@ -415,10 +424,10 @@ function makeTestAdapter(input: {
                     runAttemptId: turnInput.attemptId,
                     nativeTurnRef: {
                       driver: input.driver,
-                      nativeId: `native-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
+                      nativeId: `native-turn:${turnInput.threadId}:${turnInput.runOrdinal}:${turnInput.providerTurnOrdinal}`,
                       strength: "strong",
                     },
-                    ordinal: turnInput.runOrdinal,
+                    ordinal: turnInput.providerTurnOrdinal,
                     status: terminalStatus,
                     startedAt: eventTime,
                     completedAt: eventTime,
@@ -468,12 +477,15 @@ function makeTestAdapter(input: {
                         failure:
                           input.failure ??
                           makeProviderFailure({
-                            message: "Simulated provider failure.",
+                            message: rejectedReasoningHistory
+                              ? "HTTP 400: historical reasoning is incompatible with the selected model."
+                              : "Simulated provider failure.",
                             code: "simulated_failure",
                             class: "provider_error",
                           }),
                       }
                     : { status: terminalStatus, failure: null }),
+                  ...(rejectedReasoningHistory ? { rejectedReasoningHistory: true as const } : {}),
                   threadDisposition: input.brokenRunOrdinals?.has(turnInput.runOrdinal)
                     ? "broken"
                     : "reusable",
@@ -507,6 +519,7 @@ function makeTestAdapter(input: {
                 });
               }
               for (const event of providerEvents) {
+                if (rejectedReasoningHistory && event.type === "turn_item.updated") continue;
                 yield* PubSub.publish(events, event);
               }
             }),
@@ -697,4 +710,104 @@ it.live("keeps recovering after the replacement session fails to open", () =>
         }),
     );
   }),
+);
+
+it.live.each(["switch", "same model", "second rejection"] as const)(
+  "handles Codex reasoning-history rejection: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const selection =
+        scenario === "same model"
+          ? CODEX_MODEL_SELECTION
+          : { ...CODEX_MODEL_SELECTION, model: "gpt-5.4" };
+      yield* unverifiedReplacementHarness(
+        `codex-reasoning-history:${scenario}`,
+        [
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            capabilities: CodexProviderCapabilities,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Answer from the original native session" },
+            capturedTurns,
+            injectedHistory,
+            rejectReasoningHistory: scenario === "second rejection" ? "always" : "once",
+            nativeThreadGeneration: yield* Ref.make(0),
+          }),
+        ],
+        ({ orchestrator, dispatchRequest, awaitSettled }) =>
+          Effect.gen(function* () {
+            yield* dispatchRequest(1, CODEX_MODEL_SELECTION);
+            yield* awaitSettled(1);
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+              "completed",
+            );
+            yield* dispatchRequest(2, selection);
+            yield* awaitSettled(2);
+            const projection = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(
+              projection.runs[1]?.status,
+              scenario === "switch" ? "completed" : "failed",
+            );
+            const turns = yield* Ref.get(capturedTurns);
+            const history = yield* Ref.get(injectedHistory);
+            if (scenario === "same model") {
+              assert.lengthOf(turns, 2);
+              assert.equal(turns[0]!.nativeThreadId, turns[1]!.nativeThreadId);
+              assert.isEmpty(history);
+              return;
+            }
+
+            assert.lengthOf(turns, 3);
+            const [original, rejected, replacement] = turns;
+            assert.isString(original!.nativeThreadId);
+            assert.equal(rejected!.nativeThreadId, original!.nativeThreadId);
+            assert.isString(replacement!.nativeThreadId);
+            assert.notEqual(replacement!.nativeThreadId, rejected!.nativeThreadId);
+            assert.isAbove(replacement!.providerTurnOrdinal!, rejected!.providerTurnOrdinal!);
+            for (const attempt of [rejected!, replacement!]) {
+              assert.equal(attempt.threadId, threadId);
+              assert.deepEqual(attempt.modelSelection, selection);
+              assert.equal(attempt.text, "Request 2");
+            }
+            const serializedHistory = JSON.stringify(history);
+            assert.lengthOf(serializedHistory.match(/Request 1/g) ?? [], 1);
+            assert.lengthOf(
+              serializedHistory.match(/Answer from the original native session/g) ?? [],
+              1,
+            );
+            assert.notInclude(serializedHistory, "Request 2");
+            if (scenario === "second rejection") return;
+
+            const activeAttempt = projection.providerTurns.find(
+              (turn) =>
+                turn.runAttemptId === projection.runs[1]!.activeAttemptId &&
+                turn.status === "completed",
+            );
+            assert.exists(activeAttempt);
+            assert.equal(
+              activeAttempt?.nativeThreadRef?.nativeId ??
+                projection.providerThreads.find(
+                  (thread) => thread.id === activeAttempt?.providerThreadId,
+                )?.nativeThreadRef?.nativeId,
+              replacement!.nativeThreadId,
+            );
+
+            yield* dispatchRequest(3, selection);
+            yield* awaitSettled(3);
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(threadId)).runs[2]?.status,
+              "completed",
+            );
+            const subsequentTurns = yield* Ref.get(capturedTurns);
+            assert.lengthOf(subsequentTurns, 4);
+            assert.equal(subsequentTurns[3]!.nativeThreadId, replacement!.nativeThreadId);
+            assert.equal(subsequentTurns[3]!.text, "Request 3");
+            assert.deepEqual(yield* Ref.get(injectedHistory), history);
+          }),
+      );
+    }),
 );
