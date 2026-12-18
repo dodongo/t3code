@@ -1042,6 +1042,119 @@ describe("deriveThreadPendingBackgroundTasks", () => {
     },
   );
 
+  const providerThreadId = ProviderThreadId.make("active-provider");
+  const lease = {
+    taskId: "codemode-1",
+    kind: "background_task",
+    description: "Codemode script",
+    startedAt: now,
+    canStop: true,
+    awaited: true,
+    runId: RunId.make("run-2"),
+  } as const;
+  const visibleLease = { ...lease, providerInstanceId: base.thread.providerInstanceId };
+  const providerThread = {
+    id: providerThreadId,
+    appThreadId: base.thread.id,
+    providerInstanceId: base.thread.providerInstanceId,
+    providerSessionId: ProviderSessionId.make("session"),
+    status: "active",
+    pendingBackgroundTasks: [lease],
+  } as const;
+  const thread = { ...base.thread, activeProviderThreadId: providerThreadId };
+
+  it.each(["queued", "running"] as const)(
+    "shows the lease during the first %s run without changing pending routing",
+    (status) => {
+      const childThreadId = ThreadId.make("live-child");
+      const nativeId = status === "queued" ? lease.taskId : `dotfiles-background:${lease.taskId}`;
+      const detail = projection({
+        thread,
+        runs: [run(2, status)],
+        providerThreads: [providerThread],
+        turnItems: [
+          { ...item(2, "dynamic_tool", nativeId, ""), background: true },
+          { ...item(2, "subagent", "delegate", ""), origin: "app_owned", childThreadId },
+        ],
+      });
+      const tasks = deriveThreadPendingBackgroundTasks(detail, {
+        pendingBackgroundTasks: [],
+        runtime: {
+          status,
+          activeRunId: status === "queued" ? null : lease.runId,
+          providerInstanceId: base.thread.providerInstanceId,
+          providerName: null,
+          lastError: null,
+          updatedAt: now,
+        },
+      });
+      expect(tasks.pending).toEqual([]);
+      expect(tasks.visible).toHaveLength(2);
+      expect(tasks.visible).toEqual(
+        expect.arrayContaining([
+          { ...visibleLease, ...(nativeId === lease.taskId ? {} : { nativeItemId: nativeId }) },
+          {
+            taskId: "delegate",
+            runId: lease.runId,
+            kind: "subagent",
+            childThreadId,
+            detached: true,
+          },
+        ]),
+      );
+    },
+  );
+
+  it("does not add stale, foreign or legacy roster entries to the live list", () => {
+    const legacyTask = { taskId: lease.taskId, kind: lease.kind, runId: lease.runId };
+    for (const candidate of [
+      { ...providerThread, status: "closed" },
+      { ...providerThread, id: ProviderThreadId.make("other-provider") },
+      { ...providerThread, pendingBackgroundTasks: [legacyTask] },
+    ]) {
+      expect(
+        deriveThreadPendingBackgroundTasks(
+          projection({ thread, runs: [run(2, "running")], providerThreads: [candidate] }),
+        ),
+      ).toEqual({ pending: [], visible: [] });
+    }
+  });
+
+  it.each([{ startedAt: now }, { canStop: true }] as const)(
+    "retains a lease with metadata %o across settlement",
+    (metadata) => {
+      const task = {
+        taskId: lease.taskId,
+        kind: lease.kind,
+        runId: lease.runId,
+        ...metadata,
+      };
+      const visibleTask = { ...task, providerInstanceId: base.thread.providerInstanceId };
+      expect(
+        deriveThreadPendingBackgroundTasks(
+          projection({
+            thread,
+            runs: [run(2, "running")],
+            providerThreads: [{ ...providerThread, pendingBackgroundTasks: [task] }],
+          }),
+        ),
+      ).toEqual({ pending: [], visible: [visibleTask] });
+      const settled = projection({
+        thread,
+        runs: [run(2, "completed")],
+        providerThreads: [{ ...providerThread, status: "idle", pendingBackgroundTasks: [task] }],
+      });
+      const roster = { pending: [visibleTask], visible: [visibleTask] };
+      expect(deriveThreadPendingBackgroundTasks(settled)).toEqual(roster);
+      expect(
+        deriveThreadPendingBackgroundTasks(settled, {
+          pendingBackgroundTasks: [visibleTask],
+          runtime: null,
+        }),
+      ).toEqual(roster);
+    },
+  );
+
   it("lists live background dynamic tools in visible background work", () => {
     const detail = projection({
       runs: [run(2, "running")],

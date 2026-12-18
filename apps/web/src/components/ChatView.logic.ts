@@ -1732,10 +1732,8 @@ export function presentThreadShellFromProjection(
 const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]);
 
 /**
- * Background work the provider still runs after an earlier run ended. It
- * stays listed while a later run is live; that live run's own items are its
- * foreground work, so they never count as background. The provider roster is
- * not run-tied, so it drops entries naming a live run's item by native id.
+ * Keep settled background work pending while a later run is live. The visible
+ * list also includes live background items and provider leases.
  */
 export function deriveThreadPendingBackgroundTasks(
   projection: ThreadStructure | null,
@@ -1785,12 +1783,44 @@ export function deriveThreadPendingBackgroundTasks(
     runs: projection.runs,
     pullRequests: projection.thread.pullRequests,
   });
+  const visible = appendPendingBackgroundTurnItemTasks(pending, {
+    turnItems: liveBackgroundItems,
+    runs: projection.runs,
+  });
+  const activeProviderThread =
+    shell !== null || liveRunIds.size > 0
+      ? projection.providerThreads.find(
+          (thread) => thread.id === projection.thread.activeProviderThreadId,
+        )
+      : undefined;
+  let visibleByTaskId: Map<string, (typeof pending)[number]> | undefined;
+  if (activeProviderThread?.status === "active" || activeProviderThread?.status === "idle") {
+    for (const task of activeProviderThread.pendingBackgroundTasks ?? []) {
+      if (
+        task.kind !== "background_task" ||
+        task.runId === undefined ||
+        (task.startedAt === undefined && task.canStop !== true)
+      ) {
+        continue;
+      }
+      visibleByTaskId ??= new Map(visible.map((task) => [task.taskId, task]));
+      const proxyCardId = `dotfiles-background:${task.taskId}`;
+      const proxyCard = visibleByTaskId.get(proxyCardId);
+      const hasProxyCard = proxyCard?.kind === "background_task" && proxyCard.runId === task.runId;
+      if (hasProxyCard) visibleByTaskId.delete(proxyCardId);
+      visibleByTaskId.set(task.taskId, {
+        ...visibleByTaskId.get(task.taskId),
+        ...(hasProxyCard
+          ? { ...proxyCard, nativeItemId: proxyCard.nativeItemId ?? proxyCardId }
+          : {}),
+        ...task,
+        providerInstanceId: activeProviderThread.providerInstanceId,
+      });
+    }
+  }
   return {
     pending,
-    visible: appendPendingBackgroundTurnItemTasks(pending, {
-      turnItems: liveBackgroundItems,
-      runs: projection.runs,
-    }),
+    visible: visibleByTaskId ? [...visibleByTaskId.values()] : visible,
   };
 }
 
