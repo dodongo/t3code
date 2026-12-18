@@ -1,6 +1,7 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type { UsageBudgetStatus, UsageBudgetWindow } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -15,7 +16,7 @@ import {
   type UsageTone,
 } from "./ThreadDetailsUsage";
 
-/** The thread's context window and cache rate beside the spend of every session on this machine. */
+/** The thread's context window and cache rate beside the server's estimated API cost. */
 export function ComposerUsageMeters({
   contextWindow,
   cacheHitPercent,
@@ -129,7 +130,9 @@ function SpendMeter({
   readonly details: ReactNode;
 }) {
   const gt = useGT();
-  const { costUsd, softLimitUsd, hardLimitUsd } = window;
+  const { costUsd, softLimitUsd, hardLimitUsd, coverage } = window;
+  const unavailable = coverage === "unavailable";
+  const partial = coverage === "partial";
   const tone: UsageTone =
     hardLimitUsd !== null && costUsd >= hardLimitUsd
       ? "error"
@@ -137,27 +140,58 @@ function SpendMeter({
         ? "warning"
         : null;
   const cost = formatUsd(costUsd);
+  const value = hardLimitUsd !== null ? `${cost}/${formatUsd(hardLimitUsd)}` : cost;
   return (
     <Meter
       label={label}
-      unit={unit}
-      fill={hardLimitUsd === null ? null : hardLimitUsd > 0 ? (costUsd / hardLimitUsd) * 100 : 100}
-      tone={tone}
+      unit={unavailable ? undefined : unit}
+      fill={
+        unavailable || hardLimitUsd === null
+          ? null
+          : hardLimitUsd > 0
+            ? (costUsd / hardLimitUsd) * 100
+            : 100
+      }
+      tone={unavailable ? null : tone}
       tick={
         hardLimitUsd !== null && hardLimitUsd > 0 && softLimitUsd !== null
           ? (softLimitUsd / hardLimitUsd) * 100
           : null
       }
-      barOnly={hardLimitUsd !== null}
-      value={hardLimitUsd !== null ? `${cost}/${formatUsd(hardLimitUsd)}` : cost}
+      barOnly={!unavailable && hardLimitUsd !== null}
+      showWarning={partial || unavailable}
+      value={unavailable ? unit : value}
+      ariaValue={
+        unavailable
+          ? gt`cost estimate unavailable`
+          : partial
+            ? gt`${{ value }}, partial estimate`
+            : value
+      }
       tooltip={
         <>
           <span className="text-foreground">
-            {hardLimitUsd !== null
-              ? gt`${{ period }}: $${{ cost: costUsd.toFixed(2) }} of $${{ limit: hardLimitUsd.toFixed(2) }}`
-              : gt`${{ period }}: $${{ cost: costUsd.toFixed(2) }}`}
+            {unavailable
+              ? gt`${{ period }}: cost estimate unavailable`
+              : hardLimitUsd !== null
+                ? gt`${{ period }}: $${{ cost: costUsd.toFixed(2) }} of $${{ limit: hardLimitUsd.toFixed(2) }}`
+                : gt`${{ period }}: $${{ cost: costUsd.toFixed(2) }}`}
           </span>
-          <span className="text-muted-foreground">{gt`All sessions on this machine`}</span>
+          <span className="text-muted-foreground">
+            {gt`Estimated API cost for providers enabled in Usage on this server, not your actual bill.`}
+          </span>
+          {coverage !== undefined ? (
+            <span className="text-warning">
+              {partial
+                ? gt`Some usage is missing or unpriced. See Usage for details.`
+                : gt`See Usage for details.`}
+            </span>
+          ) : null}
+          {unavailable && hardLimitUsd !== null ? (
+            <span className="text-muted-foreground">
+              {gt`Hard limit: $${{ limit: hardLimitUsd.toFixed(2) }}`}
+            </span>
+          ) : null}
           {softLimitUsd !== null ? (
             <span className="text-muted-foreground">
               {gt`Warns at $${{ limit: softLimitUsd.toFixed(2) }}`}
@@ -182,16 +216,18 @@ function Meter({
   tone,
   tick = null,
   barOnly = false,
+  showWarning = false,
   value,
   ariaValue = value,
   tooltip,
 }: {
   readonly label: string;
-  readonly unit?: string;
+  readonly unit?: string | undefined;
   readonly fill: number | null;
   readonly tone: UsageTone;
   readonly tick?: number | null;
   readonly barOnly?: boolean;
+  readonly showWarning?: boolean;
   readonly value: string;
   readonly ariaValue?: string;
   readonly tooltip: ReactNode;
@@ -202,6 +238,7 @@ function Meter({
         render={
           <div
             tabIndex={0}
+            role={showWarning ? "group" : undefined}
             aria-label={`${label}: ${ariaValue}`}
             className="flex h-6 cursor-default items-center gap-1 rounded-md px-1 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]"
           />
@@ -209,6 +246,9 @@ function Meter({
       >
         {fill !== null ? (
           <UsageBar fill={fill} tone={tone} tick={tick} muted className="w-5" />
+        ) : null}
+        {showWarning ? (
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
         ) : null}
         {barOnly ? null : (
           <>
