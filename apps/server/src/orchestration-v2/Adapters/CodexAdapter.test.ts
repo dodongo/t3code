@@ -2353,6 +2353,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
     {
+      codex: "records a required steer after its request failed",
+      recorded: true,
+      rejected: true,
+      end: "completed" as const,
+      requireSteerReceipt: true,
+    },
+    {
       codex: "rejects a steer requiring a receipt",
       recorded: false,
       rejected: true,
@@ -2363,6 +2370,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     Effect.gen(function* () {
       const requireSteerReceipt = "requireSteerReceipt" in scenario;
       const steerMessageId = MessageId.make("message-steer-delivery");
+      let lateReceipt: Effect.Effect<void, CodexError.CodexAppServerError> = Effect.void;
       const release = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCodexHarness({
         scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
@@ -2399,14 +2407,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   });
                 })
               : Effect.void;
-            return record.pipe(
-              Effect.andThen(Deferred.succeed(release, undefined)),
-              Effect.andThen(
-                scenario.rejected
-                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
-                  : fallback(),
-              ),
-            );
+            if (scenario.rejected) {
+              lateReceipt = record;
+              return Effect.fail(codexRpcError(method, -32600, "steer response failed"));
+            }
+            return record.pipe(Effect.andThen(fallback()));
           },
         },
       });
@@ -2430,6 +2435,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      yield* lateReceipt;
+      yield* Deferred.succeed(release, undefined);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({

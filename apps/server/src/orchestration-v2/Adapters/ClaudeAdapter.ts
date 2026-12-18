@@ -5731,7 +5731,7 @@ interface ClaudePendingSteer {
   // A steer is offered again at most once, so a steer that itself fills the context cannot loop.
   readonly replayed: boolean;
   readonly message: SDKUserMessage;
-  readonly resendText: string | undefined;
+  readonly text: string;
   readonly liveQuery: ClaudeLiveQueryContext;
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
   readonly appContextOffered: ReadonlyMap<string, string> | undefined;
@@ -11336,8 +11336,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (input.status === "interrupted") {
-            for (const [uuid, { resendText, liveQuery }] of droppedSteers) {
-              if (resendText === undefined) continue;
+            for (const [uuid, { text, liveQuery }] of droppedSteers) {
               // Only a CLI proven to echo prompt uuids can leave a steer unconfirmed.
               if (
                 liveQuery.promptEchoMode !== "early" &&
@@ -11346,7 +11345,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 continue;
               }
               const nativeItemId = `unread-steer:${uuid}`;
-              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${resendText}"`;
+              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${text}"`;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
@@ -16750,7 +16749,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               messageId,
               replayed: false,
               message: userMessage,
-              resendText: turnInput.requireSteerReceipt ? undefined : turnInput.message.text,
+              text: turnInput.message.text,
               liveQuery: existing,
               pdfReservation,
               appContextOffered,
@@ -16768,7 +16767,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ).pipe(
               Effect.onError(() =>
-                currentTurn.pendingSteers.delete(steerUuid) && !turnInput.requireSteerReceipt
+                currentTurn.pendingSteers.delete(steerUuid)
                   ? emitSteerStatus(currentTurn, messageId, "completed")
                   : Effect.void,
               ),
@@ -17506,7 +17505,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 enabled ? autoCompactThresholds.get(nativeThreadId) : undefined,
               ),
             ),
-          supportsSteerReceipts: true,
           steerTurn,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({

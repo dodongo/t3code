@@ -405,13 +405,10 @@ it.effect("controls and replies read only their exact durable targets", () =>
       yield* Queue.take(pulls);
       yield* TestClock.adjust("2 seconds");
       yield* Fiber.join(unconfirmed);
-      yield* control.steer({
-        threadId,
-        providerThreadId,
-        providerTurnId,
-        providerSessionId,
-        messageId,
-      });
+      const steer = { threadId, providerThreadId, providerTurnId, providerSessionId, messageId };
+      yield* control.steer({ ...steer, requireSteerReceipt: true });
+      assert.deepEqual(calls, ["interrupt"]);
+      yield* control.steer(steer);
       yield* reply.respond({ threadId, providerSessionId, requestId, decision: "accept" });
       assert.deepEqual(calls, ["interrupt", "Use the smaller fix.", "reply"]);
       const wrongSession = ProviderSessionId.make("session:wrong");

@@ -3968,7 +3968,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             }),
         },
       });
-      assert.isTrue(h.harness.session.supportsSteerReceipts);
       const turn = yield* h.startTurn("Run the slow curl in the foreground.");
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
@@ -4010,22 +4009,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* TestClock.adjust("2 seconds");
         assert.deepEqual(moves, []);
       }
-      if (readBy === "none") {
-        yield* h.harness.session.steerTurn({
-          threadId: turn.threadId,
-          runId: turn.runId,
-          providerThread: turn.providerThread,
-          providerTurnId: h.lastProviderTurn().id,
-          requireSteerReceipt: true,
-          message: {
-            messageId: MessageId.make("receipt-required"),
-            createdBy: "agent",
-            creationSource: "server",
-            text: "raw task output",
-            attachments: [],
-          },
-        });
-      }
       const eventsBefore = h.harness.events().length;
       yield* h.runtime.interruptTurn({
         providerThread: h.providerThread,
@@ -4054,7 +4037,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.isDefined(undelivered);
       assert.match(undelivered ?? "", /resend|send it again|re-send/i);
       assert.include(undelivered, "PELICAN");
-      assert.isFalse(notices.some((notice) => notice?.includes("raw task output")));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4062,6 +4044,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
+      assert.isUndefined(h.harness.session.supportsSteerReceipts);
       const turn = yield* h.startTurn("Run the slow build.");
       yield* h.steerTurn(turn, "Steer read", { messageId: MessageId.make("message-steer-read") });
       yield* h.steerTurn(turn, "Steer unread", {
