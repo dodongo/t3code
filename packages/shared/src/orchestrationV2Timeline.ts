@@ -142,6 +142,33 @@ export function createOrchestrationV2TurnItemVisibility(input: {
   };
 }
 
+export type TimelinePrompt =
+  | Extract<OrchestrationV2TurnItem, { type: "notification" }>
+  | { readonly type: "user_message"; readonly runId: OrchestrationV2Run["id"] | null };
+
+/** A result-only wake needs no visible reply. A steer alone never establishes such a wake. */
+export function codemodeOnlyRunIds(prompts: ReadonlyArray<TimelinePrompt>) {
+  const resultRuns = new Set<OrchestrationV2Run["id"]>();
+  const otherRuns = new Set<OrchestrationV2Run["id"]>();
+  for (const prompt of prompts) {
+    if (prompt.runId === null) continue;
+    if (
+      prompt.type === "notification" &&
+      prompt.source.kind === "background_task" &&
+      prompt.sourceRunId !== undefined &&
+      (prompt.outcome === "failed" || prompt.outcome === "completed") &&
+      prompt.id.startsWith("turn-item:message:codemode%3A")
+    ) {
+      if (prompt.providerTurnId === null && prompt.sourceRunId !== prompt.runId)
+        resultRuns.add(prompt.runId);
+    } else {
+      otherRuns.add(prompt.runId);
+    }
+  }
+  for (const id of otherRuns) resultRuns.delete(id);
+  return resultRuns;
+}
+
 const INTERIM_NARRATION_START_RE =
   /^(?:now )?(?:let me|i(?:['’]ll| will| am|['’]m) (?:now |going to )?(?:check|read|look|inspect|run|search|edit|update|fix|test|verify|start|open|create|write|build|investigate|fetch|pull|push|commit|wait|watch|review|compare|trace|find|grep|scan|query|continue|proceed|try|clean|kill|stop)|i(?:['’]m| am) (?:now |still |currently )?(?:checking|reading|looking|inspecting|running|searching|editing|updating|fixing|testing|verifying|starting|opening|creating|writing|building|investigating|fetching|pulling|pushing|committing|waiting|watching|reviewing|comparing|tracing|finding|grepping|scanning|querying|continuing|proceeding|trying|cleaning|killing|stopping))\b/i;
 // "Let me" also opens answers and sign-offs, such as "Let me be clear: ..." or "Let me know ...".

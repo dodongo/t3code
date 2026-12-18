@@ -37,6 +37,61 @@ import {
 } from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
+  it("hides only settled empty replies on Codemode-only turns", () => {
+    const { base, runId, threadId, visibleTurnItems } = makeStreamingTimelineFixture();
+    const notice = {
+      ...base(
+        "turn-item:message:codemode%3Asession%3Acodemode-00000000-0000-0000-0000-000000000000",
+        runId,
+        5,
+      ),
+      type: "notification",
+      source: { kind: "background_task" },
+      sourceRunId: RunId.make("earlier"),
+      outcome: "failed",
+      summary: "Codemode task failed",
+    } as const;
+    const blank = {
+      ...base("reply", runId, 7),
+      type: "assistant_message",
+      messageId: MessageId.make("reply"),
+      text: " \n",
+      streaming: false,
+    } as const;
+    const rows = (...items: OrchestrationV2TurnItem[]) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            item,
+            position,
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            visibility: "local",
+          })),
+          optimisticMessages: [],
+        }),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => row.id);
+    expect(rows(notice, blank)).toEqual([notice.id]);
+    expect(rows(notice, { ...blank, text: "Check the failure" })).toContain("reply");
+    expect(rows(notice, { ...blank, streaming: true })).toContain("reply");
+    expect(
+      rows(notice, {
+        ...blank,
+        attachments: [
+          { type: "image", id: "i", name: "i.png", sizeBytes: 20, mimeType: "image/png" },
+        ],
+      }),
+    ).toContain("reply");
+    expect(rows({ ...notice, id: TurnItemId.make("another-task") }, blank)).toContain("reply");
+    expect(rows({ ...notice, providerTurnId: ProviderTurnId.make("steered") }, blank)).toContain(
+      "reply",
+    );
+    expect(rows(notice, visibleTurnItems[3]!.item, blank)).toContain("reply");
+  });
+
   it.each(["waiting"] as const)(
     "groups approval and user-input requests with commands without expanding them when %s",
     (status) => {

@@ -217,6 +217,29 @@ const tracePayloadLoads = () => {
 };
 
 describe("V2 thread find", () => {
+  it.effect("excludes the empty reply placeholder only for a Codemode-only turn", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const id =
+        "turn-item:message:codemode%3Asession%3Acodemode-00000000-0000-0000-0000-000000000000";
+      yield* putItems([
+        {
+          ...item(id, 1, ""),
+          type: "notification",
+          source: { kind: "background_task" },
+          sourceRunId: RunId.make("earlier"),
+          outcome: "completed",
+          summary: "Codemode task completed",
+        },
+        item("reply", 3, " \n"),
+      ]);
+      const find = projection.searchThread({ threadId, query: "(empty response)" });
+      assert.equal((yield* find).totalMatches, 0);
+      yield* putItems([item("human", 2, "Codemode task completed", "user_message")]);
+      assert.equal((yield* find).match?.entryId, "reply");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("returns bounded navigation counts around the selection, including wraparound", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
