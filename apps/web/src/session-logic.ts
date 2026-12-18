@@ -1,5 +1,6 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
+import { codemodeExecutionId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { singleCodemodeResultId } from "@t3tools/shared/orchestrationV2Timeline";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -686,6 +687,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const attempt = resolveAttempt(item);
     const attemptMetadata = attempt === undefined ? {} : { attempt };
     if (item.type === "notification") {
+      const executionId = codemodeExecutionId(singleCodemodeResultId(item));
       entries.push({
         id: item.id,
         kind: "work",
@@ -694,11 +696,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           id: item.id,
           createdAt,
           runId: item.runId,
-          label: singleCodemodeResultId(item)
+          label: executionId
             ? (input.resolve ?? mSource)(
                 item.outcome === "completed"
-                  ? msg("Codemode task completed")
-                  : msg("Codemode task failed"),
+                  ? msg`Codemode task ${{ executionId }} completed`
+                  : msg`Codemode task ${{ executionId }} failed`,
               )
             : item.summary,
           tone: "info",

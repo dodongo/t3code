@@ -4109,6 +4109,8 @@
   "2f3f300a16007bd8": "Programación",
   "2f45714dd2e114a0": ["Rutas a ", ["environment"], ", la preferida primero"],
   "2f4fd2c1c3dd6a80": "Preguntas respondidas",
+  "8bd2dc348d1d20e0": ["Tarea de Codemode ", ["executionId"], " completada"],
+  "1cda2ef623c3fe38": ["Error en la tarea de Codemode ", ["executionId"]],
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "2f522304f16766f8": [
     "No se pudo obtener un código de ",
@@ -6202,7 +6204,6 @@
   "43fcfd1dcb02d09d": "Versiones",
   "43fd78982dfdb01f": "Descripción",
   "43fdbec826d8c6be": ["Protocolo de ", ["provider"]],
-  "44034b9453bec1ff": "Error en la tarea de Codemode",
   "440885a7fd44b6c8": ["Añade ", ["label"], " a esta app para conectarte."],
   "4409a4deca3eda41": "Listar proyectos",
   "4411516c61edff34": "Terminar más tarde",
@@ -12678,6 +12679,8 @@
   "87d58280a7c49e0e": "Intervalo de estado de proveedores en segundos",
   "87d593f7d18f1d57": "No es un archivo ZIP legible.",
   "87d9fff2bd603dde": "Comando",
+  "63ecd4ff34fbbc8d": "Cargando script…",
+  "b676789c3ffd2ef2": "Script no disponible.",
   "87db335d17f1a59a": "Buscando métodos de inicio de sesión…",
   "87e220f3f4ac1c6a": "Error desconocido de IndexedDB",
   "87e975b43ae0f3b2": ["Celda ", ["number"]],
@@ -20419,7 +20422,6 @@
     ". ",
     ["summary"]
   ],
-  "d9883792503659c3": "Tarea de Codemode completada",
   "d99058ae41ef9e3f": "La vista previa de texto enriquecido está limitada a 500 páginas.",
   "d998de7c5cbaf5b8": [
     [

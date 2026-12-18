@@ -48,15 +48,44 @@ describe("deriveMessagesTimelineRows", () => {
       outcome,
       summary: `Codemode ${taskId} ${outcome}`,
     } as const;
-    const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
+    const call = {
+      ...base("call", runId, 2),
+      type: "dynamic_tool",
+      title: "Codemode",
+      toolName: "codemode.codemode",
+      input: { code: "return 1" },
+      output: { codemodeTaskId: taskId },
+      outputOmitted: true,
+    } as const;
+    const sync = { ...call, ...base("sync", runId, 3), output: { taskId } };
+    const [notice, callRow, syncRow] = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [
         { item, position: 0, sourceThreadId: threadId, sourceItemId: item.id, visibility: "local" },
+        {
+          item: call,
+          position: 1,
+          sourceThreadId: threadId,
+          sourceItemId: call.id,
+          visibility: "local",
+        },
+        {
+          item: sync,
+          position: 2,
+          sourceThreadId: threadId,
+          sourceItemId: sync.id,
+          visibility: "local",
+        },
       ],
       optimisticMessages: [],
     });
     expect.assert(notice?.kind === "work");
     expect(notice.entry.projectedItem?.item).toBe(item);
-    expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(`Codemode task ${outcome}`);
+    expect.assert(callRow?.kind === "work" && syncRow?.kind === "work");
+    expect(workEntryDisplayLabel(callRow.entry, undefined)).toBe("Codemode · ex00000000");
+    expect(workEntryDisplayLabel(syncRow.entry, undefined)).not.toContain("ex00000000");
+    expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(
+      `Codemode task ex00000000 ${outcome}`,
+    );
   });
 
   it("hides only settled empty replies on Codemode-only turns", () => {

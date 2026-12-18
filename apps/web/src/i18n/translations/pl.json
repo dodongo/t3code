@@ -4332,6 +4332,8 @@
   "2f3f300a16007bd8": "Harmonogram",
   "2f45714dd2e114a0": ["Trasy do ", ["environment"], ", preferowane najpierw"],
   "2f4fd2c1c3dd6a80": "Odpowiedziano na pytania",
+  "8bd2dc348d1d20e0": ["Zadanie Codemode ", ["executionId"], " ukończone"],
+  "1cda2ef623c3fe38": ["Zadanie Codemode ", ["executionId"], " nie powiodło się"],
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "2f522304f16766f8": ["Nie udało się pobrać kodu z ", ["environment"], ". Spróbuj ponownie."],
   "2f547b15ac52a85e": "Proponuj przy dodawaniu lub publikowaniu projektu",
@@ -6551,7 +6553,6 @@
   "43fcfd1dcb02d09d": "Wersje",
   "43fd78982dfdb01f": "Opis",
   "43fdbec826d8c6be": ["Protokół ", ["provider"]],
-  "44034b9453bec1ff": "Zadanie Codemode nie powiodło się",
   "440885a7fd44b6c8": ["Dodaj ", ["label"], " do tej aplikacji, aby się z nią połączyć."],
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "4411516c61edff34": "Dokończ później",
@@ -13504,6 +13505,8 @@
   "87d58280a7c49e0e": "Interwał sprawdzania stanu dostawcy w sekundach",
   "87d593f7d18f1d57": "To nie jest czytelne archiwum ZIP.",
   "87d9fff2bd603dde": "Polecenie",
+  "63ecd4ff34fbbc8d": "Wczytywanie skryptu…",
+  "b676789c3ffd2ef2": "Skrypt niedostępny.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
   "87e220f3f4ac1c6a": "Nieznany błąd IndexedDB",
   "87e975b43ae0f3b2": ["Komórka ", ["number"]],
@@ -21898,7 +21901,6 @@
     ". ",
     ["summary"]
   ],
-  "d9883792503659c3": "Zadanie Codemode ukończone",
   "d99058ae41ef9e3f": "Podgląd tekstu sformatowanego jest ograniczony do 500 stron.",
   "d998de7c5cbaf5b8": [
     [

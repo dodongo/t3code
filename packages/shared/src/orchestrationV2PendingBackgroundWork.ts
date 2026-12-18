@@ -230,6 +230,21 @@ export function codemodeTaskId(item: PendingBackgroundWorkTurnItem): string | un
     : undefined;
 }
 
+export function codemodeExecutionId(taskId: string | undefined): string | undefined {
+  const prefix =
+    /^(?:dotfiles-background:)?codemode-([0-9a-f]{8})-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.exec(
+      taskId ?? "",
+    )?.[1];
+  return prefix ? `ex${prefix}` : undefined;
+}
+
+export function codemodeCallLabel(item: PendingBackgroundWorkTurnItem): string | undefined {
+  const executionId = codemodeExecutionId(
+    codemodeTaskId(item) ?? item.nativeItemRef?.nativeId ?? undefined,
+  );
+  return executionId ? `Codemode · ${executionId}` : undefined;
+}
+
 const CODE_PREVIEW_LENGTH = 100;
 
 /** The script of a codemode call, which every harness passes as the tool's `code` input. */

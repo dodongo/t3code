@@ -4093,6 +4093,8 @@
   "2f3f300a16007bd8": "Schema",
   "2f45714dd2e114a0": ["Rutter till ", ["environment"], ", föredragen först"],
   "2f4fd2c1c3dd6a80": "Besvarade frågor",
+  "8bd2dc348d1d20e0": ["Codemode-uppgiften ", ["executionId"], " slutfördes"],
+  "1cda2ef623c3fe38": ["Codemode-uppgiften ", ["executionId"], " misslyckades"],
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "2f522304f16766f8": ["Kunde inte hämta en kod från ", ["environment"], ". Försök igen."],
   "2f547b15ac52a85e": "Erbjud när ett projekt läggs till eller publiceras",
@@ -6152,7 +6154,6 @@
   "43fcfd1dcb02d09d": "Versioner",
   "43fd78982dfdb01f": "Beskrivning",
   "43fdbec826d8c6be": ["Protokoll för ", ["provider"]],
-  "44034b9453bec1ff": "Codemode-uppgiften misslyckades",
   "440885a7fd44b6c8": ["Lägg till ", ["label"], " i den här appen för att ansluta."],
   "4409a4deca3eda41": "Lista projekt",
   "4411516c61edff34": "Slutför senare",
@@ -12582,6 +12583,8 @@
   "87d58280a7c49e0e": "Intervall för leverantörens hälsokontroll i sekunder",
   "87d593f7d18f1d57": "Det här är inget läsbart ZIP-arkiv.",
   "87d9fff2bd603dde": "Kommando",
+  "63ecd4ff34fbbc8d": "Läser in skript…",
+  "b676789c3ffd2ef2": "Skriptet är inte tillgängligt.",
   "87db335d17f1a59a": "Söker efter inloggningsmetoder…",
   "87e220f3f4ac1c6a": "Okänt IndexedDB-fel",
   "87e975b43ae0f3b2": ["Cell ", ["number"]],
@@ -20282,7 +20285,6 @@
     ". ",
     ["summary"]
   ],
-  "d9883792503659c3": "Codemode-uppgiften slutfördes",
   "d99058ae41ef9e3f": "Förhandsvisning av RTF är begränsad till 500 sidor.",
   "d998de7c5cbaf5b8": [
     [

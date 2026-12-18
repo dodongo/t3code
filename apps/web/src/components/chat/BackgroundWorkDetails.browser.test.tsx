@@ -408,12 +408,15 @@ it("opens exactly the script that returned the running task id", async () => {
   readTurnItem.mockReturnValue(detail);
   await using screen = await render(view([first]));
   expect(readTurnItem).not.toHaveBeenCalled();
-  const preview = screen.getByRole("button", { name: /Running · const status = await tools.bash/ });
+  const preview = screen.getByRole("button", {
+    name: /Running · ex7a84f201 · const status = await tools.bash/,
+  });
   await expect.element(preview).toBeVisible();
   expect(preview.element().textContent).toMatch(/git status.*…$/u);
   const details = page.getByRole("region", { name: "Background work" });
   await preview.click();
   await expect.element(details).toBeVisible();
+  await expect.element(details.getByText("Codemode · ex7a84f201", { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
   expect(readTurnItem).toHaveBeenCalledWith(
     expect.objectContaining({ input: expect.objectContaining({ threadId, itemId: "call-1" }) }),
@@ -478,8 +481,8 @@ it("distinguishes concurrent Codemode leases and stops the matching task", async
   await expect.element(page.getByText("Codemode script", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const details = page.getByRole("region", { name: "Background work" });
-  const firstLabel = details.getByText("Codemode script · 7a84f201", { exact: true });
-  const secondLabel = details.getByText("Codemode script · b36fe415", { exact: true });
+  const firstLabel = details.getByText("Codemode script · ex7a84f201", { exact: true });
+  const secondLabel = details.getByText("Codemode script · exb36fe415", { exact: true });
   const stop = details.getByRole("button", { name: "Stop", exact: true });
   await expect.element(firstLabel).toBeVisible();
   await expect.element(secondLabel).toBeVisible();

@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
+  codemodeExecutionId,
   codemodeScript,
   codemodeScriptPreview,
   codemodeTaskId,
@@ -109,21 +110,17 @@ function buildBackgroundSections(
           : undefined;
       const leaseId =
         task.kind === "background_task" &&
-        !task.nativeItemId &&
-        !item &&
-        !command &&
-        description === "Codemode script"
-          ? /^codemode-([0-9a-f]{8})-/u.exec(task.taskId)?.[1]
+        (script || (!task.nativeItemId && !item && !command && description === "Codemode script"))
+          ? codemodeExecutionId(task.taskId)
           : undefined;
-      const title = script
-        ? item?.title?.trim() || kindLabel(task.kind)
+      const heading = script
+        ? script.title?.trim() || kindLabel(task.kind)
         : describedApart
-          ? leaseId
-            ? `${description} · ${leaseId}`
-            : description
+          ? description
           : command
             ? gt({ context: "title of a background shell command" })`Command`
             : kindLabel(task.kind);
+      const title = leaseId ? `${heading} · ${leaseId}` : heading;
       const outputItemId =
         streamsOutput && item?.type === "command_execution" && item.status === "running"
           ? item.id

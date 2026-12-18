@@ -66,6 +66,29 @@ describe("background task notification labels", () => {
   const source = { kind: "background_task" } as const;
   const sourceRunId = RunId.make("source-run");
   const detail = "First output line\nSecond output line";
+  it("only identifies the Codemode call that handed off work", () => {
+    const text = `Background task ${taskId}`;
+    const content = [{ type: "text", text }];
+    for (const [toolName, output, expected] of [
+      ["codemode.codemode", content, "Codemode · ex00000000"],
+      ["mcp__codemode__codemode", text, "Codemode · ex00000000"],
+      ["mcp__codemode__codemode", { content }, "Codemode · ex00000000"],
+      ["codemode.codemode", "ok", "Codemode"],
+    ] as const) {
+      const item = {
+        ...base("call", "2026-08-29T00:00:00.000Z", 1),
+        type: "dynamic_tool" as const,
+        title: "Codemode",
+        toolName,
+        input: { code: "return 42" },
+        output,
+      };
+      const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      )[0];
+      expect(activity?.summary).toBe(expected);
+    }
+  });
 
   it.each(["completed", "failed"] as const)("labels legacy and current %s results", (outcome) => {
     const label = `Codemode task ${outcome}`;
@@ -73,7 +96,7 @@ describe("background task notification labels", () => {
     const custom = `Codemode ${taskId} ${outcome} with notes`;
     const unrelated = `Codemode codemode-11111111-1111-1111-1111-111111111111 ${outcome}`;
     for (const [summary, expected] of [
-      [`Codemode ${taskId} ${outcome}`, label],
+      [`Codemode ${taskId} ${outcome}`, `Codemode task ex00000000 ${outcome}`],
       [label, label],
       [batch, batch],
       [custom, custom],

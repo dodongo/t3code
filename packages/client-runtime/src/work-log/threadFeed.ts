@@ -86,6 +86,10 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import {
+  codemodeCallLabel,
+  codemodeExecutionId,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { singleCodemodeResultId } from "@t3tools/shared/orchestrationV2Timeline";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
@@ -727,7 +731,14 @@ function itemSummary(
 ): string {
   if (item.type === "notification") {
     const taskId = singleCodemodeResultId(item);
-    return taskId ? item.summary.replace(taskId, "task") : item.summary;
+    const executionId = codemodeExecutionId(taskId);
+    return taskId && executionId
+      ? item.summary.replace(taskId, `task ${executionId}`)
+      : item.summary;
+  }
+  if (item.type === "dynamic_tool") {
+    const call = codemodeCallLabel(item);
+    if (call) return call;
   }
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);

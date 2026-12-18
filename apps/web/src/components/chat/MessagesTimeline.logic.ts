@@ -23,6 +23,7 @@ import {
   isCodemodeResultNotification,
   type TimelinePrompt,
 } from "@t3tools/shared/orchestrationV2Timeline";
+import { codemodeCallLabel } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
@@ -180,6 +181,10 @@ export function workEntryDisplayLabel(
       isCodemodeResultNotification(entry.structuredPayload))
   ) {
     return entry.label;
+  }
+  if (entry.structuredPayload?.type === "dynamic_tool") {
+    const call = codemodeCallLabel(entry.structuredPayload);
+    if (call) return call;
   }
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     const thought = entry.detail?.trim().replace(/\s+/g, " ");

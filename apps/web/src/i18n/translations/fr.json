@@ -4128,6 +4128,8 @@
   "2f3f300a16007bd8": "Planification",
   "2f45714dd2e114a0": ["Routes vers ", ["environment"], ", par ordre de préférence"],
   "2f4fd2c1c3dd6a80": "Questions répondues",
+  "8bd2dc348d1d20e0": ["Tâche Codemode ", ["executionId"], " terminée"],
+  "1cda2ef623c3fe38": ["Échec de la tâche Codemode ", ["executionId"]],
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "2f522304f16766f8": ["Impossible d’obtenir un code de ", ["environment"], ". Réessayez."],
   "2f547b15ac52a85e": "Proposer lors de l’ajout ou de la publication d’un projet",
@@ -6219,7 +6221,6 @@
   "43fcfd1dcb02d09d": "Versions",
   "43fd78982dfdb01f": "Description",
   "43fdbec826d8c6be": ["Protocole de ", ["provider"]],
-  "44034b9453bec1ff": "Échec de la tâche Codemode",
   "440885a7fd44b6c8": ["Ajoutez ", ["label"], " à cette app pour vous y connecter."],
   "4409a4deca3eda41": "Lister les projets",
   "4411516c61edff34": "Terminer plus tard",
@@ -12726,6 +12727,8 @@
   "87d58280a7c49e0e": "Intervalle de vérification des fournisseurs en secondes",
   "87d593f7d18f1d57": "Ce n’est pas une archive ZIP lisible.",
   "87d9fff2bd603dde": "Commande",
+  "63ecd4ff34fbbc8d": "Chargement du script…",
+  "b676789c3ffd2ef2": "Script indisponible.",
   "87db335d17f1a59a": "Recherche des méthodes de connexion…",
   "87e220f3f4ac1c6a": "Erreur IndexedDB inconnue",
   "87e975b43ae0f3b2": ["Cellule ", ["number"]],
@@ -20502,7 +20505,6 @@
     ". ",
     ["summary"]
   ],
-  "d9883792503659c3": "Tâche Codemode terminée",
   "d99058ae41ef9e3f": "Aperçu du texte enrichi limité à 500 pages.",
   "d998de7c5cbaf5b8": [
     [

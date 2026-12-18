@@ -20,7 +20,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import { codemodeScriptPreview } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  codemodeExecutionId,
+  codemodeScriptPreview,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
 import {
@@ -269,7 +272,8 @@ function backgroundWorkNowItem(
     const item = backgroundWorkTurnItem(pending, input.turnItems);
     const preview =
       pending.kind === "background_task" && item ? codemodeScriptPreview(item) : undefined;
-    return { pending, item, preview };
+    const executionId = preview && codemodeExecutionId(pending.taskId);
+    return { pending, item, preview: executionId ? `${executionId} · ${preview}` : preview };
   });
   const presentation = presentPendingBackgroundWork(
     work.map(({ pending, preview }) => ({

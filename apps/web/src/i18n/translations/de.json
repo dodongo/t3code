@@ -4098,6 +4098,8 @@
   "2f3f300a16007bd8": "Zeitplan",
   "2f45714dd2e114a0": ["Routen zu ", ["environment"], ", bevorzugte zuerst"],
   "2f4fd2c1c3dd6a80": "Fragen beantwortet",
+  "8bd2dc348d1d20e0": ["Codemode-Aufgabe ", ["executionId"], " abgeschlossen"],
+  "1cda2ef623c3fe38": ["Codemode-Aufgabe ", ["executionId"], " fehlgeschlagen"],
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "2f522304f16766f8": [
     "Von ",
@@ -6213,7 +6215,6 @@
   "43fcfd1dcb02d09d": "Versionen",
   "43fd78982dfdb01f": "Beschreibung",
   "43fdbec826d8c6be": ["Protokoll von ", ["provider"]],
-  "44034b9453bec1ff": "Codemode-Aufgabe fehlgeschlagen",
   "440885a7fd44b6c8": ["Füge ", ["label"], " dieser App hinzu, um dich damit zu verbinden."],
   "4409a4deca3eda41": "Projekte auflisten",
   "4411516c61edff34": "Später abschließen",
@@ -12678,6 +12679,8 @@
   "87d58280a7c49e0e": "Intervall der Anbieterprüfung in Sekunden",
   "87d593f7d18f1d57": "Dies ist kein lesbares ZIP-Archiv.",
   "87d9fff2bd603dde": "Befehl",
+  "63ecd4ff34fbbc8d": "Skript wird geladen…",
+  "b676789c3ffd2ef2": "Skript nicht verfügbar.",
   "87db335d17f1a59a": "Anmeldemethoden werden ermittelt…",
   "87e220f3f4ac1c6a": "Unbekannter IndexedDB-Fehler",
   "87e975b43ae0f3b2": ["Zelle ", ["number"]],
@@ -20482,7 +20485,6 @@
     ". ",
     ["summary"]
   ],
-  "d9883792503659c3": "Codemode-Aufgabe abgeschlossen",
   "d99058ae41ef9e3f": "Die Rich-Text-Vorschau ist auf 500 Seiten beschränkt.",
   "d998de7c5cbaf5b8": [
     [
