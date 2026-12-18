@@ -756,6 +756,7 @@ it.effect.each([
   "not steerable",
   "no receipts",
   "lost race",
+  "child completion before recovery",
   "partial",
   "recovery",
   "other session",
@@ -866,6 +867,37 @@ it.effect.each([
           beforeEnd.map(({ notification }) => [notification.outcome, "pending"]),
         );
       }
+      if (mode === "child completion before recovery") {
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const taskId = NodeId.make("node:followup");
+        yield* sink.write({
+          commandId: CommandId.make("command:runtime-reconcile:before-steer-recovery"),
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("event:before-steer-recovery"),
+              threadId,
+              runId: sourceRunId,
+              occurredAt: now,
+              payload: {
+                ...projection.runs[0]!,
+                delegatedTaskId: taskId,
+                status: "completed",
+                completedAt: now,
+              },
+            },
+          ],
+        });
+        assert.deepEqual(
+          [
+            yield* orchestrator.delegatedTaskResultPending(threadId),
+            yield* orchestrator.delegatedTaskResultPending(threadId, taskId),
+          ],
+          [true, true],
+        );
+        return;
+      }
       if (mode === "read" || mode === "partial" || mode === "recovery") {
         for (const result of mode === "partial" ? results.slice(0, 1) : results) {
           const received = yield* watch(
@@ -953,6 +985,7 @@ it.effect.each([
       });
       yield* Fiber.join(completed);
       yield* worker.drain();
+      if (mode === "read") assert.isFalse(yield* orchestrator.delegatedTaskResultPending(threadId));
       if (mode === "recovery") {
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;

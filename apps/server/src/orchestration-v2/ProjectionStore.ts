@@ -522,6 +522,11 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "firstUserMessageItemForMessageId",
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
+export const pendingSteerFilter = {
+  turnItemTypes: ["user_message", "notification"],
+  turnItemStatuses: ["pending"],
+} as const satisfies ProjectionRecordFilter;
+
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only provider threads visible to this thread with pending background tasks. */
@@ -8803,8 +8808,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               {
                 messageRoles: ["user"],
                 delegatedTaskMessagesOnly: true,
-                turnItemTypes: ["user_message"],
-                turnItemStatuses: ["pending"],
+                ...pendingSteerFilter,
               },
             );
             // Spells migration 84's order and predicate so the window walks that index.

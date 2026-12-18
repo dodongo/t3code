@@ -143,19 +143,24 @@ export type TimelinePrompt =
   | Extract<OrchestrationV2TurnItem, { type: "notification" }>
   | { readonly type: "user_message"; readonly runId: OrchestrationV2Run["id"] | null };
 
+export function isCodemodeResultNotification(
+  prompt: Extract<TimelinePrompt, { type: "notification" }>,
+) {
+  return (
+    prompt.source.kind === "background_task" &&
+    prompt.sourceRunId !== undefined &&
+    (prompt.outcome === "failed" || prompt.outcome === "completed") &&
+    prompt.id.startsWith("turn-item:message:codemode%3A")
+  );
+}
+
 /** A result-only wake needs no visible reply. A steer alone never establishes such a wake. */
 export function codemodeOnlyRunIds(prompts: ReadonlyArray<TimelinePrompt>) {
   const resultRuns = new Set<OrchestrationV2Run["id"]>();
   const otherRuns = new Set<OrchestrationV2Run["id"]>();
   for (const prompt of prompts) {
     if (prompt.runId === null) continue;
-    if (
-      prompt.type === "notification" &&
-      prompt.source.kind === "background_task" &&
-      prompt.sourceRunId !== undefined &&
-      (prompt.outcome === "failed" || prompt.outcome === "completed") &&
-      prompt.id.startsWith("turn-item:message:codemode%3A")
-    ) {
+    if (prompt.type === "notification" && isCodemodeResultNotification(prompt)) {
       if (prompt.providerTurnId === null && prompt.sourceRunId !== prompt.runId)
         resultRuns.add(prompt.runId);
     } else {

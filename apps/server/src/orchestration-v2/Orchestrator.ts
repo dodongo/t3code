@@ -101,6 +101,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { isCodemodeResultNotification } from "@t3tools/shared/orchestrationV2Timeline";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -243,6 +244,7 @@ import {
   applyToProjection,
   emptyProjection,
   isSnoozed,
+  pendingSteerFilter,
   threadShellFromProjection,
   ProjectionStoreV2,
   type ProjectionRecordField,
@@ -4156,17 +4158,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const isUnreadSteer = (item: OrchestrationV2TurnItem) =>
-    item.type === "user_message" &&
     item.status === "pending" &&
-    (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
+    ((item.type === "user_message" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")) ||
+      (item.type === "notification" &&
+        codemode !== undefined &&
+        isCodemodeResultNotification(item)));
 
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-      turnItemTypes: ["user_message", "notification"],
-      turnItemStatuses: ["pending"],
+      ...pendingSteerFilter,
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
     const results =
@@ -17622,8 +17626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       {
         messageRoles: ["user"],
         delegatedTaskMessagesOnly: true,
-        turnItemTypes: ["user_message"],
-        turnItemStatuses: ["pending"],
+        ...pendingSteerFilter,
       },
     );
 
@@ -20428,7 +20431,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const child = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["runs", "messages", "subagents", "providerThreads", "turnItems"],
-        { messageRoles: ["user"], turnItemTypes: ["user_message"], turnItemStatuses: ["pending"] },
+        { messageRoles: ["user"], ...pendingSteerFilter },
       );
       const progress = delegatedTaskProgress(child);
       if (progress.state !== "result_available") return true;
@@ -20575,8 +20578,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ["runs", "messages", "subagents", "providerThreads", "turnItems"],
               {
                 messageRoles: ["user"],
-                turnItemTypes: ["user_message"],
-                turnItemStatuses: ["pending"],
+                ...pendingSteerFilter,
               },
             )
             .pipe(mapDispatchError(command));
@@ -20765,8 +20767,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ],
                 {
                   messageRoles: ["user"],
-                  turnItemTypes: ["user_message"],
-                  turnItemStatuses: ["pending"],
+                  ...pendingSteerFilter,
                 },
               )
               .pipe(mapDispatchError(command));
