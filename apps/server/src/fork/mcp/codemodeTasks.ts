@@ -3,6 +3,7 @@ import {
   MessageId,
   type OrchestrationV2ProviderThread,
   type ProviderThreadId,
+  type ProviderSessionId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -114,6 +115,8 @@ export const makeCodemodeTasks = Effect.gen(function* () {
   };
   const pending = (threadId: ThreadId) =>
     active.values().some((task) => task.caller.threadId === threadId);
+  const pendingForSession = (session: ProviderSessionId) =>
+    active.values().some((task) => task.session === session);
   const bind = ({ ids, sink, projections, threads }: Services) => {
     const publish = Effect.fn("CodemodeTasks.publish")(
       function* (task: Task) {
@@ -320,5 +323,5 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         ),
       );
   };
-  return { overlay, pending, stop, bind };
+  return { overlay, pending, pendingForSession, stop, bind };
 });

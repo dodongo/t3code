@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   ProviderThreadId,
+  ProviderSessionId,
   RunId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -77,7 +78,7 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       id,
       driver,
       providerInstanceId,
-      providerSessionId: null,
+      providerSessionId: ProviderSessionId.make("session-test"),
       appThreadId: threadId,
       ownerNodeId: null,
       nativeThreadRef: null,
@@ -161,6 +162,8 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     expect(yield* post(running)).toBe(409);
     expect(yield* post(success, "other")).toBe(404);
     expect(codemodeTasks.pending(threadId)).toBe(true);
+    expect(codemodeTasks.pendingForSession(ProviderSessionId.make("session-test"))).toBe(true);
+    expect(codemodeTasks.pendingForSession(ProviderSessionId.make("another"))).toBe(false);
     yield* sink.write({
       events: [{ ...update, id: EventId.make("idle"), payload: { ...provider, status: "idle" } }],
     });
@@ -180,6 +183,7 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
       },
     ]);
     expect(codemodeTasks.pending(threadId)).toBe(false);
+    expect(codemodeTasks.pendingForSession(ProviderSessionId.make("session-test"))).toBe(false);
     expect(yield* pending).toEqual([]);
     expect(yield* post({ ...running, taskId: taskId.slice(0, -1) + "1" })).toBe(200);
     yield* TestClock.adjust(60251);
