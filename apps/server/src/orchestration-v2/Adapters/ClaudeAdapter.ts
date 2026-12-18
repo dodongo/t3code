@@ -1814,8 +1814,21 @@ export const makeClaudeQueryRunner = (
         endsOnFailedRequest = claudeHistoryEndsOnFailedRequest(history);
         resumeSessionAt = claudeResumeSessionAt(history) ?? resumeSessionAt;
       }
+      const mcpEnvironment = claudeMcpEnvironment(mcpServers);
       const queryOptions = {
         ...sdkOptions,
+        ...(mcpEnvironment.T3_CODEMODE_BACKGROUND === "automatic" &&
+        typeof sdkOptions.settings !== "string"
+          ? {
+              settings: {
+                ...sdkOptions.settings,
+                env: {
+                  ...sdkOptions.settings?.env,
+                  CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(2_147_483_647),
+                },
+              },
+            }
+          : {}),
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
           ...(sdkOptions.env ?? hostEnvironment),
@@ -1832,7 +1845,7 @@ export const makeClaudeQueryRunner = (
             sdkOptions.env ?? hostEnvironment,
             input.threadId,
           ),
-          ...claudeMcpEnvironment(mcpServers),
+          ...mcpEnvironment,
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.

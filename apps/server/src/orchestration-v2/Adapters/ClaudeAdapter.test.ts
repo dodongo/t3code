@@ -11003,6 +11003,9 @@ describe("ClaudeAdapter MCP credential channel", () => {
           ...ClaudeAdapter.makeClaudeQueryOptions({
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
             nativeThreadId: "native-thread-claude-mcp-channel",
+            sdkSettings: {
+              env: { EXISTING: "preserved", CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "30000" },
+            },
             title: "Existing T3 title",
             resume: false,
             cwd: null,
@@ -11052,7 +11055,13 @@ describe("ClaudeAdapter MCP credential channel", () => {
       assert.notInclude(argv, "--title");
       assert.notInclude(argv, "--mcp-config");
       assert.notInclude(argv, "dummy-mcp-credential");
+      const args = cli.spawns[0]?.args ?? [];
+      assert.include(args, "--settings");
+      const settings = args[args.indexOf("--settings") + 1] ?? "";
+      assert.include(settings, '"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS":"2147483647"');
+      assert.include(settings, '"EXISTING":"preserved"');
       assert.deepInclude(cli.spawns[0]?.env, {
+        T3_CODEMODE_BACKGROUND: "automatic",
         T3_MCP_URL: t3McpServer.url,
         T3_MCP_BEARER_TOKEN: "dummy-mcp-credential",
       });

@@ -18,7 +18,7 @@ it("gives the agent's commands the t3-code endpoint and bearer token", () => {
     readOnlySandbox: false,
   });
   assert.deepEqual(claudeMcpEnvironment(mcpServers), {
-    T3_CODEMODE_BACKGROUND: "explicit",
+    T3_CODEMODE_BACKGROUND: "automatic",
     T3_MCP_URL: "http://127.0.0.1:43123/mcp",
     T3_MCP_BEARER_TOKEN: "secret-claude-token",
   });
