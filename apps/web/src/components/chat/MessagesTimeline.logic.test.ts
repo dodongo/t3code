@@ -3923,47 +3923,54 @@ describe("live subagents after their parent turn settles", () => {
   });
 });
 
-it("keeps compacted reasoning entries visible in work groups when textOmitted is set", () => {
-  const threadId = ThreadId.make("thread-reasoning-visible");
-  const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
-  const item: OrchestrationV2TurnItem = {
-    id: TurnItemId.make("reasoning-omitted"),
-    threadId,
-    runId: null,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 1,
-    status: "completed",
-    title: null,
-    startedAt: now,
-    completedAt: now,
-    updatedAt: now,
-    type: "reasoning",
-    text: "",
-    textOmitted: true,
-    streaming: false,
-  };
-  const projected: OrchestrationV2ProjectedTurnItem = {
-    position: 0,
-    visibility: "local",
-    sourceThreadId: threadId,
-    sourceItemId: item.id,
-    item,
-  };
-  expect(
-    workEntryIsVisibleInGroup({
+it.each([true, undefined] as const)(
+  "keeps reasoning entries visible without preview text (textOmitted: %s)",
+  (textOmitted) => {
+    const threadId = ThreadId.make("thread-reasoning-visible");
+    const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+    const item: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("reasoning-omitted"),
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "reasoning",
+      text: "",
+      ...(textOmitted ? { textOmitted } : {}),
+      streaming: false,
+    };
+    const projected: OrchestrationV2ProjectedTurnItem = {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    };
+    const entry = {
       id: String(item.id),
       createdAt: "2026-06-20T00:00:00.000Z",
       label: "Thinking",
       tone: "thinking",
       itemType: "reasoning",
       projectedItem: projected,
-    }),
-  ).toBe(true);
-});
+    } as const;
+    expect(workEntryIsVisibleInGroup(entry)).toBe(true);
+    expect(workEntryDisplayLabel(entry, undefined)).toBe("Thought");
+    expect(workEntryDisplayLabel({ ...entry, toolLifecycleStatus: "inProgress" }, undefined)).toBe(
+      "Thinking",
+    );
+    expect(workEntryDisplayLabel({ ...entry, detail: "Summary" }, undefined)).toBe("Summary");
+  },
+);
 
 describe("deferredTurn anchors under toolCallVisibility", () => {
   const threadId = ThreadId.make("thread-deferred-turn-vis");

@@ -4828,7 +4828,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           text: string,
           messageId?: string | null,
         ) {
-          if (text.length === 0) return;
+          if (kind !== "reasoning" && text.length === 0) return;
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }

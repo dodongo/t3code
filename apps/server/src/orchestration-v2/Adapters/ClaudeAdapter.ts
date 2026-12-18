@@ -10426,7 +10426,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           at: DateTime.Utc,
         ) {
           const thinking = message.message.content.flatMap((block) =>
-            block.type === "thinking" && block.thinking.trim().length > 0 ? [block.thinking] : [],
+            block.type === "thinking"
+              ? [block.thinking]
+              : block.type === "redacted_thinking"
+                ? [""]
+                : [],
           );
           for (const [index, text] of thinking.entries()) {
             const nativeItemId = `${message.uuid}:thinking:${index}`;
@@ -10776,7 +10780,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const context = yield* Ref.get(activeTurn);
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const block = context.reasoning.blocks.get(update.itemId);
-              if (block === undefined || update.text.length === 0) return;
+              if (block === undefined) return;
               block.text = update.text;
               const now = yield* DateTime.now;
               yield* emitProviderEvent({
@@ -12828,7 +12832,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             } else if (
               event.type === "content_block_start" &&
-              event.content_block.type === "thinking" &&
+              (event.content_block.type === "thinking" ||
+                event.content_block.type === "redacted_thinking") &&
               reasoning.messageId !== null
             ) {
               const index = reasoning.nextBlockIndex.get(reasoning.messageId) ?? 0;
@@ -12839,7 +12844,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* reasoningDeltas.append({
                 turnId: context.nativeTurnId,
                 itemId,
-                delta: event.content_block.thinking,
+                delta: event.content_block.type === "thinking" ? event.content_block.thinking : "",
               });
             } else if (
               event.type === "content_block_delta" &&
@@ -12887,11 +12892,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } else if (event.type === "content_block_stop") {
               const itemId = reasoning.streamBlocks.get(event.index);
               if (itemId !== undefined) {
-                yield* reasoningDeltas.complete({
-                  turnId: context.nativeTurnId,
-                  itemId,
-                  emitEmpty: false,
-                });
+                yield* reasoningDeltas.complete({ turnId: context.nativeTurnId, itemId });
                 reasoning.streamBlocks.delete(event.index);
               }
               const textItemId = context.assistant.streamBlocks.get(event.index);
@@ -12951,7 +12952,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                 }
               }
-              if (block.type !== "thinking") {
+              if (block.type !== "thinking" && block.type !== "redacted_thinking") {
                 const update = context.reasoning.lastThinking;
                 context.reasoning.lastThinking = null;
                 if (
@@ -12974,12 +12975,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               context.reasoning.snapshotBlockIndex.set(message.message.id, index + 1);
               const itemId = `${message.message.id}:thinking:${index}`;
               yield* ensureReasoningBlock(context, itemId);
-              const finalText = block.thinking || context.reasoning.blocks.get(itemId)?.text;
+              const finalText =
+                (block.type === "thinking" && block.thinking) ||
+                context.reasoning.blocks.get(itemId)?.text;
               const completedText = yield* reasoningDeltas.complete({
                 turnId: context.nativeTurnId,
                 itemId,
                 ...(finalText ? { finalText } : {}),
-                emitEmpty: false,
               });
               const previous = context.reasoning.lastThinking;
               // Empty thinking from default display still precedes a pre-tool update.
@@ -13943,13 +13945,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           const assistantParentToolUseId = parentToolUseIdFromSdkMessage(message);
           if (message.type === "assistant" && assistantParentToolUseId !== null) {
-            const thinking = message.message.content.flatMap((block) =>
-              block.type === "thinking" && block.thinking.trim().length > 0 ? [block.thinking] : [],
-            );
-            const subagent =
-              thinking.length === 0
-                ? undefined
-                : yield* resolveSubagentByToolUseId(context, assistantParentToolUseId);
+            const subagent = message.message.content.some(
+              (block) => block.type === "thinking" || block.type === "redacted_thinking",
+            )
+              ? yield* resolveSubagentByToolUseId(context, assistantParentToolUseId)
+              : undefined;
             if (subagent !== undefined) {
               yield* emitSubagentThinking(
                 subagentProjectionTarget(subagent),

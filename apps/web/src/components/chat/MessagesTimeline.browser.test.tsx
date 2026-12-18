@@ -350,6 +350,41 @@ it("opens Edit on the first destination prompt and only offers a conversation re
 });
 
 describe("MessagesTimeline work rows", () => {
+  it("shows summary-free reasoning between tools without an empty expansion", async () => {
+    setup();
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("command_execution", { id: "first", input: "pwd", output: "", updatedAt: at }),
+        v2Item("reasoning", {
+          id: "marker",
+          ordinal: 1,
+          text: "",
+          streaming: false,
+          updatedAt: at,
+        }),
+        v2Item("command_execution", {
+          id: "second",
+          ordinal: 2,
+          input: "ls",
+          output: "",
+          updatedAt: at,
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(entries);
+    await screen.getByRole("button", { expanded: false }).click();
+    await screen.getByRole("button", { name: "Ran 2 commands" }).click();
+    await expect.element(screen.getByText("Thought", { exact: true })).toBeVisible();
+    expect(screen.buttons("Thought")).toHaveLength(0);
+    expect(
+      Array.from(screen.container.querySelectorAll("[data-work-entry-id]"), (row) =>
+        row.getAttribute("data-work-entry-id"),
+      ),
+    ).toEqual(["first", "marker", "second"]);
+  });
+
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
     setup();
     const props = baseProps();

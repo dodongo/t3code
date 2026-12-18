@@ -4578,6 +4578,10 @@ describe("PiAdapter", () => {
           type: "message_update",
           assistantMessageEvent: { type: "text_end", contentIndex: 0, content: "\n\n" },
         });
+        yield* fake.emit({
+          type: "message_update",
+          assistantMessageEvent: { type: "thinking_end", contentIndex: 1, thinking: "" },
+        });
         yield* fake.emit({ type: "message_end", message: { role: "assistant" } });
         yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
         yield* fake.emit({
@@ -4586,6 +4590,13 @@ describe("PiAdapter", () => {
         });
         yield* fake.emit({ type: "message_end", message: { role: "assistant" } });
         yield* fake.emit({ type: "agent_settled" });
+        const thought = yield* takeEvent((event) => event.type === "turn_item.updated");
+        assert.equal(thought.type === "turn_item.updated" && thought.turnItem.type, "reasoning");
+        if (thought.type === "turn_item.updated" && thought.turnItem.type === "reasoning") {
+          assert.equal(thought.turnItem.text, "");
+          assert.equal(thought.turnItem.status, "completed");
+          assert.isFalse(thought.turnItem.streaming);
+        }
         const message = yield* takeEvent((event) => event.type === "message.updated");
         assert.equal(message.type === "message.updated" && message.message.text, "Answer");
       }).pipe(Effect.scoped, Effect.provide(layerTest)),

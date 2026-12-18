@@ -5214,6 +5214,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     turnId,
                     item: { type: "reasoning", id: "delta-only", summary: [], content: [] },
                   });
+                  for (const [id, summary] of [
+                    ["no-summary", []],
+                    ["blank", ["", "  "]],
+                    ["late-summary", []],
+                    ["late-summary", ["Arrived later"]],
+                  ] as const) {
+                    yield* controller.emitItem({
+                      phase: "completed",
+                      threadId,
+                      turnId,
+                      item: { type: "reasoning", id, summary: [...summary], content: [] },
+                    });
+                  }
                 }
                 yield* controller.completeTurn({ threadId, turnId, status: terminalStatus });
               }),
@@ -5235,6 +5248,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                 "Raw trace",
                 "Completion without deltas",
                 "Retained when completion omits content",
+                "",
+                "",
+                "Arrived later",
               ]
             : ["Summary one", "Summary two", "Raw trace"],
         );

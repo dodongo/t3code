@@ -27,7 +27,6 @@ import {
   liveWorkEntryLabel,
   resolveWorkGroupScrollIndex,
   shouldFollowWorkGroupAppend,
-  workEntryIsVisibleInGroup,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -80,20 +79,25 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 }) {
   const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
   const gt = useGT();
-  const nonEmptyEntries = groupedEntries.filter(
-    (entry) => entry.itemType !== "reasoning" || workEntryIsVisibleInGroup(entry),
-  );
-
-  if (nonEmptyEntries.length === 0) return null;
-  if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
-    return <ReasoningTraceContent entries={nonEmptyEntries} />;
+  if (groupedEntries.length === 0) return null;
+  if (
+    isExpandedToolGroup &&
+    groupedEntries.every(
+      (entry) =>
+        entry.itemType === "reasoning" &&
+        (entry.detail?.trim() ||
+          (entry.projectedItem?.item.type === "reasoning" &&
+            entry.projectedItem.item.textOmitted === true)),
+    )
+  ) {
+    return <ReasoningTraceContent entries={groupedEntries} />;
   }
   if (isExpandedToolGroup) {
     return (
       <ExpandedWorkGroupEntries
         key={`${routeThreadKey}:${anchorKey}`}
         anchorKey={anchorKey}
-        entries={nonEmptyEntries}
+        entries={groupedEntries}
         groupedEntries={groupedEntries}
         workspaceRoot={workspaceRoot}
       />
@@ -102,7 +106,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 
   return (
     <section aria-label={gt`Activity`}>
-      {nonEmptyEntries.map((workEntry) => (
+      {groupedEntries.map((workEntry) => (
         <SimpleWorkEntryRow
           key={workEntry.id}
           workEntry={workEntry}

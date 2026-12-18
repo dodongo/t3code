@@ -289,16 +289,22 @@ it.live.skipIf(process.env.T3_TEST_CODEX_STACK !== "1")(
                   status: "completed",
                   arguments: JSON.stringify({ code }),
                 };
+          const responseItems =
+            prompt === mainPrompt && !output
+              ? [{ type: "reasoning", id: "rs_empty", summary: [] }, item]
+              : [item];
           res.writeHead(200, { "Content-Type": "text/event-stream" });
           for (const event of [
-            { type: "response.output_item.added", output_index: 0, item },
-            { type: "response.output_item.done", output_index: 0, item },
+            ...responseItems.flatMap((item, output_index) => [
+              { type: "response.output_item.added", output_index, item },
+              { type: "response.output_item.done", output_index, item },
+            ]),
             {
               type: "response.completed",
               response: {
                 id: `resp_fixture_${requests.length}`,
                 status: "completed",
-                output: [item],
+                output: responseItems,
               },
             },
           ]) {
@@ -633,6 +639,12 @@ skip_host_skill_discovery = true
             { server: "codemode", tool: "codemode", arguments: { code }, status: "completed" },
           ]);
           expect(upstreamItems.filter((item) => item?.type === "commandExecution")).toEqual([]);
+          expect(upstreamItems.filter((item) => item?.type === "reasoning")).toMatchObject([
+            { summary: [], content: [] },
+          ]);
+          expect(items.filter((item) => item.type === "reasoning")).toMatchObject([
+            { status: "completed", streaming: false, text: "" },
+          ]);
           expect(requests).toHaveLength(2);
           expect(scopedCalls).toEqual([
             { authorization: authorizationHeader, name: "t3_task_time", arguments: {} },

@@ -4970,20 +4970,26 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           item: { id: string; summary?: ReadonlyArray<string>; content?: ReadonlyArray<string> },
         ) {
           for (const stream of ["summary", "content"] as const) {
-            for (const [index] of (item[stream] ?? []).entries()) {
-              reasoningPartKey(turnId, item.id, stream, index);
+            for (const [index, text] of (item[stream] ?? []).entries()) {
+              if (text.trim()) reasoningPartKey(turnId, item.id, stream, index);
             }
           }
+          let hasPart = false;
           for (const [key, part] of reasoningParts) {
             if (part.turnId !== turnId || part.nativeItemId !== item.id) continue;
+            hasPart = true;
             const finalText = item[part.stream]?.[part.index];
             yield* reasoningDeltas.complete({
               turnId,
               itemId: key,
-              ...(finalText ? { finalText } : {}),
-              emitEmpty: false,
+              ...(finalText?.trim() ? { finalText } : {}),
             });
             reasoningParts.delete(key);
+          }
+          if (!hasPart) {
+            const itemId = reasoningPartKey(turnId, item.id, "summary", 0);
+            yield* reasoningDeltas.complete({ turnId, itemId });
+            reasoningParts.delete(itemId);
           }
         });
 

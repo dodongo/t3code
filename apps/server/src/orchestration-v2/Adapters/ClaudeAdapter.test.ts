@@ -5283,6 +5283,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             messageId: id,
             content: [{ type: "thinking", thinking, signature: "secret-signature" }],
           });
+        const firstSnapshot = thoughtSnapshot("thought-message", "Authoritative first thought");
         yield* h.claude.emitAll([
           F.streamDelta({ type: "message_start", message: { id: "thought-message" } }),
           F.streamDelta({
@@ -5306,8 +5307,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             delta: { type: "signature_delta", signature: "secret-signature" },
           }),
           F.streamDelta({ type: "content_block_stop", index: 2 }),
-          thoughtSnapshot("thought-message", "Authoritative first thought"),
-          thoughtSnapshot("thought-message", "Authoritative first thought"),
+          firstSnapshot,
+          firstSnapshot,
           F.streamDelta({
             type: "content_block_start",
             index: 4,
@@ -5316,7 +5317,19 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           F.streamDelta({ type: "content_block_stop", index: 4 }),
           thoughtSnapshot("thought-message", ""),
           thoughtSnapshot("completion-only", "Completion only"),
-          thoughtSnapshot("redacted", ""),
+          thoughtSnapshot("no-text", ""),
+          F.assistantText("", {
+            messageId: "redacted",
+            content: [{ type: "redacted_thinking", data: "private-payload" }],
+          }),
+          F.streamDelta({ type: "message_start", message: { id: "late-summary" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          thoughtSnapshot("late-summary", "Arrived later"),
           F.streamDelta(
             { type: "message_start", message: { id: "child-message" } },
             { parentToolUseId: "child-tool" },
@@ -5349,17 +5362,26 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const reasoning = h.harness.turnItems().filter((i) => i.type === "reasoning");
         assert.deepEqual(
           reasoning.map((i) => i.text),
-          ["Authoritative first thought", "Second thought", "Completion only", "Partial thought"],
+          [
+            "Authoritative first thought",
+            "Second thought",
+            "Completion only",
+            "",
+            "",
+            "Arrived later",
+            "Partial thought",
+          ],
         );
-        assert.equal(new Set(reasoning.map((i) => i.ordinal)).size, 4);
+        assert.equal(new Set(reasoning.map((i) => i.ordinal)).size, 7);
         assert.deepEqual(
           reasoning.map((i) => i.status),
-          ["completed", "completed", "completed", status],
+          ["completed", "completed", "completed", "completed", "completed", "completed", status],
         );
         for (const item of reasoning) {
           assert.isFalse(item.streaming);
           assert.isNotNull(item.completedAt);
           assert.notInclude(item.text, "secret-signature");
+          assert.notInclude(item.text, "private-payload");
         }
         assert.isEmpty(
           h.harness.eventsOf("message.updated").filter((e) => e.message.role === "assistant"),

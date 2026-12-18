@@ -1564,6 +1564,21 @@ describe("AcpAdapter", () => {
 
   it.effect.each([
     {
+      label: "an empty thought remains visible and a later summary replaces the next marker",
+      steps: [
+        u.thought("", "no-summary"),
+        u.msg("Worked", "answer"),
+        u.thought("", "late"),
+        { advance: "1 second" as const },
+        u.thought("Summary", "late"),
+      ],
+      expected: [
+        ["reasoning", ""],
+        ["assistant_message", "Worked"],
+        ["reasoning", "Summary"],
+      ],
+    },
+    {
       label: "a thought with its own id interrupts a named assistant message",
       steps: [
         u.msg("First. ", "answer"),

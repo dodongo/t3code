@@ -1686,7 +1686,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           item.completed = true;
           if (text !== undefined && text.length > 0) item.text = text;
           // A block that was shown and then started again empty still replaces what it showed.
-          return item.text.trim().length === 0 && !item.published
+          return item.kind === "assistant_message" &&
+            item.text.trim().length === 0 &&
+            !item.published
             ? Effect.void
             : emitStreamItem(turn, item, false);
         });

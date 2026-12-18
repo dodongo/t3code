@@ -172,7 +172,10 @@ export function workEntryDisplayLabel(
   if (entry.itemType === "system_notice") return entry.label;
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     const thought = entry.detail?.trim().replace(/\s+/g, " ");
-    return thought || entry.label;
+    if (thought || entry.itemType !== "reasoning") return thought || entry.label;
+    return entry.toolLifecycleStatus === "inProgress"
+      ? resolve(msg("Thinking"))
+      : resolve(msg("Thought"));
   }
   const toolPresentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (toolPresentation) return toolPresentation.displayName;
@@ -314,13 +317,7 @@ export function workEntryIsVisibleInGroup(
   entry: WorkLogEntry,
   expandedToolGroupEntry = false,
 ): boolean {
-  if (entry.itemType === "reasoning") {
-    return Boolean(
-      entry.detail?.trim() ||
-      (entry.projectedItem?.item.type === "reasoning" &&
-        entry.projectedItem.item.textOmitted === true),
-    );
-  }
+  if (entry.itemType === "reasoning") return true;
   return (
     (expandedToolGroupEntry &&
       (entry.toolLifecycleStatus === "inProgress" ||
