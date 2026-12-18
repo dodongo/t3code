@@ -3967,12 +3967,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
               return moves.length === 2;
             }),
         },
-      }).pipe(
-        Effect.provideService(ForkHooks, {
-          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          codemodeTasks: yield* makeCodemodeTasks,
-        }),
-      );
+      });
+      assert.isTrue(h.harness.session.supportsSteerReceipts);
       const turn = yield* h.startTurn("Run the slow curl in the foreground.");
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
@@ -4020,10 +4016,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           runId: turn.runId,
           providerThread: turn.providerThread,
           providerTurnId: h.lastProviderTurn().id,
+          requireSteerReceipt: true,
           message: {
-            messageId: MessageId.make(
-              `codemode:${turn.providerThread.providerSessionId}:codemode-00000000-0000-0000-0000-000000000001`,
-            ),
+            messageId: MessageId.make("receipt-required"),
             createdBy: "agent",
             creationSource: "server",
             text: "raw task output",

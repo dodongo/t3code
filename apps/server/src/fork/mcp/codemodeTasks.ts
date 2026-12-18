@@ -15,7 +15,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import {
+  collectAssistantCitations,
+  expandAssistantCitationsForProvider,
+} from "@t3tools/shared/assistantCitations";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -369,11 +372,17 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         ),
       );
   };
-  const messageSession = (
+  const resultSession = (
     id: MessageId,
-    message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">,
+    message: Pick<
+      OrchestrationV2ConversationMessage,
+      "createdBy" | "creationSource" | "notification"
+    >,
   ) => {
     if (
+      message.notification?.source.kind !== "background_task" ||
+      message.notification.sourceRunId === undefined ||
+      (message.notification.outcome !== "completed" && message.notification.outcome !== "failed") ||
       message.createdBy !== "agent" ||
       message.creationSource !== "server" ||
       !id.startsWith("codemode:")
@@ -383,25 +392,13 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     if (end > "codemode:".length && isTaskId(id.slice(end + 1)))
       return id.slice("codemode:".length, end);
   };
-  const resultSession = (
-    id: MessageId,
-    message: Pick<
-      OrchestrationV2ConversationMessage,
-      "createdBy" | "creationSource" | "notification"
-    >,
-  ) =>
-    message.notification?.source.kind === "background_task" &&
-    message.notification.sourceRunId !== undefined &&
-    (message.notification.outcome === "completed" || message.notification.outcome === "failed")
-      ? messageSession(id, message)
-      : undefined;
   const unreadResults = Effect.fn("CodemodeTasks.unreadResults")(function* (
     threadId: ThreadId,
     pending: ReadonlyArray<OrchestrationV2TurnItem>,
     projections: Services["projections"],
     ids: Services["ids"],
   ) {
-    const results = new Map<TurnItemId, MessageId>();
+    const results = new Map<TurnItemId, OrchestrationV2ConversationMessage>();
     const runIds = pending.flatMap((item) =>
       item.type === "notification" && item.source.kind === "background_task" && item.runId !== null
         ? [item.runId]
@@ -409,15 +406,38 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     );
     if (runIds.length === 0) return results;
     const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
-      messageRunIds: runIds,
+      messageRunIds: [...new Set(runIds)],
+      messageRoles: ["user"],
     });
     for (const message of messages) {
       if (resultSession(message.id, message) !== undefined) {
-        results.set(ids.derive.userTurnItem({ messageId: message.id }), message.id);
+        results.set(ids.derive.userTurnItem({ messageId: message.id }), message);
       }
     }
     return results;
   });
+  const resultQueuePosition = (
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+    messageId: MessageId,
+    afterRunOrdinal: number,
+    order: ReadonlyMap<MessageId, number> | undefined,
+  ) => {
+    const noticeIds = new Set(
+      projection.messages.flatMap((message) =>
+        message.notification !== undefined && message.delegatedCompletion === undefined
+          ? [message.id]
+          : [],
+      ),
+    );
+    const index = order?.get(messageId) ?? -1;
+    const next = queuedRunsInDeliveryOrder(projection).find(
+      (run) =>
+        run.ordinal > afterRunOrdinal &&
+        noticeIds.has(run.userMessageId) &&
+        (order?.get(run.userMessageId) ?? Infinity) > index,
+    );
+    return next?.queuePosition ?? next?.ordinal;
+  };
   const batchQueuedResults = (
     projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
     first: OrchestrationV2Run,
@@ -431,7 +451,8 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     const [next, ...rest] = queuedRunsInDeliveryOrder(projection);
     if (next?.id !== first.id) return;
     const absorbed: OrchestrationV2Run[] = [];
-    let text = head.text;
+    const parts = [head.text];
+    let length = expandAssistantCitationsForProvider(head.text).length;
     let failures = head.notification.outcome === "failed" ? 1 : 0;
     for (const run of rest) {
       const message = messages.get(run.userMessageId);
@@ -445,17 +466,22 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         message.followsThreadSelection !== head.followsThreadSelection
       )
         break;
-      const combined = `${text}\n\n${message.text}`;
-      if (expandAssistantCitationsForProvider(combined).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS)
+      parts.push(message.text);
+      length =
+        collectAssistantCitations(message.text).length === 0
+          ? length + 2 + message.text.length
+          : expandAssistantCitationsForProvider(parts.join("\n\n")).length;
+      if (length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+        parts.pop();
         break;
-      text = combined;
+      }
       if (message.notification.outcome === "failed") failures++;
       absorbed.push(run);
     }
     if (!absorbed.length) return;
     const message: OrchestrationV2ConversationMessage = {
       ...head,
-      text,
+      text: parts.join("\n\n"),
       notification: {
         ...head.notification,
         outcome: failures ? "failed" : "completed",
@@ -471,9 +497,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     pendingForSession,
     stop,
     bind,
-    messageSession,
     resultSession,
     unreadResults,
+    resultQueuePosition,
     batchQueuedResults,
   };
 });

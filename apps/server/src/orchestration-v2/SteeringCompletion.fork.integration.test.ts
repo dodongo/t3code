@@ -69,6 +69,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]> = [],
   needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"],
+  supportsSteerReceipts = false,
 ) {
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* ProviderReplayHarness.emptyWorkspace;
@@ -162,6 +163,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn,
           compactThread: startTurn,
+          ...(supportsSteerReceipts ? { supportsSteerReceipts: true as const } : {}),
           steerTurn: (turn) =>
             Effect.sync(() => {
               steered.push(turn.message.text);
@@ -752,15 +754,18 @@ it.effect.each([
   "unread",
   "stopped",
   "not steerable",
+  "no receipts",
   "lost race",
   "partial",
   "recovery",
   "other session",
   "input limit",
   "different source",
+  "queued during completion",
 ] as const)("delivers Codemode results without extra turns when %s", (mode) =>
   Effect.gen(function* () {
     const boundary = mode === "input limit" || mode === "different source";
+    const receipts: boolean[] = [];
     const { layer, startFirstTurn, started, steered, interrupted, events } =
       yield* nextTurnSelectionHarness(
         "codemode-results",
@@ -769,8 +774,9 @@ it.effect.each([
         Effect.void,
         true,
         undefined,
-        (turn) =>
-          mode === "lost race"
+        (turn) => {
+          receipts.push(turn.requireSteerReceipt === true);
+          return mode === "lost race"
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterSteerRunError({
                   driver,
@@ -779,7 +785,11 @@ it.effect.each([
                   cause: "turn ended before the adapter received the steer",
                 }),
               )
-            : Effect.void,
+            : Effect.void;
+        },
+        [],
+        undefined,
+        mode !== "no receipts",
       );
     const hooks = Layer.effect(
       ForkHooks,
@@ -794,7 +804,8 @@ it.effect.each([
       const sourceRunId = started[0]!.runId;
       const session =
         mode === "other session" ? "different" : started[0]!.providerThread.providerSessionId;
-      const queued = boundary || mode === "not steerable" || mode === "other session";
+      const queued =
+        boundary || mode === "not steerable" || mode === "other session" || mode === "no receipts";
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(predicate),
@@ -823,8 +834,8 @@ it.effect.each([
           },
         };
       });
-      for (const result of results) {
-        yield* orchestrator.dispatch({
+      const send = (result: (typeof results)[number]) =>
+        orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`provider-continuation:${result.messageId}`),
           threadId,
@@ -834,11 +845,16 @@ it.effect.each([
           createdBy: "agent",
           creationSource: "server",
         });
-      }
+      const beforeEnd = mode === "queued during completion" ? results.slice(0, 2) : results;
+      for (const result of beforeEnd) yield* send(result);
       yield* worker.drain();
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const texts = results.map((result) => result.text);
-      assert.deepEqual(steered, queued ? [] : texts);
+      assert.deepEqual(steered, queued ? [] : texts.slice(0, beforeEnd.length));
+      assert.deepEqual(
+        receipts,
+        steered.map(() => true),
+      );
       assert.deepEqual(interrupted, []);
       const turn = projection.providerTurns[0]!;
       if (!queued) {
@@ -847,7 +863,7 @@ it.effect.each([
           projection.turnItems.flatMap((item) =>
             item.type === "notification" ? [[item.outcome, item.status]] : [],
           ),
-          outcomes.map((outcome) => [outcome, "pending"]),
+          beforeEnd.map(({ notification }) => [notification.outcome, "pending"]),
         );
       }
       if (mode === "read" || mode === "partial" || mode === "recovery") {
@@ -901,10 +917,14 @@ it.effect.each([
       const replay =
         mode !== "read" && mode !== "recovery" && !queued
           ? yield* watch(
+              (event) => event.type === "run.updated" && event.payload.status === "starting",
+            )
+          : null;
+      const closed =
+        mode === "queued during completion"
+          ? yield* watch(
               (event) =>
-                event.type === "run.updated" &&
-                event.payload.userMessageId === results[mode === "partial" ? 1 : 0]!.messageId &&
-                event.payload.status === "starting",
+                event.type === "provider-turn.updated" && event.payload.status === "completed",
             )
           : null;
       yield* Queue.offer(events, {
@@ -912,6 +932,15 @@ it.effect.each([
         driver,
         providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
       });
+      if (closed !== null) {
+        yield* Fiber.join(closed);
+        yield* send(results[2]!);
+        const mixed = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          mixed.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+          [results[2]!.messageId],
+        );
+      }
       yield* Queue.offer(events, {
         type: "turn.terminal",
         driver,
@@ -985,13 +1014,13 @@ it.effect.each([
         );
         return;
       }
-      assert.isTrue(
-        after.turnItems.some(
-          (item) =>
-            item.type === "notification" &&
-            item.runId === started[1]!.runId &&
-            item.outcome === "failed",
+      assert.deepEqual(
+        after.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "notification" && item.runId !== sourceRunId
+            ? [[item.runId, item.outcome]]
+            : [],
         ),
+        [[started[1]!.runId, "failed"]],
       );
     }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));
   }),

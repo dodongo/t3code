@@ -16745,14 +16745,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Register before offering: Claude can start the steer and end the turn before offer returns.
             const messageId = turnInput.message.messageId;
-            const codemodeResult =
-              codemodeTasks?.messageSession(messageId, turnInput.message) !== undefined;
             currentTurn.steerUuids.add(steerUuid);
             currentTurn.pendingSteers.set(steerUuid, {
               messageId,
               replayed: false,
               message: userMessage,
-              resendText: codemodeResult ? undefined : turnInput.message.text,
+              resendText: turnInput.requireSteerReceipt ? undefined : turnInput.message.text,
               liveQuery: existing,
               pdfReservation,
               appContextOffered,
@@ -16770,7 +16768,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ).pipe(
               Effect.onError(() =>
-                currentTurn.pendingSteers.delete(steerUuid) && !codemodeResult
+                currentTurn.pendingSteers.delete(steerUuid) && !turnInput.requireSteerReceipt
                   ? emitSteerStatus(currentTurn, messageId, "completed")
                   : Effect.void,
               ),
@@ -17508,6 +17506,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 enabled ? autoCompactThresholds.get(nativeThreadId) : undefined,
               ),
             ),
+          supportsSteerReceipts: true,
           steerTurn,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
