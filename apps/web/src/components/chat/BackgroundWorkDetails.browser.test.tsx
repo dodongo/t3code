@@ -2,10 +2,12 @@ import "~/index.css";
 import {
   EnvironmentId,
   NodeId,
+  RunId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2PendingBackgroundTask,
 } from "@t3tools/contracts";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
@@ -36,12 +38,44 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
   };
 });
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
 it("offers to open a subagent running in a linked environment", async () => {
+  using _timers = fakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-09T00:00:15Z"));
   const remoteItemId = TurnItemId.make("subagent-item-1");
+  const runId = RunId.make("current-run");
+  const remoteItem = {
+    id: remoteItemId,
+    threadId: ThreadId.make("parent"),
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "running",
+    title: "Implement Anzen",
+    startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+    type: "subagent",
+    subagentId: NodeId.make("subagent-1"),
+    origin: "app_owned",
+    driver: ProviderDriverKind.make("remote"),
+    providerInstanceId: ProviderInstanceId.make("remote"),
+    childThreadId: null,
+    remoteChild: {
+      environmentId: EnvironmentId.make("boat"),
+      threadId: ThreadId.make("remote-child"),
+      label: "Boat",
+    },
+    prompt: "",
+    result: null,
+  } as const;
   await using screen = await render(
     <ThreadNow
       attention={null}
@@ -52,41 +86,19 @@ it("offers to open a subagent running in a linked environment", async () => {
           threadId: ThreadId.make("parent"),
           tasks: [
             {
-              taskId: "remote-task",
-              itemId: remoteItemId,
+              taskId: "subagent-1",
+              runId,
               kind: "subagent",
               description: "Implement Anzen",
             },
           ],
           turnItems: [
+            remoteItem,
             {
-              id: remoteItemId,
-              threadId: ThreadId.make("parent"),
-              runId: null,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              status: "running",
-              title: "Implement Anzen",
-              startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-              completedAt: null,
-              updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-              type: "subagent",
-              subagentId: NodeId.make("subagent-1"),
-              origin: "app_owned",
-              driver: ProviderDriverKind.make("remote"),
-              providerInstanceId: ProviderInstanceId.make("remote"),
-              childThreadId: null,
-              remoteChild: {
-                environmentId: EnvironmentId.make("boat"),
-                threadId: ThreadId.make("remote-child"),
-                label: "Boat",
-              },
-              prompt: "",
-              result: null,
+              ...remoteItem,
+              id: TurnItemId.make("previous-item"),
+              runId: RunId.make("previous-run"),
+              startedAt: DateTime.makeUnsafe("2026-11-08T23:58:00Z"),
             },
           ],
           stopDisabled: false,
@@ -97,11 +109,13 @@ it("offers to open a subagent running in a linked environment", async () => {
       }
     />,
   );
+  await expect.element(page.getByText("15s", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const details = page.getByRole("region", { name: "Background work" });
   await expect.element(details.getByRole("heading", { name: "Subagents" })).toBeVisible();
   const agent = details.getByRole("button", { name: "Open subagent: Implement Anzen" });
   await expect.element(agent.getByText("Running")).toBeVisible();
+  await expect.element(agent.getByText("15s", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Hide", exact: true }).click();
   await expect.element(details).not.toBeInTheDocument();
 });
@@ -181,18 +195,32 @@ it("offers Details for a task the line already shows only when the line is cut o
   await expect.element(page.getByText("Command output stream")).toBeVisible();
 });
 
-it("labels codemode work by its script and shows the whole script in details", async () => {
+it("shows codemode elapsed time and places actions on the line or in grouped Details", async () => {
+  using _timers = fakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-09T00:00:15Z"));
   const script = 'const r = await tools.bash({ command: "git status" });\nreturn r.output;';
   const task = {
     taskId: "k9pai4iac",
     nativeItemId: "toolu_1",
     kind: "background_task" as const,
-    startedAt: DateTime.makeUnsafe(Date.now() - 10_000),
+    startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
     canStop: true as const,
     description: 'const r = await tools.bash({ command: "git status" }); return r.output;',
   };
-  const renderTaskAction = vi.fn((_task: unknown) => <button type="button">Cancel script</button>);
-  await using screen = await render(
+  const child = {
+    taskId: "child-task",
+    kind: "subagent" as const,
+    childThreadId: ThreadId.make("child"),
+    description: "Review changes",
+  };
+  const onOpenThread = vi.fn();
+  const onTaskAction = vi.fn();
+  const renderTaskAction = vi.fn((pending: OrchestrationV2PendingBackgroundTask) => (
+    <button type="button" onClick={() => onTaskAction(pending)}>
+      {pending.kind === "subagent" ? "Cancel child" : "Cancel script"}
+    </button>
+  ));
+  const view = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => (
     <ThreadNow
       attention={null}
       goal={null}
@@ -200,7 +228,7 @@ it("labels codemode work by its script and shows the whole script in details", a
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make("thread"),
-          tasks: [task],
+          tasks,
           renderTaskAction,
           turnItems: [
             {
@@ -219,7 +247,7 @@ it("labels codemode work by its script and shows the whole script in details", a
               ordinal: 1,
               status: "completed",
               title: "Codemode",
-              startedAt: null,
+              startedAt: DateTime.makeUnsafe("2026-11-08T23:58:00Z"),
               completedAt: null,
               updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
               type: "dynamic_tool" as const,
@@ -231,12 +259,13 @@ it("labels codemode work by its script and shows the whole script in details", a
           stopDisabled: false,
           stopping: false,
           onStop: async () => undefined,
-          onOpenThread: () => undefined,
+          onOpenThread,
         }).background
       }
-    />,
+    />
   );
-  await expect.element(page.getByText(/^1[0-9]s$/)).toBeVisible();
+  await using screen = await render(view([task]));
+  await expect.element(page.getByText("15s", { exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Cancel script" })).toBeVisible();
   expect(renderTaskAction.mock.calls[0]?.[0]).toBe(task);
   await expect
@@ -246,10 +275,76 @@ it("labels codemode work by its script and shows the whole script in details", a
       ),
     )
     .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Stop", exact: true }))
+    .not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const tasks = page
     .getByRole("region", { name: "Background work" })
     .getByRole("region", { name: "Tasks" });
   await expect.element(tasks.getByText("Codemode", { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(tasks.element().textContent).toContain(script));
+  await expect.element(tasks.getByText("15s", { exact: true })).toBeVisible();
+  await expect
+    .element(tasks.getByRole("button", { name: "Cancel script" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Hide", exact: true }).click();
+
+  renderTaskAction.mockClear();
+  await screen.rerender(view([task, child]));
+  expect(renderTaskAction).not.toHaveBeenCalled();
+  await expect
+    .element(page.getByRole("button", { name: "Stop", exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Cancel script" })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  const childLink = details.getByRole("button", { name: /Review changes/ });
+  await childLink.click();
+  expect(onOpenThread.mock.calls[0]?.[0]).toBe(child.childThreadId);
+  await expect
+    .element(childLink.getByRole("button", { name: "Cancel child" }))
+    .not.toBeInTheDocument();
+  await details.getByRole("button", { name: "Cancel child" }).click();
+  await details.getByRole("button", { name: "Cancel script" }).click();
+  expect(onTaskAction.mock.calls[0]?.[0]).toBe(child);
+  expect(onTaskAction.mock.calls[1]?.[0]).toBe(task);
+  expect(tasks.element().textContent).toContain(script);
+});
+
+it("places single-task actions on both the user-action and background lines", async () => {
+  const waiting = {
+    taskId: "login",
+    description: "Sign in",
+    kind: "background_task" as const,
+    needsUserAction: true as const,
+    startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+  };
+  const running = { taskId: "build", description: "Build app", kind: "command" as const };
+  const renderTaskAction = vi.fn((task: OrchestrationV2PendingBackgroundTask) => (
+    <button type="button">Cancel {task.description}</button>
+  ));
+  const { userAction, background } = backgroundWorkNowItems({
+    environmentId: EnvironmentId.make("test"),
+    threadId: ThreadId.make("thread"),
+    tasks: [waiting, running],
+    turnItems: [],
+    renderTaskAction,
+    stopDisabled: false,
+    stopping: false,
+    onStop: async () => undefined,
+    onOpenThread: () => undefined,
+  });
+  await using screen = await render(
+    <ThreadNow attention={userAction} work={background} goal={null} />,
+  );
+  const attention = screen.getByRole("alert");
+  await expect.element(attention.getByText(/^Waiting on you/)).toBeVisible();
+  await expect.element(attention.getByRole("button", { name: "Cancel Sign in" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Cancel Build app" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Stop", exact: true }))
+    .not.toBeInTheDocument();
+  expect(renderTaskAction.mock.calls[0]?.[0]).toBe(waiting);
+  expect(renderTaskAction.mock.calls[1]?.[0]).toBe(running);
 });

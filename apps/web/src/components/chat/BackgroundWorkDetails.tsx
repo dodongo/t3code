@@ -16,7 +16,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
-import { useId, useState, type ComponentProps } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -43,7 +43,28 @@ interface BackgroundWorkCommonProps {
 }
 
 export interface BackgroundWorkDetailsProps extends BackgroundWorkCommonProps {
+  readonly renderTaskAction?:
+    | ((task: OrchestrationV2PendingBackgroundTask) => ReactNode)
+    | undefined;
   readonly onOpenThread: ComponentProps<typeof SubagentTurnItemLink>["onOpenThread"];
+}
+
+export function backgroundWorkTurnItem(
+  task: OrchestrationV2PendingBackgroundTask,
+  items: ThreadStructure["turnItems"],
+) {
+  const key = task.nativeItemId ?? task.taskId;
+  return items.findLast(
+    (item) =>
+      (task.runId === undefined || item.runId === task.runId) &&
+      (task.itemId !== undefined
+        ? item.id === task.itemId
+        : item.id === key ||
+          item.nativeItemRef?.nativeId === key ||
+          (task.kind === "subagent" &&
+            item.type === "subagent" &&
+            item.subagentId === task.taskId)),
+  );
 }
 
 function buildBackgroundSections(
@@ -70,16 +91,7 @@ function buildBackgroundSections(
   return tasks
     .filter((task) => !isPullRequestWatchTask(task))
     .map((task) => {
-      const itemKey = task.nativeItemId ?? task.taskId;
-      const item = turnItems.findLast((candidate) =>
-        task.itemId === undefined
-          ? candidate.id === itemKey ||
-            candidate.nativeItemRef?.nativeId === itemKey ||
-            (task.kind === "subagent" &&
-              candidate.type === "subagent" &&
-              candidate.subagentId === task.taskId)
-          : candidate.id === task.itemId,
-      );
+      const item = backgroundWorkTurnItem(task, turnItems);
       const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
       const description = task.description?.trim();
       const describedApart = !!description && description !== command?.trim();
@@ -307,9 +319,17 @@ function BackgroundWorkDetailsContent(
                     }}
                   />
                 );
+                const taskAction = props.renderTaskAction?.(task);
                 return (
                   <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
-                    {row}
+                    {taskAction == null ? (
+                      row
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <div className="min-w-0 flex-1">{row}</div>
+                        {taskAction}
+                      </div>
+                    )}
                   </BackgroundWorkBranchRow>
                 );
               })}
@@ -324,24 +344,35 @@ function BackgroundWorkDetailsContent(
               {other.map(
                 ({ task, title, command, script, commandAsTitle, outputItemId, item }, index) => {
                   const isLast = index === other.length - 1 && watches.length === 0;
+                  const taskStart = task.kind === "background_task" ? task.startedAt : undefined;
+                  const startedAt = taskStart ?? item?.startedAt;
+                  const waiting =
+                    task.needsUserAction ||
+                    (!taskStart &&
+                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task])));
                   const status = (
                     <BackgroundWorkStatus
                       label={
-                        (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
+                        waiting
                           ? gt({ context: "status of background work" })`Waiting`
                           : gt({ context: "status of background work" })`Running`
                       }
                       timing={
-                        item?.startedAt
+                        startedAt
                           ? {
-                              status: item.status,
-                              startedAt: DateTime.formatIso(item.startedAt),
+                              status: task.needsUserAction
+                                ? "waiting"
+                                : taskStart
+                                  ? "running"
+                                  : (item?.status ?? "running"),
+                              startedAt: DateTime.formatIso(startedAt),
                               completedAt: null,
                             }
                           : null
                       }
                     />
                   );
+                  const taskAction = props.renderTaskAction?.(task);
                   return (
                     <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
                       <div className="space-y-1 px-1.5 py-0.5 text-xs">
@@ -351,6 +382,7 @@ function BackgroundWorkDetailsContent(
                               {title}
                             </span>
                             {status}
+                            {taskAction}
                           </div>
                         ) : null}
                         {script ? (
@@ -361,7 +393,14 @@ function BackgroundWorkDetailsContent(
                         {command || outputItemId ? (
                           <ShellCommandBlock
                             command={command && commandDisplayText(command)}
-                            status={commandAsTitle ? status : null}
+                            status={
+                              commandAsTitle ? (
+                                <>
+                                  {status}
+                                  {taskAction}
+                                </>
+                              ) : null
+                            }
                           >
                             {outputItemId ? (
                               <CommandOutputPanel
@@ -383,6 +422,18 @@ function BackgroundWorkDetailsContent(
           {watches.length > 0 ? (
             <div className="ps-6">
               <WatchedPullRequests threadRef={parentRef} tasks={watches} />
+              {watches.map((task) => {
+                const action = props.renderTaskAction?.(task);
+                return action == null ? null : (
+                  <div
+                    key={task.taskId}
+                    className="flex items-center justify-between gap-2 px-2 text-xs"
+                  >
+                    {task.description}
+                    {action}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </div>
