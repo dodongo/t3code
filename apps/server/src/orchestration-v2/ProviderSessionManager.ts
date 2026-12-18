@@ -4093,7 +4093,7 @@ export const layerWithOptions = (
                   Effect.forkIn(sessionScope),
                 );
               }
-              const runtime = yield* installationGate
+              const nativeRuntime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
                   adapter.openSession({
@@ -4152,6 +4152,32 @@ export const layerWithOptions = (
                     attributes: { provider: adapter.driver, operation: "open" },
                   }),
                 );
+              const { instanceId } = input.modelSelection;
+              const runtime: ProviderAdapter.ProviderAdapterSessionRuntime =
+                codemode !== undefined && (instanceId === "pi" || instanceId === "antigravity")
+                  ? {
+                      ...nativeRuntime,
+                      get providerSession() {
+                        return nativeRuntime.providerSession;
+                      },
+                      hasPendingBackgroundWork: Effect.suspend(() =>
+                        codemode.pendingForSession(input.providerSessionId)
+                          ? Effect.succeed(true)
+                          : (nativeRuntime.hasPendingBackgroundWork ?? Effect.succeed(false)),
+                      ),
+                      hasPendingBackgroundWorkForThread: (providerThread, options) =>
+                        Effect.suspend(() =>
+                          !options?.providerEventsOnly &&
+                          providerThread.appThreadId !== null &&
+                          codemode.pending(providerThread.appThreadId)
+                            ? Effect.succeed(true)
+                            : (nativeRuntime.hasPendingBackgroundWorkForThread?.(
+                                providerThread,
+                                options,
+                              ) ?? Effect.succeed(false)),
+                        ),
+                    }
+                  : nativeRuntime;
               const eventSubscribers = yield* Ref.make<ReadonlyMap<number, SessionSubscriber>>(
                 new Map(),
               );

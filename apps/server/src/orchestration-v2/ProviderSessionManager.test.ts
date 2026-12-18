@@ -40,6 +40,8 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -456,7 +458,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       input: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0],
     ) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
-    readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+    readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterSessionRuntime["hasPendingBackgroundWorkForThread"];
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
     readonly runtimeIdleTimeoutMs?: number;
@@ -533,6 +535,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             now,
             ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
           }),
+          providerInstanceId: input.modelSelection.instanceId,
           ...(options.extensionStatuses === undefined
             ? {}
             : { extensionStatuses: options.extensionStatuses }),
@@ -554,7 +557,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
         const archivedNativeThreadIds = new Set<string | null | undefined>();
         return {
-          instanceId: ProviderInstanceId.make("codex"),
+          instanceId: input.modelSelection.instanceId,
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
           ...(options.normalizeThreadLoadModelSelection === undefined
@@ -598,7 +601,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
-                hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
+                hasPendingBackgroundWorkForThread: options.hasPendingBackgroundWorkForThread,
               }),
           ensureThread: () =>
             options.createProviderThread ?? unimplemented("ensureThread unused in test"),
@@ -683,6 +686,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 });
 
 function layerTest(input: {
+  readonly instanceId?: ProviderInstanceId;
+  readonly forkHooksLayer?: Layer.Layer<ForkHooks>;
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
@@ -715,7 +720,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
-  readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
+  readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterSessionRuntime["hasPendingBackgroundWorkForThread"];
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
   readonly runtimeIdleTimeoutMs?: number;
@@ -816,6 +821,7 @@ function layerTest(input: {
       Effect.map((adapter) =>
         ProviderAdapterRegistry.layerSingle({
           ...adapter,
+          instanceId: input.instanceId ?? adapter.instanceId,
           ...(input.retired && { retired: Deferred.await(input.retired) }),
           ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
         }),
@@ -879,6 +885,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.forkHooksLayer === undefined ? [] : [input.forkHooksLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.toolCallSweepGate === undefined
@@ -1455,6 +1462,111 @@ it.effect(
         ),
       );
     }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
+it.effect.each([
+  { instance: "pi", scenario: "idle" },
+  { instance: "pi", scenario: "config" },
+  { instance: "pi", scenario: "thread probe" },
+  { instance: "antigravity", scenario: "idle" },
+  { instance: "antigravity", scenario: "config" },
+  { instance: "antigravity", scenario: "thread probe" },
+  { instance: "pi-custom", scenario: "thread probe" },
+] as const)("handles $instance Codemode leases during $scenario", ({ instance, scenario }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(ServerSettings.layerTest()),
+    );
+    const hooks = yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop));
+    const instanceId = ProviderInstanceId.make(instance);
+    const threadId = ThreadId.make("codemode-lease-owner");
+    const selection = { ...modelSelection, instanceId };
+    let lease: ProviderSessionId | undefined;
+    const nativeWork = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection: selection,
+        runtimePolicy,
+      });
+      const runtime = yield* open;
+      lease = providerSessionId;
+      if (scenario === "config") {
+        yield* settings.updateSettings({ agentConfigRevision: "codemode-lease-refresh" });
+        assert.strictEqual(yield* open, runtime);
+        lease = undefined;
+        yield* Ref.set(nativeWork, true);
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(nativeWork, false);
+        assert.notStrictEqual(yield* open, runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        return;
+      }
+      if (scenario === "idle") {
+        yield* TestClock.adjust("3 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        lease = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        return;
+      }
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const probe = runtime.hasPendingBackgroundWorkForThread!;
+      assert.equal(yield* probe(providerThread), instance !== "pi-custom");
+      assert.isFalse(
+        yield* probe({ ...providerThread, appThreadId: ThreadId.make("other-thread") }),
+      );
+      assert.isFalse(yield* probe({ ...providerThread, appThreadId: null }));
+      assert.isFalse(yield* probe(providerThread, { providerEventsOnly: true }));
+      yield* Ref.set(nativeWork, true);
+      assert.isFalse(yield* probe(providerThread, { providerEventsOnly: true }));
+      assert.isTrue(
+        yield* probe(providerThread, { providerEventsOnly: true, includeSubagents: true }),
+      );
+      lease = undefined;
+      assert.isTrue(yield* probe(providerThread, { includeSubagents: true }));
+      yield* Ref.set(nativeWork, false);
+      assert.isFalse(yield* probe(providerThread));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          instanceId,
+          idleTimeoutMs: 1000,
+          maxIdlePinMs: 0,
+          capabilities: ExclusiveCapabilities,
+          backgroundTasksEndWithProcess: true,
+          hasPendingBackgroundWork: Ref.get(nativeWork),
+          hasPendingBackgroundWorkForThread: (_thread, options) =>
+            options?.includeSubagents === true ? Ref.get(nativeWork) : Effect.succeed(false),
+          serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          forkHooksLayer: Layer.succeed(ForkHooks, {
+            ...hooks,
+            codemodeTasks: {
+              ...(yield* makeCodemodeTasks),
+              pending: (id) => lease !== undefined && id === threadId,
+              pendingForSession: (id) => lease === id,
+            },
+          }),
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>
@@ -3005,7 +3117,7 @@ it.effect.each(["runtime background work", "live request", "pending task"] as co
             state,
             idleTimeoutMs: 1000,
             hasPendingBackgroundWork: Ref.get(runtimeWork),
-            hasPendingBackgroundWorkForThread: Effect.succeed(false),
+            hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
             serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
           }),
         ),
