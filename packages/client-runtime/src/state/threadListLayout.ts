@@ -653,7 +653,7 @@ export function layoutThreadGroupSection(input: {
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
   const { statusThreads } = input;
-  let statusGroups: ReturnType<typeof threadGroups> | undefined;
+  let statusGroups: Map<string, EnvironmentThreadShell[]> | undefined;
   const outlines = threadGroupRows(threads);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
