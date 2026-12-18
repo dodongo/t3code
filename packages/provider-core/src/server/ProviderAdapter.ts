@@ -861,6 +861,7 @@ export interface ProviderAdapterSessionRuntime {
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,
+    owner?: { readonly providerThreadId: ProviderThreadId; readonly runOrdinal: number },
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */

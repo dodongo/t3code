@@ -393,6 +393,8 @@ interface IdleThreadUnload {
 }
 
 interface SessionSubscriber {
+  readonly turnKey: string | undefined;
+  deferredIdle?: Effect.Effect<void>;
   readonly queue: Queue.Queue<ProviderSessionEventSignal, Cause.Done>;
   readonly accept: ((event: ProviderAdapter.ProviderAdapterEvent) => boolean) | undefined;
 }
@@ -3070,25 +3072,28 @@ export const layerWithOptions = (
         function* (
           subscribers: LiveSessionEntry["eventSubscribers"],
           accept?: SessionSubscriber["accept"],
+          turnKey?: string,
         ): Effect.fn.Return<ProviderAdapter.ProviderAdapterEventSubscription> {
           const queue = yield* Queue.unbounded<ProviderSessionEventSignal, Cause.Done>();
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);
-            updated.set(subscriberId, { queue, accept });
+            updated.set(subscriberId, { queue, accept, turnKey });
             return updated;
           });
           const close = Ref.modify(subscribers, (current) => {
-            if (!current.has(subscriberId)) {
-              return [false, current] as const;
-            }
+            const subscriber = current.get(subscriberId);
+            if (!subscriber) return [undefined, current] as const;
             const updated = new Map(current);
             updated.delete(subscriberId);
-            return [true, updated] as const;
+            return [subscriber, updated] as const;
           }).pipe(
             Effect.flatMap((removed) =>
               removed
-                ? Queue.clear(queue).pipe(Effect.andThen(Queue.end(queue)), Effect.asVoid)
+                ? Queue.clear(queue).pipe(
+                    Effect.andThen(Queue.end(queue)),
+                    Effect.andThen(removed.deferredIdle ?? Effect.void),
+                  )
                 : Effect.void,
             ),
             // Detached so the consumer's run failure is not ordered behind release cleanup.
@@ -3131,8 +3136,12 @@ export const layerWithOptions = (
             next.delete(prepared.nativeThreadId);
             return next;
           });
-        const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
-          makeEventSubscription(eventSubscribers, accept);
+        const subscribeEvents: NonNullable<typeof runtime.subscribeEvents> = (accept, owner) =>
+          makeEventSubscription(
+            eventSubscribers,
+            accept,
+            owner && busyTurnKey(owner.providerThreadId, owner.runOrdinal),
+          );
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
             counter: providerTurnsTotal,
@@ -3811,11 +3820,22 @@ export const layerWithOptions = (
                 observeActivity(
                   entry.runtime.providerSessionId,
                   event.type === "turn.terminal"
-                    ? markIdle(
-                        entry.runtime.providerSessionId,
-                        event.providerThreadId,
-                        event.runOrdinal,
-                      )
+                    ? Effect.gen(function* () {
+                        const id = entry.runtime.providerSessionId;
+                        const idle = markIdle(id, event.providerThreadId, event.runOrdinal);
+                        const key = busyTurnKey(event.providerThreadId, event.runOrdinal);
+                        for (const subscriber of (yield* Ref.get(
+                          entry.eventSubscribers,
+                        )).values()) {
+                          if (subscriber.turnKey !== key) continue;
+                          if (event.status === "failed" && event.rejectedReasoningHistory) {
+                            subscriber.deferredIdle = observeActivity(id, idle);
+                            return;
+                          }
+                          delete subscriber.deferredIdle;
+                        }
+                        yield* idle;
+                      })
                     : metadataOnly
                       ? Effect.void
                       : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),

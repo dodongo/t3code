@@ -30,6 +30,7 @@ import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared
 import { ProjectId } from "@t3tools/contracts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import { PreviewAgentActivity } from "../src/preview/PreviewAgentActivity.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -63,6 +64,7 @@ function makeTestAdapter(input: {
   readonly modelSelection: ModelSelection;
   readonly responseByRunOrdinal: Readonly<Record<number, string>>;
   readonly responseByThreadId?: Readonly<Record<string, Readonly<Record<number, string>>>>;
+  readonly beforeInjection?: Effect.Effect<void>;
   readonly rejectReasoningHistory?: "once" | "always";
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
   readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
@@ -107,6 +109,7 @@ function makeTestAdapter(input: {
   readonly backgroundTasksEndWithProcess?: true;
   readonly backgroundWork?: Ref.Ref<boolean>;
   readonly closedSessions?: Ref.Ref<ReadonlyArray<string>>;
+  readonly sessionClosed?: Deferred.Deferred<void>;
   /** Like ACP: opening resumes the initial native id, and forcing a new thread restarts the runtime. */
   readonly runtimeStarts?: Ref.Ref<ReadonlyArray<string>>;
   // ACP cannot truncate, so its rollback answers with a fresh, empty native session.
@@ -137,6 +140,10 @@ function makeTestAdapter(input: {
             ...starts,
             sessionInput.initialNativeThreadId ?? "new",
           ]);
+        }
+        if (input.sessionClosed !== undefined) {
+          const closed = input.sessionClosed;
+          yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
         }
         if (input.closedSessions !== undefined) {
           const closedSessions = input.closedSessions;
@@ -259,6 +266,7 @@ function makeTestAdapter(input: {
                   ]).pipe(
                     Effect.andThen(
                       Effect.gen(function* () {
+                        if (input.beforeInjection) yield* input.beforeInjection;
                         if (
                           input.failInjectionOnce !== undefined &&
                           (yield* Ref.getAndSet(input.failInjectionOnce, false))
@@ -712,20 +720,34 @@ it.live("keeps recovering after the replacement session fails to open", () =>
   }),
 );
 
-it.live.each(["switch", "same model", "second rejection"] as const)(
-  "handles Codex reasoning-history rejection: %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const selection =
-        scenario === "same model"
-          ? CODEX_MODEL_SELECTION
-          : { ...CODEX_MODEL_SELECTION, model: "gpt-5.4" };
-      yield* unverifiedReplacementHarness(
-        `codex-reasoning-history:${scenario}`,
-        [
-          makeTestAdapter({
+it.live.each([
+  "switch",
+  "same model",
+  "second rejection",
+  "stop during handoff",
+  "stop during rotation",
+  "pending update",
+] as const)("handles Codex reasoning-history rejection: %s", (scenario) =>
+  Effect.gen(function* () {
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+    const paused = yield* Deferred.make<void>();
+    const pendingUpdate =
+      scenario === "pending update" || scenario === "same model" || scenario === "second rejection";
+    const sessionClosed = yield* Deferred.make<void>();
+    const superseded = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const pause = Deferred.succeed(paused, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+    const unloaded: Array<string | null | undefined> = [];
+    const selection =
+      scenario === "same model"
+        ? CODEX_MODEL_SELECTION
+        : { ...CODEX_MODEL_SELECTION, model: "gpt-5.4" };
+    yield* unverifiedReplacementHarness(
+      `codex-reasoning-history:${scenario}`,
+      [
+        {
+          ...makeTestAdapter({
             instanceId: CODEX_MODEL_SELECTION.instanceId,
             driver: ProviderDriverKind.make("codex"),
             capabilities: CodexProviderCapabilities,
@@ -733,81 +755,132 @@ it.live.each(["switch", "same model", "second rejection"] as const)(
             responseByRunOrdinal: { 1: "Answer from the original native session" },
             capturedTurns,
             injectedHistory,
+            unloadThread: ({ providerThread }) =>
+              Effect.sync(() => {
+                unloaded.push(providerThread.nativeThreadRef?.nativeId);
+              }),
+            ...(scenario === "stop during handoff" ? { beforeInjection: pause } : {}),
+            ...(scenario === "stop during rotation" ? { beforeForcedNativeThread: pause } : {}),
+            ...(pendingUpdate
+              ? {
+                  holdRunOrdinal: 2,
+                  holdFirstTurn: paused,
+                  releaseFirstTurn: resume,
+                  sessionClosed,
+                }
+              : {}),
             rejectReasoningHistory: scenario === "second rejection" ? "always" : "once",
             nativeThreadGeneration: yield* Ref.make(0),
           }),
-        ],
-        ({ orchestrator, dispatchRequest, awaitSettled }) =>
-          Effect.gen(function* () {
-            yield* dispatchRequest(1, CODEX_MODEL_SELECTION);
-            yield* awaitSettled(1);
-            assert.equal(
-              (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
-              "completed",
-            );
-            yield* dispatchRequest(2, selection);
+          ...(pendingUpdate ? { superseded: Deferred.await(superseded) } : {}),
+        },
+      ],
+      ({ orchestrator, dispatchRequest, awaitSettled }) =>
+        Effect.gen(function* () {
+          yield* dispatchRequest(1, CODEX_MODEL_SELECTION);
+          yield* awaitSettled(1);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+            "completed",
+          );
+          yield* dispatchRequest(2, selection);
+          if (pendingUpdate) {
+            yield* Deferred.await(paused);
+            yield* Deferred.succeed(superseded, undefined);
+            yield* Deferred.succeed(resume, undefined);
+          }
+          if (scenario === "stop during handoff" || scenario === "stop during rotation") {
+            yield* Deferred.await(paused);
+            const activity = yield* PreviewAgentActivity;
+            const changes = yield* activity.changes;
+            assert.isTrue(yield* activity.active(threadId));
+            yield* orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("stop-during-handoff"),
+              threadId,
+              runId: (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id,
+            });
             yield* awaitSettled(2);
-            const projection = yield* orchestrator.getThreadProjection(threadId);
+            yield* Deferred.succeed(resume, undefined);
+            yield* PubSub.take(changes).pipe(Effect.timeout("2 seconds"));
+            assert.isFalse(yield* activity.active(threadId));
             assert.equal(
-              projection.runs[1]?.status,
-              scenario === "switch" ? "completed" : "failed",
+              (yield* orchestrator.getThreadProjection(threadId)).runs[1]?.status,
+              "interrupted",
             );
-            const turns = yield* Ref.get(capturedTurns);
-            const history = yield* Ref.get(injectedHistory);
-            if (scenario === "same model") {
-              assert.lengthOf(turns, 2);
-              assert.equal(turns[0]!.nativeThreadId, turns[1]!.nativeThreadId);
-              assert.isEmpty(history);
-              return;
-            }
+            const started = yield* Ref.get(capturedTurns);
+            assert.lengthOf(started, 2);
+            assert.deepEqual(unloaded, [
+              scenario === "stop during rotation"
+                ? `codex:${threadId}:1`
+                : started[0]!.nativeThreadId,
+            ]);
+            return;
+          }
+          yield* awaitSettled(2);
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            projection.runs[1]?.status,
+            scenario === "switch" || scenario === "pending update" ? "completed" : "failed",
+          );
+          if (pendingUpdate) yield* Deferred.await(sessionClosed).pipe(Effect.timeout("2 seconds"));
+          const turns = yield* Ref.get(capturedTurns);
+          const history = yield* Ref.get(injectedHistory);
+          if (scenario === "same model") {
+            assert.lengthOf(turns, 2);
+            assert.equal(turns[0]!.nativeThreadId, turns[1]!.nativeThreadId);
+            assert.isEmpty(history);
+            return;
+          }
 
-            assert.lengthOf(turns, 3);
-            const [original, rejected, replacement] = turns;
-            assert.isString(original!.nativeThreadId);
-            assert.equal(rejected!.nativeThreadId, original!.nativeThreadId);
-            assert.isString(replacement!.nativeThreadId);
-            assert.notEqual(replacement!.nativeThreadId, rejected!.nativeThreadId);
-            assert.isAbove(replacement!.providerTurnOrdinal!, rejected!.providerTurnOrdinal!);
-            for (const attempt of [rejected!, replacement!]) {
-              assert.equal(attempt.threadId, threadId);
-              assert.deepEqual(attempt.modelSelection, selection);
-              assert.equal(attempt.text, "Request 2");
-            }
-            const serializedHistory = JSON.stringify(history);
-            assert.lengthOf(serializedHistory.match(/Request 1/g) ?? [], 1);
-            assert.lengthOf(
-              serializedHistory.match(/Answer from the original native session/g) ?? [],
-              1,
-            );
-            assert.notInclude(serializedHistory, "Request 2");
-            if (scenario === "second rejection") return;
+          assert.lengthOf(turns, 3);
+          const [original, rejected, replacement] = turns;
+          assert.isString(original!.nativeThreadId);
+          assert.equal(rejected!.nativeThreadId, original!.nativeThreadId);
+          assert.isString(replacement!.nativeThreadId);
+          assert.deepEqual(unloaded, [original!.nativeThreadId]);
+          assert.notEqual(replacement!.nativeThreadId, rejected!.nativeThreadId);
+          assert.isAbove(replacement!.providerTurnOrdinal!, rejected!.providerTurnOrdinal!);
+          for (const attempt of [rejected!, replacement!]) {
+            assert.equal(attempt.threadId, threadId);
+            assert.deepEqual(attempt.modelSelection, selection);
+            assert.equal(attempt.text, "Request 2");
+          }
+          const serializedHistory = JSON.stringify(history);
+          assert.lengthOf(serializedHistory.match(/Request 1/g) ?? [], 1);
+          assert.lengthOf(
+            serializedHistory.match(/Answer from the original native session/g) ?? [],
+            1,
+          );
+          assert.notInclude(serializedHistory, "Request 2");
+          if (scenario === "second rejection" || scenario === "pending update") return;
 
-            const activeAttempt = projection.providerTurns.find(
-              (turn) =>
-                turn.runAttemptId === projection.runs[1]!.activeAttemptId &&
-                turn.status === "completed",
-            );
-            assert.exists(activeAttempt);
-            assert.equal(
-              activeAttempt?.nativeThreadRef?.nativeId ??
-                projection.providerThreads.find(
-                  (thread) => thread.id === activeAttempt?.providerThreadId,
-                )?.nativeThreadRef?.nativeId,
-              replacement!.nativeThreadId,
-            );
+          const activeAttempt = projection.providerTurns.find(
+            (turn) =>
+              turn.runAttemptId === projection.runs[1]!.activeAttemptId &&
+              turn.status === "completed",
+          );
+          assert.exists(activeAttempt);
+          assert.equal(
+            activeAttempt?.nativeThreadRef?.nativeId ??
+              projection.providerThreads.find(
+                (thread) => thread.id === activeAttempt?.providerThreadId,
+              )?.nativeThreadRef?.nativeId,
+            replacement!.nativeThreadId,
+          );
 
-            yield* dispatchRequest(3, selection);
-            yield* awaitSettled(3);
-            assert.equal(
-              (yield* orchestrator.getThreadProjection(threadId)).runs[2]?.status,
-              "completed",
-            );
-            const subsequentTurns = yield* Ref.get(capturedTurns);
-            assert.lengthOf(subsequentTurns, 4);
-            assert.equal(subsequentTurns[3]!.nativeThreadId, replacement!.nativeThreadId);
-            assert.equal(subsequentTurns[3]!.text, "Request 3");
-            assert.deepEqual(yield* Ref.get(injectedHistory), history);
-          }),
-      );
-    }),
+          yield* dispatchRequest(3, selection);
+          yield* awaitSettled(3);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).runs[2]?.status,
+            "completed",
+          );
+          const subsequentTurns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(subsequentTurns, 4);
+          assert.equal(subsequentTurns[3]!.nativeThreadId, replacement!.nativeThreadId);
+          assert.equal(subsequentTurns[3]!.text, "Request 3");
+          assert.deepEqual(yield* Ref.get(injectedHistory), history);
+        }),
+    );
+  }),
 );

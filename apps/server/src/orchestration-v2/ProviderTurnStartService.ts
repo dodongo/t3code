@@ -1848,7 +1848,7 @@ export const layer: Layer.Layer<
         return undefined;
       });
       let effectiveHandoffs = handoffs;
-      let resumeFellBack = false;
+      let usedFreshSessionFallback = false;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -2177,7 +2177,7 @@ export const layer: Layer.Layer<
           // retry copy after it would rank older missed requests as the newest history.
           // A reused rewound handoff ends at the failed predecessor, so later runs still need it.
           const handoffs =
-            missedItems.length === 0 || (resumeFellBack && rewoundHandoff === undefined)
+            missedItems.length === 0 || (usedFreshSessionFallback && rewoundHandoff === undefined)
               ? []
               : [
                   yield* contextHandoffService.prepareProviderHandoff({
@@ -2751,7 +2751,7 @@ export const layer: Layer.Layer<
           });
           if (!recoveryWrite.committed) return undefined;
           effectiveHandoffs = withRecoveryHandoff(handoff);
-          resumeFellBack = true;
+          usedFreshSessionFallback = true;
           recoveryTurnItem = handoffTurnItem;
           return resumed.success;
         }
@@ -2901,7 +2901,7 @@ export const layer: Layer.Layer<
         });
         if (!replacementWrite.committed) return undefined;
         effectiveHandoffs = withRecoveryHandoff(handoff);
-        resumeFellBack = true;
+        usedFreshSessionFallback = true;
         recoveryTurnItem = handoffTurnItem;
         return replacement;
       });
@@ -3212,7 +3212,16 @@ export const layer: Layer.Layer<
                 }),
             persist: persistHandoff,
           });
-          if (!(yield* isCurrentAttemptInStatus("running"))) return;
+          if (!(yield* isCurrentAttemptInStatus("running"))) {
+            return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: session.driver,
+              threadId: projection.thread.id,
+              providerThreadId: targetThread.id,
+              runId: run.id,
+              refusedBeforePrompt: true,
+              cause: "The run stopped during context delivery.",
+            });
+          }
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
@@ -3366,7 +3375,7 @@ export const layer: Layer.Layer<
           error: ProviderAdapter.ProviderAdapterError | "rejected_reasoning_history",
           onReplaced: (thread: OrchestrationV2ProviderThread) => Effect.Effect<void>,
         ) {
-          if (resumeFellBack) return false;
+          if (usedFreshSessionFallback) return false;
           if (error === "rejected_reasoning_history") {
             const previous = projection.runs.findLast(
               (source) =>
@@ -3474,8 +3483,20 @@ export const layer: Layer.Layer<
               )),
             ],
           });
+          if (error === "rejected_reasoning_history" && session.unloadThread) {
+            const unused = recoveryWrite.committed ? runningProviderThread : replacement;
+            yield* session.unloadThread({ providerThread: unused }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to unload unused Codex thread", {
+                  providerThreadId: unused.id,
+                  runId,
+                  cause,
+                }),
+              ),
+            );
+          }
           if (!recoveryWrite.committed) return false;
-          resumeFellBack = true;
+          usedFreshSessionFallback = true;
           yield* onReplaced(recoveredThread);
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
