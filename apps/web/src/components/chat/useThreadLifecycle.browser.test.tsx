@@ -142,6 +142,46 @@ const review: OrchestrationV2Subagent = {
   updatedAt: DateTime.makeUnsafe(0),
 };
 
+it("stops only the single visible subagent while the parent is working", async () => {
+  setup();
+  state.switchRef = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  const parent = threadInput("parent", "main");
+  await using screen = await render(
+    <RestoreBranchHarness
+      thread={parent}
+      currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      script={null}
+      liveBackgroundTasks={[
+        {
+          taskId: review.id,
+          runId: RunId.make("run:review"),
+          kind: "subagent",
+          description: "Review",
+          childThreadId: ThreadId.make("child"),
+          detached: true,
+        },
+      ]}
+      subagents={[review]}
+    />,
+  );
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const stop = screen.getByRole("button", { name: "Stop", exact: true });
+  await expect.element(stop).toBeEnabled();
+  await stop.click();
+  expect(state.switchRef).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      threadId: parent.activeThreadId,
+      kind: "subagent",
+      taskId: review.id,
+      runId: review.runId,
+    },
+  });
+  await expect.element(screen.getByRole("button", { name: "Stopping..." })).toBeDisabled();
+});
+
 it("stops a live delegated child and a script separately and still opens the child", async () => {
   setup();
   state.switchRef = vi.fn(async () => ({ _tag: "Success", value: undefined }));
@@ -330,12 +370,12 @@ function RestoreBranchHarness(props: {
   readonly subagents?: ReadonlyArray<OrchestrationV2Subagent>;
   readonly supportsBackgroundTaskStop?: boolean;
   readonly canOperateThread?: boolean;
-  readonly script?: OrchestrationV2PendingBackgroundTask;
+  readonly script?: OrchestrationV2PendingBackgroundTask | null;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
   readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
-  const pendingBackgroundTasks = [props.script ?? script];
+  const pendingBackgroundTasks = props.script === null ? [] : [props.script ?? script];
   const lifecycle = useThreadLifecycle({
     ...props.thread,
     environmentId,
@@ -353,7 +393,7 @@ function RestoreBranchHarness(props: {
       },
     } as never,
     runtimeMode: "full-access" as never,
-    isWorking: false,
+    isWorking: props.liveBackgroundTasks !== undefined,
     subagents: props.subagents ?? [],
     pendingBackgroundTasks,
     visibleBackgroundTasks: [...pendingBackgroundTasks, ...(props.liveBackgroundTasks ?? [])],
