@@ -78,11 +78,9 @@ interface Services {
 export const makeCodemodeTasks = Effect.gen(function* () {
   const publications = yield* RcMap.make({ lookup: (_: ThreadId) => Semaphore.make(1) });
   const active = new Map<string, Task>();
+  const sessionLeases = (instance: string) => instance === "pi" || instance === "antigravity";
   const acceptsCodemode = (instance: string) =>
-    instance === "codex-stack" ||
-    instance === "claudeAgent" ||
-    instance === "pi" ||
-    instance === "antigravity";
+    instance === "codex-stack" || instance === "claudeAgent" || sessionLeases(instance);
   const isProviderTask = (task: OrchestrationV2PendingBackgroundTask) =>
     !task.taskId.startsWith("codemode-") || task.description !== "Codemode script";
   const hasProviderTasks = (thread: OrchestrationV2ProviderThread) =>
@@ -438,5 +436,14 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         ),
       );
   };
-  return { overlay, hasProviderTasks, pending, pendingForSession, stop, stopTask, bind };
+  return {
+    sessionLeases,
+    overlay,
+    hasProviderTasks,
+    pending,
+    pendingForSession,
+    stop,
+    stopTask,
+    bind,
+  };
 });

@@ -994,6 +994,7 @@ export const layerWithOptions = (
             });
             yield* mcpSessions.set({
               ...credential.config,
+              ...(codemode?.sessionLeases(providerInstanceId) ? { codemodeLeases: true } : {}),
               subagent,
               mcpProject,
               ...gatewaySignInRequiredFor(threadId),
@@ -4154,7 +4155,7 @@ export const layerWithOptions = (
                 );
               const { instanceId } = input.modelSelection;
               const runtime: ProviderAdapter.ProviderAdapterSessionRuntime =
-                codemode !== undefined && (instanceId === "pi" || instanceId === "antigravity")
+                codemode?.sessionLeases(instanceId)
                   ? {
                       ...nativeRuntime,
                       get providerSession() {

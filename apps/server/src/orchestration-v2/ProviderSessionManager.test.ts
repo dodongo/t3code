@@ -1480,6 +1480,9 @@ it.effect.each([
     );
     const hooks = yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop));
     const instanceId = ProviderInstanceId.make(instance);
+    const mcpConfigs = yield* Ref.make<
+      ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+    >([]);
     const threadId = ThreadId.make("codemode-lease-owner");
     const selection = { ...modelSelection, instanceId };
     let lease: ProviderSessionId | undefined;
@@ -1502,6 +1505,10 @@ it.effect.each([
         runtimePolicy,
       });
       const runtime = yield* open;
+      assert.equal(
+        (yield* Ref.get(mcpConfigs))[0]?.codemodeLeases,
+        instance === "pi-custom" ? undefined : true,
+      );
       lease = providerSessionId;
       if (scenario === "config") {
         yield* settings.updateSettings({ agentConfigRevision: "codemode-lease-refresh" });
@@ -1550,6 +1557,7 @@ it.effect.each([
           idleTimeoutMs: 1000,
           maxIdlePinMs: 0,
           capabilities: ExclusiveCapabilities,
+          mcpConfigs,
           backgroundTasksEndWithProcess: true,
           hasPendingBackgroundWork: Ref.get(nativeWork),
           hasPendingBackgroundWorkForThread: (_thread, options) =>

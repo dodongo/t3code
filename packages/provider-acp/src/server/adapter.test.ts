@@ -5,6 +5,26 @@ import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t3t
 import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
 
 describe("acpMcpContext", () => {
+  it("passes the lease capability with the current MCP credential", () => {
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: false,
+        codemodeLeases: true,
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    expect(context.processEnvironment?.T3_CODEMODE_LEASES).toBe("1");
+  });
+
   it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
     const endpoint = "http://127.0.0.1:3773/mcp";
     const context = acpMcpContext(
