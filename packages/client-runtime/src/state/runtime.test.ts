@@ -1,7 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { makeInMemoryStorage } from "../../testkit/FakePlatform.ts";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerConfig,
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  type UsageSummary,
   EnvironmentId,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
@@ -38,6 +46,8 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { EnvironmentServers, EMPTY_SERVER_LIFECYCLE_STATE } from "./environmentServers.ts";
+import { createServerEnvironmentAtoms } from "./server.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -2206,6 +2216,142 @@ describe("environment query lifecycle", () => {
       expect(executions).toBe(2);
 
       expect(yield* read).toBe(3);
+    }),
+  );
+
+  it.effect("refreshes the mounted budget only for usage inputs and on its polling interval", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      let budgetReads = 0;
+      let summaryReads = 0;
+      const day = UsageDay.make("2026-08-01");
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: {
+            [WS_METHODS.serverGetUsageBudget]: () =>
+              Effect.sync(() => {
+                budgetReads += 1;
+                return null;
+              }),
+            [WS_METHODS.serverGetUsageSummary]: () =>
+              Effect.sync((): UsageSummary => ({
+                contractVersion: USAGE_CONTRACT_VERSION,
+                readAt: "2026-08-01T10:00:00.000Z",
+                timeZone: "UTC",
+                sinceDay: day,
+                untilDay: day,
+                buckets: [],
+                sources: [],
+                pricing: {
+                  status: "fresh",
+                  source: "litellm",
+                  fetchedAt: "2026-08-01T09:00:00.000Z",
+                  knownModels: ++summaryReads,
+                },
+                scanDurationMs: 0,
+              })),
+          },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const storage = makeInMemoryStorage().makeLayer();
+      const runtime = Atom.runtime((get) =>
+        Layer.mergeAll(
+          get(harness.runtime.layer),
+          storage,
+          Layer.succeed(
+            EnvironmentServers,
+            EnvironmentServers.of({
+              subscription: {},
+              projection: () => Stream.succeed(Option.none()),
+              config: () => Stream.succeed(null),
+              lifecycle: () => Stream.succeed(EMPTY_SERVER_LIFECYCLE_STATE),
+              workspaceSnapshots: () => Stream.succeed([]),
+              skillMentions: () => Stream.succeed([]),
+              registrationToken: () => Effect.succeed(0),
+              recordProviderRefresh: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      const instanceId = ProviderInstanceId.make("codex");
+      const provider = {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        usageAccess: "allowed",
+      } as const;
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { [instanceId]: provider },
+        usageBudgetCommand: ["budget", "--json"],
+      };
+      const initialConfig = Atom.make({ providers: [], settings } as unknown as ServerConfig);
+      const atoms = createServerEnvironmentAtoms(runtime, {
+        initialConfigValueAtom: () => initialConfig,
+      });
+      const environmentId = QUERY_ENVIRONMENT.environmentId;
+      const budget = atoms.usageBudget({ environmentId, input: {} });
+      const summary = atoms.usageSummary({
+        environmentId,
+        input: { sinceDay: day, untilDay: day, timeZone: "UTC", resolution: "hour" },
+      });
+      const registry = AtomRegistry.make({
+        scheduleTask: (task) => {
+          let cancelled = false;
+          queueMicrotask(() => {
+            if (!cancelled) task();
+          });
+          return () => {
+            cancelled = true;
+          };
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const unmountBudget = registry.mount(budget);
+      registry.mount(summary);
+      const expectReads = (budgetCount: number, summaryCount: number) =>
+        Effect.gen(function* () {
+          yield* readEnvironmentQuery(registry, budget);
+          yield* readEnvironmentQuery(registry, summary);
+          expect([budgetReads, summaryReads]).toEqual([budgetCount, summaryCount]);
+        });
+      const changeSettings = (patch: Partial<ServerConfig["settings"]>) => {
+        const current = registry.get(initialConfig);
+        registry.set(initialConfig, { ...current, settings: { ...current.settings, ...patch } });
+      };
+
+      yield* expectReads(1, 1);
+      changeSettings({ usageBudgetCommand: ["budget", "--daily"] });
+      yield* expectReads(2, 1);
+      changeSettings({
+        providerInstances: { [instanceId]: { ...provider, usageAccess: "denied" } },
+      });
+      yield* expectReads(3, 2);
+      changeSettings({
+        providerInstances: { [instanceId]: { ...provider, usageAccess: "denied", enabled: false } },
+      });
+      yield* expectReads(4, 3);
+      const price = { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 };
+      changeSettings({ usagePriceOverrides: { a: price, b: price } });
+      yield* expectReads(5, 4);
+      changeSettings({ usageModelAliases: { a: "one", b: "two" } });
+      yield* expectReads(6, 5);
+      changeSettings({
+        ...structuredClone(registry.get(initialConfig).settings),
+        usagePriceOverrides: { b: { ...price }, a: { ...price } },
+        usageModelAliases: { b: "two", a: "one" },
+        threadGroupsEnabled: true,
+      });
+      yield* expectReads(6, 5);
+
+      vi.advanceTimersByTime(14_999);
+      yield* expectReads(6, 5);
+      vi.advanceTimersByTime(1);
+      yield* expectReads(7, 5);
+      unmountBudget();
+      yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+      vi.advanceTimersByTime(15_000);
+      expect([budgetReads, summaryReads]).toEqual([7, 5]);
     }),
   );
 

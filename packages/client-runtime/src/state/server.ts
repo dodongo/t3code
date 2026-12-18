@@ -1699,9 +1699,16 @@ export function createServerEnvironmentAtoms<R, E>(
     usageBudget: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-budget",
       tag: WS_METHODS.serverGetUsageBudget,
-      staleTimeMs: 5_000,
-      refreshIntervalMs: 5_000,
+      staleTimeMs: 15_000,
+      refreshIntervalMs: 15_000,
       idleTtlMs: 0,
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) =>
+          JSON.stringify([
+            get(usageScanSettingsAtom(environmentId)),
+            get(settingsValueAtom(environmentId))?.usageBudgetCommand ?? [],
+          ]),
+        ),
     }),
     scheduledTaskWebhookDeliveries: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:scheduled-task:webhook-deliveries",
