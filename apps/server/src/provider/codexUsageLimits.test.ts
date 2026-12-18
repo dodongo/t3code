@@ -80,6 +80,26 @@ describe("codexRateLimitsToLimits", () => {
     });
   });
 
+  it.each([
+    { limitId: "codex", planType: "enterprise", primary: null, secondary: null },
+    { planType: "enterprise" },
+  ])("reports an account without Codex rate limits as having no limits: %j", (snapshot) => {
+    expect(codexRateLimitsToLimits({ checkedAt, snapshot })).toEqual({
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "unsupported" },
+    });
+  });
+
+  it("still reports an empty read when only a model-specific allowance is present", () => {
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: { limitId: "spark", primary: { usedPercent: 3, windowDurationMins: 300 } },
+      }),
+    ).toEqual({ checkedAt, windows: [] });
+  });
+
   it("selects the main Codex allowance and leaves Spark out", () => {
     const spark = {
       limitId: "codex_bengalfox",
@@ -187,7 +207,11 @@ describe("mergeCodexRateLimits", () => {
     expect(retained).toEqual({ ...snapshot, primary: null, individualLimit });
     const cleared = mergeCodexRateLimits(retained, { individualLimit: null });
     expect(cleared).toEqual({ ...snapshot, primary: null, individualLimit: null });
-    expect(codexRateLimitsToLimits({ checkedAt, snapshot: cleared! }).windows).toEqual([]);
+    expect(codexRateLimitsToLimits({ checkedAt, snapshot: cleared! })).toEqual({
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "unsupported" },
+    });
   });
 
   it("ignores a model-specific snapshot so it cannot replace the main allowance", () => {

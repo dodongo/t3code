@@ -8,7 +8,11 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import type * as CodexErrors from "effect-codex-app-server/errors";
 
-import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  clampPercent,
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import { planUsageWindows } from "@t3tools/shared/usageLimits";
 
 interface CodexRateLimitWindow {
@@ -124,12 +128,19 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const unlimited =
+    (!snapshot.limitId || snapshot.limitId === "codex") &&
+    !snapshot.primary &&
+    !snapshot.secondary &&
+    !snapshot.individualLimit;
   return {
-    ...makeUsageLimits({
-      checkedAt: input.checkedAt,
-      windows,
-    }),
+    ...(unlimited
+      ? makeUnavailableUsageLimits({ checkedAt: input.checkedAt, reason: "unsupported" })
+      : makeUsageLimits({
+          checkedAt: input.checkedAt,
+          windows: codexRateLimitsToWindows(snapshot),
+        })),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }
