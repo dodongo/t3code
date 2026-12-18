@@ -1,7 +1,27 @@
 import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({
+  allowed: true,
+  toggle: vi.fn(),
+  run: vi.fn(),
+  hasTask: true,
+  enabled: [] as EnvironmentId[],
+  origin: null as {
+    environmentId: EnvironmentId;
+    runId: string;
+    workflow: string;
+    step: string;
+  } | null,
+}));
+vi.mock(import("../workflows/useWorkflowEnvironmentIds"), async (original) => ({
+  ...(await original()),
+  useWorkflowEnvironmentIds: () => state.enabled,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useQuietThreadShellSelector: (() => state.origin) as never,
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -25,7 +45,10 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
+  useEnvironmentQuery: (() => ({
+    data: { tasks: state.hasTask ? [task] : [] },
+    error: null,
+  })) as never,
 }));
 
 import { act, render as renderUi } from "../../../test/render";
@@ -43,6 +66,9 @@ const task = {
 
 async function setup() {
   state.allowed = true;
+  state.hasTask = true;
+  state.enabled = [];
+  state.origin = null;
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
 
@@ -62,8 +88,37 @@ async function setup() {
     container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
 
   const environment = stack.move();
-  return { renderPanel, byLabel, [Symbol.asyncDispose]: () => environment.disposeAsync() };
+  return { renderPanel, byLabel, screen, [Symbol.asyncDispose]: () => environment.disposeAsync() };
 }
+it("links to workflows on the thread's server without needing a scheduled task", async () => {
+  await using fixture = await setup();
+  state.hasTask = false;
+  state.enabled = [EnvironmentId.make("other")];
+  await fixture.renderPanel();
+  expect(fixture.screen.container.querySelector("[data-thread-automations-panel]")).toBeNull();
+  state.enabled = [environmentId];
+  await fixture.renderPanel();
+  const link = fixture.screen.getByRole("link", { name: "Workflows" });
+  await expect.element(link).toBeVisible();
+  await expect.element(link).toHaveAttribute("href", "/workflows?env=remote");
+});
+
+it("links a workflow step to its originating run alongside the scheduled tasks", async () => {
+  await using fixture = await setup();
+  state.enabled = [EnvironmentId.make("origin")];
+  state.origin = {
+    environmentId: state.enabled[0]!,
+    runId: "run-42",
+    workflow: "Review",
+    step: "Check",
+  };
+  await fixture.renderPanel();
+  await expect
+    .element(fixture.screen.getByRole("link", { name: /Review.*Check/ }))
+    .toHaveAttribute("href", "/workflows?env=origin&run=run-42");
+  expect(fixture.byLabel("Run Daily review now")).not.toBeNull();
+});
+
 it.each([true, false])("runs scheduled work only with task permission (%s)", async (allowed) => {
   await using fixture = await setup();
   const { renderPanel, byLabel } = fixture;

@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon } from "lucide-react";
+import { CalendarClockIcon, PencilIcon, PlayIcon, Settings2Icon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 import { textDirection } from "~/textDirection";
 import {
@@ -26,6 +26,8 @@ import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
+import { useQuietThreadShellSelector } from "../../state/entities";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -103,7 +105,10 @@ export function ThreadAutomationsPanel(props: {
     (task) => task.threadId === props.threadId,
   );
 
-  if (tasksQuery.error === null && boundTasks.length === 0) return null;
+  const origin = useQuietThreadShellSelector(props, (thread) => thread?.workflowRun);
+  const workflowEnvironment = origin?.environmentId ?? props.environmentId;
+  const showWorkflows = useWorkflowEnvironmentIds().includes(workflowEnvironment);
+  if (tasksQuery.error === null && boundTasks.length === 0 && !showWorkflows) return null;
 
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(
@@ -283,6 +288,18 @@ export function ThreadAutomationsPanel(props: {
           </li>
         ))}
       </ul>
+      {showWorkflows ? (
+        <ThreadDetailsControl
+          render={
+            <Link to="/workflows" search={{ env: workflowEnvironment, run: origin?.runId }} />
+          }
+        >
+          <WorkflowIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+          <span className="truncate">
+            {origin ? `${origin.workflow} · ${origin.step}` : gt`Workflows`}
+          </span>
+        </ThreadDetailsControl>
+      ) : null}
       {/* Kept last: the details card treats a section whose last child is empty as empty. */}
       {tasksQuery.error !== null ? (
         <p className="px-2.5 py-1.5 text-2xs text-destructive">
