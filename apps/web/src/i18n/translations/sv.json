@@ -6152,6 +6152,7 @@
   "43fcfd1dcb02d09d": "Versioner",
   "43fd78982dfdb01f": "Beskrivning",
   "43fdbec826d8c6be": ["Protokoll för ", ["provider"]],
+  "44034b9453bec1ff": "Codemode-uppgiften misslyckades",
   "440885a7fd44b6c8": ["Lägg till ", ["label"], " i den här appen för att ansluta."],
   "4409a4deca3eda41": "Lista projekt",
   "4411516c61edff34": "Slutför senare",
@@ -20281,6 +20282,7 @@
     ". ",
     ["summary"]
   ],
+  "d9883792503659c3": "Codemode-uppgiften slutfördes",
   "d99058ae41ef9e3f": "Förhandsvisning av RTF är begränsad till 500 sidor.",
   "d998de7c5cbaf5b8": [
     [

@@ -61,6 +61,66 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+describe("background task notification labels", () => {
+  const taskId = "codemode-00000000-0000-0000-0000-000000000000";
+  const source = { kind: "background_task" } as const;
+  const sourceRunId = RunId.make("source-run");
+  const detail = "First output line\nSecond output line";
+
+  it.each(["completed", "failed"] as const)("labels legacy and current %s results", (outcome) => {
+    const label = `Codemode task ${outcome}`;
+    const batch = "Codemode: 3 results (1 failed)";
+    const custom = `Codemode ${taskId} ${outcome} with notes`;
+    const unrelated = `Codemode codemode-11111111-1111-1111-1111-111111111111 ${outcome}`;
+    for (const [summary, expected] of [
+      [`Codemode ${taskId} ${outcome}`, label],
+      [label, label],
+      [batch, batch],
+      [custom, custom],
+      [unrelated, unrelated],
+    ] as const) {
+      const item = {
+        ...base(`turn-item:message:codemode%3Asession%3A${taskId}`, "2026-08-29T00:00:00.000Z", 1),
+        type: "notification" as const,
+        source,
+        sourceRunId,
+        outcome,
+        summary,
+        detail,
+      };
+      const row = projected(item, 0);
+      const activity = buildThreadFeed([row]).flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities : [],
+      )[0];
+      expect(activity?.summary).toBe(expected);
+      expect(activity?.getFullDetail()).toBe(detail);
+      expect(activity?.getCopyText()).toBe(`${expected}\n${detail}`);
+      expect(formatItemCopyText(row, item)).toBe(`${expected}\n${detail}`);
+      expect(activity?.projectedItem.sourceItemId).toBe(item.id);
+      expect(activity?.projectedItem.item).toEqual(item);
+    }
+  });
+
+  it("preserves ordinary background task labels", () => {
+    const item = {
+      ...base("turn-item:message:background-task", "2026-08-29T00:00:00.000Z", 1),
+      type: "notification" as const,
+      source,
+      sourceRunId,
+      outcome: "completed" as const,
+      summary: "Background task finished",
+      detail,
+    };
+    const row = projected(item, 0);
+    const activity = buildThreadFeed([row]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0];
+    expect(activity?.summary).toBe(item.summary);
+    expect(activity?.getFullDetail()).toBe(detail);
+    expect(formatItemCopyText(row, item)).toBe(`${item.summary}\n${detail}`);
+  });
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",
