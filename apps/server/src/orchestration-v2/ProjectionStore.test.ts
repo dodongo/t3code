@@ -17642,6 +17642,7 @@ it.effect(
         {
           taskId: "task:backgrounded-codemode",
           kind: "background_task" as const,
+          providerInstanceId,
           nativeItemId: "toolu_backgrounded",
           description: "const r = await tools.bash({ command: 'sleep 60' });",
         },
