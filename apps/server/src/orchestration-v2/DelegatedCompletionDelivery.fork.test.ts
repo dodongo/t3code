@@ -51,6 +51,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
@@ -132,6 +133,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
 const layerTest = Layer.mergeAll(
   RuntimeLayer.layerWithManualContinuations,
   RuntimeLayer.layerEventSink,
+  CommandReceiptStore.layer,
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
   ForkReadModel.layer,
@@ -502,6 +504,7 @@ it.effect.each([
   "descendant",
   "owned grandchild",
   "reused grandchild",
+  "mixed grandchildren",
 ] as const)("limits targeted subagent Stop to the original task: %s", (scenario) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -574,7 +577,9 @@ it.effect.each([
       });
     }
     const descendant =
-      scenario === "owned grandchild" || scenario === "reused grandchild"
+      scenario === "owned grandchild" ||
+      scenario === "reused grandchild" ||
+      scenario === "mixed grandchildren"
         ? yield* seedRestartCancelledChild({
             parentThreadId: child.childThreadId,
             projectId,
@@ -587,11 +592,27 @@ it.effect.each([
             now,
           })
         : undefined;
-    if (scenario === "reused grandchild" && descendant) {
+    const reusedDescendant =
+      scenario === "mixed grandchildren"
+        ? yield* seedRestartCancelledChild({
+            parentThreadId: child.childThreadId,
+            projectId,
+            parentRunId: child.childRunId,
+            rootNodeId: child.taskId,
+            name: "targeted-stop-grandchild-reused",
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          })
+        : scenario === "reused grandchild"
+          ? descendant
+          : undefined;
+    if (reusedDescendant) {
       yield* eventSink.write({
         events: [
           runEvent({
-            threadId: descendant.childThreadId,
+            threadId: reusedDescendant.childThreadId,
             runId: RunId.make("run:unrelated-grandchild-work"),
             ordinal: 2,
             status: "running",
@@ -629,7 +650,29 @@ it.effect.each([
           commandId: CommandId.make(`${commandId}:stop:${descendant.taskId}`),
         }),
       );
-      assert.equal(descendantStops.length > 0, stopped);
+      assert.equal(descendantStops.length > 0, stopped, "earlier descendant Stop events");
+    }
+    if (scenario === "mixed grandchildren" && descendant && reusedDescendant) {
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const childThread = yield* orchestrator.getThreadProjection(child.childThreadId);
+      for (const id of [
+        commandId,
+        ...[descendant, reusedDescendant].map(({ taskId }) =>
+          CommandId.make(`${commandId}:stop:${taskId}`),
+        ),
+      ]) {
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(id)));
+      }
+      for (const task of [
+        parent.subagents.find(({ id }) => id === child.taskId),
+        childThread.subagents.find(({ id }) => id === descendant.taskId),
+        childThread.subagents.find(({ id }) => id === reusedDescendant.taskId),
+      ]) {
+        assert.equal(task?.status, "running");
+        assert.isNull(task?.result);
+        assert.isUndefined(task?.cancelledRunId);
+      }
     }
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

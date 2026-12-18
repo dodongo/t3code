@@ -20522,6 +20522,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       function* (
         input: DelegatedTaskCancellation<E, R>,
         locked: ReadonlySet<ThreadId>,
+        mode: "preflight-and-commit" | "preflight" | "commit",
       ): Effect.fn.Return<void, E | OrchestratorV2Error, R> {
         const { command } = input;
         const targeted = "expectedParentRunId" in input;
@@ -20533,9 +20534,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "The targeted subagent is stale or cannot be stopped without affecting unrelated work.",
           });
         if (locked.has(command.threadId)) return yield* refused();
-        const stopDescendants = (rows: ReadonlyArray<OrchestrationV2Subagent> | undefined) => {
+        const stopDescendants = Effect.fnUntraced(function* (
+          rows: ReadonlyArray<OrchestrationV2Subagent> | undefined,
+        ) {
           if ("stopDescendants" in input) {
-            return input.stopDescendants(
+            return yield* input.stopDescendants(
               (descendantCommand) =>
                 commandThreadId(descendantCommand) === command.threadId
                   ? dispatchWithReceiptEffect(descendantCommand)
@@ -20543,34 +20546,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               rows?.map((row) => row.id),
             );
           }
-          if (rows === undefined) return Effect.fail(refused());
-          return Effect.forEach(
-            rows,
-            (row) => {
-              if (
-                row.childThreadId === null ||
-                row.runId === null ||
-                row.remoteChild !== undefined
-              ) {
-                return Effect.fail(refused());
-              }
-              return cancelUnderParentLock(
-                {
-                  parentThreadId: command.threadId,
-                  taskId: row.id,
-                  expectedParentRunId: row.runId,
-                  command: {
-                    ...command,
-                    commandId: CommandId.make(`${command.commandId}:stop:${row.id}`),
-                    threadId: row.childThreadId,
+          if (rows === undefined) return yield* refused();
+          const path = new Set([...locked, command.threadId]);
+          const visit = (phase: "preflight" | "commit") =>
+            Effect.forEach(
+              rows,
+              (row) => {
+                if (
+                  row.childThreadId === null ||
+                  row.runId === null ||
+                  row.remoteChild !== undefined
+                ) {
+                  return Effect.fail(refused());
+                }
+                return cancelUnderParentLock(
+                  {
+                    parentThreadId: command.threadId,
+                    taskId: row.id,
+                    expectedParentRunId: row.runId,
+                    command: {
+                      ...command,
+                      commandId: CommandId.make(`${command.commandId}:stop:${row.id}`),
+                      threadId: row.childThreadId,
+                    },
                   },
-                },
-                new Set([...locked, command.threadId]),
-              );
-            },
-            { discard: true },
-          );
-        };
+                  path,
+                  phase,
+                );
+              },
+              { discard: true },
+            );
+          if (mode !== "commit") yield* visit("preflight");
+          if (mode !== "preflight") yield* visit("commit");
+        });
         const { thread: parent, subagents } = yield* projectionStore
           .getThreadRecords(input.parentThreadId, ["subagents"], { subagentIds: [input.taskId] })
           .pipe(mapDispatchError(command));
@@ -20720,6 +20728,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               onlyRun.startedAt === null &&
               !delegatedTaskAwaitsWork([...taskRuns, ...inherited], child)
             ) {
+              if (mode === "preflight") return;
               const cancelledTask = {
                 ...task,
                 cancelledRunId: onlyRun.id,
@@ -20779,6 +20788,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 });
               }
               yield* stopDescendants(descendants);
+              if (mode === "preflight") return;
               const cancelledTask = {
                 ...task,
                 cancelledRunId: resultRun.id,
@@ -20876,6 +20886,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   delegatedTaskAwaitsWork(taskRuns, child);
             // Hold intake closed until descendants stop and this thread's Stop commits.
             yield* stopDescendants(descendants);
+            if (mode === "preflight") return;
             const stoppedChild = yield* readChild();
             const followUpRun = stoppedChild.runs
               .filter((run) => run.delegatedTaskId === input.taskId)
@@ -20901,6 +20912,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           }),
         );
+        if (mode === "preflight") return;
         if (queuedCancellation !== undefined) {
           if (queuedCancellation.task?.result === null) {
             const child = yield* projectionStore
@@ -20933,7 +20945,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     return yield* threadDispatch.withLock(
       request.parentThreadId,
-      cancelUnderParentLock(request, new Set([request.parentThreadId])),
+      cancelUnderParentLock(request, new Set([request.parentThreadId]), "preflight-and-commit"),
     );
   });
 
