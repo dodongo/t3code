@@ -5731,7 +5731,7 @@ interface ClaudePendingSteer {
   // A steer is offered again at most once, so a steer that itself fills the context cannot loop.
   readonly replayed: boolean;
   readonly message: SDKUserMessage;
-  readonly text: string;
+  readonly resendText: string | undefined;
   readonly liveQuery: ClaudeLiveQueryContext;
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
   readonly appContextOffered: ReadonlyMap<string, string> | undefined;
@@ -11336,7 +11336,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (input.status === "interrupted") {
-            for (const [uuid, { text, liveQuery }] of droppedSteers) {
+            for (const [uuid, { resendText, liveQuery }] of droppedSteers) {
+              if (resendText === undefined) continue;
               // Only a CLI proven to echo prompt uuids can leave a steer unconfirmed.
               if (
                 liveQuery.promptEchoMode !== "early" &&
@@ -11345,7 +11346,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 continue;
               }
               const nativeItemId = `unread-steer:${uuid}`;
-              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${text}"`;
+              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${resendText}"`;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
@@ -16744,12 +16745,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Register before offering: Claude can start the steer and end the turn before offer returns.
             const messageId = turnInput.message.messageId;
+            const codemodeResult =
+              codemodeTasks?.messageSession(messageId, turnInput.message) !== undefined;
             currentTurn.steerUuids.add(steerUuid);
             currentTurn.pendingSteers.set(steerUuid, {
               messageId,
               replayed: false,
               message: userMessage,
-              text: turnInput.message.text,
+              resendText: codemodeResult ? undefined : turnInput.message.text,
               liveQuery: existing,
               pdfReservation,
               appContextOffered,
@@ -16767,7 +16770,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ).pipe(
               Effect.onError(() =>
-                currentTurn.pendingSteers.delete(steerUuid)
+                currentTurn.pendingSteers.delete(steerUuid) && !codemodeResult
                   ? emitSteerStatus(currentTurn, messageId, "completed")
                   : Effect.void,
               ),

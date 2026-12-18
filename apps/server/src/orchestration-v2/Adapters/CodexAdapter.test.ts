@@ -2352,9 +2352,21 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    {
+      codex: "rejects a Codemode result",
+      recorded: false,
+      rejected: true,
+      end: "completed" as const,
+      codemode: true,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
-      const steerMessageId = MessageId.make("message-steer-delivery");
+      const codemode = "codemode" in scenario;
+      const steerMessageId = MessageId.make(
+        codemode
+          ? "codemode:session:codemode-00000000-0000-0000-0000-000000000000"
+          : "message-steer-delivery",
+      );
       const release = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCodexHarness({
         scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
@@ -2401,11 +2413,28 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             );
           },
         },
-      });
+      }).pipe(
+        Effect.provideService(ForkHooks, {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          codemodeTasks: yield* makeCodemodeTasks,
+        }),
+      );
       const turn = yield* thread.startTurn("Work.");
-      yield* turn.awaitStarted();
-      const steered = yield* turn
-        .steer("Use the smaller change.", { messageId: steerMessageId })
+      const providerTurn = yield* turn.awaitStarted();
+      const steered = yield* harness.session
+        .steerTurn({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId: providerTurn.id,
+          message: {
+            messageId: steerMessageId,
+            createdBy: codemode ? "agent" : "user",
+            creationSource: codemode ? "server" : "web",
+            text: "Use the smaller change.",
+            attachments: [],
+          },
+        })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
@@ -2417,7 +2446,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         })),
         [
           { messageId: steerMessageId, status: "pending", runId: turn.runId },
-          ...(scenario.rejected || scenario.recorded
+          ...((scenario.rejected && !codemode) || scenario.recorded
             ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
             : []),
         ],

@@ -1,4 +1,4 @@
-import { SteerQueueFallback } from "../fork/ForkHooks.ts";
+import { ForkHooks, SteerQueueFallback } from "../fork/ForkHooks.ts";
 import { CommandId, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
@@ -123,6 +123,7 @@ export const layerExecutor: Layer.Layer<
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const codemode = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.codemodeTasks;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -405,7 +406,6 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
@@ -417,6 +417,13 @@ export const layerExecutor: Layer.Layer<
                     );
                     const messageId = effect.request.messageId;
                     const message = projection.messages.find((item) => item.id === messageId);
+                    if (message && codemode?.resultSession(messageId, message) !== undefined) {
+                      return yield* Effect.logWarning(
+                        "Codemode steer failed, recover unread results when the turn ends",
+                        { threadId: effect.threadId, messageId, error },
+                      );
+                    }
+                    if (!error.turnCompleted && !error.steerDeclined) return yield* error;
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
                     // A turn can complete while Stop is in flight. Keep the source run so the

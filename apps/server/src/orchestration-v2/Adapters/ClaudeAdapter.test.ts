@@ -3967,7 +3967,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
               return moves.length === 2;
             }),
         },
-      });
+      }).pipe(
+        Effect.provideService(ForkHooks, {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          codemodeTasks: yield* makeCodemodeTasks,
+        }),
+      );
       const turn = yield* h.startTurn("Run the slow curl in the foreground.");
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
@@ -4009,6 +4014,23 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* TestClock.adjust("2 seconds");
         assert.deepEqual(moves, []);
       }
+      if (readBy === "none") {
+        yield* h.harness.session.steerTurn({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId: h.lastProviderTurn().id,
+          message: {
+            messageId: MessageId.make(
+              `codemode:${turn.providerThread.providerSessionId}:codemode-00000000-0000-0000-0000-000000000001`,
+            ),
+            createdBy: "agent",
+            creationSource: "server",
+            text: "raw task output",
+            attachments: [],
+          },
+        });
+      }
       const eventsBefore = h.harness.events().length;
       yield* h.runtime.interruptTurn({
         providerThread: h.providerThread,
@@ -4037,6 +4059,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.isDefined(undelivered);
       assert.match(undelivered ?? "", /resend|send it again|re-send/i);
       assert.include(undelivered, "PELICAN");
+      assert.isFalse(notices.some((notice) => notice?.includes("raw task output")));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
