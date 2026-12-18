@@ -70,10 +70,10 @@ describe("background task notification labels", () => {
     const text = `Background task ${taskId}`;
     const content = [{ type: "text", text }];
     for (const [toolName, output, expected] of [
-      ["codemode.codemode", content, "Codemode · ex00000000"],
-      ["codemode.codemode", [{ type: "content", content: content[0] }], "Codemode · ex00000000"],
-      ["mcp__codemode__codemode", text, "Codemode · ex00000000"],
-      ["mcp__codemode__codemode", { content }, "Codemode · ex00000000"],
+      ["codemode.codemode", content, "Codemode task ex00000000"],
+      ["codemode.codemode", [{ type: "content", content: content[0] }], "Codemode task ex00000000"],
+      ["mcp__codemode__codemode", text, "Codemode task ex00000000"],
+      ["mcp__codemode__codemode", { content }, "Codemode task ex00000000"],
       ["codemode.codemode", "ok", "Codemode"],
       ["codemode.codemode", text + "-not-a-task", "Codemode"],
     ] as const) {

@@ -81,7 +81,7 @@ describe("deriveMessagesTimelineRows", () => {
     expect.assert(notice?.kind === "work");
     expect(notice.entry.projectedItem?.item).toBe(item);
     expect.assert(callRow?.kind === "work" && syncRow?.kind === "work");
-    expect(workEntryDisplayLabel(callRow.entry, undefined)).toBe("Codemode · ex00000000");
+    expect(workEntryDisplayLabel(callRow.entry, undefined)).toBe("Codemode task ex00000000");
     expect(workEntryDisplayLabel(syncRow.entry, undefined)).not.toContain("ex00000000");
     expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(
       `Codemode task ex00000000 ${outcome}`,

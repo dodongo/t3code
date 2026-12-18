@@ -24,7 +24,7 @@ it("recognizes only validated handoffs and explicit proxy references", () => {
   expect(codemodeCallLabel({ ...call, nativeItemRef: { nativeId: taskId } })).toBeUndefined();
   expect(
     codemodeCallLabel({ ...call, nativeItemRef: { nativeId: `dotfiles-background:${taskId}` } }),
-  ).toBe("Codemode · ex1234abcd");
+  ).toBe("Codemode task ex1234abcd");
 });
 
 describe("hasPendingProviderWork", () => {

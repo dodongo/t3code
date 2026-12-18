@@ -130,13 +130,13 @@ describe("orchestration V2 wire projection", () => {
         outputOmitted: true,
       });
       expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
-        item: { title: "Codemode · ex7a84f201", toolName, output: { codemodeTaskId: taskId } },
+        item: { title: "Codemode task ex7a84f201", toolName, output: { codemodeTaskId: taskId } },
       });
       expect(projectTurnItemForWire(projected, { compactItemBodies: true })).toEqual(projected);
       expect(projectTurnItemForDetail(item)).toMatchObject({
         input,
         output,
-        title: "Codemode · ex7a84f201",
+        title: "Codemode task ex7a84f201",
       });
     }
     const proxy = {
@@ -150,7 +150,7 @@ describe("orchestration V2 wire projection", () => {
       },
     };
     expect(projectTurnItemForWire(proxy, { compactItemBodies: true })).toMatchObject({
-      title: "Codemode · ex7a84f201",
+      title: "Codemode task ex7a84f201",
       input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
     });
     for (const item of [

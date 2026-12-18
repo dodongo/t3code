@@ -243,12 +243,16 @@ export function codemodeExecutionId(taskId: string | undefined): string | undefi
   return prefix ? `ex${prefix}` : undefined;
 }
 
+export function codemodeTaskLabel(executionId: string): string {
+  return `Codemode task ${executionId}`;
+}
+
 export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notification" }>) {
   if (!isCodemodeResultNotification(item)) return undefined;
   const taskId = item.id.slice(item.id.lastIndexOf("%3A") + 3);
   const executionId = codemodeExecutionId(taskId);
   if (!executionId) return undefined;
-  const summary = `Codemode task ${executionId} ${item.outcome}`;
+  const summary = `${codemodeTaskLabel(executionId)} ${item.outcome}`;
   return item.summary === `Codemode ${taskId} ${item.outcome}` || item.summary === summary
     ? { executionId, summary }
     : undefined;
@@ -260,7 +264,7 @@ export function codemodeCallLabel(item: PendingBackgroundWorkTurnItem): string |
     ? nativeId.slice("dotfiles-background:".length)
     : codemodeTaskId(item);
   const executionId = codemodeExecutionId(taskId);
-  return executionId ? `Codemode · ${executionId}` : undefined;
+  return executionId ? codemodeTaskLabel(executionId) : undefined;
 }
 
 const CODE_PREVIEW_LENGTH = 100;

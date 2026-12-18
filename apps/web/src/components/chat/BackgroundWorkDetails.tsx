@@ -17,6 +17,7 @@ import {
   codemodeScript,
   codemodeScriptPreview,
   codemodeTaskId,
+  codemodeTaskLabel,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -104,28 +105,25 @@ function buildBackgroundSections(
       const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
       const description = task.description?.trim();
       const describedApart = !!description && description !== command?.trim();
+      const executionId =
+        task.kind === "background_task" ? codemodeExecutionId(task.taskId) : undefined;
       const script =
         item?.type === "dynamic_tool" && (codemodeScript(item) || codemodeScriptPreview(item))
           ? { itemId: item.id, item }
-          : !item &&
-              task.kind === "background_task" &&
-              task.itemId &&
-              codemodeExecutionId(task.taskId)
+          : !item && task.itemId && executionId
             ? { itemId: task.itemId, item: undefined }
             : undefined;
-      const leaseId =
-        task.kind === "background_task" &&
+      const title =
+        executionId &&
         (script || (!task.nativeItemId && !item && !command && description === "Codemode script"))
-          ? codemodeExecutionId(task.taskId)
-          : undefined;
-      const heading = script
-        ? script.item?.title?.trim() || "Codemode"
-        : describedApart
-          ? description
-          : command
-            ? gt({ context: "title of a background shell command" })`Command`
-            : kindLabel(task.kind);
-      const title = leaseId ? `${heading} · ${leaseId}` : heading;
+          ? codemodeTaskLabel(executionId)
+          : script
+            ? script.item?.title?.trim() || "Codemode"
+            : describedApart
+              ? description
+              : command
+                ? gt({ context: "title of a background shell command" })`Command`
+                : kindLabel(task.kind);
       const outputItemId =
         streamsOutput && item?.type === "command_execution" && item.status === "running"
           ? item.id
