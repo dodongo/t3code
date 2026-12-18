@@ -3030,7 +3030,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
   });
 
   it.effect(
-    "waits for native compaction and Codemode work, then applies an idle fork with post-cut work and rollback",
+    "waits for native compaction and pending Codemode tasks, then applies an idle fork with post-cut work and rollback",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -8250,9 +8250,19 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           codemodeTasks: {
             ...(yield* makeCodemodeTasks),
             pending: (threadId) => pending && threadId === owner,
+            pendingForSession: (id) =>
+              pending && id === ProviderSessionId.make("provider-session-claude-test"),
           },
         }),
       );
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      const siblingSession = yield* AdapterHarness.open(h.adapter, {
+        threadId: ThreadId.make("sibling-session-thread"),
+        providerSessionId: ProviderSessionId.make("sibling-session"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      assert.isFalse(yield* siblingSession.session.hasPendingBackgroundWork!);
       yield* h.startTurn("Start a Codemode task.");
       yield* h.finishTurn();
       const thread = h.lastProviderThread();
@@ -8277,6 +8287,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       assert.isFalse(yield* hasPending(sibling, { includeSubagents: true }));
       assert.isFalse(yield* hasPending({ ...thread, appThreadId: null }));
       pending = false;
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
       assert.isFalse(yield* hasPending(thread));
       yield* replacement;
       assert.equal(h.claude.processCount(), 2);

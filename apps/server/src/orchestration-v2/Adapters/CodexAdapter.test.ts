@@ -1593,15 +1593,27 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     Effect.gen(function* () {
       const owner = ThreadId.make("thread-codemode-test");
       let pending = true;
-      const { harness, thread } = yield* openCodexHarness({ scenario: "codemode-test" }).pipe(
+      const { adapter, harness, thread } = yield* openCodexHarness({
+        scenario: "codemode-test",
+      }).pipe(
         Effect.provideService(ForkHooks, {
           ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
           codemodeTasks: {
             ...(yield* makeCodemodeTasks),
             pending: (threadId) => pending && threadId === owner,
+            pendingForSession: (id) =>
+              pending && id === ProviderSessionId.make("provider-session-codemode-test"),
           },
         }),
       );
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      const siblingSession = yield* AdapterHarness.open(adapter, {
+        threadId: ThreadId.make("sibling-session-thread"),
+        providerSessionId: ProviderSessionId.make("sibling-session"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      assert.isFalse(yield* siblingSession.session.hasPendingBackgroundWork!);
       const providerThread = thread.currentProviderThread();
       const hasPending = harness.session.hasPendingBackgroundWorkForThread!;
       assert.isTrue(yield* hasPending(providerThread));
@@ -1610,6 +1622,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       );
       assert.isFalse(yield* hasPending({ ...providerThread, appThreadId: null }));
       pending = false;
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
       assert.isFalse(yield* hasPending(providerThread));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
