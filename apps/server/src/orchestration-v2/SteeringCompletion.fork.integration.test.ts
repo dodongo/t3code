@@ -763,6 +763,9 @@ it.effect.each([
   "input limit",
   "different source",
   "queued during completion",
+  "recovery retry rejected",
+  "recovery retry succeeds",
+  "recovering a user steer after Stop",
 ] as const)("delivers Codemode results without extra turns when %s", (mode) =>
   Effect.gen(function* () {
     const boundary = mode === "input limit" || mode === "different source";
@@ -846,7 +849,9 @@ it.effect.each([
           createdBy: "agent",
           creationSource: "server",
         });
-      const beforeEnd = mode === "queued during completion" ? results.slice(0, 2) : results;
+      const retry = mode === "recovery retry rejected" || mode === "recovery retry succeeds";
+      const mixedQueue = mode === "queued during completion" || retry;
+      const beforeEnd = mixedQueue ? results.slice(0, retry ? 1 : 2) : results;
       for (const result of beforeEnd) yield* send(result);
       yield* worker.drain();
       const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -918,7 +923,7 @@ it.effect.each([
           yield* Fiber.join(received);
         }
       }
-      if (mode === "stopped") {
+      if (mode === "stopped" || mode === "recovering a user steer after Stop") {
         const dropped = yield* watch(
           (event) =>
             event.type === "turn-item.updated" &&
@@ -941,6 +946,83 @@ it.effect.each([
             (item) => item.type === "system_notice" && item.message?.includes(texts[1]!),
           ),
         );
+        if (mode === "stopped") return;
+        const running = yield* watch(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        );
+        const user = {
+          type: "message.dispatch",
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [],
+        } as const;
+        yield* orchestrator.dispatch({
+          ...user,
+          commandId: CommandId.make("resume"),
+          messageId: MessageId.make("resume"),
+          text: "Resume",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        const runId = started[1]!.runId;
+        const messageId = MessageId.make("steer-after-stop");
+        yield* orchestrator.dispatch({
+          ...user,
+          commandId: CommandId.make("steer-after-stop"),
+          messageId,
+          text: "Use red",
+          dispatchMode: { type: "steer_active", targetRunId: runId },
+        });
+        yield* worker.drain();
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        const steer = resumed.turnItems.find(
+          (item) => item.type === "user_message" && item.messageId === messageId,
+        )!;
+        const result = projection.turnItems.find((item) => item.type === "notification")!;
+        const run = resumed.runs.find((candidate) => candidate.id === runId)!;
+        const now = yield* DateTime.now;
+        yield* (yield* EventSink.EventSinkV2).write({
+          commandId: CommandId.make("command:runtime-reconcile:after-stop"),
+          events: [
+            {
+              id: EventId.make("result-at-stop"),
+              type: "turn-item.updated",
+              threadId,
+              runId: sourceRunId,
+              occurredAt: now,
+              payload: { ...result, updatedAt: now },
+            },
+            {
+              id: EventId.make("unread-user"),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: { ...steer, status: "pending", completedAt: null, updatedAt: now },
+            },
+            {
+              id: EventId.make("ended-user"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        yield* worker.drain();
+        const recovered = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          recovered.turnItems.find((item) => item.id === result.id)?.status,
+          "cancelled",
+        );
+        assert.deepEqual(
+          started.slice(2).map((turn) => turn.message.text),
+          ["Use red"],
+        );
         return;
       }
       const completed = yield* watch(
@@ -952,13 +1034,12 @@ it.effect.each([
               (event) => event.type === "run.updated" && event.payload.status === "starting",
             )
           : null;
-      const closed =
-        mode === "queued during completion"
-          ? yield* watch(
-              (event) =>
-                event.type === "provider-turn.updated" && event.payload.status === "completed",
-            )
-          : null;
+      const closed = mixedQueue
+        ? yield* watch(
+            (event) =>
+              event.type === "provider-turn.updated" && event.payload.status === "completed",
+          )
+        : null;
       yield* Queue.offer(events, {
         type: "provider_turn.updated",
         driver,
@@ -972,6 +1053,58 @@ it.effect.each([
           mixed.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
           [results[2]!.messageId],
         );
+      }
+      if (retry) {
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const rejected = mode === "recovery retry rejected";
+        for (const prefix of rejected ? ["unread-steer", "unread-steer-retry"] : ["unread-steer"]) {
+          yield* sink.commitRejectedCommand({
+            commandId: CommandId.make(`command:${prefix}:${sourceRunId}:${results[0]!.messageId}`),
+            threadId,
+            commandType: "message.dispatch",
+            rejectedAt: now,
+            error: "Rejected before queue placement",
+          });
+        }
+        yield* sink.write({
+          commandId: CommandId.make("command:runtime-reconcile:recovery-retry"),
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("event:recovery-retry"),
+              threadId,
+              runId: sourceRunId,
+              occurredAt: now,
+              payload: { ...projection.runs[0]!, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        yield* worker.drain();
+        assert.deepEqual(
+          started.slice(1).map((turn) => turn.message.text),
+          rejected ? [] : [texts[0] + "\n\n" + texts[2]],
+        );
+        if (rejected) {
+          yield* orchestrator.resumeQueuedRuns;
+          yield* worker.drain();
+          assert.lengthOf(started, 1);
+          const held = yield* orchestrator.getThreadProjection(threadId);
+          assert.isTrue(
+            held.turnItems.some(
+              (item) =>
+                item.type === "notification" &&
+                item.status === "pending" &&
+                item.runId === sourceRunId,
+            ),
+          );
+          assert.deepEqual(
+            held.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+            [results[2]!.messageId],
+          );
+        }
+        return;
       }
       yield* Queue.offer(events, {
         type: "turn.terminal",

@@ -4184,7 +4184,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : results?.get(item.id)?.id;
       return messageId === undefined ? [] : [{ item, messageId }];
     });
-    if (unread.length === 0) return;
+    if (unread.length === 0) return false;
     const messageIds = unread.map(({ messageId }) => messageId);
     const recoveringResults = results !== undefined && results.size > 0;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
@@ -4206,7 +4206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const order = recoveringResults
       ? new Map(Array.from(firstSteers.keys(), (id, i) => [id, i]))
       : undefined;
-    const placed = [];
+    const candidates = [];
     for (const { item, messageId } of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
       const message =
@@ -4285,13 +4285,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      placed.push({ item, run, message, steer, afterRunOrdinal });
+      candidates.push({ item, run, message, steer, afterRunOrdinal });
     }
-    placed.sort(
+    candidates.sort(
       (left, right) =>
         left.afterRunOrdinal - right.afterRunOrdinal || left.item.ordinal - right.item.ordinal,
     );
-    for (const { item, run, message, steer, afterRunOrdinal } of placed) {
+    let needsQueueStart = false;
+    for (const { item, run, message, steer, afterRunOrdinal } of candidates) {
       const followUp = {
         type: "message.dispatch",
         commandId: CommandId.make(`command:unread-steer:${run.id}:${message.id}`),
@@ -4319,7 +4320,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         timeLimitSeconds: message.timeLimitSeconds,
         ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
       } as const;
-      yield* dispatchWithReceiptEffect(followUp).pipe(
+      const dispatched = yield* dispatchWithReceiptEffect(followUp).pipe(
         // Older servers recorded planning failures permanently. Only a confirmed
         // rejection may switch IDs, and recovery must reuse the same retry ID.
         Effect.catchTags({
@@ -4330,17 +4331,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         }),
         Effect.retry({ times: 1, while: (cause) => cause._tag === "OrchestratorProjectionError" }),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to requeue an unread steer", {
-            threadId,
-            messageId: message.id,
-            cause,
-          }),
-        ),
         Effect.provideService(ResultRecoveryOrder, order),
+        Effect.result,
       );
+      if (Result.isFailure(dispatched)) {
+        if (order !== undefined) return yield* dispatched.failure;
+        yield* Effect.logWarning("Failed to requeue an unread steer", {
+          threadId,
+          messageId: message.id,
+          cause: dispatched.failure,
+        });
+      } else if (order !== undefined) {
+        needsQueueStart ||= dispatched.success.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.created" &&
+            event.payload.status === "queued" &&
+            event.payload.userMessageId === message.id,
+        );
+      }
     }
-    return placed.some(({ item }) => item.type === "notification");
+    return needsQueueStart;
   });
 
   const resumeQueuedRuns = Effect.gen(function* () {
@@ -4349,7 +4359,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const threadId of threadIds) {
       const resumedThread = yield* Effect.gen(function* () {
         if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
-        yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
+        yield* threadDispatch.withLock(
+          threadId,
+          (codemode === undefined ? Effect.void : requeueUnreadSteers(threadId)).pipe(
+            Effect.andThen(startNextQueuedRun(threadId)),
+          ),
+        );
         return true;
       }).pipe(
         Effect.catch((cause) =>
@@ -20049,13 +20064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? releaseUnattendedHolds(threadId, run.id)
               : Effect.void
             ).pipe(
-              Effect.andThen(
-                requeueUnreadSteers(threadId, [run.id]).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Failed to read unread steers", { threadId, cause }),
-                  ),
-                ),
-              ),
+              Effect.andThen(requeueUnreadSteers(threadId, [run.id])),
               Effect.andThen(
                 Effect.gen(function* () {
                   if (taskCancellation) return;
@@ -20280,8 +20289,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .withLock(
                 threadId,
                 requeueUnreadSteers(threadId).pipe(
-                  Effect.flatMap((placed) =>
-                    placed ? startNextQueuedRun(threadId, { latestRunEnded: true }) : Effect.void,
+                  Effect.flatMap((needsQueueStart) =>
+                    needsQueueStart
+                      ? startNextQueuedRun(threadId, { latestRunEnded: true })
+                      : Effect.void,
                   ),
                 ),
               )
