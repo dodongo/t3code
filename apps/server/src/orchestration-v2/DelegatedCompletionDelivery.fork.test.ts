@@ -381,7 +381,7 @@ const seedRestartCancelledChild = (input: {
   readonly name: string;
   readonly completionWake: "always" | "settled_only";
   readonly continuationPending: boolean;
-  readonly runStatus?: "cancelled" | "completed" | "interrupted";
+  readonly runStatus?: "cancelled" | "completed" | "interrupted" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly now: DateTime.Utc;
 }) =>
@@ -490,6 +490,118 @@ const seedRestartCancelledChild = (input: {
     });
     return { taskId, childThreadId, childRunId };
   });
+
+it.effect.each([
+  "owner",
+  "wrong parent run",
+  "running",
+  "queued",
+  "completed",
+  "descendant",
+] as const)("limits targeted subagent Stop to the original task: %s", (scenario) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parentThreadId = ThreadId.make("thread:targeted-stop-parent");
+    const projectId = ProjectId.make("project:targeted-stop");
+    const parentRunId = RunId.make("run:targeted-stop-parent");
+    const rootNodeId = NodeId.make("node:targeted-stop-root");
+    yield* seedParentWithTerminalTask({
+      threadId: parentThreadId,
+      projectId,
+      runId: parentRunId,
+      rootNodeId,
+      taskId: NodeId.make("node:targeted-stop-seed"),
+      deliveryState: "acknowledged",
+      now,
+    });
+    const child = yield* seedRestartCancelledChild({
+      parentThreadId,
+      projectId,
+      parentRunId,
+      rootNodeId,
+      name: "targeted-stop-child",
+      completionWake: "always",
+      continuationPending: false,
+      runStatus: scenario === "completed" ? "completed" : "running",
+      now,
+    });
+    if (scenario === "running" || scenario === "queued" || scenario === "completed") {
+      const unrelated = runEvent({
+        threadId: child.childThreadId,
+        runId: RunId.make("run:targeted-stop-unrelated"),
+        ordinal: 2,
+        status: scenario,
+        now,
+      });
+      yield* eventSink.write({
+        events: [
+          scenario === "queued"
+            ? {
+                ...unrelated,
+                payload: { ...unrelated.payload, startedAt: null, completedAt: null },
+              }
+            : unrelated,
+        ],
+      });
+    }
+    if (scenario === "descendant") {
+      const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+      const task = subagents.find((row) => row.id === child.taskId)!;
+      const id = NodeId.make("node:targeted-stop-unrelated-descendant");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:targeted-stop-unrelated-descendant"),
+            type: "subagent.updated",
+            threadId: child.childThreadId,
+            nodeId: id,
+            occurredAt: now,
+            payload: {
+              ...task,
+              id,
+              threadId: child.childThreadId,
+              runId: null,
+              childThreadId: ThreadId.make("thread:unrelated-descendant"),
+            },
+          },
+        ],
+      });
+    }
+    const commandId = CommandId.make("command:targeted-stop");
+    let stops = 0;
+    const result = yield* Effect.result(
+      orchestrator.cancelDelegatedTask({
+        parentThreadId,
+        expectedParentRunId:
+          scenario === "wrong parent run" ? RunId.make("run:stale-parent") : parentRunId,
+        taskId: child.taskId,
+        command: {
+          type: "thread.stop",
+          threadId: child.childThreadId,
+          commandId,
+        },
+        stopDescendants: (_dispatch, ids) =>
+          Effect.sync(() => {
+            stops += 1;
+            assert.deepEqual(ids, []);
+          }),
+      }),
+    );
+    const stopped = yield* Stream.runCollect(eventSink.readByCommandId({ commandId }));
+    if (scenario === "owner") {
+      assert.equal(result._tag, "Success");
+      assert.equal(stops, 1);
+      assert.isNotEmpty(stopped);
+    } else {
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") assert.equal(result.failure._tag, "OrchestratorDispatchError");
+      assert.equal(stops, 0);
+      assert.isEmpty(stopped);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
   "delegated task deadline ownership: %s run",
