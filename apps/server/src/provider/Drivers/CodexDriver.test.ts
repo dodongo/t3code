@@ -1291,7 +1291,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 beforeAgentRun: () => Effect.void,
                 beforeQueuedDelivery: () => Effect.void,
                 runtimeInstructions: () => Effect.undefined,
-                codexStack: (() => undefined) as never,
+                codexStack: () => undefined,
               })
             : (effect) => effect,
         );
@@ -1299,13 +1299,6 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(instance.orchestrationAdapter.supportsSessionEnvironment === true).toBe(enforces);
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        Effect.provide(
-          ServerSecretStore.layer.pipe(
-            Layer.provide(
-              ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-driver-policy-secrets-" }),
-            ),
-          ),
-        ),
         Effect.scoped,
       ),
   );
