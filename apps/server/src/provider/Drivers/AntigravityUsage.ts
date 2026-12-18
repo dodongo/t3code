@@ -220,8 +220,9 @@ const make = Effect.gen(function* () {
     yield* ensureLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
+    const profileDirs = new Set<string>();
     for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+      profileDirs.add(yield* profileDirectory(instanceId));
     }
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)
@@ -233,8 +234,19 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
     for (const profile of profiles) {
-      const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      profileDirs.add(path.join(profilesDir, profile));
+    }
+    for (const profileDir of profileDirs) {
+      if (unreadProfiles.has(profileDir)) continue;
+      roots.push(path.join(profileDir, "antigravity-acp"));
+      const stackRoot = path.join(profileDir, "agent-stack", "antigravity-acp");
+      if (
+        yield* fileSystem
+          .exists(path.join(stackRoot, "conversations"))
+          .pipe(Effect.orElseSucceed(() => false))
+      ) {
+        roots.push(stackRoot);
+      }
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {
