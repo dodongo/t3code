@@ -4669,7 +4669,7 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       runOrdinal: number,
       rows: number,
       offset: number,
-      start: "user" | "notification",
+      start: "user" | "notification" | "cancelled",
       noticeAt?: number,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
@@ -4690,9 +4690,9 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
           userMessageId,
           rootNodeId: nodeId,
           activeAttemptId: null,
-          status: "completed",
+          status: start === "cancelled" ? "cancelled" : "completed",
           requestedAt: at,
-          startedAt: at,
+          startedAt: start === "cancelled" ? null : at,
           completedAt: at,
           checkpointId: null,
           contextHandoffId: null,
@@ -4708,10 +4708,10 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: offset + index,
-          status: "completed",
+          ordinal: offset + index * 2,
+          status: start === "cancelled" ? "cancelled" : "completed",
           title: null,
-          startedAt: at,
+          startedAt: start === "cancelled" ? null : at,
           completedAt: at,
           updatedAt: at,
         }) as const;
@@ -4803,10 +4803,19 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       `turn-item:${continuedRunId}:0`,
     );
     assert.isDefined(continued.historyGapCursor);
+    yield* turn(RunId.make("run:notification-gap:cancelled"), 4, 0, 1_001, "cancelled");
+    const afterCancellation = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+    );
+    assert.deepEqual(
+      afterCancellation.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      continued.projection.visibleTurnItems.map((row) => row.sourceItemId),
+    );
+    assert.deepEqual(afterCancellation.historyGapCursor, continued.historyGapCursor);
 
     // A window that opens exactly on the notification starting its run is that run's turn.
     const wakeRunId = RunId.make("run:notification-gap:wake");
-    yield* turn(wakeRunId, 4, THREAD_HISTORY_PAGE_POLICY.maxItems - 1, 2_000, "notification");
+    yield* turn(wakeRunId, 5, THREAD_HISTORY_PAGE_POLICY.maxItems - 1, 2_000, "notification");
     const wake = buildBoundedThreadProjection(
       yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
     );

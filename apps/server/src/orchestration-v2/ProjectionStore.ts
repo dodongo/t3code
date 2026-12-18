@@ -11475,7 +11475,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ON boundary_run.run_id = boundary.run_id
             WHERE boundary.thread_id = ${threadId} AND boundary.type = 'notification'
               AND boundary.ordinal > item.ordinal AND boundary.ordinal <= ${first.item.ordinal}
-              AND boundary_run.status NOT IN ('rolled_back', 'queued')
+              AND ${visibleRow(sql`boundary`, sql`boundary_run`)}
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items AS prior_input
                 WHERE prior_input.run_id = boundary.run_id
