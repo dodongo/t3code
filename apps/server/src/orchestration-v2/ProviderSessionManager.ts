@@ -978,14 +978,13 @@ export const layerWithOptions = (
             }
             // The old bearer's gateway routes end with it, before routing the new one can be
             // interrupted, so its open relays don't outlive the revocation.
-            yield* mcpSessionRegistry
-              .revokeThread(threadId)
-              .pipe(
-                Effect.andThen(
-                  Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
-                ),
-                Effect.uninterruptible,
-              );
+            yield* mcpSessionRegistry.revokeThread(threadId).pipe(
+              Effect.tap(() => Effect.sync(() => codemode?.stop(threadId))),
+              Effect.andThen(
+                Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
+              ),
+              Effect.uninterruptible,
+            );
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
               providerInstanceId,
@@ -1013,12 +1012,14 @@ export const layerWithOptions = (
       const clearMcpSession = (threadId: ThreadId, mcpCredentialId?: string) =>
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
+              Effect.tap(() => Effect.sync(() => codemode?.stop(threadId))),
               Effect.tap(() => mcpSessions.clear(threadId)),
               Effect.tap(() =>
                 Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
               ),
             )
           : mcpSessionRegistry.revokeProviderSession(mcpCredentialId).pipe(
+              Effect.tap(() => Effect.sync(() => codemode?.stop(threadId, mcpCredentialId))),
               Effect.tap(() =>
                 Option.isSome(mcpGateway)
                   ? mcpGateway.value.revokeCredential(mcpCredentialId)

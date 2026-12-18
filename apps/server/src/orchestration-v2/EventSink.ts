@@ -339,6 +339,19 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         if (events.length === 0) return;
+        if (codemode)
+          for (const { event } of events) {
+            if (event.type === "provider-thread.updated")
+              codemode.stop(event.threadId, undefined, event.payload);
+            else if (
+              event.type === "thread.deleted" ||
+              event.type === "thread.archived" ||
+              (event.type === "turn-item.updated" &&
+                event.payload.type === "run_interrupt_request" &&
+                event.payload.status !== "cancelled")
+            )
+              codemode.stop(event.threadId);
+          }
         yield* PubSub.publishAll(liveEvents, events);
         for (const [type, pubsub] of liveEventsByType) {
           const matched = events.filter((stored) => stored.event.type === type);
