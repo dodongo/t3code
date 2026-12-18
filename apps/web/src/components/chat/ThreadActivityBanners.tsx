@@ -36,6 +36,7 @@ import { Fragment, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
+import { AgentElapsed } from "./AgentElapsed";
 import {
   backgroundWorkTurnItem,
   BackgroundWorkDetailsPanel,
@@ -293,11 +294,7 @@ function backgroundWorkNowItem(
           task.label
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
-      startedAtMs: taskStart
-        ? Date.parse(taskStart)
-        : item?.startedAt
-          ? DateTime.toEpochMillis(item.startedAt)
-          : null,
+      startedAt: taskStart ?? (item?.startedAt ? DateTime.formatIso(item.startedAt) : null),
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
     };
   });
@@ -306,7 +303,7 @@ function backgroundWorkNowItem(
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
-  const startedAtMs = only?.startedAtMs ?? null;
+  const startedAt = only?.startedAt ?? null;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
     icon: forUser ? (
@@ -333,31 +330,33 @@ function backgroundWorkNowItem(
     ) : (
       presentation.title
     ),
-    description: forUser ? (
-      compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
-        <Fragment key={row.taskId}>
-          {index > 0 ? ", " : null}
-          {row.label}
-        </Fragment>
-      ))
-    ) : only ? (
-      only.activity
-    ) : newest ? (
-      <>
-        {newest.label}: {newest.activity}
-      </>
-    ) : (
-      compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
-        <Fragment key={row.taskId}>
-          {index > 0 ? ", " : null}
-          {row.label}
-        </Fragment>
-      ))
-    ),
+    description:
+      !forUser && only ? (
+        only.activity
+      ) : !forUser && newest ? (
+        <>
+          {newest.label}: {newest.activity}
+        </>
+      ) : (
+        Array.from(
+          new Map(
+            compactBackgroundWorkLabels(rows, resolve).map((row) => [row.label, row]),
+          ).values(),
+          (row, index) => (
+            <Fragment key={row.taskId}>
+              {index > 0 ? ", " : null}
+              {row.label}
+            </Fragment>
+          ),
+        )
+      ),
     actions: (
       <>
-        {startedAtMs === null ? null : (
-          <span ref={tickLiveDuration(startedAtMs, resolve)} className="tabular-nums" />
+        {startedAt === null ? null : (
+          <AgentElapsed
+            environmentId={input.environmentId}
+            agent={{ status: "running", startedAt, completedAt: null }}
+          />
         )}
         <BackgroundWorkDetailsTrigger
           environmentId={input.environmentId}

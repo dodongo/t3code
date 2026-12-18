@@ -335,7 +335,7 @@ function BackgroundWorkDetailsContent(
                     {taskAction == null ? (
                       row
                     ) : (
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-px pe-1.5 text-xs">
                         <div className="min-w-0 flex-1">{row}</div>
                         {taskAction}
                       </div>
@@ -363,6 +363,7 @@ function BackgroundWorkDetailsContent(
                       (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task])));
                   const status = (
                     <BackgroundWorkStatus
+                      environmentId={props.environmentId}
                       label={
                         waiting
                           ? gt({ context: "status of background work" })`Waiting`
@@ -386,12 +387,10 @@ function BackgroundWorkDetailsContent(
                   const taskAction = props.renderTaskAction?.(task);
                   return (
                     <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
-                      <div className="space-y-1 px-1.5 py-0.5 text-xs">
+                      <div className="space-y-1 px-1.5 text-xs">
                         {!commandAsTitle ? (
-                          <div className="flex items-baseline gap-2">
-                            <span className="font-medium text-muted-foreground wrap-anywhere">
-                              {title}
-                            </span>
+                          <div className="flex min-h-5.5 items-center gap-2 pointer-coarse:min-h-8">
+                            <span className="text-muted-foreground wrap-anywhere">{title}</span>
                             {status}
                             {taskAction}
                           </div>

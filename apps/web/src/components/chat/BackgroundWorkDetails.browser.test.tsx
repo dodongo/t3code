@@ -9,6 +9,7 @@ import {
   TurnItemId,
   type OrchestrationV2PendingBackgroundTask,
 } from "@t3tools/contracts";
+import { recordServerClock } from "@t3tools/client-runtime/clock";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
@@ -43,7 +44,14 @@ import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
 it("offers to open a subagent running in a linked environment", async () => {
-  using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-09T00:00:15Z"));
+  const environmentId = EnvironmentId.make("mac-behind");
+  const now = Date.parse("2026-11-09T01:00:15Z");
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  recordServerClock(environmentId, {
+    serverTimeMs: Date.parse("2026-11-09T00:00:15Z"),
+    requestedAtMs: now,
+    receivedAtMs: now,
+  });
   const remoteItemId = TurnItemId.make("subagent-item-1");
   const runId = RunId.make("current-run");
   const remoteItem = {
@@ -81,7 +89,7 @@ it("offers to open a subagent running in a linked environment", async () => {
       goal={null}
       work={
         backgroundWorkNowItems({
-          environmentId: EnvironmentId.make("mac"),
+          environmentId,
           threadId: ThreadId.make("parent"),
           tasks: [
             {
@@ -193,7 +201,14 @@ it("offers Details for a task the line already shows only when the line is cut o
 });
 
 it("shows codemode elapsed time and places actions on the line or in grouped Details", async () => {
-  using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-09T00:00:15Z"));
+  const environmentId = EnvironmentId.make("codemode-ahead");
+  const now = Date.parse("2026-11-08T23:00:15Z");
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  recordServerClock(environmentId, {
+    serverTimeMs: Date.parse("2026-11-09T00:00:15Z"),
+    requestedAtMs: now,
+    receivedAtMs: now,
+  });
   const script = 'const r = await tools.bash({ command: "git status" });\nreturn r.output;';
   const task = {
     taskId: "k9pai4iac",
@@ -222,7 +237,7 @@ it("shows codemode elapsed time and places actions on the line or in grouped Det
       goal={null}
       work={
         backgroundWorkNowItems({
-          environmentId: EnvironmentId.make("test"),
+          environmentId,
           threadId: ThreadId.make("thread"),
           tasks,
           renderTaskAction,
@@ -348,6 +363,7 @@ it("distinguishes concurrent Codemode leases and stops the matching task", async
     </div>
   );
   await using screen = await render(view([first, second]));
+  await expect.element(page.getByText("Codemode script", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const details = page.getByRole("region", { name: "Background work" });
   const firstLabel = details.getByText("Codemode script · 7a84f201", { exact: true });

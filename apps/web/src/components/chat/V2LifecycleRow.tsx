@@ -2,7 +2,7 @@ import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
-import { AgentElapsed } from "./AgentElapsed";
+import { AgentElapsed, BackgroundWorkStatus } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
@@ -564,7 +564,14 @@ function SubagentTimelineLink(props: {
       {...props}
       threadId={threadId}
       remote={remote}
-      elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
+      elapsed={
+        agent ? (
+          <AgentElapsed
+            environmentId={props.parentRef.environmentId}
+            agent={projectedSubagentsToRuntime([agent])[0]!}
+          />
+        ) : null
+      }
       model={agent?.executedModel ?? agent?.model ?? null}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
@@ -612,19 +619,17 @@ function SubagentTimelineLink(props: {
               </span>
             ) : null}
           </span>
-          <span
-            className={cn(
-              "shrink-0 text-xs font-normal text-muted-foreground/70",
-              failed && "text-destructive-foreground",
-            )}
-          >
-            {open && action ? action : statusLabel}
-          </span>
-          {timing.startedAt ? (
-            <span className="min-w-8 shrink-0 text-end text-xs font-normal text-muted-foreground/70 tabular-nums">
-              <AgentElapsed agent={timing} compact />
-            </span>
-          ) : null}
+          <BackgroundWorkStatus
+            environmentId={props.parentRef.environmentId}
+            label={
+              open && action ? (
+                action
+              ) : (
+                <span className={cn(failed && "text-destructive-foreground")}>{statusLabel}</span>
+              )
+            }
+            timing={timing}
+          />
         </TooltipTrigger>
         <ThreadHoverCardPopup {...BACKGROUND_WORK_TOOLTIP}>{tooltip}</ThreadHoverCardPopup>
       </Tooltip>
@@ -690,7 +695,7 @@ function SubagentTimelineLink(props: {
           </>
         ) : (
           <>
-            <AgentElapsed agent={timing} />
+            <AgentElapsed environmentId={props.parentRef.environmentId} agent={timing} />
             {failed ? (
               <XIcon aria-hidden className="size-3.5 text-destructive" />
             ) : liveStatus === "completed" ? (
