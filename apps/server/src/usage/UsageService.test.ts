@@ -1595,33 +1595,47 @@ describe("UsageService", () => {
       const { settings, home } = yield* setup;
       const prefix = "usage-service-antigravity-default-profile-test";
       const stateDir = NodePath.join(home, prefix, "userdata");
-      const conversations = NodePath.join(
+      const profile = NodePath.join(
         stateDir,
         "providers",
         "antigravity",
         // sha256("antigravity"), the default instance's profile key.
         "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+      );
+      const conversations = NodePath.join(profile, "antigravity-acp", "conversations");
+      const stackConversations = NodePath.join(
+        profile,
+        "agent-stack",
         "antigravity-acp",
         "conversations",
       );
-      yield* Effect.promise(() => writeAntigravityStep(conversations));
+      yield* Effect.promise(async () => {
+        await writeAntigravityStep(conversations);
+        await writeAntigravityStep(stackConversations);
+        await NodeFSP.rename(
+          NodePath.join(stackConversations, "profile.db"),
+          NodePath.join(stackConversations, "stack.db"),
+        );
+      });
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* ServerConfig.ServerConfig).stateDir, stateDir);
         const service = yield* UsageService.make;
         const summary = yield* service.readSummary(WINDOW);
-        const root = yield* Effect.promise(() => NodeFSP.realpath(conversations));
-        assert.include(
-          summary.sources
-            .filter((source) => source.fingerprint.provider === "antigravity")
-            .map((source) => source.fingerprint.resolvedHomePath),
-          root,
-        );
-        assert.strictEqual(
-          summary.buckets
-            .filter((bucket) => bucket.provider === "antigravity" && bucket.sourcePath === root)
-            .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
-          7,
-        );
+        for (const dir of [conversations, stackConversations]) {
+          const root = yield* Effect.promise(() => NodeFSP.realpath(dir));
+          assert.include(
+            summary.sources
+              .filter((source) => source.fingerprint.provider === "antigravity")
+              .map((source) => source.fingerprint.resolvedHomePath),
+            root,
+          );
+          assert.strictEqual(
+            summary.buckets
+              .filter((bucket) => bucket.provider === "antigravity" && bucket.sourcePath === root)
+              .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
+            7,
+          );
+        }
       }).pipe(
         Effect.provide(
           layerService({ prefix, home, settings: withDefaultInstances(settings, "antigravity") }),
@@ -1636,7 +1650,7 @@ describe("UsageService", () => {
       Effect.gen(function* () {
         const { settings, home } = yield* setup;
         const prefix = "usage-service-antigravity-denied-test";
-        const conversations = NodePath.join(
+        const profile = NodePath.join(
           home,
           prefix,
           "userdata",
@@ -1644,10 +1658,22 @@ describe("UsageService", () => {
           "antigravity",
           // sha256("antigravity"), the default instance's profile key.
           "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+        );
+        const conversations = NodePath.join(profile, "antigravity-acp", "conversations");
+        const stackConversations = NodePath.join(
+          profile,
+          "agent-stack",
           "antigravity-acp",
           "conversations",
         );
-        yield* Effect.promise(() => writeAntigravityStep(conversations));
+        yield* Effect.promise(async () => {
+          await writeAntigravityStep(conversations);
+          await writeAntigravityStep(stackConversations);
+          await NodeFSP.rename(
+            NodePath.join(stackConversations, "profile.db"),
+            NodePath.join(stackConversations, "stack.db"),
+          );
+        });
         const denied = {
           ...settings,
           providerInstances: {
@@ -1665,10 +1691,12 @@ describe("UsageService", () => {
         yield* Effect.gen(function* () {
           const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
           assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "antigravity"));
-          assert.notInclude(
-            summary.sources.map((source) => source.fingerprint.resolvedHomePath),
-            conversations,
-          );
+          for (const dir of [conversations, stackConversations]) {
+            assert.notInclude(
+              summary.sources.map((source) => source.fingerprint.resolvedHomePath),
+              yield* Effect.promise(() => NodeFSP.realpath(dir)),
+            );
+          }
         }).pipe(Effect.provide(layerService({ prefix, home, settings: denied })));
       }),
   );
