@@ -6211,6 +6211,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadPullRequestKeysEqual(legacyThreadPullRequestKey(thread.branchPullRequest), key);
             const keepsTombstone =
               isBranchPullRequest ||
+              existing.source === "created" ||
               existing.source === "stack" ||
               existing.stack !== null ||
               links.some(

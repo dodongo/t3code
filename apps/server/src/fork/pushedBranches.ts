@@ -81,7 +81,7 @@ export class PushedBranches extends Context.Service<
       readonly remote: string;
       readonly branch: string;
     }) => Effect.Effect<RecordPushedBranchResult, PushedBranchError>;
-    readonly sweep: Effect.Effect<void>;
+    readonly sweep: Effect.Effect<void, PushedBranchError>;
   }
 >()("t3/fork/pushedBranches") {}
 
@@ -106,23 +106,18 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const save = Effect.gen(function* () {
-    const staging = yield* fs.makeTempFileScoped({
-      directory: stateDir,
-      prefix: ".pushed-branches-",
-    });
-    yield* fs.writeFileString(staging, yield* encodeStored(entries));
-    yield* fs.rename(staging, file);
-  }).pipe(
-    Effect.scoped,
-    Effect.catch((error) => Effect.logWarning("Could not save pushed branches.", error)),
-  );
   const update = (change: (current: ReadonlyArray<PushedBranch>) => ReadonlyArray<PushedBranch>) =>
     lock.withPermit(
-      Effect.suspend(() => {
-        entries = change(entries);
-        return save;
-      }),
+      Effect.gen(function* () {
+        const next = change(entries);
+        const staging = yield* fs.makeTempFileScoped({
+          directory: stateDir,
+          prefix: ".pushed-branches-",
+        });
+        yield* fs.writeFileString(staging, yield* encodeStored(next));
+        yield* fs.rename(staging, file);
+        entries = next;
+      }).pipe(Effect.scoped),
     );
 
   const record: PushedBranches["Service"]["record"] = Effect.fn("PushedBranches.record")(
@@ -164,8 +159,14 @@ export const make = Effect.gen(function* () {
         branch,
         expiresAt,
       };
-      yield* update((current) => [...current.filter((other) => !sameRecord(other, entry)), entry]);
-      retries.delete(groupKey(entry));
+      yield* update((current) => [
+        ...current.filter((other) => !sameRecord(other, entry)),
+        entry,
+      ]).pipe(
+        Effect.mapError(
+          (cause) => new PushedBranchError({ message: "Could not save the pushed branch.", cause }),
+        ),
+      );
       yield* Queue.offer(wake, undefined);
       return {
         host: hostName,
@@ -184,7 +185,7 @@ export const make = Effect.gen(function* () {
     if (first === undefined) return [];
     const provider = yield* registry.get(first.kind, first.host);
     const list = provider?.listOpenChangeRequestsFromBranch;
-    if (list === undefined) return group;
+    if (list === undefined) return [];
     const found = yield* list(first).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
@@ -260,6 +261,10 @@ export const make = Effect.gen(function* () {
     yield* update((current) =>
       current.filter(
         (entry) => entry.expiresAt > now && !resolved.some((done) => sameRecord(done, entry)),
+      ),
+    ).pipe(
+      Effect.mapError(
+        (cause) => new PushedBranchError({ message: "Could not save pushed branches.", cause }),
       ),
     );
   });

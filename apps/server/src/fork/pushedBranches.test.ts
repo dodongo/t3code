@@ -68,6 +68,7 @@ const makeLayer = (options: {
   readonly respond: () => { readonly status: number; readonly body: unknown };
   readonly identity?: RepositoryIdentity | null;
   readonly calls: Array<string>;
+  readonly available?: () => boolean;
 }) => {
   const databaseLayer = Layer.fresh(SqlitePersistence.layerMemory);
   const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-pushed-branches-" });
@@ -103,7 +104,11 @@ const makeLayer = (options: {
   );
   const runner = Layer.succeed(ProcessRunner, {
     run: ({ args }) => {
-      if (args.length === 1) return Effect.succeed(output({ version: 1, host }));
+      if (args.length === 1) {
+        return Effect.succeed(
+          output({ version: 1, host }, (options.available?.() ?? true) ? 0 : 1),
+        );
+      }
       const { path } = JSON.parse(args[1]!) as { readonly path: string };
       options.calls.push(path);
       return Effect.sync(() => output(options.respond()));
@@ -150,7 +155,11 @@ const createThreads = Effect.gen(function* () {
 const linkedNumbers = (id: ThreadId) =>
   Orchestrator.OrchestratorV2.pipe(
     Effect.flatMap((orchestrator) => orchestrator.getThreadShell(id)),
-    Effect.map((thread) => (thread?.pullRequests ?? []).map((link) => link.number)),
+    Effect.map((thread) =>
+      (thread?.pullRequests ?? [])
+        .filter((link) => link.source !== "stack-dismissed")
+        .map((link) => link.number),
+    ),
   );
 
 const record = (service: Effect.Success<typeof make>["service"], id = threadId) =>
@@ -219,7 +228,7 @@ it.effect("keeps watching while none or several are open, across restarts, for a
   );
 });
 
-it.effect("does not link a pull request again or to an archived thread", () => {
+it.effect("does not link a pull request again, after an unlink, or to an archived thread", () => {
   const calls: Array<string> = [];
   return Effect.gen(function* () {
     yield* createThreads;
@@ -238,6 +247,18 @@ it.effect("does not link a pull request again or to an archived thread", () => {
     assert.strictEqual(calls.length, 2);
     assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
     assert.deepStrictEqual(yield* linkedNumbers(otherThreadId), []);
+    yield* orchestrator.dispatch({
+      type: "thread.pull-request.unlink",
+      commandId: CommandId.make("command:pull-request:unlink"),
+      threadId,
+      host,
+      repository: "team/widgets",
+      number: 4,
+    });
+    yield* record(service);
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 3);
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), []);
   }).pipe(
     Effect.provide(
       makeLayer({ calls, respond: () => ({ status: 200, body: { values: [pullRequest(4)] } }) }),
@@ -245,7 +266,56 @@ it.effect("does not link a pull request again or to an archived thread", () => {
   );
 });
 
-it.effect("backs off after a failed lookup", () => {
+it.effect("keeps watching while the host's tool is unavailable", () => {
+  const calls: Array<string> = [];
+  let available = true;
+  return Effect.gen(function* () {
+    yield* createThreads;
+    yield* record((yield* make).service);
+    available = false;
+    yield* TestClock.adjust("1 minute");
+    const restarted = (yield* make).service;
+    yield* restarted.sweep;
+    available = true;
+    yield* TestClock.adjust("6 minutes");
+    yield* restarted.sweep;
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        calls,
+        available: () => available,
+        respond: () => ({ status: 200, body: { values: [pullRequest(4)] } }),
+      }),
+    ),
+  );
+});
+
+it.effect("reports a branch it could not save and keeps none in memory", () => {
+  const calls: Array<string> = [];
+  return Effect.gen(function* () {
+    yield* createThreads;
+    const fs = yield* FileSystem.FileSystem;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const file = `${stateDir}/pushed-branches.json`;
+    yield* fs.makeDirectory(file, { recursive: true });
+    const { service } = yield* make;
+    const error = yield* Effect.flip(record(service));
+    assert.strictEqual(error.message, "Could not save the pushed branch.");
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 0);
+    yield* fs.remove(file, { recursive: true });
+    yield* record(service);
+    yield* service.sweep;
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
+  }).pipe(
+    Effect.provide(
+      makeLayer({ calls, respond: () => ({ status: 200, body: { values: [pullRequest(4)] } }) }),
+    ),
+  );
+});
+
+it.effect("backs off after a failed lookup, even when the branch is recorded again", () => {
   const calls: Array<string> = [];
   return Effect.gen(function* () {
     yield* createThreads;
@@ -253,6 +323,7 @@ it.effect("backs off after a failed lookup", () => {
     yield* record(service);
     yield* service.sweep;
     yield* TestClock.adjust("1 minute");
+    yield* record(service);
     yield* service.sweep;
     assert.strictEqual(calls.length, 1);
     yield* TestClock.adjust("1 minute");
