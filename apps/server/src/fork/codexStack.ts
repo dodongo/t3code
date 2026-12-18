@@ -279,6 +279,7 @@ export const makeCodexStack = Path.Path.pipe(
               ? `t3-${Hex.encode(sha256(new TextEncoder().encode(threadId)))}`
               : threadId,
             T3CODE_THREAD_ID: threadId,
+            T3_CODEMODE_BACKGROUND: "codex",
             T3_MCP_URL: session.endpoint,
             T3_MCP_BEARER_TOKEN: session.authorizationHeader.slice(7),
             T3_PI_SKILL_POLICY: JSON.stringify({ deniedNames, deniedRoots: [], deniedFiles: [] }),

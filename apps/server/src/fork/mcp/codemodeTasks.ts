@@ -1,0 +1,268 @@
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2ProviderThread,
+  type ProviderThreadId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import { HttpServerResponse, type HttpServerRequest } from "effect/http";
+import type { McpInvocationScope, McpThreadCaller } from "../../mcp/McpInvocationContext.ts";
+import type { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
+import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import type { ThreadManagementServiceShape } from "../../orchestration-v2/ThreadManagementService.ts";
+
+const taskId = Schema.String.check(
+  Schema.isPattern(/^codemode-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/),
+);
+const decode = Schema.decodeUnknownOption(
+  Schema.Union([
+    Schema.Struct({
+      taskId,
+      status: Schema.Literal("running"),
+      timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 })),
+    }),
+    Schema.Struct({
+      taskId,
+      status: Schema.Literals(["succeeded", "failed"]),
+      text: Schema.String,
+    }),
+  ]),
+);
+
+interface Task {
+  readonly caller: McpThreadCaller;
+  readonly id: string;
+  readonly runId: RunId;
+  readonly provider: ProviderThreadId;
+  readonly session: OrchestrationV2ProviderThread["providerSessionId"];
+  readonly done: Deferred.Deferred<void>;
+  readonly lock: Semaphore.Semaphore;
+}
+
+interface Services {
+  readonly ids: IdAllocatorV2["Service"];
+  readonly sink: Pick<EventSinkV2["Service"], "writeIfProviderThreadUnchanged">;
+  readonly projections: Pick<ProjectionStoreV2["Service"], "getThreadRecords" | "getThreadShell">;
+  readonly threads: Pick<ThreadManagementServiceShape, "dispatch">;
+}
+
+export const makeCodemodeTasks = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
+  const active = new Map<string, Task>();
+  const overlay = (thread: OrchestrationV2ProviderThread): OrchestrationV2ProviderThread => {
+    if (thread.providerInstanceId !== "codex-stack" && thread.providerInstanceId !== "claudeAgent")
+      return thread;
+    const tasks = thread.pendingBackgroundTasks ?? [];
+    const others = tasks.filter(
+      (task) => !task.taskId.startsWith("codemode-") || task.description !== "Codemode script",
+    );
+    if (thread.status === "active" || thread.status === "idle") {
+      for (const task of active.values()) {
+        if (task.provider === thread.id && task.session === thread.providerSessionId) {
+          others.push({
+            kind: "background_task",
+            description: "Codemode script",
+            taskId: task.id,
+            awaited: true,
+            runId: task.runId,
+          });
+        }
+      }
+    }
+    return {
+      ...thread,
+      contextUsage: thread.contextUsage ?? null,
+      goal: thread.goal ?? null,
+      pendingBackgroundTasks: others,
+    };
+  };
+  const pending = (threadId: ThreadId) =>
+    [...active.values()].some((task) => task.caller.threadId === threadId);
+  const bind = ({ ids, sink, projections, threads }: Services) => {
+    const publish = Effect.fn("CodemodeTasks.publish")(function* (task: Task) {
+      const { threadId } = task.caller;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const { providerThreads } = yield* projections.getThreadRecords(threadId, [
+          "providerThreads",
+        ]);
+        const expected = providerThreads.find(
+          (p) => p.id === task.provider && p.providerSessionId === task.session,
+        );
+        if (!expected || (expected.status !== "active" && expected.status !== "idle")) return false;
+        const now = yield* DateTime.now;
+        const { committed } = yield* sink.writeIfProviderThreadUnchanged({
+          expected,
+          events: [
+            {
+              id: yield* ids.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: expected.driver,
+              providerInstanceId: expected.providerInstanceId,
+              occurredAt: now,
+              payload: { ...overlay(expected), updatedAt: now },
+            },
+          ],
+        });
+        if (committed) return true;
+      }
+      return false;
+    });
+    const finish = (task: Task, failed: boolean, text: string) =>
+      task.lock.withPermits(1)(
+        Effect.gen(function* () {
+          if (active.get(task.id) !== task) return 204;
+          const { threadId, providerInstanceId } = task.caller;
+          const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
+            "providerThreads",
+          ]);
+          const current =
+            thread.archivedAt === null &&
+            thread.deletedAt === null &&
+            thread.activeProviderThreadId === task.provider &&
+            providerThreads.some(
+              (p) =>
+                p.id === task.provider &&
+                p.providerSessionId === task.session &&
+                p.providerInstanceId === providerInstanceId &&
+                (p.status === "idle" || p.status === "active"),
+            );
+          if (current) {
+            const summary = `Codemode ${task.id} ${failed ? "failed" : "completed"}`;
+            const messageId = MessageId.make(
+              `codemode:${task.caller.providerSessionId}:${task.id}`,
+            );
+            yield* threads.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`provider-continuation:${messageId}`),
+              threadId,
+              messageId,
+              text: `${summary}:\n${text}`,
+              notification: {
+                source: { kind: "background_task" },
+                sourceRunId: task.runId,
+                outcome: failed ? "failed" : "completed",
+                summary,
+              },
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "server",
+            });
+          }
+          active.delete(task.id);
+          yield* Deferred.succeed(task.done, undefined);
+          if (!(yield* publish(task)) && current)
+            yield* Effect.logWarning("Could not clear finished Codemode task", {
+              threadId,
+              taskId: task.id,
+            });
+          return current ? 204 : 409;
+        }),
+      );
+    return (request: HttpServerRequest.HttpServerRequest, invocation: McpInvocationScope) =>
+      Effect.gen(function* () {
+        const caller = invocation.thread;
+        if (
+          !caller ||
+          invocation.client ||
+          request.method !== "POST" ||
+          (caller.providerInstanceId !== "codex-stack" &&
+            caller.providerInstanceId !== "claudeAgent")
+        )
+          return 403;
+        const body = Option.getOrUndefined(
+          decode(
+            yield* request.json.pipe(
+              Effect.interruptible,
+              Effect.timeout("10 seconds"),
+              Effect.orElseSucceed(() => null),
+            ),
+          ),
+        );
+        if (!body) return 400;
+        const existing = active.get(body.taskId);
+        if (body.status !== "running") {
+          if (
+            !existing ||
+            existing.caller.providerSessionId !== caller.providerSessionId ||
+            existing.caller.threadId !== caller.threadId
+          )
+            return 404;
+          return yield* finish(existing, body.status === "failed", body.text);
+        }
+        const shell = yield* projections.getThreadShell(caller.threadId);
+        if (
+          !shell?.activeRunId ||
+          shell.archivedAt !== null ||
+          shell.deletedAt !== null ||
+          !shell.activeProviderThreadId
+        )
+          return 409;
+        const { providerThreads } = yield* projections.getThreadRecords(caller.threadId, [
+          "providerThreads",
+        ]);
+        const provider = providerThreads.find(
+          (p) =>
+            p.id === shell.activeProviderThreadId &&
+            p.providerInstanceId === caller.providerInstanceId,
+        );
+        if (!provider || active.has(body.taskId)) return 409;
+        const task: Task = {
+          id: body.taskId,
+          provider: provider.id,
+          session: provider.providerSessionId,
+          caller,
+          runId: shell.activeRunId,
+          done: Deferred.makeUnsafe(),
+          lock: Semaphore.makeUnsafe(1),
+        };
+        active.set(task.id, task);
+        const registered = yield* publish(task).pipe(
+          Effect.onError(() => Effect.sync(() => active.delete(task.id))),
+        );
+        if (!registered) {
+          active.delete(task.id);
+          return 409;
+        }
+        yield* Deferred.await(task.done).pipe(
+          Effect.timeoutOption(Math.min(2147483647, body.timeoutMs + 60000)),
+          Effect.flatMap(
+            Option.match({
+              onSome: () => Effect.void,
+              onNone: () =>
+                finish(
+                  task,
+                  true,
+                  "Background worker did not report a result before its delivery deadline.",
+                ),
+            }),
+          ),
+          Effect.catchCause(() =>
+            Effect.gen(function* () {
+              active.delete(task.id);
+              yield* Effect.logError("Codemode delivery deadline cleanup failed", {
+                taskId: task.id,
+              });
+              yield* publish(task).pipe(Effect.ignore({ log: true }));
+            }),
+          ),
+          Effect.forkIn(scope),
+        );
+        return 204;
+      }).pipe(
+        Effect.uninterruptible,
+        Effect.orElseSucceed(() => 503),
+        Effect.map((status) => HttpServerResponse.empty({ status })),
+      );
+  };
+  return { overlay, pending, bind };
+});

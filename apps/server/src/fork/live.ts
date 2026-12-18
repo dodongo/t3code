@@ -7,6 +7,7 @@ import { ServerConfig } from "../config.ts";
 import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError } from "./compactCommand.ts";
+import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
@@ -38,6 +39,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
       const cooldown = yield* makeProfileCooldownHooks;
       const { getSettings } = yield* ServerSettingsService;
       return {
+        codemodeTasks: yield* makeCodemodeTasks,
         codexStack: yield* makeCodexStack,
         compactCommandError,
         automaticCheckpoints: false,

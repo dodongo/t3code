@@ -309,6 +309,7 @@ describe("codexStack", () => {
             enabled_tools: ["codemode"],
             omit_tools_from: ["deferred", "code_mode"],
             env: {
+              T3_CODEMODE_BACKGROUND: "codex",
               T3_MCP_URL: mcpSession.endpoint,
               T3_MCP_BEARER_TOKEN: "synthetic",
               T3CODE_THREAD_ID: threadId,

@@ -5,6 +5,7 @@ import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ForkHooks } from "../ForkHooks.ts";
@@ -87,6 +88,20 @@ export const layerInlineResults = Layer.effect(
           ),
         ),
     );
-    return { ...hooks, publishInlineResult };
+    const threads = yield* ThreadManagementService;
+    return {
+      ...hooks,
+      publishInlineResult,
+      ...(hooks.codemodeTasks
+        ? {
+            codemodeRequest: hooks.codemodeTasks.bind({
+              projections,
+              sink,
+              ids,
+              threads,
+            }),
+          }
+        : {}),
+    };
   }),
 );
