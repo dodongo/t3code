@@ -15072,7 +15072,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           live: ClaudeLiveQueryContext,
           options?: { readonly forGoalCheck?: boolean; readonly nativeOnly?: boolean },
         ) {
-          if (!options?.nativeOnly && codemodeTasks?.pending(live.threadId)) return true;
+          if (
+            !options?.nativeOnly &&
+            live.lastTurn &&
+            codemodeTasks?.pendingForProviderThread(live.lastTurn.input.providerThread)
+          )
+            return true;
           const roster = rosterForNativeThread(
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
             live.nativeThreadId,
@@ -16887,11 +16892,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           providerThread: OrchestrationV2ProviderThread,
           options?: ProviderAdapter.ProviderBackgroundWorkOptions,
         ) {
-          const { appThreadId } = providerThread;
           if (
             !options?.providerEventsOnly &&
-            appThreadId !== null &&
-            codemodeTasks?.pending(appThreadId)
+            codemodeTasks?.pendingForProviderThread(providerThread)
           )
             return true;
           const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;

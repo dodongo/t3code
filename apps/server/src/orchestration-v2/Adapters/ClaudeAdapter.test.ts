@@ -3203,7 +3203,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
             codemodeTasks: {
               ...(yield* makeCodemodeTasks),
-              pending: (threadId) => codemodePending && threadId === owner,
+              pendingForProviderThread: (thread) => codemodePending && thread.appThreadId === owner,
             },
           }),
         );
@@ -8266,15 +8266,16 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   it.effect("retains a Claude query until its thread's pending Codemode work ends", () =>
     Effect.gen(function* () {
       const owner = ThreadId.make("codemode-owner");
+      const sessionId = ProviderSessionId.make("provider-session-claude-test");
       let pending = true;
       const h = yield* makeClaudeHarness({ threadId: owner }).pipe(
         Effect.provideService(ForkHooks, {
           ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
           codemodeTasks: {
             ...(yield* makeCodemodeTasks),
-            pending: (threadId) => pending && threadId === owner,
-            pendingForSession: (id) =>
-              pending && id === ProviderSessionId.make("provider-session-claude-test"),
+            pendingForProviderThread: (thread) =>
+              pending && thread.appThreadId === owner && thread.providerSessionId === sessionId,
+            pendingForSession: (id) => pending && id === sessionId,
           },
         }),
       );
@@ -8310,6 +8311,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       assert.isFalse(yield* hasPending(sibling));
       assert.isFalse(yield* hasPending(sibling, { includeSubagents: true }));
       assert.isFalse(yield* hasPending({ ...thread, appThreadId: null }));
+      assert.isFalse(
+        yield* hasPending({
+          ...thread,
+          providerSessionId: ProviderSessionId.make("sibling-session"),
+        }),
+      );
       pending = false;
       assert.isFalse(yield* h.hasPendingBackgroundWork);
       assert.isFalse(yield* hasPending(thread));

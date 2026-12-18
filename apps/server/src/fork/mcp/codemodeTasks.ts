@@ -99,12 +99,16 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     acceptsCodemode(thread.providerInstanceId)
       ? (thread.pendingBackgroundTasks?.some(isProviderTask) ?? false)
       : (thread.pendingBackgroundTasks?.length ?? 0) > 0;
+  const owns = (task: Task, thread: OrchestrationV2ProviderThread) =>
+    task.caller.threadId === thread.appThreadId &&
+    task.provider === thread.id &&
+    task.session === thread.providerSessionId;
   const overlay = (thread: OrchestrationV2ProviderThread): OrchestrationV2ProviderThread => {
     if (!acceptsCodemode(thread.providerInstanceId)) return thread;
     const others = (thread.pendingBackgroundTasks ?? []).filter(isProviderTask);
     if (thread.status === "active" || thread.status === "idle") {
       for (const task of active.values()) {
-        if (task.provider === thread.id && task.session === thread.providerSessionId) {
+        if (owns(task, thread)) {
           others.push({
             kind: "background_task",
             description: "Codemode script",
@@ -183,6 +187,8 @@ export const makeCodemodeTasks = Effect.gen(function* () {
 
   const pending = (threadId: ThreadId) =>
     active.values().some((task) => task.caller.threadId === threadId);
+  const pendingForProviderThread = (thread: OrchestrationV2ProviderThread) =>
+    active.values().some((task) => owns(task, thread));
   const pendingForSession = (session: ProviderSessionId) =>
     active.values().some((task) => task.session === session);
   const bind = ({ ids, sink, projections, threads }: Services) => {
@@ -571,6 +577,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     overlay,
     hasProviderTasks,
     pending,
+    pendingForProviderThread,
     pendingForSession,
     stop,
     stopTask,

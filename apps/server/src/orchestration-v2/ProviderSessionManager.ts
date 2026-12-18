@@ -4169,8 +4169,7 @@ export const layerWithOptions = (
                       hasPendingBackgroundWorkForThread: (providerThread, options) =>
                         Effect.suspend(() =>
                           !options?.providerEventsOnly &&
-                          providerThread.appThreadId !== null &&
-                          codemode.pending(providerThread.appThreadId)
+                          codemode.pendingForProviderThread(providerThread)
                             ? Effect.succeed(true)
                             : (nativeRuntime.hasPendingBackgroundWorkForThread?.(
                                 providerThread,

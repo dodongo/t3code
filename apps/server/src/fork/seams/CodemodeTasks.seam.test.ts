@@ -217,6 +217,19 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     expect(codemodeTasks.pending(threadId)).toBe(true);
     expect(codemodeTasks.pendingForSession(ProviderSessionId.make("session-test"))).toBe(true);
     expect(codemodeTasks.pendingForSession(ProviderSessionId.make("another"))).toBe(false);
+    expect(codemodeTasks.pendingForProviderThread(provider)).toBe(true);
+    expect(
+      codemodeTasks.pendingForProviderThread({ ...provider, id: ProviderThreadId.make("other") }),
+    ).toBe(false);
+    expect(
+      codemodeTasks.pendingForProviderThread({
+        ...provider,
+        providerSessionId: ProviderSessionId.make("other"),
+      }),
+    ).toBe(false);
+    expect(
+      codemodeTasks.pendingForProviderThread({ ...provider, appThreadId: ThreadId.make("other") }),
+    ).toBe(false);
     yield* sink.write({
       events: [{ ...update, id: EventId.make("idle"), payload: { ...provider, status: "idle" } }],
     });

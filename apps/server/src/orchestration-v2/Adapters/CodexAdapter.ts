@@ -9883,11 +9883,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             providerThread,
             options?: ProviderAdapter.ProviderBackgroundWorkOptions,
           ) {
-            const { appThreadId } = providerThread;
             if (
               !options?.providerEventsOnly &&
-              appThreadId !== null &&
-              codemodeTasks?.pending(appThreadId)
+              codemodeTasks?.pendingForProviderThread(providerThread)
             )
               return true;
             const contexts = [

@@ -16,7 +16,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ProviderSessionId,
+  ProviderSessionId,
   type RunId,
   ThreadId,
   ServerSettingsError,
@@ -1539,6 +1539,12 @@ it.effect.each([
         yield* probe({ ...providerThread, appThreadId: ThreadId.make("other-thread") }),
       );
       assert.isFalse(yield* probe({ ...providerThread, appThreadId: null }));
+      assert.isFalse(
+        yield* probe({
+          ...providerThread,
+          providerSessionId: ProviderSessionId.make("sibling-session"),
+        }),
+      );
       assert.isFalse(yield* probe(providerThread, { providerEventsOnly: true }));
       yield* Ref.set(nativeWork, true);
       assert.isFalse(yield* probe(providerThread, { providerEventsOnly: true }));
@@ -1568,6 +1574,8 @@ it.effect.each([
             codemodeTasks: {
               ...(yield* makeCodemodeTasks),
               pending: (id) => lease !== undefined && id === threadId,
+              pendingForProviderThread: (thread) =>
+                thread.appThreadId === threadId && thread.providerSessionId === lease,
               pendingForSession: (id) => lease === id,
             },
           }),
