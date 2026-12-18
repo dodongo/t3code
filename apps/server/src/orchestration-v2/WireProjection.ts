@@ -20,6 +20,8 @@ import {
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import {
+  codemodeCallLabel,
+  codemodeResultLabel,
   codemodeScript,
   codemodeScriptPreview,
   codemodeTaskId,
@@ -475,7 +477,10 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
 function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification": {
-      if (item.source.kind !== "command") return item;
+      if (item.source.kind !== "command") {
+        const label = codemodeResultLabel(item);
+        return label && label.summary !== item.summary ? { ...item, summary: label.summary } : item;
+      }
       const detail = truncateDetail(item.detail);
       return detail === item.detail ? item : { ...item, detail, detailTruncated: true };
     }
@@ -515,10 +520,8 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       const output = taskId
         ? { codemodeTaskId: taskId }
         : compactDynamicToolOutput(rawOutput, item.toolName);
-      const script =
-        taskId || item.nativeItemRef?.nativeId?.startsWith("dotfiles-background:codemode-")
-          ? codemodeScript(item)
-          : undefined;
+      const label = codemodeCallLabel(item);
+      const script = label ? codemodeScript(item) : undefined;
       let input = item.input;
       if (!script || script.length <= MAX_DYNAMIC_VALUE_BYTES) input = summarizeDynamicValue(input);
       if (script && (script.length > MAX_DYNAMIC_VALUE_BYTES || input !== item.input)) {
@@ -526,6 +529,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       }
       return {
         ...projected,
+        title: label ?? item.title,
         input,
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
@@ -597,7 +601,8 @@ function boundToolOutput(output: unknown): unknown {
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification":
-      return item.source.kind === "command" && item.detail !== undefined
+      if (item.source.kind !== "command") return projectTurnItemForWireBase(item);
+      return item.detail !== undefined
         ? { ...item, detail: truncateDetail(item.detail, MAX_ON_DEMAND_BYTES) ?? "" }
         : item;
     case "command_execution":
@@ -609,6 +614,7 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
     case "dynamic_tool":
       return {
         ...item,
+        title: codemodeCallLabel(item) ?? item.title,
         input: boundDynamicValue(item.input),
         output: boundToolOutput(item.output),
       };

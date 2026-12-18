@@ -10,7 +10,11 @@ import type {
 import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
-import { CODEMODE_TASK_ID } from "./orchestrationV2Timeline.ts";
+import {
+  CODEMODE_TASK_ID,
+  isCodemodeResultNotification,
+  type TimelinePrompt,
+} from "./orchestrationV2Timeline.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
@@ -237,6 +241,17 @@ export function codemodeTaskId(item: PendingBackgroundWorkTurnItem): string | un
 export function codemodeExecutionId(taskId: string | undefined): string | undefined {
   const prefix = CODEMODE_TASK_ID.exec(taskId ?? "")?.[1];
   return prefix ? `ex${prefix}` : undefined;
+}
+
+export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notification" }>) {
+  if (!isCodemodeResultNotification(item)) return undefined;
+  const taskId = item.id.slice(item.id.lastIndexOf("%3A") + 3);
+  const executionId = codemodeExecutionId(taskId);
+  if (!executionId) return undefined;
+  const summary = `Codemode task ${executionId} ${item.outcome}`;
+  return item.summary === `Codemode ${taskId} ${item.outcome}` || item.summary === summary
+    ? { executionId, summary }
+    : undefined;
 }
 
 export function codemodeCallLabel(item: PendingBackgroundWorkTurnItem): string | undefined {

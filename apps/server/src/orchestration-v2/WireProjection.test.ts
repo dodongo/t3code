@@ -11,6 +11,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  RunId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
@@ -79,6 +80,37 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
+  it.each(["completed", "failed"] as const)(
+    "projects the same Codemode ID for a %s result on stable mobile",
+    (outcome) => {
+      const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
+      const item = {
+        ...base,
+        id: TurnItemId.make(`turn-item:message:codemode%3Asession%3A${taskId}`),
+        type: "notification",
+        source: { kind: "background_task" },
+        sourceRunId: RunId.make("run"),
+        outcome,
+        summary: `Codemode ${taskId} ${outcome}`,
+        detail: "worker output",
+      } satisfies OrchestrationV2TurnItem;
+      const summary = `Codemode task ex7a84f201 ${outcome}`;
+      const projected = projectTurnItemForWire(item);
+      expect(projected).toEqual({ ...item, summary });
+      expect(projectTurnItemForWire(projected)).toEqual(projected);
+      expect(projectTurnItemForDetail(item)).toEqual(projected);
+      expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
+        item: { summary, detail: item.detail },
+      });
+      for (const other of [
+        { ...item, summary: "Codemode: 3 results (1 failed)" },
+        { ...item, summary: `${item.summary} with notes` },
+        { ...item, id: TurnItemId.make("other") },
+      ])
+        expect(projectTurnItemForWire(other)).toBe(other);
+    },
+  );
+
   it("keeps only the matching Codemode task ID and a script preview for large handoffs", () => {
     const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
     const text = `Background task ${taskId}`;
@@ -98,10 +130,14 @@ describe("orchestration V2 wire projection", () => {
         outputOmitted: true,
       });
       expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
-        item: { output: { codemodeTaskId: taskId } },
+        item: { title: "Codemode · ex7a84f201", toolName, output: { codemodeTaskId: taskId } },
       });
       expect(projectTurnItemForWire(projected, { compactItemBodies: true })).toEqual(projected);
-      expect(projectTurnItemForDetail(item)).toMatchObject({ input });
+      expect(projectTurnItemForDetail(item)).toMatchObject({
+        input,
+        output,
+        title: "Codemode · ex7a84f201",
+      });
     }
     const proxy = {
       ...base,
@@ -114,6 +150,7 @@ describe("orchestration V2 wire projection", () => {
       },
     };
     expect(projectTurnItemForWire(proxy, { compactItemBodies: true })).toMatchObject({
+      title: "Codemode · ex7a84f201",
       input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
     });
     for (const item of [
@@ -121,6 +158,7 @@ describe("orchestration V2 wire projection", () => {
       { ...base, input, toolName: "codemode.codemode", output: `${text} finished` },
       { ...base, input, toolName: "codemode.codemode", output: [...content, ...content] },
     ]) {
+      expect(projectTurnItemForWire(item).title).toBe(base.title);
       expect(projectTurnItemForWire(item, { compactItemBodies: true })).not.toHaveProperty(
         "output.codemodeTaskId",
       );

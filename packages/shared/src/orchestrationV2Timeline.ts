@@ -156,14 +156,6 @@ export function isCodemodeResultNotification(
   );
 }
 
-export function singleCodemodeResultId(item: Extract<TimelinePrompt, { type: "notification" }>) {
-  if (!isCodemodeResultNotification(item)) return undefined;
-  const taskId = item.id.slice(item.id.lastIndexOf("%3A") + 3);
-  return CODEMODE_TASK_ID.test(taskId) && item.summary === `Codemode ${taskId} ${item.outcome}`
-    ? taskId
-    : undefined;
-}
-
 /** A result-only wake needs no visible reply. A steer alone never establishes such a wake. */
 export function codemodeOnlyRunIds(prompts: ReadonlyArray<TimelinePrompt>) {
   const resultRuns = new Set<OrchestrationV2Run["id"]>();
