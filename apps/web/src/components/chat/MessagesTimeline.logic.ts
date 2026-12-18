@@ -18,7 +18,11 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
-import { codemodeOnlyRunIds, type TimelinePrompt } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  codemodeOnlyRunIds,
+  isCodemodeResultNotification,
+  type TimelinePrompt,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
@@ -170,7 +174,13 @@ export function workEntryDisplayLabel(
   workspaceRoot: string | undefined,
   resolve: MessageResolver = mSource,
 ) {
-  if (entry.itemType === "system_notice") return entry.label;
+  if (
+    entry.itemType === "system_notice" ||
+    (entry.structuredPayload?.type === "notification" &&
+      isCodemodeResultNotification(entry.structuredPayload))
+  ) {
+    return entry.label;
+  }
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     const thought = entry.detail?.trim().replace(/\s+/g, " ");
     if (thought || entry.itemType !== "reasoning") return thought || entry.label;

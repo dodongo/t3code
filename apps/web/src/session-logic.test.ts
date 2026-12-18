@@ -1611,34 +1611,6 @@ describe("image asset requests", () => {
   });
 });
 
-it.each(["completed", "failed"] as const)("labels single Codemode tasks as %s", (outcome) => {
-  const { base, runId, threadId } = makeStreamingTimelineFixture();
-  const taskId = "codemode-898164d0-194b-47c0-beda-89e08556d737";
-  const item = {
-    ...base(`turn-item:message:codemode%3Asession%3A${taskId}`, runId, 1),
-    type: "notification",
-    source: { kind: "background_task" },
-    sourceRunId: runId,
-    outcome,
-    summary: `Codemode ${taskId} ${outcome}`,
-  } as const;
-  const row = {
-    item,
-    position: 0,
-    visibility: "local" as const,
-    sourceThreadId: threadId,
-    sourceItemId: item.id,
-  };
-  const entries = deriveTimelineEntriesFromVisibleTurnItems({
-    optimisticMessages: [],
-    visibleTurnItems: [row],
-  });
-  expect(entries[0]).toMatchObject({
-    kind: "work",
-    entry: { label: `Codemode task ${outcome}`, projectedItem: row },
-  });
-});
-
 it("renders automatic completion as a work entry instead of a user bubble", () => {
   const now = DateTime.makeUnsafe("2026-09-09T00:00:00Z");
   const item = {

@@ -37,6 +37,28 @@ import {
 } from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
+  it.each(["completed", "failed"] as const)("keeps the %s Codemode result visible", (outcome) => {
+    const { base, runId, threadId } = makeStreamingTimelineFixture();
+    const taskId = "codemode-00000000-0000-0000-0000-000000000000";
+    const item = {
+      ...base(`turn-item:message:codemode%3Asession%3A${taskId}`, runId, 1),
+      type: "notification",
+      source: { kind: "background_task" },
+      sourceRunId: runId,
+      outcome,
+      summary: `Codemode ${taskId} ${outcome}`,
+    } as const;
+    const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        { item, position: 0, sourceThreadId: threadId, sourceItemId: item.id, visibility: "local" },
+      ],
+      optimisticMessages: [],
+    });
+    expect.assert(notice?.kind === "work");
+    expect(notice.entry.projectedItem?.item).toBe(item);
+    expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(`Codemode task ${outcome}`);
+  });
+
   it("hides only settled empty replies on Codemode-only turns", () => {
     const { base, runId, threadId, visibleTurnItems } = makeStreamingTimelineFixture();
     const notice = {
