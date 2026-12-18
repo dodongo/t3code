@@ -1,4 +1,23 @@
-import type { ProviderInstanceId, OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import type {
+  ProviderInstanceId,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+
+type SystemNotice = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
+
+const keptTail =
+  /^session-compact: kept ~\d+(?:\.\dk)? tok tail \(mid-turn cut, (?:no user anchor|oversized tail)\), summarized \d+\.$/;
+const keptTurns =
+  /^session-compact: kept \d+\/\d+ turns, ~\d+(?:\.\dk)? tok \(summarized \d+(?:, smart-keep)?\)\.$/;
+
+export function normalizeSystemNotice(notice: SystemNotice): SystemNotice {
+  if (notice.level !== undefined || notice.status !== "completed" || notice.mcpSignIn)
+    return notice;
+  return keptTail.test(notice.message) || keptTurns.test(notice.message)
+    ? { ...notice, level: "info" }
+    : notice;
+}
 
 export function compactCommandError(
   instanceId: ProviderInstanceId,

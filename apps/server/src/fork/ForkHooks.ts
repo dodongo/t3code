@@ -10,7 +10,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
-import type { compactCommandError } from "./compactCommand.ts";
+import type { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import type { makeCodexStack } from "./codexStack.ts";
@@ -51,6 +51,7 @@ interface ForkHooksShape {
   readonly codemodeTasks?: Effect.Success<typeof makeCodemodeTasks>;
   readonly codemodeRequest?: ReturnType<Effect.Success<typeof makeCodemodeTasks>["bind"]>;
   readonly compactCommandError?: typeof compactCommandError;
+  readonly normalizeSystemNotice?: typeof normalizeSystemNotice;
   readonly codexStack?: Effect.Success<typeof makeCodexStack>;
   readonly publishInlineResult?: (
     threadId: ThreadId,

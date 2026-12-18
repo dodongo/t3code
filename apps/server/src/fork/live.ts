@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";
 import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { compactCommandError } from "./compactCommand.ts";
+import { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import { makeCodexStack } from "./codexStack.ts";
@@ -46,6 +46,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
         codexStack: yield* makeCodexStack,
         compactCommandError,
+        normalizeSystemNotice,
         automaticCheckpoints: false,
         startReactors: (engine, projections) =>
           DeviceClient.pipe(

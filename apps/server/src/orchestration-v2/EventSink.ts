@@ -313,7 +313,8 @@ const layerBase: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-    const codemode = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.codemodeTasks;
+    const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+    const codemode = hooks?.codemodeTasks;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     // Channels per thread, counted rather than set: a released channel can close after its replacement opens.
     const threadChannelCounts = new Map<ThreadId, number>();
@@ -590,7 +591,9 @@ const layerBase: Layer.Layer<
               return { ...event, payload: codemode.overlay(event.payload) };
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
-              event.payload,
+              event.payload.type === "system_notice" && hooks?.normalizeSystemNotice
+                ? hooks.normalizeSystemNotice(event.payload)
+                : event.payload,
               event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
               event.payload.id === moveTurnItemToEnd,
             );
