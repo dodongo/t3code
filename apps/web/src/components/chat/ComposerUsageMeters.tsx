@@ -16,6 +16,8 @@ import {
   type UsageTone,
 } from "./ThreadDetailsUsage";
 
+export type ComposerUsageBudget = UsageBudgetStatus | "unavailable" | null;
+
 /** The thread's context window and cache rate beside the server's estimated API cost. */
 export function ComposerUsageMeters({
   contextWindow,
@@ -24,14 +26,27 @@ export function ComposerUsageMeters({
 }: {
   readonly contextWindow: ContextWindowSnapshot | null;
   readonly cacheHitPercent: number | null;
-  readonly budget: UsageBudgetStatus | null;
+  readonly budget: ComposerUsageBudget;
 }) {
+  const gt = useGT();
   if (contextWindow === null && cacheHitPercent === null && budget === null) return null;
   return (
     <div data-chat-composer-usage="true" className="flex shrink-0 items-center text-xs">
       {contextWindow !== null ? <ContextMeter usage={contextWindow} /> : null}
       {cacheHitPercent !== null ? <CacheMeter percent={cacheHitPercent} /> : null}
-      {budget !== null ? <BudgetMeters budget={budget} /> : null}
+      {budget === "unavailable" ? (
+        <Meter
+          label={gt`Cost`}
+          fill={null}
+          tone={null}
+          showWarning
+          value={gt`Cost`}
+          ariaValue={gt`cost estimate unavailable`}
+          tooltip={gt`Could not read the usage budget. Check Usage and the server settings.`}
+        />
+      ) : budget !== null ? (
+        <BudgetMeters budget={budget} />
+      ) : null}
     </div>
   );
 }

@@ -6775,6 +6775,8 @@
     ]
   ],
   "48ccf4190b671dc7": ["Réinitialisation ", ["time"]],
+  "05af4218d8f1479f": [["value"], ", estimation partielle"],
+  "221b61c9edc0be51": [["period"], " : estimation du coût indisponible"],
   "48ce6c77a1a4c1a7": ["Impossible de mettre à jour le serveur ", ["environment"]],
   "48d07cf868d5d835": "Enregistrement interrompu",
   "48d82f4386068679": "Les pull requests de ce projet démarrent avec cette méthode.",
@@ -13903,7 +13905,6 @@
       }
     ]
   ],
-  "9521ec618ae481dd": "All sessions on this machine",
   "952373cdc545df22": "Masquer les modifications d’espaces",
   "952ef13679903db1": "Rien ne correspond.",
   "95332e81b0734496": "Basculer sur la branche et résoudre les conflits dans un nouveau fil",
@@ -18426,6 +18427,10 @@
   "c58b93a7d1fc5b54": "Ticket",
   "c58ba8b3cb30b7ea": "Importer les projets et leurs fils",
   "c59111a4f614a9ec": [["period"], ": $", ["cost"]],
+  "1869d959c7d738f5": "Estimation du coût de l’API pour les fournisseurs activés dans Utilisation sur ce serveur. Ce n’est pas votre facture réelle.",
+  "17876e58eb4c90e3": "Certaines données d’utilisation ou certains tarifs manquent. Voir Utilisation pour plus de détails.",
+  "e053f479a1d384a2": "Voir Utilisation pour plus de détails.",
+  "5818a2722d03629f": ["Plafond : ", ["limit"], " $"],
   "c5a7e552ba583177": [
     [
       "count",
@@ -20046,6 +20051,8 @@
     ]
   ],
   "d57eef71f53204b9": "Coût",
+  "afdfd6ea58efd77a": "estimation du coût indisponible",
+  "eef562e65920f438": "Impossible de lire le budget d’utilisation. Vérifiez la section Utilisation et les paramètres du serveur.",
   "d58665902099b8e3": [
     [
       "term",

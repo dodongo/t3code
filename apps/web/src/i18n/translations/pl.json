@@ -7172,6 +7172,8 @@
     ]
   ],
   "48ccf4190b671dc7": ["Reset o ", ["time"]],
+  "05af4218d8f1479f": [["value"], ", częściowe oszacowanie"],
+  "221b61c9edc0be51": [["period"], ": szacunkowy koszt niedostępny"],
   "48ce6c77a1a4c1a7": ["Nie udało się zaktualizować serwera ", ["environment"]],
   "48d07cf868d5d835": "Nagrywanie przerwane",
   "48d82f4386068679": "Pull requesty w tym projekcie zaczynają od tej metody.",
@@ -14750,7 +14752,6 @@
       }
     ]
   ],
-  "9521ec618ae481dd": "All sessions on this machine",
   "952373cdc545df22": "Ukryj zmiany białych znaków",
   "952ef13679903db1": "Nic nie pasuje.",
   "95332e81b0734496": "Wykonaj checkout gałęzi i rozwiąż konflikty w nowym wątku",
@@ -19673,6 +19674,10 @@
   "c58b93a7d1fc5b54": "Zgłoszenie",
   "c58ba8b3cb30b7ea": "Zaimportuj projekty i ich wątki",
   "c59111a4f614a9ec": [["period"], ": $", ["cost"]],
+  "1869d959c7d738f5": "Szacunkowy koszt API dla dostawców włączonych w sekcji Użycie na tym serwerze. To nie jest rzeczywista kwota do zapłaty.",
+  "17876e58eb4c90e3": "Brakuje części danych o użyciu lub cen. Szczegóły znajdziesz w sekcji Użycie.",
+  "e053f479a1d384a2": "Szczegóły znajdziesz w sekcji Użycie.",
+  "5818a2722d03629f": ["Limit maksymalny: ", ["limit"], " USD"],
   "c5a7e552ba583177": [
     [
       "count",
@@ -21428,6 +21433,8 @@
     ]
   ],
   "d57eef71f53204b9": "Koszt",
+  "afdfd6ea58efd77a": "szacunkowy koszt niedostępny",
+  "eef562e65920f438": "Nie udało się odczytać budżetu. Sprawdź sekcję Użycie i ustawienia serwera.",
   "d58665902099b8e3": [
     [
       "term",

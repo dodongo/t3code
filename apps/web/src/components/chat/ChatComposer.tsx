@@ -51,7 +51,6 @@ import type {
   ScopedThreadRef,
   ServerProvider,
   ThreadId,
-  UsageBudgetStatus,
 } from "@t3tools/contracts";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -277,7 +276,7 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
-import { ComposerUsageMeters } from "./ComposerUsageMeters";
+import { type ComposerUsageBudget, ComposerUsageMeters } from "./ComposerUsageMeters";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -518,7 +517,7 @@ export interface ChatComposerProps {
   resumeCompactionTokens: number | null;
   contextWindow: ContextWindowSnapshot | null;
   sessionCacheHitPercent: number | null;
-  usageBudget: UsageBudgetStatus | null;
+  usageBudget: ComposerUsageBudget;
   onUsageLimitsCommand?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;

@@ -1863,9 +1863,11 @@ export default function ChatView(props: ChatViewProps) {
     runlessWorkStartedAt,
   });
   const canReadUsageBudget = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
-  const usageBudget = useEnvironmentQuery(
-    canReadUsageBudget ? serverEnvironment.usageBudget({ environmentId, input: {} }) : null,
-  ).data;
+  const showUsageBudget = canReadUsageBudget && settings.usageBudgetCommand.length > 0;
+  const budgetQuery = useEnvironmentQuery(
+    showUsageBudget ? serverEnvironment.usageBudget({ environmentId, input: {} }) : null,
+  );
+  const usageBudget = budgetQuery.error === null ? budgetQuery.data : "unavailable";
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
@@ -3215,7 +3217,7 @@ export default function ChatView(props: ChatViewProps) {
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection).filter(
-        (status) => usageBudget === null || status.key !== PI_USAGE_GOVERNOR_STATUS_KEY,
+        (status) => !showUsageBudget || status.key !== PI_USAGE_GOVERNOR_STATUS_KEY,
       ),
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];

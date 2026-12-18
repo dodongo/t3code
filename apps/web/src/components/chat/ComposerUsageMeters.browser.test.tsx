@@ -58,17 +58,17 @@ describe("ComposerUsageMeters", () => {
   });
 
   it("shows the session context window and cache rate before hour and day spend", async () => {
-    const screen = await render(
+    await using screen = await render(
       <ComposerUsageMeters
         contextWindow={contextWindow}
         cacheHitPercent={94.2}
         budget={budget(16.91)}
       />,
     );
-    await expect.element(page.getByLabelText("Context: 4% used")).toBeVisible();
-    await expect.element(page.getByLabelText("Cache: 94%")).toBeVisible();
-    await expect.element(page.getByLabelText("Hour: $17/$30")).toBeInTheDocument();
-    await expect.element(page.getByLabelText("Today: $127/$200")).toBeInTheDocument();
+    await expect.element(screen.getByLabelText("Context: 4% used")).toBeVisible();
+    await expect.element(screen.getByLabelText("Cache: 94%")).toBeVisible();
+    await expect.element(screen.getByLabelText("Hour: $17/$30")).toBeInTheDocument();
+    await expect.element(screen.getByLabelText("Today: $127/$200")).toBeInTheDocument();
     const labels = [...screen.container.querySelectorAll("[aria-label]")].map((node) =>
       node.getAttribute("aria-label"),
     );
@@ -77,7 +77,7 @@ describe("ComposerUsageMeters", () => {
   });
 
   it("opens a bar-only window's details from the keyboard", async () => {
-    const screen = await render(
+    await using screen = await render(
       <ComposerUsageMeters contextWindow={null} cacheHitPercent={null} budget={budget(16.91)} />,
     );
     screen.container.querySelector<HTMLElement>('[aria-label="Hour: $17/$30"]')?.focus();
@@ -105,7 +105,7 @@ describe("ComposerUsageMeters", () => {
         budget={{ ...status, hour }}
       />,
     );
-    const meter = page.getByRole("group", { name: "Hour: $17/$30, partial estimate" });
+    const meter = screen.getByRole("group", { name: "Hour: $17/$30, partial estimate" });
     await expect.element(meter).toBeVisible();
     expect(meter.element().querySelector("svg.text-warning")).toBeVisible();
     expect(meter.element().querySelector(".w-5")).not.toBeNull();
@@ -131,7 +131,7 @@ describe("ComposerUsageMeters", () => {
         budget={{ ...status, day }}
       />,
     );
-    const meter = page.getByRole("group", { name: "Today: cost estimate unavailable" });
+    const meter = screen.getByRole("group", { name: "Today: cost estimate unavailable" });
     await expect.element(meter).toBeVisible();
     expect(meter.element().querySelector("svg.text-warning")).toBeVisible();
     expect(meter.element().querySelector(".w-5")).toBeNull();
@@ -146,8 +146,30 @@ describe("ComposerUsageMeters", () => {
     await expect.element(page.getByText("See Usage for details.")).toBeVisible();
   });
 
+  it("keeps session meters but never shows a price when the budget read fails", async () => {
+    await using screen = await render(
+      <ComposerUsageMeters
+        contextWindow={contextWindow}
+        cacheHitPercent={94.2}
+        budget="unavailable"
+      />,
+    );
+    const meter = screen.getByRole("group", { name: "Cost: cost estimate unavailable" });
+    await expect.element(screen.getByLabelText("Context: 4% used")).toBeVisible();
+    await expect.element(meter).toBeVisible();
+    expect(screen.container.textContent).not.toContain("$");
+    screen.container.querySelector<HTMLElement>('[aria-label="Cache: 94%"]')?.focus();
+    await userEvent.tab();
+    await expect.element(meter).toHaveFocus();
+    await expect
+      .element(
+        page.getByText("Could not read the usage budget. Check Usage and the server settings."),
+      )
+      .toBeVisible();
+  });
+
   it("fills a window with a zero limit as exceeded", async () => {
-    const screen = await render(
+    await using screen = await render(
       <ComposerUsageMeters
         contextWindow={null}
         cacheHitPercent={null}
@@ -162,19 +184,19 @@ describe("ComposerUsageMeters", () => {
 
   it("shows a window's spend as text when it has no limit", async () => {
     const unlimited = budget(16.91);
-    await render(
+    await using screen = await render(
       <ComposerUsageMeters
         contextWindow={null}
         cacheHitPercent={null}
         budget={{ ...unlimited, hour: { costUsd: 16.91, softLimitUsd: null, hardLimitUsd: null } }}
       />,
     );
-    await expect.element(page.getByLabelText("Hour: $17").getByText("$17")).toBeVisible();
-    await expect.element(page.getByLabelText("Hour: $17").getByText("hr")).toBeVisible();
+    await expect.element(screen.getByLabelText("Hour: $17").getByText("$17")).toBeVisible();
+    await expect.element(screen.getByLabelText("Hour: $17").getByText("hr")).toBeVisible();
   });
 
   it("colors a window that passed its soft limit and omits cache when the session has none", async () => {
-    const screen = await render(
+    await using screen = await render(
       <ComposerUsageMeters contextWindow={null} cacheHitPercent={null} budget={budget(28)} />,
     );
     expect(
@@ -184,7 +206,7 @@ describe("ComposerUsageMeters", () => {
   });
 
   it("shows nothing without a context window, session cache rate, or budget", async () => {
-    const screen = await render(
+    await using screen = await render(
       <ComposerUsageMeters contextWindow={null} cacheHitPercent={null} budget={null} />,
     );
     expect(screen.container.textContent).toBe("");

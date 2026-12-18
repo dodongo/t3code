@@ -6769,6 +6769,8 @@
     ]
   ],
   "48ccf4190b671dc7": ["Wird ", ["time"], " zurückgesetzt"],
+  "05af4218d8f1479f": [["value"], ", unvollständige Schätzung"],
+  "221b61c9edc0be51": [["period"], ": Kostenschätzung nicht verfügbar"],
   "48ce6c77a1a4c1a7": ["Server ", ["environment"], " konnte nicht aktualisiert werden"],
   "48d07cf868d5d835": "Aufnahme unterbrochen",
   "48d82f4386068679": "Pull Requests in diesem Projekt starten mit dieser Methode.",
@@ -13857,7 +13859,6 @@
       }
     ]
   ],
-  "9521ec618ae481dd": "All sessions on this machine",
   "952373cdc545df22": "Leerzeichenänderungen ausblenden",
   "952ef13679903db1": "Nichts passt dazu.",
   "95332e81b0734496": "Branch auschecken und die Konflikte in einem neuen Thread auflösen",
@@ -18389,6 +18390,10 @@
   "c58b93a7d1fc5b54": "Issue",
   "c58ba8b3cb30b7ea": "Projekte mit ihren Threads importieren",
   "c59111a4f614a9ec": [["period"], ": $", ["cost"]],
+  "1869d959c7d738f5": "Geschätzte API-Kosten für die unter „Nutzung“ auf diesem Server aktivierten Anbieter. Die tatsächliche Rechnung kann abweichen.",
+  "17876e58eb4c90e3": "Einige Nutzungsdaten fehlen oder haben keine Preisangabe. Details unter „Nutzung“.",
+  "e053f479a1d384a2": "Details unter „Nutzung“.",
+  "5818a2722d03629f": ["Obergrenze: $", ["limit"]],
   "c5a7e552ba583177": [
     [
       "count",
@@ -20027,6 +20032,8 @@
     ]
   ],
   "d57eef71f53204b9": "Kosten",
+  "afdfd6ea58efd77a": "Kostenschätzung nicht verfügbar",
+  "eef562e65920f438": "Das Nutzungsbudget konnte nicht gelesen werden. Prüfe „Nutzung“ und die Servereinstellungen.",
   "d58665902099b8e3": [
     [
       "term",
