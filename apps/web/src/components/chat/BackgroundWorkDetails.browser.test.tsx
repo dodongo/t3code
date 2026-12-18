@@ -305,6 +305,77 @@ it("shows codemode elapsed time and places actions on the line or in grouped Det
   expect(tasks.element().textContent).toContain(script);
 });
 
+it("distinguishes concurrent Codemode leases and stops the matching task", async () => {
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-09T00:00:15Z"));
+  const first: OrchestrationV2PendingBackgroundTask = {
+    taskId: "codemode-7a84f201-487a-4bed-81cb-25df98d45c30",
+    description: "Codemode script",
+    kind: "background_task",
+    startedAt: "2026-11-09T00:00:00Z",
+    canStop: true,
+  };
+  const second = {
+    ...first,
+    taskId: "codemode-b36fe415-78a3-49f1-9d67-dfce99030317",
+    startedAt: "2026-11-09T00:00:05Z",
+  };
+  const custom = {
+    ...first,
+    taskId: "codemode-063fe2b1-50b5-494d-b1c9-54ce8b20c8c9",
+    description: "Check output",
+  };
+  const onStop = vi.fn();
+  const view = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => (
+    <div style={{ width: 240 }}>
+      <ThreadNow
+        attention={null}
+        goal={null}
+        work={
+          backgroundWorkNowItems({
+            environmentId: EnvironmentId.make("test"),
+            threadId: ThreadId.make("thread"),
+            tasks,
+            turnItems: [],
+            renderTaskAction: (pending) => (
+              <button type="button" onClick={() => onStop(pending)}>
+                Stop
+              </button>
+            ),
+            onOpenThread: () => undefined,
+          }).background
+        }
+      />
+    </div>
+  );
+  await using screen = await render(view([first, second]));
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  const firstLabel = details.getByText("Codemode script · 7a84f201", { exact: true });
+  const secondLabel = details.getByText("Codemode script · b36fe415", { exact: true });
+  const stop = details.getByRole("button", { name: "Stop", exact: true });
+  await expect.element(firstLabel).toBeVisible();
+  await expect.element(secondLabel).toBeVisible();
+  const firstRow = firstLabel.element().parentElement;
+  const secondRow = secondLabel.element().parentElement;
+  expect(firstRow).toBe(stop.nth(0).element().parentElement);
+  expect(secondRow).toBe(stop.nth(1).element().parentElement);
+  expect(firstRow?.textContent).toContain("15s");
+  expect(secondRow?.textContent).toContain("10s");
+  await stop.nth(0).click();
+  expect(onStop.mock.calls[0]?.[0]).toBe(first);
+  await stop.nth(1).click();
+  expect(onStop.mock.calls[1]?.[0]).toBe(second);
+
+  await screen.rerender(view([second, custom]));
+  await expect.element(firstLabel).not.toBeInTheDocument();
+  await expect.element(details.getByText("Check output", { exact: true })).toBeVisible();
+  expect(secondLabel.element().parentElement).toBe(secondRow);
+  expect(secondRow?.textContent).toContain("10s");
+  expect(secondRow).toBe(stop.nth(0).element().parentElement);
+  await stop.nth(0).click();
+  expect(onStop.mock.calls[2]?.[0]).toBe(second);
+});
+
 it("places single-task actions on both the user-action and background lines", async () => {
   const waiting = {
     taskId: "login",
