@@ -52,6 +52,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
+import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
@@ -179,19 +180,17 @@ const writeAntigravityStep = async (conversations: string, name: string) => {
   }
 };
 
-const writeAntigravityProfiles = async (stateDir: string) => {
-  const profile = NodePath.join(
+const writeAntigravityProfiles = Effect.fn("writeAntigravityProfiles")(function* (stateDir: string) {
+  const { profile } = yield* resolveAntigravityInstanceDirectories(
     stateDir,
-    "providers",
-    "antigravity",
-    "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
+    ProviderInstanceId.make("antigravity"),
   );
   const direct = NodePath.join(profile, "antigravity-acp", "conversations");
   const stack = NodePath.join(profile, "agent-stack", "antigravity-acp", "conversations");
-  await writeAntigravityStep(direct, "profile.db");
-  await writeAntigravityStep(stack, "stack.db");
+  yield* Effect.promise(() => writeAntigravityStep(direct, "profile.db"));
+  yield* Effect.promise(() => writeAntigravityStep(stack, "stack.db"));
   return [direct, stack];
-};
+});
 
 const layerCursorUsageAccounts = <E, R>(
   reader: Layer.Layer<CursorAccountReader.CursorAccountReader, E, R>,
@@ -1759,7 +1758,6 @@ describe("UsageService", () => {
       const { settings, home } = yield* setup;
       const prefix = "usage-service-antigravity-default-profile-test";
       const stateDir = NodePath.join(home, prefix, "userdata");
-      const roots = yield* Effect.promise(() => writeAntigravityProfiles(stateDir));
       const retained = NodePath.join(
         stateDir,
         "providers",
@@ -1772,6 +1770,7 @@ describe("UsageService", () => {
       yield* Effect.promise(() => writeAntigravityStep(retained, "previous.db"));
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* ServerConfig.ServerConfig).stateDir, stateDir);
+        const roots = yield* writeAntigravityProfiles(stateDir);
         const service = yield* UsageService.make;
         const summary = yield* service.readSummary(WINDOW);
         for (const dir of [...roots, retained]) {
@@ -1803,9 +1802,6 @@ describe("UsageService", () => {
       Effect.gen(function* () {
         const { settings, home } = yield* setup;
         const prefix = "usage-service-antigravity-denied-test";
-        const roots = yield* Effect.promise(() =>
-          writeAntigravityProfiles(NodePath.join(home, prefix, "userdata")),
-        );
         const denied = {
           ...settings,
           providerInstances: {
@@ -1821,6 +1817,7 @@ describe("UsageService", () => {
           },
         };
         yield* Effect.gen(function* () {
+          const roots = yield* writeAntigravityProfiles((yield* ServerConfig.ServerConfig).stateDir);
           const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
           assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "antigravity"));
           for (const dir of roots) {
