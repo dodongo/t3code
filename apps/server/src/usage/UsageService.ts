@@ -96,7 +96,6 @@ const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 
 // mtime slack includes writes just before local midnight on the window's first day.
 const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
-const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
@@ -126,6 +125,8 @@ const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
 transcriptFormats.set("grok", grokUsageFormat);
+
+type SummaryMode = "provisional" | "full" | "budget";
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -329,7 +330,10 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 export class UsageService extends Context.Service<
   UsageService,
   {
-    readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly readSummary: (
+      input: UsageSummaryInput,
+      purpose?: "budget",
+    ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1854,8 +1858,9 @@ export const make = Effect.gen(function* () {
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    provisional: boolean,
+    mode: SummaryMode,
   ) {
+    const provisional = mode === "provisional";
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
         reason: "invalidWindow",
@@ -1878,10 +1883,11 @@ export const make = Effect.gen(function* () {
       const sinceTimeMs = DateTime.toEpochMillis(sinceTime.value);
       const untilTimeMs = DateTime.toEpochMillis(untilTime.value);
       const durationMs = untilTimeMs - sinceTimeMs;
-      if (durationMs <= 0 || durationMs > MAX_HOURLY_WINDOW_MS) {
+      const maxHours = mode === "budget" ? 26 : 24;
+      if (durationMs <= 0 || durationMs > maxHours * 60 * 60 * 1000) {
         return yield* new UsageReadError({
           reason: "invalidWindow",
-          detail: "Hourly usage window must be greater than zero and at most 24 hours",
+          detail: `Hourly usage window must be greater than zero and at most ${maxHours} hours`,
         });
       }
       hourlyWindow = { sinceTimeMs, untilTimeMs };
@@ -1942,7 +1948,7 @@ export const make = Effect.gen(function* () {
     }
 
     yield* ensureScanCacheLoaded;
-    const maxStaleMs = provisional ? undefined : input.maxStaleMs;
+    const maxStaleMs = mode === "full" ? input.maxStaleMs : undefined;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
@@ -2572,7 +2578,7 @@ export const make = Effect.gen(function* () {
         (source) =>
           source.refreshing === true || source.status === "partial" || source.status === "failed",
       );
-    if (isSettledSummary) {
+    if (isSettledSummary && mode !== "budget") {
       rememberSummary(
         summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
         summary,
@@ -2595,12 +2601,12 @@ export const make = Effect.gen(function* () {
   const readWindow = Effect.fn("UsageService.readWindow")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    provisional: boolean,
+    mode: SummaryMode,
   ) {
-    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional);
+    const { summary, fromMemory } = yield* scanSummary(input, settings, mode);
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, false)).summary
+      ? (yield* scanSummary(input, settings, "full")).summary
       : summary;
   });
 
@@ -2609,7 +2615,7 @@ export const make = Effect.gen(function* () {
   const scanKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    provisional: boolean,
+    mode: SummaryMode,
   ): string =>
     JSON.stringify([
       input.timeZone,
@@ -2620,20 +2626,23 @@ export const make = Effect.gen(function* () {
       input.untilTime ?? null,
       settings,
       input.awaitRefresh === true,
-      provisional,
+      mode,
       input.modelFilter ?? null,
-      !provisional ? (input.maxStaleMs ?? 0) : 0,
+      mode === "full" ? (input.maxStaleMs ?? 0) : 0,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
+    purpose?: "budget",
   ) {
     const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
-    const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const key = scanKey(input, settings, provisional);
+    const mode =
+      purpose ??
+      (input.provisional === true && input.awaitRefresh !== true ? "provisional" : "full");
+    const key = scanKey(input, settings, mode);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -2644,7 +2653,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional).pipe(
+        yield* readWindow(input, settings, mode).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),

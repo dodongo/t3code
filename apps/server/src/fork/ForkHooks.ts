@@ -13,7 +13,7 @@ import type { PullRequestProviderApi } from "@t3tools/source-control-core/server
 import type { compactCommandError } from "./compactCommand.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import type { makeCodexStack } from "./codexStack.ts";
-import type { readUsageBudget } from "./usageBudget.ts";
+import type { makeReadUsageBudget } from "./usageBudget.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import type { InlineOutput } from "./mcp/inlineResults.ts";
 import type { PiUsageLimits } from "@t3tools/provider-pi/server";
@@ -57,7 +57,7 @@ interface ForkHooksShape {
   ) => Effect.Effect<void, OrchestratorMcpFailure>;
   readonly automaticCheckpoints?: boolean;
   readonly piUsageLimits?: PiUsageLimits["Service"];
-  readonly readUsageBudget?: typeof readUsageBudget;
+  readonly readUsageBudget?: Effect.Success<typeof makeReadUsageBudget>;
   readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
   readonly startReactors?: (
     engine: Parameters<typeof DeviceThreadActivity.run>[0],

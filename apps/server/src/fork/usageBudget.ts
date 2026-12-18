@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  type ServerSettings,
   USAGE_CONTRACT_VERSION,
   UsageBudgetError,
   type UsageBudgetStatus,
@@ -8,6 +9,7 @@ import {
   type UsageSummary,
 } from "@t3tools/contracts";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
+import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -31,33 +33,25 @@ const decodePolicy = Schema.decodeUnknownEffect(
 const STDERR_DETAIL_LIMIT = 500;
 const HOUR_MS = 60 * 60 * 1000;
 
-function estimate(limits: typeof Limits.Type, summaries: readonly UsageSummary[]) {
-  let costUsd = 0;
-  let cached = 0;
-  let input = 0;
-  let incomplete = false;
-  let priced = false;
-  for (const summary of summaries) {
-    const usage = mergeUsage(
-      [{ environmentId: EnvironmentId.make("local"), label: "local", summary }],
-      USAGE_CONTRACT_VERSION,
+function estimate(limits: typeof Limits.Type, summary: UsageSummary) {
+  const usage = mergeUsage(
+    [{ environmentId: EnvironmentId.make("local"), label: "local", summary }],
+    USAGE_CONTRACT_VERSION,
+  );
+  const cached = usage.cachedInputTokens;
+  const input = cached + usage.uncachedInputTokens + usage.cacheCreationTokens;
+  const priced = usage.records > 0 && usage.costQuality.unpricedShare < 1;
+  const incomplete =
+    usage.costQuality.unpricedShare > 0 ||
+    usage.contractMismatches.length > 0 ||
+    (summary.accessRequests?.length ?? 0) > 0 ||
+    !summary.sources.some((source) => source.status === "ok") ||
+    summary.sources.some(
+      (source) => source.refreshing || source.status === "partial" || source.status === "failed",
     );
-    costUsd += usage.costUsd;
-    cached += usage.cachedInputTokens;
-    input += usage.cachedInputTokens + usage.uncachedInputTokens + usage.cacheCreationTokens;
-    priced ||= usage.records > 0 && usage.costQuality.unpricedShare < 1;
-    incomplete ||=
-      usage.costQuality.unpricedShare > 0 ||
-      usage.contractMismatches.length > 0 ||
-      (summary.accessRequests?.length ?? 0) > 0 ||
-      !summary.sources.some((source) => source.status === "ok") ||
-      summary.sources.some(
-        (source) => source.refreshing || source.status === "partial" || source.status === "failed",
-      );
-  }
   const window: UsageBudgetWindow = {
     ...limits,
-    costUsd,
+    costUsd: usage.costUsd,
     ...(incomplete ? { coverage: priced ? "partial" : "unavailable" } : {}),
   };
   return { window, cacheHitPercent: input > 0 ? (cached / input) * 100 : null };
@@ -107,29 +101,27 @@ export const readUsageBudget = Effect.fn("readUsageBudget")(function* (
   const end = DateTime.addDuration(now, 1);
   const hourStart = DateTime.formatIso(DateTime.subtractDuration(end, HOUR_MS));
   const elapsed = DateTime.toEpochMillis(end) - DateTime.toEpochMillis(midnight);
-  const hours = Math.min(24, Math.ceil(elapsed / HOUR_MS));
-  const start = DateTime.subtractDuration(end, hours * HOUR_MS);
-  const read = (from: DateTime.Zoned, to: DateTime.Zoned) =>
-    readSummary({
+  const start = DateTime.subtractDuration(end, Math.ceil(elapsed / HOUR_MS) * HOUR_MS);
+  const summary = yield* readSummary(
+    {
       timeZone: DateTime.zoneToString(now.zone),
-      sinceDay: UsageDay.make(DateTime.formatIsoDate(from)),
+      sinceDay: UsageDay.make(DateTime.formatIsoDate(start)),
       untilDay: today,
       resolution: "hour",
-      sinceTime: DateTime.formatIso(from),
-      untilTime: DateTime.formatIso(to),
+      sinceTime: DateTime.formatIso(start),
+      untilTime: DateTime.formatIso(end),
       awaitRefresh: true,
-    }).pipe(
-      Effect.mapError((cause) => new UsageBudgetError({ detail: "usage scan failed", cause })),
-    );
-  const summary = yield* read(start, end);
-  const { window: hour } = estimate(policy.hour, [
-    { ...summary, buckets: summary.buckets.filter((bucket) => bucket.hourStart === hourStart) },
-  ]);
-  const daily: UsageSummary[] = [
-    { ...summary, buckets: summary.buckets.filter((bucket) => bucket.day === today) },
-  ];
-  if (DateTime.isGreaterThan(start, midnight)) daily.push(yield* read(midnight, start));
-  const { window: day, cacheHitPercent } = estimate(policy.day, daily);
+    },
+    "budget",
+  ).pipe(Effect.mapError((cause) => new UsageBudgetError({ detail: "usage scan failed", cause })));
+  const { window: hour } = estimate(policy.hour, {
+    ...summary,
+    buckets: summary.buckets.filter((bucket) => bucket.hourStart === hourStart),
+  });
+  const { window: day, cacheHitPercent } = estimate(policy.day, {
+    ...summary,
+    buckets: summary.buckets.filter((bucket) => bucket.day === today),
+  });
   const overrideUntil =
     policy.overrideUntil !== null && DateTime.isGreaterThan(policy.overrideUntil, now)
       ? DateTime.formatIso(policy.overrideUntil)
@@ -150,4 +142,17 @@ export const readUsageBudget = Effect.fn("readUsageBudget")(function* (
     overrideUntil,
     cacheHitPercent,
   } satisfies UsageBudgetStatus;
+});
+
+export const makeReadUsageBudget = Effect.gen(function* () {
+  type ReadSummary = UsageService["Service"]["readSummary"];
+  const inFlight = yield* Cache.make({
+    capacity: 1,
+    timeToLive: 0,
+    requireServicesAt: "lookup",
+    lookup: ({ settings, readSummary }: { settings: ServerSettings; readSummary: ReadSummary }) =>
+      readUsageBudget(settings.usageBudgetCommand, readSummary),
+  });
+  return (settings: ServerSettings, readSummary: ReadSummary) =>
+    Cache.get(inFlight, { settings, readSummary });
 });

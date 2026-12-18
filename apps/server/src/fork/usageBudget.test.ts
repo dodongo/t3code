@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
@@ -14,7 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
-import { readUsageBudget } from "./usageBudget.ts";
+import { makeReadUsageBudget, readUsageBudget } from "./usageBudget.ts";
 
 const STATUS = {
   state: "soft",
@@ -86,6 +87,43 @@ const read = (overrides: Partial<UsageSummary>) =>
   );
 
 describe("readUsageBudget", () => {
+  it.effect("shares only concurrent budget polls with equivalent settings", () =>
+    Effect.gen(function* () {
+      const poll = yield* makeReadUsageBudget;
+      const provider = {
+        driver: ProviderDriverKind.make("codex"),
+        usageAccess: "allowed",
+      } as const;
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        usageBudgetCommand: command,
+        providerInstances: { [ProviderInstanceId.make("codex")]: provider },
+      };
+      let scans = 0;
+      const scan = () =>
+        Effect.sync(() => {
+          scans += 1;
+          return summary;
+        });
+      const [first, second] = yield* Effect.all(
+        [poll(settings, scan), poll({ ...settings, usageBudgetCommand: [...command] }, scan)],
+        { concurrency: 2 },
+      );
+      expect(first).toEqual(second);
+      expect(scans).toBe(1);
+      const [, , disabled] = yield* Effect.all(
+        [
+          poll(settings, scan),
+          poll({ ...settings, providerInstances: {} }, scan),
+          poll({ ...settings, usageBudgetCommand: [] }, scan),
+        ],
+        { concurrency: 3 },
+      );
+      expect(scans).toBe(3);
+      expect(disabled).toBeNull();
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("uses the command only for limits, not spend, coverage, reset or cache rate", () =>
     Effect.gen(function* () {
       expect(yield* read({})).toEqual({

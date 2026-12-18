@@ -57,7 +57,7 @@ import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
-import { readUsageBudget } from "../fork/usageBudget.ts";
+import { makeReadUsageBudget, readUsageBudget } from "../fork/usageBudget.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 
@@ -180,7 +180,9 @@ const writeAntigravityStep = async (conversations: string, name: string) => {
   }
 };
 
-const writeAntigravityProfiles = Effect.fn("writeAntigravityProfiles")(function* (stateDir: string) {
+const writeAntigravityProfiles = Effect.fn("writeAntigravityProfiles")(function* (
+  stateDir: string,
+) {
   const { profile } = yield* resolveAntigravityInstanceDirectories(
     stateDir,
     ProviderInstanceId.make("antigravity"),
@@ -623,7 +625,40 @@ describe("UsageService", () => {
         assert.strictEqual(budget?.day.resetsAt, "2026-11-02T05:00:00.000Z");
         assert.isUndefined(budget?.hour.coverage);
         yield* TestClock.setTime(Date.parse("2026-11-02T04:45:00Z"));
-        const late = yield* readUsageBudget(command(now), readSummary);
+        const day = UsageDay.make("2026-11-01");
+        const longDay = yield* Effect.flip(
+          readSummary({
+            timeZone: "America/New_York",
+            sinceDay: day,
+            untilDay: day,
+            resolution: "hour",
+            sinceTime: "2026-11-01T04:00:00Z",
+            untilTime: "2026-11-02T04:45:00Z",
+          }),
+        );
+        assert.strictEqual(longDay.reason, "invalidWindow");
+        const getBudget = yield* makeReadUsageBudget;
+        const options = {
+          ...(yield* (yield* ServerSettings.ServerSettingsService).getSettings),
+          usageBudgetCommand: command(now),
+        };
+        const scans: Tracer.NativeSpan[] = [];
+        let commands = 0;
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "UsageService.scanTranscriptDir") scans.push(span);
+            if (options.name === "readUsageBudget") commands += 1;
+            return span;
+          },
+        });
+        const [late, concurrent] = yield* Effect.all(
+          [getBudget(options, readSummary), getBudget({ ...options }, readSummary)],
+          { concurrency: 2 },
+        ).pipe(Effect.withTracer(tracer));
+        assert.deepStrictEqual(late, concurrent);
+        assert.strictEqual(scans.filter((span) => span.attributes.has("usage.files")).length, 2);
+        assert.strictEqual(commands, 1);
         assert.strictEqual(late?.hour.costUsd, 3);
         assert.strictEqual(late?.day.costUsd, 30);
         assert.strictEqual(late?.state, "soft");
@@ -654,6 +689,53 @@ describe("UsageService", () => {
             settings,
             ratesDocument: {
               "gpt-6-astra": { input_cost_per_token: 0, output_cost_per_token: 1 },
+              "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("keeps the panel's daily summary cached across rolling budget polls", () =>
+    Effect.gen(function* () {
+      const { home, settings, transcript } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 7)));
+      const now = Date.parse("2026-08-01T10:00:00Z");
+      yield* TestClock.setTime(now);
+      const limits = { softLimitUsd: null, hardLimitUsd: null };
+      const policy = encodeUnknownJsonString({ hour: limits, day: limits, overrideUntil: null });
+      const command = [process.execPath, "-e", `console.log(JSON.stringify(${policy}))`];
+      yield* Effect.gen(function* () {
+        const { readSummary } = yield* UsageService.make;
+        const daily = yield* readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(daily), 7);
+        for (let poll = 1; poll <= 17; poll++) {
+          yield* TestClock.setTime(now + poll * 1000);
+          const budget = yield* readUsageBudget(command, readSummary);
+          assert.strictEqual(budget?.hour.costUsd, 7);
+        }
+        let scans = 0;
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "UsageService.collectDirs") scans += 1;
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const cached = yield* readSummary({ ...WINDOW, maxStaleMs: 60_000 }).pipe(
+          Effect.withTracer(tracer),
+        );
+        assert.strictEqual(cached.revision, daily.revision);
+        assert.strictEqual(cached.scanDurationMs, 0);
+        assert.strictEqual(scans, 0);
+      }).pipe(
+        DateTime.withCurrentZoneNamed("UTC"),
+        Effect.provide(
+          layerService({
+            prefix: "usage-budget-polls",
+            home,
+            settings,
+            ratesDocument: {
               "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
             },
           }),
@@ -1817,7 +1899,9 @@ describe("UsageService", () => {
           },
         };
         yield* Effect.gen(function* () {
-          const roots = yield* writeAntigravityProfiles((yield* ServerConfig.ServerConfig).stateDir);
+          const roots = yield* writeAntigravityProfiles(
+            (yield* ServerConfig.ServerConfig).stateDir,
+          );
           const summary = yield* (yield* UsageService.make).readSummary(WINDOW);
           assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "antigravity"));
           for (const dir of roots) {

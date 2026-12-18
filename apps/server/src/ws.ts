@@ -4369,8 +4369,7 @@ const layerWsRpc = (
               ),
               Effect.flatMap(
                 (settings) =>
-                  readUsageBudget?.(settings.usageBudgetCommand, usage.readSummary) ??
-                  Effect.succeed(null),
+                  readUsageBudget?.(settings, usage.readSummary) ?? Effect.succeed(null),
               ),
               DateTime.withCurrentZoneLocal,
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
