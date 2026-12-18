@@ -19,6 +19,11 @@ import {
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
+import { CODEMODE_TASK_ID } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  codemodeScriptPreview,
+  codemodeTaskId,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -36,9 +41,7 @@ import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.t
 import { queuedRunsInDeliveryOrder } from "../../orchestration-v2/QueuedRunOrder.ts";
 import type { ThreadManagementServiceShape } from "../../orchestration-v2/ThreadManagementService.ts";
 
-const taskId = Schema.String.check(
-  Schema.isPattern(/^codemode-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/),
-);
+const taskId = Schema.String.check(Schema.isPattern(CODEMODE_TASK_ID));
 const isTaskId = Schema.is(taskId);
 const decode = Schema.decodeUnknownOption(
   Schema.Union([
@@ -64,6 +67,7 @@ const decode = Schema.decodeUnknownOption(
 type StopOutcome = "stopped" | "unconfirmed" | "not_running" | "unsupported";
 
 interface Task {
+  source?: { itemId: TurnItemId; description: string };
   readonly startedAt: string;
   readonly stopAck: boolean;
   readonly acknowledged: Deferred.Deferred<boolean>;
@@ -93,8 +97,27 @@ export const makeCodemodeTasks = Effect.gen(function* () {
   const sessionLeases = (instance: string) => instance === "pi" || instance === "antigravity";
   const acceptsCodemode = (instance: string) =>
     instance === "codex-stack" || instance === "claudeAgent" || sessionLeases(instance);
+  const recordLaunch = (item: OrchestrationV2TurnItem) => {
+    if (active.size === 0 || item.type !== "dynamic_tool" || item.status !== "completed") return;
+    const id = codemodeTaskId(item);
+    const task = id && active.get(id);
+    if (
+      !task ||
+      task.source ||
+      item.threadId !== task.caller.threadId ||
+      item.runId !== task.runId ||
+      item.providerThreadId !== task.provider
+    )
+      return;
+    const description = codemodeScriptPreview(item);
+    if (!description) return;
+    task.source = { itemId: item.id, description };
+    return task.publish;
+  };
   const isProviderTask = (task: OrchestrationV2PendingBackgroundTask) =>
-    !task.taskId.startsWith("codemode-") || task.description !== "Codemode script";
+    task.kind !== "background_task" ||
+    !isTaskId(task.taskId) ||
+    (task.itemId === undefined && task.description !== "Codemode script");
   const hasProviderTasks = (thread: OrchestrationV2ProviderThread) =>
     acceptsCodemode(thread.providerInstanceId)
       ? (thread.pendingBackgroundTasks?.some(isProviderTask) ?? false)
@@ -111,7 +134,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         if (owns(task, thread)) {
           others.push({
             kind: "background_task",
-            description: "Codemode script",
+            ...(task.source ?? { description: "Codemode script" }),
             startedAt: task.startedAt,
             ...(task.stopAck ? { canStop: true as const } : {}),
             taskId: task.id,
@@ -215,7 +238,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             before.length === after.length &&
             before.every(
               (entry, index) =>
-                entry.taskId === after[index]?.taskId && entry.runId === after[index]?.runId,
+                entry.taskId === after[index]?.taskId &&
+                entry.runId === after[index]?.runId &&
+                entry.itemId === after[index]?.itemId,
             )
           )
             return true;
@@ -574,6 +599,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
   };
   return {
     sessionLeases,
+    recordLaunch,
     overlay,
     hasProviderTasks,
     pending,

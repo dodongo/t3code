@@ -2,11 +2,30 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
+  codemodeCallLabel,
+  codemodeTaskId,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   hasPendingProviderWork,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
+
+it("recognizes only validated handoffs and explicit proxy references", () => {
+  const taskId = "codemode-1234abcd-0000-0000-0000-000000000000";
+  const call = {
+    id: "call",
+    type: "dynamic_tool",
+    toolName: "codemode.codemode",
+    title: "Codemode",
+    status: "completed",
+    outputOmitted: true,
+  } as const;
+  expect(codemodeTaskId({ ...call, output: { codemodeTaskId: taskId + "-more" } })).toBeUndefined();
+  expect(codemodeCallLabel({ ...call, nativeItemRef: { nativeId: taskId } })).toBeUndefined();
+  expect(
+    codemodeCallLabel({ ...call, nativeItemRef: { nativeId: `dotfiles-background:${taskId}` } }),
+  ).toBe("Codemode · ex1234abcd");
+});
 
 describe("hasPendingProviderWork", () => {
   const owner = ProviderInstanceId.make("claude-owner");

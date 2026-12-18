@@ -270,10 +270,21 @@ function backgroundWorkNowItem(
   const { onOpenThread } = input;
   const work = input.tasks.map((pending) => {
     const item = backgroundWorkTurnItem(pending, input.turnItems);
+    const executionId =
+      pending.kind === "background_task" ? codemodeExecutionId(pending.taskId) : undefined;
     const preview =
-      pending.kind === "background_task" && item ? codemodeScriptPreview(item) : undefined;
-    const executionId = preview && codemodeExecutionId(pending.taskId);
-    return { pending, item, preview: executionId ? `${executionId} · ${preview}` : preview };
+      pending.kind !== "background_task"
+        ? undefined
+        : item
+          ? codemodeScriptPreview(item)
+          : executionId && pending.itemId
+            ? pending.description
+            : undefined;
+    return {
+      pending,
+      item,
+      preview: executionId && preview ? `${executionId} · ${preview}` : preview,
+    };
   });
   const presentation = presentPendingBackgroundWork(
     work.map(({ pending, preview }) => ({

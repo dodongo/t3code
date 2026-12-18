@@ -315,6 +315,7 @@ const layerBase: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
     const codemode = hooks?.codemodeTasks;
+    const layerScope = yield* Effect.scope;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     // Channels per thread, counted rather than set: a released channel can close after its replacement opens.
     const threadChannelCounts = new Map<ThreadId, number>();
@@ -352,6 +353,10 @@ const layerBase: Layer.Layer<
                 event.payload.status !== "cancelled")
             )
               codemode.stop(event.threadId);
+            else if (event.type === "turn-item.updated") {
+              const publish = codemode.recordLaunch(event.payload);
+              if (publish) yield* Effect.forkIn(publish, layerScope);
+            }
           }
         yield* PubSub.publishAll(liveEvents, events);
         for (const [type, pubsub] of liveEventsByType) {

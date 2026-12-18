@@ -20,6 +20,7 @@ import {
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import {
+  codemodeScript,
   codemodeScriptPreview,
   codemodeTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -514,15 +515,18 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       const output = taskId
         ? { codemodeTaskId: taskId }
         : compactDynamicToolOutput(rawOutput, item.toolName);
-      const input = summarizeDynamicValue(item.input);
-      const preview =
-        input !== item.input &&
-        (taskId || item.nativeItemRef?.nativeId?.startsWith("dotfiles-background:codemode-"))
-          ? codemodeScriptPreview(item)
+      const script =
+        taskId || item.nativeItemRef?.nativeId?.startsWith("dotfiles-background:codemode-")
+          ? codemodeScript(item)
           : undefined;
+      let input = item.input;
+      if (!script || script.length <= MAX_DYNAMIC_VALUE_BYTES) input = summarizeDynamicValue(input);
+      if (script && (script.length > MAX_DYNAMIC_VALUE_BYTES || input !== item.input)) {
+        input = { truncated: true, summary: codemodeScriptPreview(item) ?? "Codemode" };
+      }
       return {
         ...projected,
-        input: preview ? { truncated: true, summary: preview } : input,
+        input,
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
       };

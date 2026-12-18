@@ -10,6 +10,7 @@ import type {
 import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
+import { CODEMODE_TASK_ID } from "./orchestrationV2Timeline.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
@@ -219,29 +220,31 @@ export function codemodeTaskId(item: PendingBackgroundWorkTurnItem): string | un
   )
     return undefined;
   const output = item.output;
+  let taskId: unknown;
   if (item.outputOmitted && Predicate.isObject(output)) {
-    return typeof output.codemodeTaskId === "string" ? output.codemodeTaskId : undefined;
+    taskId = output.codemodeTaskId;
+  } else {
+    const content = Predicate.isObject(output) && "content" in output ? output.content : output;
+    const entry: unknown = Array.isArray(content) && content.length === 1 ? content[0] : undefined;
+    const block = Predicate.isObject(entry) && entry.type === "content" ? entry.content : entry;
+    const text = Predicate.isObject(block) && block.type === "text" ? block.text : content;
+    if (typeof text !== "string" || !text.startsWith("Background task ")) return undefined;
+    taskId = text.slice("Background task ".length);
   }
-  const content = Predicate.isObject(output) && "content" in output ? output.content : output;
-  const block: unknown = Array.isArray(content) && content.length === 1 ? content[0] : undefined;
-  const text = Predicate.isObject(block) && block.type === "text" ? block.text : content;
-  return typeof text === "string"
-    ? /^Background task (codemode-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u.exec(text)?.[1]
-    : undefined;
+  return typeof taskId === "string" && CODEMODE_TASK_ID.test(taskId) ? taskId : undefined;
 }
 
 export function codemodeExecutionId(taskId: string | undefined): string | undefined {
-  const prefix =
-    /^(?:dotfiles-background:)?codemode-([0-9a-f]{8})-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.exec(
-      taskId ?? "",
-    )?.[1];
+  const prefix = CODEMODE_TASK_ID.exec(taskId ?? "")?.[1];
   return prefix ? `ex${prefix}` : undefined;
 }
 
 export function codemodeCallLabel(item: PendingBackgroundWorkTurnItem): string | undefined {
-  const executionId = codemodeExecutionId(
-    codemodeTaskId(item) ?? item.nativeItemRef?.nativeId ?? undefined,
-  );
+  const nativeId = item.nativeItemRef?.nativeId;
+  const taskId = nativeId?.startsWith("dotfiles-background:")
+    ? nativeId.slice("dotfiles-background:".length)
+    : codemodeTaskId(item);
+  const executionId = codemodeExecutionId(taskId);
   return executionId ? `Codemode · ${executionId}` : undefined;
 }
 

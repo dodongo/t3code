@@ -86,6 +86,7 @@ describe("orchestration V2 wire projection", () => {
     const input = { code: `// @options: {"background":true}\nreturn "${"x".repeat(20000)}"` };
     for (const [toolName, output] of [
       ["codemode.codemode", content],
+      ["codemode.codemode", [{ type: "content", content: content[0] }]],
       ["mcp__codemode__codemode", text],
       ["mcp__codemode__codemode", { content, _meta: { other: 1 } }],
     ] as const) {

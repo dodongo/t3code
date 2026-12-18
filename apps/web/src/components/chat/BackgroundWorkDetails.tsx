@@ -106,15 +106,20 @@ function buildBackgroundSections(
       const describedApart = !!description && description !== command?.trim();
       const script =
         item?.type === "dynamic_tool" && (codemodeScript(item) || codemodeScriptPreview(item))
-          ? item
-          : undefined;
+          ? { itemId: item.id, item }
+          : !item &&
+              task.kind === "background_task" &&
+              task.itemId &&
+              codemodeExecutionId(task.taskId)
+            ? { itemId: task.itemId, item: undefined }
+            : undefined;
       const leaseId =
         task.kind === "background_task" &&
         (script || (!task.nativeItemId && !item && !command && description === "Codemode script"))
           ? codemodeExecutionId(task.taskId)
           : undefined;
       const heading = script
-        ? script.title?.trim() || kindLabel(task.kind)
+        ? script.item?.title?.trim() || "Codemode"
         : describedApart
           ? description
           : command
@@ -152,20 +157,22 @@ function buildBackgroundSections(
 function BackgroundScript({
   environmentId,
   threadId,
+  itemId,
   item,
 }: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  item: Extract<ThreadStructure["turnItems"][number], { type: "dynamic_tool" }>;
+  itemId: TurnItemId;
+  item: Extract<ThreadStructure["turnItems"][number], { type: "dynamic_tool" }> | undefined;
 }) {
-  const inline = codemodeScript(item);
+  const inline = item && codemodeScript(item);
   const detail = useTurnItemDetail(
     inline
       ? null
-      : { environmentId, threadId, itemId: item.id, revision: turnItemDetailRevision(item) },
+      : { environmentId, threadId, itemId, revision: item ? turnItemDetailRevision(item) : itemId },
   );
   const fetched = detail.data?.item;
-  const code = inline ?? (fetched?.id === item.id ? codemodeScript(fetched) : undefined);
+  const code = inline ?? (fetched?.id === itemId ? codemodeScript(fetched) : undefined);
   return code ? (
     <pre className="max-h-80 overflow-auto rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
       {code}
@@ -434,8 +441,11 @@ function BackgroundWorkDetailsContent(
                         {script ? (
                           <BackgroundScript
                             environmentId={props.environmentId}
-                            threadId={task.sourceThreadId ?? script.threadId}
-                            item={script}
+                            threadId={
+                              task.sourceThreadId ?? script.item?.threadId ?? props.threadId
+                            }
+                            itemId={script.itemId}
+                            item={script.item}
                           />
                         ) : null}
                         {command || outputItemId ? (

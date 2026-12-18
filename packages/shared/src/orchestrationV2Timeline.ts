@@ -143,6 +143,8 @@ export type TimelinePrompt =
   | Extract<OrchestrationV2TurnItem, { type: "notification" }>
   | { readonly type: "user_message"; readonly runId: OrchestrationV2Run["id"] | null };
 
+export const CODEMODE_TASK_ID = /^codemode-([0-9a-f]{8})-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+
 export function isCodemodeResultNotification(
   prompt: Extract<TimelinePrompt, { type: "notification" }>,
 ) {
@@ -156,8 +158,8 @@ export function isCodemodeResultNotification(
 
 export function singleCodemodeResultId(item: Extract<TimelinePrompt, { type: "notification" }>) {
   if (!isCodemodeResultNotification(item)) return undefined;
-  const taskId = /%3A(codemode-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/.exec(item.id)?.[1];
-  return taskId !== undefined && item.summary === `Codemode ${taskId} ${item.outcome}`
+  const taskId = item.id.slice(item.id.lastIndexOf("%3A") + 3);
+  return CODEMODE_TASK_ID.test(taskId) && item.summary === `Codemode ${taskId} ${item.outcome}`
     ? taskId
     : undefined;
 }

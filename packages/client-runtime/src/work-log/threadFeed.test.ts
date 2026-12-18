@@ -71,9 +71,11 @@ describe("background task notification labels", () => {
     const content = [{ type: "text", text }];
     for (const [toolName, output, expected] of [
       ["codemode.codemode", content, "Codemode · ex00000000"],
+      ["codemode.codemode", [{ type: "content", content: content[0] }], "Codemode · ex00000000"],
       ["mcp__codemode__codemode", text, "Codemode · ex00000000"],
       ["mcp__codemode__codemode", { content }, "Codemode · ex00000000"],
       ["codemode.codemode", "ok", "Codemode"],
+      ["codemode.codemode", text + "-not-a-task", "Codemode"],
     ] as const) {
       const item = {
         ...base("call", "2026-08-29T00:00:00.000Z", 1),

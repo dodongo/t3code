@@ -359,7 +359,7 @@ it("opens exactly the script that returned the running task id", async () => {
     output: [{ type: "text", text: `Background task ${taskId}` }],
   });
   const stop = vi.fn();
-  const view = (tasks: readonly OrchestrationV2PendingBackgroundTask[]) => (
+  const view = (tasks: readonly OrchestrationV2PendingBackgroundTask[], folded = false) => (
     <div style={{ width: 380 }}>
       <ThreadNow
         attention={null}
@@ -369,26 +369,28 @@ it("opens exactly the script that returned the running task id", async () => {
             environmentId: EnvironmentId.make("test"),
             threadId,
             tasks,
-            turnItems: [
-              {
-                ...call(first.taskId, script, 1),
-                output: { codemodeTaskId: first.taskId },
-                outputOmitted: true,
-                input: {
-                  truncated: true,
-                  summary: 'const status = await tools.bash({ command: "git status" });…',
-                },
-              },
-              call(second.taskId, "return build()", 2),
-              { ...call(first.taskId, "wrong run", 3), runId: RunId.make("other") },
-              { ...call(first.taskId, "wrong tool", 4), toolName: "other" },
-              call(`${first.taskId}-suffix`, "partial match", 5),
-              {
-                ...call(first.taskId, "not a handoff", 6),
-                output: { taskId: first.taskId },
-                outputOmitted: true,
-              },
-            ],
+            turnItems: folded
+              ? []
+              : [
+                  {
+                    ...call(first.taskId, script, 1),
+                    output: { codemodeTaskId: first.taskId },
+                    outputOmitted: true,
+                    input: {
+                      truncated: true,
+                      summary: 'const status = await tools.bash({ command: "git status" });…',
+                    },
+                  },
+                  call(second.taskId, "return build()", 2),
+                  { ...call(first.taskId, "wrong run", 3), runId: RunId.make("other") },
+                  { ...call(first.taskId, "wrong tool", 4), toolName: "other" },
+                  call(`${first.taskId}-suffix`, "partial match", 5),
+                  {
+                    ...call(first.taskId, "not a handoff", 6),
+                    output: { taskId: first.taskId },
+                    outputOmitted: true,
+                  },
+                ],
             renderTaskAction: (task) => (
               <button type="button" onClick={() => stop(task)}>
                 Stop
@@ -425,6 +427,22 @@ it("opens exactly the script that returned the running task id", async () => {
   expect(stop.mock.calls[0]?.[0]).toBe(first);
   await preview.click();
   await expect.element(details).not.toBeInTheDocument();
+  await screen.rerender(
+    view(
+      [
+        {
+          ...first,
+          itemId: TurnItemId.make("call-1"),
+          description: "const status = await tools.bash({…",
+        },
+      ],
+      true,
+    ),
+  );
+  expect(preview.query()).not.toBeNull();
+  await preview.click();
+  await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
+  await preview.click();
   await screen.rerender(view([second, first]));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   expect(Array.from(details.element().querySelectorAll("pre"), (row) => row.textContent)).toEqual([

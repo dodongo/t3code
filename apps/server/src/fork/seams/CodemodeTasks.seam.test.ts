@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   ThreadId,
+  TurnItemId,
   ProviderThreadId,
   ProviderSessionId,
   RunId,
@@ -248,6 +249,100 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
     ]);
     expect(codemodeTasks.pending(threadId)).toBe(false);
     expect(codemodeTasks.pendingForSession(ProviderSessionId.make("session-test"))).toBe(false);
+    expect(yield* pending).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("keeps a pending script addressable when a bounded snapshot folds its launch", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, now, pending, post, projections, provider, sink, update } =
+      yield* setup();
+    expect(yield* post(running)).toBe(200);
+    const launch = TurnItemId.make("call-42");
+    const {
+      runs: [run],
+    } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    if (!run) return yield* Effect.die("missing run");
+    yield* sink.write({
+      events: [
+        {
+          ...update,
+          type: "turn-item.updated",
+          id: EventId.make("prompt"),
+          runId,
+          payload: {
+            id: TurnItemId.make("prompt"),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Prompt",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("prompt"),
+            inputIntent: "turn_start",
+            text: "Run tasks",
+            attachments: [],
+          },
+        },
+        ...Array.from({ length: 160 }, (_, index) => ({
+          ...update,
+          type: "turn-item.updated" as const,
+          id: EventId.make(`evt-${index}`),
+          runId,
+          payload: {
+            type: "dynamic_tool" as const,
+            id: TurnItemId.make(`call-${index}`),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index + 2,
+            status: "completed" as const,
+            title: "Codemode",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            toolName: "codemode.codemode",
+            input: { code: `return ${index}` },
+            output: [{ type: "text", text: index === 42 ? `Background task ${taskId}` : "ok" }],
+          },
+        })),
+      ],
+    });
+    yield* sink.write({
+      events: [
+        { ...update, id: EventId.make("idle"), payload: { ...provider, status: "idle" } },
+        {
+          ...update,
+          id: EventId.make("done"),
+          type: "run.updated",
+          runId,
+          payload: { ...run, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    const snapshot = yield* projections.getThreadSnapshotWindow(threadId, {
+      rowLimit: 150,
+      userTurnLimit: 10,
+      deferWork: "turn",
+    });
+    expect(snapshot.projection.turnItems.some((item) => item.id === launch)).toBe(false);
+    expect(yield* pending).toMatchObject([{ taskId, itemId: launch, description: "return 42" }]);
+    expect(codemodeTasks.hasProviderTasks(codemodeTasks.overlay(provider))).toBe(false);
+    expect(yield* post(success)).toBe(204);
     expect(yield* pending).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(stores)),
 );
