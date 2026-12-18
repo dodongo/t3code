@@ -8,6 +8,7 @@ import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.
 import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
+import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { makeReadUsageBudget } from "./usageBudget.ts";
@@ -39,8 +40,10 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
       const review = yield* makeReviewLoopHooks.pipe(Effect.orDie);
       const cooldown = yield* makeProfileCooldownHooks;
       const { getSettings } = yield* ServerSettingsService;
+      const codemodeTasks = yield* makeCodemodeTasks;
       return {
-        codemodeTasks: yield* makeCodemodeTasks,
+        codemodeTasks,
+        stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
         codexStack: yield* makeCodexStack,
         compactCommandError,
         automaticCheckpoints: false,

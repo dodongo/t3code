@@ -93,6 +93,7 @@ import {
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2StopBackgroundTaskError,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationProjectShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
@@ -3409,9 +3410,8 @@ const layerWsRpc = (
                 Effect.orElseSucceed(() => null),
               );
         const usage = yield* UsageService.UsageService;
-        const readUsageBudget = Option.getOrUndefined(
-          yield* Effect.serviceOption(ForkHooks),
-        )?.readUsageBudget;
+        const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+        const readUsageBudget = hooks?.readUsageBudget;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
@@ -3638,6 +3638,12 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
+          [ORCHESTRATION_V2_WS_METHODS.stopBackgroundTask]: (input) =>
+            hooks?.stopBackgroundTask?.(
+              input,
+              threadManagement,
+              serverCommandId("stop-background-task"),
+            ) ?? Effect.fail(new OrchestrationV2StopBackgroundTaskError({ reason: "unsupported" })),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>

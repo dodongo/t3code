@@ -4506,6 +4506,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  stopBackgroundTask: "orchestration.stopBackgroundTask",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
@@ -5043,6 +5044,43 @@ export class OrchestrationV2ThreadLaunchError extends Schema.TaggedError<Orchest
   },
 ) {}
 
+export const OrchestrationV2StopBackgroundTaskInput = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("background_task"),
+    threadId: ThreadId,
+    runId: RunId,
+    taskId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("subagent"),
+    threadId: ThreadId,
+    runId: RunId,
+    taskId: NodeId,
+  }),
+]);
+export type OrchestrationV2StopBackgroundTaskInput =
+  typeof OrchestrationV2StopBackgroundTaskInput.Type;
+
+export class OrchestrationV2StopBackgroundTaskError extends Schema.TaggedError<OrchestrationV2StopBackgroundTaskError>()(
+  "OrchestrationV2StopBackgroundTaskError",
+  {
+    reason: Schema.Literals(["not_running", "unsupported", "unconfirmed", "stop_failed"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not_running":
+        return "This task is no longer running.";
+      case "unsupported":
+        return "This task cannot be stopped separately.";
+      case "unconfirmed":
+        return "The worker did not confirm that it stopped.";
+      case "stop_failed":
+        return "Could not stop this task safely. Check its current status.";
+    }
+  }
+}
+
 export const OrchestrationV2StopWorkflowInput = Schema.Struct({
   threadId: ThreadId,
   subagentId: NodeId,
@@ -5360,6 +5398,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadProjection: {
     input: OrchestrationV2GetThreadProjectionInput,
     output: OrchestrationV2ThreadProjection,
+  },
+  stopBackgroundTask: {
+    input: OrchestrationV2StopBackgroundTaskInput,
+    output: Schema.Void,
   },
   stopWorkflow: {
     input: OrchestrationV2StopWorkflowInput,

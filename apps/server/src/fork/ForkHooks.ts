@@ -12,6 +12,7 @@ import type {
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { compactCommandError } from "./compactCommand.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
+import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import type { makeCodexStack } from "./codexStack.ts";
 import type { makeReadUsageBudget } from "./usageBudget.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
@@ -46,6 +47,7 @@ export class PullRequestHooks extends Context.Service<
 }
 
 interface ForkHooksShape {
+  readonly stopBackgroundTask?: ReturnType<typeof makeStopBackgroundTask>;
   readonly codemodeTasks?: Effect.Success<typeof makeCodemodeTasks>;
   readonly codemodeRequest?: ReturnType<Effect.Success<typeof makeCodemodeTasks>["bind"]>;
   readonly compactCommandError?: typeof compactCommandError;

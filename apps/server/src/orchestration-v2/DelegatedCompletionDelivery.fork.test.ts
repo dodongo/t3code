@@ -1,5 +1,7 @@
 import { FetchHttpClient } from "effect/http";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
+import { makeStopBackgroundTask } from "../fork/orchestration/stopBackgroundTask.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -498,6 +500,8 @@ it.effect.each([
   "queued",
   "completed",
   "descendant",
+  "owned grandchild",
+  "reused grandchild",
 ] as const)("limits targeted subagent Stop to the original task: %s", (scenario) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -569,38 +573,65 @@ it.effect.each([
         ],
       });
     }
-    const commandId = CommandId.make("command:targeted-stop");
-    let stops = 0;
-    const result = yield* Effect.result(
-      orchestrator.cancelDelegatedTask({
-        parentThreadId,
-        expectedParentRunId:
-          scenario === "wrong parent run" ? RunId.make("run:stale-parent") : parentRunId,
-        taskId: child.taskId,
-        command: {
-          type: "thread.stop",
-          threadId: child.childThreadId,
-          commandId,
-        },
-        stopDescendants: (_dispatch, ids) =>
-          Effect.sync(() => {
-            stops += 1;
-            assert.deepEqual(ids, []);
+    const descendant =
+      scenario === "owned grandchild" || scenario === "reused grandchild"
+        ? yield* seedRestartCancelledChild({
+            parentThreadId: child.childThreadId,
+            projectId,
+            parentRunId: child.childRunId,
+            rootNodeId: child.taskId,
+            name: "targeted-stop-grandchild",
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          })
+        : undefined;
+    if (scenario === "reused grandchild" && descendant) {
+      yield* eventSink.write({
+        events: [
+          runEvent({
+            threadId: descendant.childThreadId,
+            runId: RunId.make("run:unrelated-grandchild-work"),
+            ordinal: 2,
+            status: "running",
+            now,
           }),
-      }),
-    );
-    const stopped = yield* Stream.runCollect(eventSink.readByCommandId({ commandId }));
-    if (scenario === "owner") {
-      assert.equal(result._tag, "Success");
-      assert.equal(stops, 1);
-      assert.isNotEmpty(stopped);
-    } else {
-      assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure") assert.equal(result.failure._tag, "OrchestratorDispatchError");
-      assert.equal(stops, 0);
-      assert.isEmpty(stopped);
+        ],
+      });
     }
-  }).pipe(Effect.provide(layerTest)),
+    const commandId = CommandId.make("command:targeted-stop");
+    const stop = makeStopBackgroundTask(yield* makeCodemodeTasks);
+    const result = yield* Effect.result(
+      stop(
+        {
+          kind: "subagent",
+          threadId: parentThreadId,
+          runId: scenario === "wrong parent run" ? RunId.make("run:stale-parent") : parentRunId,
+          taskId: child.taskId,
+        },
+        orchestrator,
+        Effect.succeed(commandId),
+      ),
+    );
+    const stopped = scenario === "owner" || scenario === "owned grandchild";
+    assert.equal(result._tag, stopped ? "Success" : "Failure");
+    if (result._tag === "Failure")
+      assert.equal(
+        result.failure.reason,
+        scenario === "wrong parent run" ? "not_running" : "stop_failed",
+      );
+    const stops = yield* Stream.runCollect(eventSink.readByCommandId({ commandId }));
+    assert.equal(stops.length > 0, stopped);
+    if (descendant) {
+      const descendantStops = yield* Stream.runCollect(
+        eventSink.readByCommandId({
+          commandId: CommandId.make(`${commandId}:stop:${descendant.taskId}`),
+        }),
+      );
+      assert.equal(descendantStops.length > 0, stopped);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
