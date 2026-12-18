@@ -37,6 +37,7 @@ export interface ThreadNowItem {
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
   readonly details?: ReactNode;
+  readonly discloseOnClick?: boolean;
 }
 
 /** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
@@ -58,7 +59,8 @@ function ThreadNowLine({
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
-  const textRef = useRef<HTMLSpanElement>(null);
+  const textRef = useRef<HTMLElement>(null);
+  const Summary = item.discloseOnClick ? "button" : "span";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
   useLayoutEffect(() => {
     const text = textRef.current;
@@ -82,7 +84,23 @@ function ThreadNowLine({
           >
             {item.icon}
           </span>
-          <span ref={textRef} className="min-w-0 truncate">
+          <Summary
+            ref={(node) => {
+              textRef.current = node;
+            }}
+            className={cn(
+              "min-w-0 truncate",
+              item.discloseOnClick && "cursor-pointer text-start hover:text-foreground",
+            )}
+            {...(item.discloseOnClick
+              ? {
+                  type: "button" as const,
+                  "aria-expanded": open,
+                  "aria-controls": panelId,
+                  onClick: () => setOpen(!open),
+                }
+              : {})}
+          >
             {item.title}
             {item.description ? (
               <>
@@ -92,7 +110,7 @@ function ThreadNowLine({
                 </span>
               </>
             ) : null}
-          </span>
+          </Summary>
           {item.actions ? (
             <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
           ) : null}

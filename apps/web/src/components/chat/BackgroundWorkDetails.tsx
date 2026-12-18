@@ -1,6 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
+import { useTurnItemDetail } from "../../state/queries";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -12,6 +14,8 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   codemodeScript,
+  codemodeScriptPreview,
+  codemodeTaskId,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -61,6 +65,10 @@ export function backgroundWorkTurnItem(
         ? item.id === task.itemId
         : item.id === key ||
           item.nativeItemRef?.nativeId === key ||
+          (task.kind === "background_task" &&
+            !task.nativeItemId &&
+            task.taskId.startsWith("codemode-") &&
+            codemodeTaskId(item) === task.taskId) ||
           (task.kind === "subagent" &&
             item.type === "subagent" &&
             item.subagentId === task.taskId)),
@@ -95,7 +103,10 @@ function buildBackgroundSections(
       const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
       const description = task.description?.trim();
       const describedApart = !!description && description !== command?.trim();
-      const script = item ? codemodeScript(item) : undefined;
+      const script =
+        item?.type === "dynamic_tool" && (codemodeScript(item) || codemodeScriptPreview(item))
+          ? item
+          : undefined;
       const leaseId =
         task.kind === "background_task" &&
         !task.nativeItemId &&
@@ -139,6 +150,34 @@ function buildBackgroundSections(
         addsToLine,
       };
     });
+}
+
+function BackgroundScript({
+  environmentId,
+  threadId,
+  item,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  item: Extract<ThreadStructure["turnItems"][number], { type: "dynamic_tool" }>;
+}) {
+  const inline = codemodeScript(item);
+  const detail = useTurnItemDetail(
+    inline
+      ? null
+      : { environmentId, threadId, itemId: item.id, revision: turnItemDetailRevision(item) },
+  );
+  const fetched = detail.data?.item;
+  const code = inline ?? (fetched?.id === item.id ? codemodeScript(fetched) : undefined);
+  return code ? (
+    <pre className="max-h-80 overflow-auto rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+      {code}
+    </pre>
+  ) : detail.isPending ? (
+    <T>Loading script…</T>
+  ) : (
+    <T>Script unavailable.</T>
+  );
 }
 
 function BackgroundWorkBranchRow({
@@ -396,9 +435,11 @@ function BackgroundWorkDetailsContent(
                           </div>
                         ) : null}
                         {script ? (
-                          <pre className="max-h-80 overflow-auto rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
-                            {script}
-                          </pre>
+                          <BackgroundScript
+                            environmentId={props.environmentId}
+                            threadId={task.sourceThreadId ?? script.threadId}
+                            item={script}
+                          />
                         ) : null}
                         {command || outputItemId ? (
                           <ShellCommandBlock

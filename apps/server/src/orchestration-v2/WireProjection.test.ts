@@ -79,6 +79,53 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
+  it("keeps only the matching Codemode task ID and a script preview for large handoffs", () => {
+    const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
+    const text = `Background task ${taskId}`;
+    const content = [{ type: "text", text }];
+    const input = { code: `// @options: {"background":true}\nreturn "${"x".repeat(20000)}"` };
+    for (const [toolName, output] of [
+      ["codemode.codemode", content],
+      ["mcp__codemode__codemode", text],
+      ["mcp__codemode__codemode", { content, _meta: { other: 1 } }],
+    ] as const) {
+      const item = { ...base, toolName, input, output };
+      const projected = projectTurnItemForWire(item, { compactItemBodies: true });
+      expect(projected).toMatchObject({
+        input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
+        output: { codemodeTaskId: taskId },
+        outputOmitted: true,
+      });
+      expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
+        item: { output: { codemodeTaskId: taskId } },
+      });
+      expect(projectTurnItemForWire(projected, { compactItemBodies: true })).toEqual(projected);
+      expect(projectTurnItemForDetail(item)).toMatchObject({ input });
+    }
+    const proxy = {
+      ...base,
+      input,
+      toolName: "Background codemode task",
+      nativeItemRef: {
+        nativeId: `dotfiles-background:${taskId}`,
+        driver: ProviderDriverKind.make("antigravity"),
+        strength: "strong" as const,
+      },
+    };
+    expect(projectTurnItemForWire(proxy, { compactItemBodies: true })).toMatchObject({
+      input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
+    });
+    for (const item of [
+      { ...base, input, output: content },
+      { ...base, input, toolName: "codemode.codemode", output: `${text} finished` },
+      { ...base, input, toolName: "codemode.codemode", output: [...content, ...content] },
+    ]) {
+      expect(projectTurnItemForWire(item, { compactItemBodies: true })).not.toHaveProperty(
+        "output.codemodeTaskId",
+      );
+    }
+  });
+
   it("keeps copied handoff transcripts out of activity items and live events", () => {
     const item = {
       ...base,

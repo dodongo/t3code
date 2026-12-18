@@ -8,6 +8,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2GetTurnItemResult,
 } from "@t3tools/contracts";
 import { recordServerClock } from "@t3tools/client-runtime/clock";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
@@ -27,6 +28,9 @@ const commandOutput = (text: string) =>
       running: true,
     }),
   );
+const readTurnItem = vi.fn((_args: unknown) =>
+  Atom.make(AsyncResult.success<OrchestrationV2GetTurnItemResult, never>({ item: null })),
+);
 let commandOutputAtom = commandOutput("");
 vi.mock(import("../../state/orchestration"), async (importOriginal) => {
   const actual = await importOriginal();
@@ -34,6 +38,7 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
     ...actual,
     orchestrationEnvironment: {
       ...actual.orchestrationEnvironment,
+      turnItem: (args) => readTurnItem(args),
       v2: { ...actual.orchestrationEnvironment.v2, commandOutput: () => commandOutputAtom },
     },
   };
@@ -318,6 +323,113 @@ it("shows codemode elapsed time and places actions on the line or in grouped Det
   expect(onTaskAction.mock.calls[0]?.[0]).toBe(child);
   expect(onTaskAction.mock.calls[1]?.[0]).toBe(task);
   expect(tasks.element().textContent).toContain(script);
+});
+
+it("opens exactly the script that returned the running task id", async () => {
+  const runId = RunId.make("script-run");
+  const threadId = ThreadId.make("thread");
+  const first = {
+    taskId: "codemode-7a84f201-487a-4bed-81cb-25df98d45c30",
+    description: "Codemode script",
+    kind: "background_task" as const,
+    startedAt: "2026-11-09T00:00:00Z",
+    canStop: true as const,
+    runId,
+  };
+  const second = { ...first, taskId: "codemode-b36fe415-78a3-49f1-9d67-dfce99030317" };
+  const script = `// @options: {"background":true}\nconst status = await tools.bash({\n  command: "git status"\n});\nreturn status.output + "${"end".repeat(30)}";`;
+  const call = (taskId: string, code: string, ordinal: number) => ({
+    id: TurnItemId.make(`call-${ordinal}`),
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed" as const,
+    title: "Codemode",
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+    type: "dynamic_tool" as const,
+    toolName: "codemode.codemode",
+    input: { code },
+    output: [{ type: "text", text: `Background task ${taskId}` }],
+  });
+  const stop = vi.fn();
+  const view = (tasks: readonly OrchestrationV2PendingBackgroundTask[]) => (
+    <div style={{ width: 380 }}>
+      <ThreadNow
+        attention={null}
+        goal={null}
+        work={
+          backgroundWorkNowItems({
+            environmentId: EnvironmentId.make("test"),
+            threadId,
+            tasks,
+            turnItems: [
+              {
+                ...call(first.taskId, script, 1),
+                output: { codemodeTaskId: first.taskId },
+                outputOmitted: true,
+                input: {
+                  truncated: true,
+                  summary: 'const status = await tools.bash({ command: "git status" });…',
+                },
+              },
+              call(second.taskId, "return build()", 2),
+              { ...call(first.taskId, "wrong run", 3), runId: RunId.make("other") },
+              { ...call(first.taskId, "wrong tool", 4), toolName: "other" },
+              call(`${first.taskId}-suffix`, "partial match", 5),
+              {
+                ...call(first.taskId, "not a handoff", 6),
+                output: { taskId: first.taskId },
+                outputOmitted: true,
+              },
+            ],
+            renderTaskAction: (task) => (
+              <button type="button" onClick={() => stop(task)}>
+                Stop
+              </button>
+            ),
+            onOpenThread: () => undefined,
+          }).background
+        }
+      />
+    </div>
+  );
+  const detail = Atom.make(
+    AsyncResult.success<OrchestrationV2GetTurnItemResult, never>({
+      item: call(first.taskId, script, 1),
+    }),
+  );
+  readTurnItem.mockReturnValue(detail);
+  await using screen = await render(view([first]));
+  expect(readTurnItem).not.toHaveBeenCalled();
+  const preview = screen.getByRole("button", { name: /Running · const status = await tools.bash/ });
+  await expect.element(preview).toBeVisible();
+  expect(preview.element().textContent).toMatch(/git status.*…$/u);
+  const details = page.getByRole("region", { name: "Background work" });
+  await preview.click();
+  await expect.element(details).toBeVisible();
+  await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
+  expect(readTurnItem).toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ threadId, itemId: "call-1" }) }),
+  );
+  await screen.getByRole("button", { name: "Stop", exact: true }).click();
+  expect(stop.mock.calls[0]?.[0]).toBe(first);
+  await preview.click();
+  await expect.element(details).not.toBeInTheDocument();
+  await screen.rerender(view([second, first]));
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  expect(Array.from(details.element().querySelectorAll("pre"), (row) => row.textContent)).toEqual([
+    "return build()",
+    script,
+  ]);
+  await details.getByRole("button", { name: "Stop", exact: true }).nth(0).click();
+  expect(stop.mock.calls[1]?.[0]).toBe(second);
 });
 
 it("distinguishes concurrent Codemode leases and stops the matching task", async () => {

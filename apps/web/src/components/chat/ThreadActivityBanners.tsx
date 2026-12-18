@@ -20,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import { codemodeScriptPreview } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
 import {
@@ -264,18 +265,25 @@ function backgroundWorkNowItem(
   resolve: MessageResolver,
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
+  const work = input.tasks.map((pending) => {
+    const item = backgroundWorkTurnItem(pending, input.turnItems);
+    const preview =
+      pending.kind === "background_task" && item ? codemodeScriptPreview(item) : undefined;
+    return { pending, item, preview };
+  });
   const presentation = presentPendingBackgroundWork(
-    input.tasks.map((task) =>
-      task.kind === "background_task" && task.startedAt && !task.needsUserAction
-        ? { ...task, detached: true, awaited: undefined }
-        : task,
-    ),
+    work.map(({ pending, preview }) => ({
+      ...pending,
+      ...(preview ? { description: preview } : {}),
+      ...(pending.kind === "background_task" && pending.startedAt && !pending.needsUserAction
+        ? { detached: true, awaited: undefined }
+        : {}),
+    })),
     resolve,
   );
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
-    const pending = input.tasks.find((pending) => pending.taskId === task.taskId)!;
-    const item = backgroundWorkTurnItem(pending, input.turnItems);
+    const { pending, item } = work.find((row) => row.pending.taskId === task.taskId)!;
     const taskStart = pending.kind === "background_task" ? pending.startedAt : undefined;
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
@@ -313,6 +321,7 @@ function backgroundWorkNowItem(
     ) : (
       <CircleDashedIcon />
     ),
+    discloseOnClick: work.some(({ preview }) => preview !== undefined),
     title: forUser ? (
       <T>Waiting on you</T>
     ) : only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (

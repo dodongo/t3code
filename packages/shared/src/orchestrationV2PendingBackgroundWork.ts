@@ -178,6 +178,9 @@ type PendingBackgroundWorkTurnItem = {
     readonly nativeId: string | null;
   } | null;
   readonly input?: unknown;
+  readonly toolName?: string | null | undefined;
+  readonly output?: unknown;
+  readonly outputOmitted?: boolean | undefined;
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
@@ -209,6 +212,24 @@ function isPersistentDynamicToolInput(input: unknown): boolean {
   return Reflect.get(input, "persistent") === true;
 }
 
+export function codemodeTaskId(item: PendingBackgroundWorkTurnItem): string | undefined {
+  if (
+    item.type !== "dynamic_tool" ||
+    !/^(?:mcp__codemode__|codemode[./])?codemode$/u.test(item.toolName ?? "")
+  )
+    return undefined;
+  const output = item.output;
+  if (item.outputOmitted && Predicate.isObject(output)) {
+    return typeof output.codemodeTaskId === "string" ? output.codemodeTaskId : undefined;
+  }
+  const content = Predicate.isObject(output) && "content" in output ? output.content : output;
+  const block: unknown = Array.isArray(content) && content.length === 1 ? content[0] : undefined;
+  const text = Predicate.isObject(block) && block.type === "text" ? block.text : content;
+  return typeof text === "string"
+    ? /^Background task (codemode-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u.exec(text)?.[1]
+    : undefined;
+}
+
 const CODE_PREVIEW_LENGTH = 100;
 
 /** The script of a codemode call, which every harness passes as the tool's `code` input. */
@@ -223,19 +244,29 @@ export function codemodeScript(item: {
   return typeof code === "string" && code.trim().length > 0 ? code : undefined;
 }
 
-function codePreview(item: PendingBackgroundWorkTurnItem): string | undefined {
+export function codemodeScriptPreview(item: PendingBackgroundWorkTurnItem): string | undefined {
   const code = codemodeScript(item);
-  if (code === undefined) return undefined;
-  const preview = code
-    .split("\n")
-    .filter((line) => !line.trim().startsWith("// @options"))
-    .join(" ")
-    .replace(/\s+/gu, " ")
-    .trim();
-  if (preview.length === 0) return undefined;
-  return preview.length > CODE_PREVIEW_LENGTH
-    ? `${preview.slice(0, CODE_PREVIEW_LENGTH - 1).trimEnd()}…`
-    : preview;
+  if (code === undefined) {
+    const input = item.input;
+    return item.type === "dynamic_tool" &&
+      Predicate.isObject(input) &&
+      input.truncated === true &&
+      typeof input.summary === "string" &&
+      (codemodeTaskId(item) ||
+        item.nativeItemRef?.nativeId?.startsWith("dotfiles-background:codemode-"))
+      ? input.summary
+      : undefined;
+  }
+  let preview = "";
+  for (const [, word] of code.matchAll(/^[^\S\n]*\/\/ @options[^\n]*|(\S+)/gmu)) {
+    if (!word) continue;
+    if (preview) preview += " ";
+    preview += word.slice(0, CODE_PREVIEW_LENGTH + 1);
+    if (preview.length > CODE_PREVIEW_LENGTH) {
+      return `${preview.slice(0, CODE_PREVIEW_LENGTH - 1).trimEnd()}…`;
+    }
+  }
+  return preview || undefined;
 }
 
 function codemodeDescription(item: PendingBackgroundWorkTurnItem): string | undefined {
@@ -243,7 +274,7 @@ function codemodeDescription(item: PendingBackgroundWorkTurnItem): string | unde
     const summary = Reflect.get(item.input, "toolSummary");
     if (typeof summary === "string" && summary.trim().length > 0) return summary.trim();
   }
-  return codePreview(item);
+  return codemodeScriptPreview(item);
 }
 
 function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
