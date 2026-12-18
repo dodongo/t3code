@@ -86,6 +86,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
+import { notificationDisplaySummary } from "@t3tools/shared/orchestrationV2Timeline";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -724,7 +725,7 @@ function itemSummary(
   resolve: M,
   locale?: string,
 ): string {
-  if (item.type === "notification") return item.summary;
+  if (item.type === "notification") return notificationDisplaySummary(item);
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   const title =
