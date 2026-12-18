@@ -65,6 +65,13 @@ function isHeldRun(run: TimelineRun): boolean {
   return run.status === "queued" || (run.status === "cancelled" && run.startedAt == null);
 }
 
+function isQueuedInput(item: TimelineTurnItem): boolean {
+  return (
+    item.type === "notification" ||
+    (item.type === "user_message" && item.inputIntent === "queued_turn")
+  );
+}
+
 export function isOrchestrationV2TurnItemVisible(input: {
   readonly item: TimelineTurnItem;
   readonly runs: ReadonlyArray<TimelineRun>;
@@ -78,12 +85,7 @@ export function isOrchestrationV2TurnItemVisible(input: {
 
   // A steer can return to the queue before delivery. Keep its retained item out
   // of conversation history until its run starts; cancelled undelivered inputs stay hidden.
-  if (
-    item.type === "user_message" &&
-    item.inputIntent === "queued_turn" &&
-    run !== undefined &&
-    isHeldRun(run)
-  ) {
+  if (isQueuedInput(item) && run !== undefined && isHeldRun(run)) {
     return false;
   }
 
@@ -126,12 +128,7 @@ export function createOrchestrationV2TurnItemVisibility(input: {
   return (item) => {
     const status = item.runId === null ? undefined : statuses.get(item.runId);
     if (status === "rolled_back") return false;
-    if (
-      (status === "queued" || status === "cancelled") &&
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn"
-    )
-      return false;
+    if ((status === "queued" || status === "cancelled") && isQueuedInput(item)) return false;
     return !(
       item.type === "run_interrupt_result" &&
       item.runId !== null &&

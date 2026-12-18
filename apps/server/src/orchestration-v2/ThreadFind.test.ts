@@ -13,6 +13,7 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -220,8 +221,9 @@ describe("V2 thread find", () => {
   it.effect("excludes the empty reply placeholder only for a Codemode-only turn", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
-      const id =
-        "turn-item:message:codemode%3Asession%3Acodemode-00000000-0000-0000-0000-000000000000";
+      const id = derive.userTurnItem({
+        messageId: MessageId.make("codemode:session:codemode-00000000-0000-0000-0000-000000000000"),
+      });
       yield* putItems([
         {
           ...item(id, 1, ""),
