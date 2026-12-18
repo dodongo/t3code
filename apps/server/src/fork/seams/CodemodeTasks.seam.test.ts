@@ -56,7 +56,7 @@ const taskId = "codemode-00000000-0000-0000-0000-000000000000";
 const running = { taskId, status: "running", timeoutMs: 250 };
 const success = { taskId, status: "succeeded", text: "hello" };
 
-const setup = ({ failures = 0, pausePublication = false, instance = "codex-stack" } = {}) =>
+const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } = {}) =>
   Effect.gen(function* () {
     const providerInstanceId = ProviderInstanceId.make(instance);
     const sink = yield* EventSink.EventSinkV2;
@@ -72,8 +72,7 @@ const setup = ({ failures = 0, pausePublication = false, instance = "codex-stack
         writeIfProviderThreadUnchanged: (change) =>
           sink.writeIfProviderThreadUnchanged(change).pipe(
             Effect.tap(() => {
-              if (!pausePublication) return Effect.void;
-              pausePublication = false;
+              if (--pausePublication !== 0) return Effect.void;
               return Deferred.succeed(published, undefined).pipe(Effect.andThen(Effect.never));
             }),
           ),
@@ -324,7 +323,9 @@ it.effect("serializes a terminal delivery racing two stops and suppresses its wa
 
 it.effect("retains the task across HTTP teardown even when the stopping client disconnects", () =>
   Effect.gen(function* () {
-    const { codemodeTasks, pending, request, post, messages } = yield* setup();
+    const { codemodeTasks, pending, request, post, messages, published } = yield* setup({
+      pausePublication: 2,
+    });
     const registered = yield* Deferred.make<void>();
     const lease = yield* Effect.forkScoped(
       Effect.scoped(
@@ -342,7 +343,15 @@ it.effect("retains the task across HTTP teardown even when the stopping client d
     const interrupt = yield* Effect.forkScoped(Fiber.interrupt(stop));
     yield* Effect.yieldNow;
     expect(codemodeTasks.pending(threadId)).toBe(true);
+    const sibling = yield* Effect.forkScoped(
+      Effect.scoped(request({ ...opened, taskId: taskId.slice(0, -1) + "1" })),
+    );
+    yield* Deferred.await(published);
     expect(yield* post(stopped)).toBe(204);
+    yield* TestClock.adjust(1);
+    expect(interrupt.pollUnsafe()).toBeUndefined();
+    expect(yield* pending).toHaveLength(2);
+    yield* Fiber.interrupt(sibling);
     yield* Fiber.join(interrupt);
     expect(codemodeTasks.pending(threadId)).toBe(false);
     expect(yield* pending).toEqual([]);
@@ -389,7 +398,7 @@ it.effect("clears a registration if the request closes before streaming", () =>
 it.effect("clears a registration interrupted during publication", () =>
   Effect.gen(function* () {
     const { codemodeTasks, messages, pending, published, request } = yield* setup({
-      pausePublication: true,
+      pausePublication: 1,
     });
     const registering = yield* Effect.forkScoped(Effect.scoped(request(running)));
     yield* Deferred.await(published);

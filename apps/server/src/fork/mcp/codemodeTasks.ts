@@ -75,7 +75,6 @@ interface Task {
   readonly session: ProviderSessionId;
   readonly done: Deferred.Deferred<"stopped" | "finished">;
   readonly lock: Semaphore.Semaphore;
-  readonly publication: Semaphore.Semaphore;
 }
 
 interface Services {
@@ -233,7 +232,11 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         }
         return false;
       },
-      (effect, task) => task.publication.withPermits(1)(effect),
+      (effect, task) =>
+        RcMap.get(publications, task.caller.threadId).pipe(
+          Effect.flatMap((lock) => lock.withPermits(1)(effect)),
+          Effect.scoped,
+        ),
     );
     const finish = (task: Task, failed: boolean, text: string, fromWorker = false) =>
       task.lock.withPermits(1)(
@@ -360,7 +363,6 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             p.id === shell.activeProviderThreadId &&
             p.providerInstanceId === caller.providerInstanceId,
         );
-        const publication = yield* RcMap.get(publications, caller.threadId);
         if (provider?.providerSessionId == null || active.has(body.taskId)) return 409;
         const siblings = active
           .values()
@@ -369,7 +371,6 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         if (siblings.length >= 16) return 429;
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const task: Task = {
-          publication,
           startedAt: DateTime.formatIso(
             DateTime.makeUnsafe(Math.min(now, body.startedAtMs ?? now)),
           ),
