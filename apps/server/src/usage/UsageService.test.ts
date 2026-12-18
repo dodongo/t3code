@@ -56,6 +56,7 @@ import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
+import { readUsageBudget } from "../fork/usageBudget.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 
@@ -568,6 +569,89 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
         }).pipe(Effect.provide(layerService({ prefix: "sample-isolation", home, settings })));
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("uses one copy of each allowed provider receipt for the composer budget", () =>
+    Effect.gen(function* () {
+      const { home, settings, transcript } = yield* setup;
+      const sessions = NodePath.join(home, "codex", "sessions");
+      const now = "2026-11-01T04:15:00.000Z";
+      const receipt = (timestamp: string, output_tokens: number) => ({
+        type: "token_usage_record",
+        timestamp,
+        payload: {
+          response_id: timestamp,
+          usage: { input_tokens: 10, cached_input_tokens: 8, output_tokens },
+        },
+      });
+      const lines =
+        [
+          { type: "session_meta", payload: { id: "codex-session" } },
+          { type: "turn_context", payload: { model: "gpt-6-astra" } },
+          receipt("2026-11-01T03:15:00.000Z", 500),
+          receipt("2026-11-01T03:15:00.001Z", 7),
+          receipt("2026-11-01T04:00:00.000Z", 2),
+          receipt("2026-11-01T04:15:00.001Z", 19),
+          receipt("2026-11-02T04:30:00.000Z", 3),
+        ]
+          .map((line) => encodeUnknownJsonString(line))
+          .join("\n") + "\n";
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 6).replace("2026-08-01T10:00:00Z", now));
+        await NodeFSP.mkdir(sessions, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(sessions, "a.jsonl"), lines);
+        await NodeFSP.writeFile(NodePath.join(sessions, "copy.jsonl"), lines);
+      });
+      const command = (overrideUntil: string | null = null) => [
+        process.execPath,
+        "-e",
+        `console.log(JSON.stringify(${encodeUnknownJsonString({
+          state: "normal",
+          hour: { costUsd: 1, softLimitUsd: 10, hardLimitUsd: 15 },
+          day: { costUsd: 1, softLimitUsd: 30, hardLimitUsd: null, resetsAt: now },
+          overrideUntil,
+          cacheHitPercent: 99,
+        })}))`,
+      ];
+      yield* TestClock.setTime(Date.parse(now));
+      yield* Effect.gen(function* () {
+        const { readSummary } = yield* UsageService.make;
+        const budget = yield* readUsageBudget(command(), readSummary);
+        assert.strictEqual(budget?.hour.costUsd, 15);
+        assert.strictEqual(budget?.day.costUsd, 8);
+        assert.strictEqual(budget?.cacheHitPercent, 40);
+        assert.strictEqual(budget?.state, "hard");
+        assert.strictEqual(budget?.day.resetsAt, "2026-11-02T05:00:00.000Z");
+        assert.isUndefined(budget?.hour.coverage);
+        yield* TestClock.setTime(Date.parse("2026-11-02T04:45:00Z"));
+        const late = yield* readUsageBudget(command(now), readSummary);
+        assert.strictEqual(late?.hour.costUsd, 3);
+        assert.strictEqual(late?.day.costUsd, 30);
+        assert.strictEqual(late?.state, "soft");
+        assert.isNull(late?.overrideUntil);
+        const override = yield* readUsageBudget(command("2026-11-02T05:30:00Z"), readSummary);
+        assert.strictEqual(override?.state, "override");
+        yield* TestClock.setTime(Date.parse("2026-11-02T05:00:00Z"));
+        const reset = yield* readUsageBudget(command(), readSummary);
+        assert.strictEqual(reset?.state, "normal");
+        assert.strictEqual(reset?.hour.costUsd, 3);
+        assert.strictEqual(reset?.day.costUsd, 0);
+        assert.isNull(reset?.cacheHitPercent);
+      }).pipe(
+        DateTime.withCurrentZoneNamed("America/New_York"),
+        Effect.provide(
+          layerService({
+            prefix: "usage-budget",
+            home,
+            settings,
+            ratesDocument: {
+              "gpt-6-astra": { input_cost_per_token: 0, output_cost_per_token: 1 },
+              "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+            },
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect("counts Codex samples once across refreshes, native copies, and cache restarts", () =>

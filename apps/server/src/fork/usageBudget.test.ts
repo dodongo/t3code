@@ -1,6 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  USAGE_CONTRACT_VERSION,
+  type UsageBucket,
+  UsageDay,
+  UsageReadError,
+  type UsageSource,
+  type UsageSummary,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { readUsageBudget } from "./usageBudget.ts";
 
@@ -23,30 +35,151 @@ const printing = (stdout: string, exitCode = 0, stderr = "") => [
   `process.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = ${exitCode};`,
 ];
 
+const source: UsageSource = {
+  fingerprint: { provider: "claude", hostId: "local", resolvedHomePath: "home", volumeId: "vol" },
+  status: "ok",
+  scannedFiles: 1,
+  skippedFiles: 0,
+  malformedRecords: 0,
+  distinctSessions: 1,
+  message: null,
+};
+const bucket: UsageBucket = {
+  provider: "claude",
+  day: UsageDay.make("2026-11-18"),
+  hourStart: "2026-11-18T17:30:00.001Z",
+  sourcePath: "home",
+  model: "claude-fable-5",
+  totals: {
+    uncachedInputTokens: 100,
+    cachedInputTokens: 300,
+    cacheCreationTokens: 100,
+    outputTokens: 50,
+    reasoningTokens: 0,
+  },
+  costUsd: 25,
+  cacheSavingsUsd: 2,
+  costSource: "modelPriced",
+  records: 5,
+  unpricedRecords: 0,
+  sessions: 1,
+};
+const summary: UsageSummary = {
+  contractVersion: USAGE_CONTRACT_VERSION,
+  readAt: "2026-11-18T18:30:00.000Z",
+  timeZone: "UTC",
+  sinceDay: bucket.day,
+  untilDay: bucket.day,
+  buckets: [bucket],
+  sources: [source],
+  pricing: { status: "fresh", source: "rates", fetchedAt: null, knownModels: 1 },
+  scanDurationMs: 1,
+};
+const command = printing(JSON.stringify(STATUS));
+const noScan = () => Effect.die("Unexpected usage scan");
+
+const read = (overrides: Partial<UsageSummary>) =>
+  TestClock.setTime(Date.parse(summary.readAt)).pipe(
+    Effect.andThen(readUsageBudget(command, () => Effect.succeed({ ...summary, ...overrides }))),
+    DateTime.withCurrentZoneNamed("UTC"),
+    Effect.provide(NodeServices.layer),
+  );
+
 describe("readUsageBudget", () => {
-  it.effect("decodes the status the command prints", () =>
+  it.effect("uses the command only for limits, not spend, coverage, reset or cache rate", () =>
     Effect.gen(function* () {
-      expect(yield* readUsageBudget(printing(JSON.stringify(STATUS)))).toEqual(STATUS);
-    }).pipe(Effect.provide(NodeServices.layer)),
+      expect(yield* read({})).toEqual({
+        state: "normal",
+        hour: { ...STATUS.hour, costUsd: 25 },
+        day: { ...STATUS.day, costUsd: 25, resetsAt: "2026-11-19T00:00:00.000Z" },
+        overrideUntil: null,
+        cacheHitPercent: 60,
+      });
+    }),
+  );
+
+  it.effect("reports unpriced calls only in affected windows", () =>
+    Effect.gen(function* () {
+      const unpriced: UsageBucket = {
+        ...bucket,
+        model: "unknown",
+        costSource: "unpriced",
+        costUsd: 0,
+        unpricedRecords: bucket.records,
+      };
+      const partial = yield* read({
+        buckets: [bucket, { ...unpriced, hourStart: "2026-11-18T16:30:00.001Z" }],
+      });
+      expect(partial?.hour.coverage).toBeUndefined();
+      expect(partial?.day).toMatchObject({ costUsd: 25, coverage: "partial" });
+      const unknown = yield* read({ buckets: [unpriced] });
+      expect(unknown?.hour.coverage).toBe("unavailable");
+      expect(unknown?.day.coverage).toBe("unavailable");
+    }),
+  );
+
+  it.effect("distinguishes a quiet period from unavailable, incomplete or pending scans", () =>
+    Effect.gen(function* () {
+      const quiet = yield* read({
+        buckets: [],
+        sources: [source, { ...source, status: "missing" }],
+      });
+      expect(quiet?.day.costUsd).toBe(0);
+      expect(quiet?.day.coverage).toBeUndefined();
+      expect((yield* read({ buckets: [], sources: [] }))?.day.coverage).toBe("unavailable");
+      expect(
+        (yield* read({ sources: [{ ...source, status: "failed" }], buckets: [] }))?.hour.coverage,
+      ).toBe("unavailable");
+      expect((yield* read({ sources: [{ ...source, status: "partial" }] }))?.hour.coverage).toBe(
+        "partial",
+      );
+      expect((yield* read({ sources: [{ ...source, refreshing: true }] }))?.day.coverage).toBe(
+        "partial",
+      );
+      const pending = yield* read({
+        accessRequests: [
+          {
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: ProviderDriverKind.make("codex"),
+            provider: "codex",
+            paths: [],
+          },
+        ],
+      });
+      expect(pending?.hour.coverage).toBe("partial");
+    }),
+  );
+
+  it.effect("does not fall back to command spend when the native scan fails", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        readUsageBudget(command, () =>
+          Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "read failed" })),
+        ),
+      );
+      expect(error.detail).toBe("usage scan failed");
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reads no budget when no command is set", () =>
     Effect.gen(function* () {
-      expect(yield* readUsageBudget([])).toBeNull();
-    }).pipe(Effect.provide(NodeServices.layer)),
+      expect(yield* readUsageBudget([], noScan)).toBeNull();
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("fails with the command's stderr when it exits with an error", () =>
     Effect.gen(function* () {
-      const error = yield* Effect.flip(readUsageBudget(printing("", 1, "config is invalid\n")));
+      const error = yield* Effect.flip(
+        readUsageBudget(printing("", 1, "config is invalid\n"), noScan),
+      );
       expect(error.detail).toBe(`${process.execPath} exited with 1: config is invalid`);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("fails when the command prints an unknown status", () =>
     Effect.gen(function* () {
-      const error = yield* Effect.flip(readUsageBudget(printing(`{"state":"calm"}`)));
+      const error = yield* Effect.flip(readUsageBudget(printing(`{"state":"calm"}`), noScan));
       expect(error.detail).toBe(`${process.execPath} printed an unknown status`);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }).pipe(DateTime.withCurrentZoneLocal, Effect.provide(NodeServices.layer)),
   );
 });

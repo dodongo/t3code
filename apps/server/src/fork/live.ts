@@ -10,6 +10,7 @@ import { compactCommandError } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
+import { readUsageBudget } from "./usageBudget.ts";
 import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
 import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
@@ -50,6 +51,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
             ),
           ),
         piUsageLimits: piCodexLimits,
+        readUsageBudget,
         agentWorkspace,
         mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
         beforeAgentRun: (input) =>

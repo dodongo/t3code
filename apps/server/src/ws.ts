@@ -312,7 +312,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
-import { readUsageBudget } from "./fork/usageBudget.ts";
+import { ForkHooks } from "./fork/ForkHooks.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -3409,6 +3409,9 @@ const layerWsRpc = (
                 Effect.orElseSucceed(() => null),
               );
         const usage = yield* UsageService.UsageService;
+        const readUsageBudget = Option.getOrUndefined(
+          yield* Effect.serviceOption(ForkHooks),
+        )?.readUsageBudget;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
@@ -4364,7 +4367,12 @@ const layerWsRpc = (
               Effect.mapError(
                 (cause) => new UsageBudgetError({ detail: "settings are unreadable", cause }),
               ),
-              Effect.flatMap((settings) => readUsageBudget(settings.usageBudgetCommand)),
+              Effect.flatMap(
+                (settings) =>
+                  readUsageBudget?.(settings.usageBudgetCommand, usage.readSummary) ??
+                  Effect.succeed(null),
+              ),
+              DateTime.withCurrentZoneLocal,
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
             ),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
