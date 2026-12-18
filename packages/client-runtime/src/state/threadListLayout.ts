@@ -652,7 +652,8 @@ export function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const statusGroups = input.statusThreads ? threadGroups(input.statusThreads) : null;
+  const { statusThreads } = input;
+  let statusGroups: ReturnType<typeof threadGroups> | undefined;
   const outlines = threadGroupRows(threads);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
@@ -667,7 +668,6 @@ export function layoutThreadGroupSection(input: {
     if (members) {
       groups.delete(group.id);
       const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
-      const statusMembers = statusGroups?.get(group.id);
       if (collapsed) collapsedIds.add(group.id);
       const wake = members[0]!.snoozedUntil ?? null;
       const selected = members.find(
@@ -687,7 +687,12 @@ export function layoutThreadGroupSection(input: {
           collapsed,
           active: selected !== undefined,
           dot: collapsed
-            ? resolveProjectFolderDot(statusMembers ? [...members, ...statusMembers] : members)
+            ? resolveProjectFolderDot([
+                ...members,
+                ...(statusThreads?.length
+                  ? ((statusGroups ??= threadGroups(statusThreads)).get(group.id) ?? [])
+                  : []),
+              ])
             : null,
           pullRequestCount: threadGroupPullRequestCount(members),
           sharedWakeAt:
