@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { definition } from "@t3tools/source-control-bitbucket/shared/definition";
 import { ProcessRunner, type ProcessRunOutput } from "@t3tools/shared/processRunner";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -65,7 +66,11 @@ const output = (value: unknown, code = 0): ProcessRunOutput => ({
 });
 
 const makeLayer = (options: {
-  readonly respond: () => { readonly status: number; readonly body: unknown };
+  readonly respond: () => {
+    readonly status: number;
+    readonly body: unknown;
+    readonly retryAfter?: string;
+  };
   readonly identity?: RepositoryIdentity | null;
   readonly calls: Array<string>;
   readonly available?: () => boolean;
@@ -122,6 +127,7 @@ const makeLayer = (options: {
     ),
     projects,
     registry,
+    SourceControlRateLimit.layer,
   ).pipe(Layer.provideMerge(runner), Layer.provideMerge(config), Layer.provideMerge(platform));
 };
 
@@ -162,8 +168,8 @@ const linkedNumbers = (id: ThreadId) =>
     ),
   );
 
-const record = (service: Effect.Success<typeof make>["service"], id = threadId) =>
-  service.record({ threadId: id, cwd: "/work/widgets", remote: "origin", branch: "topic" });
+const record = (service: Effect.Success<typeof make>["service"], id = threadId, branch = "topic") =>
+  service.record({ threadId: id, cwd: "/work/widgets", remote: "origin", branch });
 
 it.effect("links the one open pull request to each thread that pushed its branch", () => {
   const calls: Array<string> = [];
@@ -336,6 +342,33 @@ it.effect("backs off after a failed lookup, even when the branch is recorded aga
         respond: () =>
           calls.length === 1
             ? { status: 500, body: {} }
+            : { status: 200, body: { values: [pullRequest(4)] } },
+      }),
+    ),
+  );
+});
+
+it.effect("waits out a host's rate limit before reading its other branches", () => {
+  const calls: Array<string> = [];
+  return Effect.gen(function* () {
+    yield* createThreads;
+    const { service } = yield* make;
+    yield* record(service);
+    yield* service.sweep;
+    yield* record(service, threadId, "other");
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 1);
+    yield* TestClock.adjust("6 minutes");
+    yield* service.sweep;
+    assert.strictEqual(calls.length, 3);
+    assert.deepStrictEqual(yield* linkedNumbers(threadId), [4]);
+  }).pipe(
+    Effect.provide(
+      makeLayer({
+        calls,
+        respond: () =>
+          calls.length === 1
+            ? { status: 429, body: {}, retryAfter: "300" }
             : { status: 200, body: { values: [pullRequest(4)] } },
       }),
     ),

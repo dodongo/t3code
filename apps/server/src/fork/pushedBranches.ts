@@ -4,6 +4,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,13 +14,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { ServerConfig } from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { PullRequestProviderRegistry } from "../pullRequest/PullRequestProviderRegistry.ts";
+import { withRateLimitBackoff } from "../pullRequest/PullRequestService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -95,7 +96,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const file = path.join(stateDir, "pushed-branches.json");
   const lock = yield* Semaphore.make(1);
-  const wake = yield* Queue.dropping<void>(1);
+  const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const retries = new Map<string, { readonly at: number; readonly failures: number }>();
 
   let entries: ReadonlyArray<PushedBranch> = yield* fs.readFileString(file).pipe(
@@ -167,7 +168,6 @@ export const make = Effect.gen(function* () {
           (cause) => new PushedBranchError({ message: "Could not save the pushed branch.", cause }),
         ),
       );
-      yield* Queue.offer(wake, undefined);
       return {
         host: hostName,
         repository,
@@ -184,7 +184,10 @@ export const make = Effect.gen(function* () {
     const [first] = group;
     if (first === undefined) return [];
     const provider = yield* registry.get(first.kind, first.host);
-    const list = provider?.listOpenChangeRequestsFromBranch;
+    const list =
+      provider === null
+        ? undefined
+        : withRateLimitBackoff(provider, first.host, rateLimits).listOpenChangeRequestsFromBranch;
     if (list === undefined) return [];
     const found = yield* list(first).pipe(
       Effect.tapError((error) =>
@@ -274,11 +277,7 @@ export const make = Effect.gen(function* () {
       (cause) => !Cause.hasInterruptsOnly(cause),
       (cause) => Effect.logWarning("pushed branch sweep failed", cause),
     ),
-    Effect.andThen(
-      Queue.take(wake).pipe(
-        Effect.timeoutOrElse({ duration: SWEEP_INTERVAL, orElse: () => Effect.void }),
-      ),
-    ),
+    Effect.andThen(Effect.sleep(SWEEP_INTERVAL)),
     Effect.forever,
   );
   return { service: { record, sweep } satisfies PushedBranches["Service"], run };

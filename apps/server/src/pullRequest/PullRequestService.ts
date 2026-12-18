@@ -593,7 +593,8 @@ function toPullRequestErrorWith(
   };
 }
 
-function withRateLimitBackoff(
+/** Pauses and records a host's rate limits around a provider's reads, shared by its callers. */
+export function withRateLimitBackoff(
   api: PullRequestProviderApi,
   host: string,
   limits: SourceControlRateLimit.SourceControlRateLimit["Service"],
