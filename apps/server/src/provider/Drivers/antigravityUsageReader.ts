@@ -166,12 +166,11 @@ const MODEL_IDS: Record<number, string> = {
 // Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
 export const antigravityRateModel = (model: string) => {
   const base =
-    model.startsWith("gemini-") && /-(?:h|xhigh|max)$/.test(model)
-      ? model.slice(0, model.lastIndexOf("-"))
-      : model.replace(
-          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
-          "",
-        );
+    /^(gemini-.+)-(?:h|xhigh|max)$/.exec(model)?.[1] ??
+    model.replace(
+      /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+      "",
+    );
   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
     ? "gemini-3.5-flash"
     : model === "gemini-3.7-flash-safety-le"
