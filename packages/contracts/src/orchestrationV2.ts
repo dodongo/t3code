@@ -1215,6 +1215,19 @@ export const OrchestrationV2Subagent = Schema.Struct({
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
 
+/** The strong native task identity required to stop just this provider-owned subagent. */
+export function orchestrationV2NativeSubagentStopId(
+  subagent: Pick<OrchestrationV2Subagent, "origin" | "driver" | "nativeTaskRef">,
+): string | null {
+  const ref = subagent.nativeTaskRef;
+  return subagent.origin === "provider_native" &&
+    subagent.driver === "claudeAgent" &&
+    ref?.driver === subagent.driver &&
+    ref.strength === "strong"
+    ? ref.nativeId
+    : null;
+}
+
 /** The status to show for a subagent: a parked child reads as waiting, not as finished. */
 export function orchestrationV2SubagentDisplayStatus(
   subagent: Pick<OrchestrationV2Subagent, "status" | "parked">,

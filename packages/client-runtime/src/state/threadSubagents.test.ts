@@ -279,6 +279,12 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: null },
       }),
     ).toBeNull();
+    expect(
+      resolveSubagentStopTarget({
+        ...native,
+        nativeTaskRef: { ...native.nativeTaskRef, driver: ProviderDriverKind.make("codex") },
+      }),
+    ).toBeNull();
     expect(resolveSubagentStopTarget({ ...native, runId: null })).toBeNull();
     expect(resolveSubagentStopTarget({ ...native, status: "completed" })).toBeNull();
     expect(

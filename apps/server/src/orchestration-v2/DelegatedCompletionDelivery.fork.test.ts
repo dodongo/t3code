@@ -634,7 +634,7 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect.each(["strong", "weak", "workflow", "stale run"])(
+it.effect.each(["strong", "weak", "foreign reference", "workflow", "stale run"])(
   "limits Stop to the owning Claude native subagent: %s",
   (scenario) =>
     Effect.gen(function* () {
@@ -714,7 +714,7 @@ it.effect.each(["strong", "weak", "workflow", "stale run"])(
           providerThreadId: providerThread.id,
           ...(scenario === "workflow" ? { workflow: { phases: [], agents: [] } } : {}),
           nativeTaskRef: {
-            driver: claude,
+            driver: scenario === "foreign reference" ? ProviderDriverKind.make("codex") : claude,
             nativeId: nativeTaskId,
             strength: scenario === "weak" ? "weak" : "strong",
           },

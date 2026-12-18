@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import {
   isOrchestrationV2WorkActive,
+  orchestrationV2NativeSubagentStopId,
   type EnvironmentId,
   type NodeId,
   type OrchestrationV2Subagent,
@@ -223,13 +224,7 @@ export function resolveSubagentStopTarget(
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
-  if (
-    subagent.origin === "provider_native" &&
-    subagent.driver === "claudeAgent" &&
-    subagent.runId !== null &&
-    subagent.nativeTaskRef?.strength === "strong" &&
-    subagent.nativeTaskRef.nativeId !== null
-  ) {
+  if (subagent.runId !== null && orchestrationV2NativeSubagentStopId(subagent) !== null) {
     return {
       kind: "subagent" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },

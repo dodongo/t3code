@@ -37,6 +37,7 @@ import {
   isDeliveredProviderTurn,
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  orchestrationV2NativeSubagentStopId,
   isProviderNativeSubagentThread,
   MessageId,
   type NodeId,
@@ -16106,14 +16107,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    if (
-      subagent === undefined ||
-      subagent.runId !== command.runId ||
-      subagent.origin !== "provider_native" ||
-      subagent.driver !== "claudeAgent" ||
-      subagent.nativeTaskRef?.strength !== "strong" ||
-      subagent.nativeTaskRef.nativeId === null
-    ) {
+    const nativeTaskId = subagent && orchestrationV2NativeSubagentStopId(subagent);
+    if (subagent === undefined || subagent.runId !== command.runId || nativeTaskId == null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -16140,7 +16135,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const providerSessionId = providerThread.providerSessionId;
-    const nativeTaskId = subagent.nativeTaskRef.nativeId;
     const now = yield* DateTime.now;
     yield* emit(
       events,
