@@ -5,6 +5,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ThreadId,
   ProviderThreadId,
   ProviderSessionId,
   RunId,
@@ -55,8 +56,9 @@ const taskId = "codemode-00000000-0000-0000-0000-000000000000";
 const running = { taskId, status: "running", timeoutMs: 250 };
 const success = { taskId, status: "succeeded", text: "hello" };
 
-const setup = ({ failures = 0, pausePublication = false } = {}) =>
+const setup = ({ failures = 0, pausePublication = false, instance = "codex-stack" } = {}) =>
   Effect.gen(function* () {
+    const providerInstanceId = ProviderInstanceId.make(instance);
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
@@ -237,6 +239,143 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
   }).pipe(Effect.scoped, Effect.provide(stores)),
 );
 
+const opened = { ...running, startedAtMs: 1000, stopAck: true };
+const target = { threadId, runId, taskId };
+const stopped = { taskId, status: "stopped" };
+
+it.effect.each(["codex-stack", "claudeAgent", "pi", "antigravity"])(
+  "stops one %s lease after cleanup without waking the parent or stopping siblings",
+  (instance) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(31000);
+      const { codemodeTasks, messages, pending, request, post, provider } = yield* setup({
+        instance,
+      });
+      const lease = yield* request(opened);
+      expect(lease.status).toBe(200);
+      if (lease.body._tag !== "Stream") return yield* Effect.die("missing task lease");
+      const siblingId = taskId.slice(0, -1) + "1";
+      expect(yield* post({ ...opened, taskId: siblingId })).toBe(200);
+      expect(yield* pending).toMatchObject([
+        {
+          taskId,
+          runId,
+          kind: "background_task",
+          startedAt: "1970-01-01T00:00:01.000Z",
+          canStop: true,
+        },
+        { taskId: siblingId, canStop: true },
+      ]);
+      expect(codemodeTasks.hasProviderTasks(codemodeTasks.overlay(provider))).toBe(false);
+      expect(yield* post(stopped)).toBe(409);
+      expect(yield* codemodeTasks.stopTask({ ...target, threadId: ThreadId.make("other") })).toBe(
+        "not_running",
+      );
+      expect(yield* codemodeTasks.stopTask({ ...target, runId: RunId.make("stale") })).toBe(
+        "not_running",
+      );
+      expect(yield* codemodeTasks.stopTask({ ...target, taskId: "other" })).toBe("not_running");
+      const stop = yield* Effect.forkScoped(codemodeTasks.stopTask(target));
+      yield* Stream.runDrain(lease.body.stream.pipe(Stream.orDie));
+      expect(yield* post(stopped, "other")).toBe(404);
+      expect(stop.pollUnsafe()).toBeUndefined();
+      expect(yield* pending).toHaveLength(2);
+      expect(yield* post(stopped)).toBe(204);
+      expect(yield* Fiber.join(stop)).toBe("stopped");
+      expect(yield* codemodeTasks.stopTask(target)).toBe("not_running");
+      expect(yield* post(success)).toBe(404);
+      expect(messages).toEqual([]);
+      expect(yield* pending).toMatchObject([{ taskId: siblingId }]);
+      expect(yield* post({ ...success, taskId: siblingId })).toBe(204);
+      expect(messages).toHaveLength(1);
+      expect(yield* pending).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("does not claim a targeted stop without a worker acknowledgement", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, messages, pending, request } = yield* setup();
+    const lease = yield* request(opened);
+    if (lease.body._tag !== "Stream") return yield* Effect.die("missing task lease");
+    const stop = yield* Effect.forkScoped(codemodeTasks.stopTask(target));
+    yield* Stream.runDrain(lease.body.stream.pipe(Stream.orDie));
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* Fiber.join(stop)).toBe("unconfirmed");
+    expect(yield* pending).toEqual([]);
+    expect(messages).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("serializes a terminal delivery racing two stops and suppresses its wake", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, messages, request, post } = yield* setup();
+    const lease = yield* request(opened);
+    if (lease.body._tag !== "Stream") return yield* Effect.die("missing task lease");
+    const stop = yield* Effect.forkScoped(codemodeTasks.stopTask(target));
+    const repeat = yield* Effect.forkScoped(codemodeTasks.stopTask(target));
+    yield* Stream.runDrain(lease.body.stream.pipe(Stream.orDie));
+    expect(yield* post(success)).toBe(204);
+    expect(yield* Fiber.join(stop)).toBe("stopped");
+    expect(yield* Fiber.join(repeat)).toBe("stopped");
+    expect(messages).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("retains the task across HTTP teardown even when the stopping client disconnects", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, pending, request, post, messages } = yield* setup();
+    const registered = yield* Deferred.make<void>();
+    const lease = yield* Effect.forkScoped(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const response = yield* request(opened);
+          if (response.body._tag !== "Stream") return yield* Effect.die("missing task lease");
+          yield* Deferred.succeed(registered, undefined);
+          yield* Stream.runDrain(response.body.stream.pipe(Stream.orDie));
+        }),
+      ),
+    );
+    yield* Deferred.await(registered);
+    const stop = yield* Effect.forkScoped(codemodeTasks.stopTask(target));
+    yield* Fiber.join(lease);
+    const interrupt = yield* Effect.forkScoped(Fiber.interrupt(stop));
+    yield* Effect.yieldNow;
+    expect(codemodeTasks.pending(threadId)).toBe(true);
+    expect(yield* post(stopped)).toBe(204);
+    yield* Fiber.join(interrupt);
+    expect(codemodeTasks.pending(threadId)).toBe(false);
+    expect(yield* pending).toEqual([]);
+    expect(messages).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("accepts scoped TaskStop only from a matching Pi credential", () =>
+  Effect.gen(function* () {
+    const { messages, request, post } = yield* setup({ instance: "pi" });
+    const lease = yield* request(opened);
+    if (lease.body._tag !== "Stream") return yield* Effect.die("missing task lease");
+    const body = { taskId, status: "stop" };
+    expect(yield* post(body, "other")).toBe(404);
+    const stop = yield* Effect.forkScoped(post(body));
+    yield* Stream.runDrain(lease.body.stream.pipe(Stream.orDie));
+    expect(yield* post(stopped)).toBe(204);
+    expect(yield* Fiber.join(stop)).toBe(204);
+    expect(messages).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("keeps old workers and other providers out of the targeted control protocol", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, post, pending } = yield* setup();
+    expect(yield* post(running)).toBe(200);
+    expect(yield* pending).toMatchObject([{ taskId: running.taskId }]);
+    expect((yield* pending)?.[0]).not.toHaveProperty("canStop");
+    expect(yield* codemodeTasks.stopTask(target)).toBe("unsupported");
+    expect(yield* post({ taskId, status: "stop" })).toBe(403);
+    expect(yield* post(success)).toBe(204);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
 it.effect("clears a registration if the request closes before streaming", () =>
   Effect.gen(function* () {
     const { codemodeTasks, pending, request } = yield* setup();
@@ -271,7 +410,7 @@ it.effect("ignores only HTTP-only rosters when deciding to keep the provider str
     expect(
       codemodeTasks.hasProviderTasks({
         ...active,
-        providerInstanceId: ProviderInstanceId.make("pi"),
+        providerInstanceId: ProviderInstanceId.make("other"),
       }),
     ).toBe(true);
     expect(

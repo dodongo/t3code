@@ -32,8 +32,14 @@ const decode = Schema.decodeUnknownOption(
     Schema.Struct({
       taskId,
       status: Schema.Literal("running"),
+      startedAtMs: Schema.optional(
+        Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8_640_000_000_000_000 })),
+      ),
+      stopAck: Schema.optional(Schema.Literal(true)),
       timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_147_483_647 })),
     }),
+    Schema.Struct({ taskId, status: Schema.Literal("stop") }),
+    Schema.Struct({ taskId, status: Schema.Literal("stopped") }),
     Schema.Struct({
       taskId,
       status: Schema.Literals(["succeeded", "failed"]),
@@ -42,7 +48,13 @@ const decode = Schema.decodeUnknownOption(
   ]),
 );
 
+type StopOutcome = "stopped" | "unconfirmed" | "not_running" | "unsupported";
+
 interface Task {
+  readonly startedAt: string;
+  readonly stopAck: boolean;
+  readonly acknowledged: Deferred.Deferred<boolean>;
+  readonly publish: Effect.Effect<void>;
   readonly caller: McpThreadCaller;
   readonly id: string;
   readonly runId: RunId;
@@ -66,16 +78,19 @@ interface Services {
 export const makeCodemodeTasks = Effect.gen(function* () {
   const publications = yield* RcMap.make({ lookup: (_: ThreadId) => Semaphore.make(1) });
   const active = new Map<string, Task>();
-  const acceptsCodemode = (thread: OrchestrationV2ProviderThread) =>
-    thread.providerInstanceId === "codex-stack" || thread.providerInstanceId === "claudeAgent";
+  const acceptsCodemode = (instance: string) =>
+    instance === "codex-stack" ||
+    instance === "claudeAgent" ||
+    instance === "pi" ||
+    instance === "antigravity";
   const isProviderTask = (task: OrchestrationV2PendingBackgroundTask) =>
     !task.taskId.startsWith("codemode-") || task.description !== "Codemode script";
   const hasProviderTasks = (thread: OrchestrationV2ProviderThread) =>
-    acceptsCodemode(thread)
+    acceptsCodemode(thread.providerInstanceId)
       ? (thread.pendingBackgroundTasks?.some(isProviderTask) ?? false)
       : (thread.pendingBackgroundTasks?.length ?? 0) > 0;
   const overlay = (thread: OrchestrationV2ProviderThread): OrchestrationV2ProviderThread => {
-    if (!acceptsCodemode(thread)) return thread;
+    if (!acceptsCodemode(thread.providerInstanceId)) return thread;
     const others = (thread.pendingBackgroundTasks ?? []).filter(isProviderTask);
     if (thread.status === "active" || thread.status === "idle") {
       for (const task of active.values()) {
@@ -83,6 +98,8 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           others.push({
             kind: "background_task",
             description: "Codemode script",
+            startedAt: task.startedAt,
+            ...(task.stopAck ? { canStop: true as const } : {}),
             taskId: task.id,
             awaited: true,
             runId: task.runId,
@@ -117,8 +134,43 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         continue;
       active.delete(task.id);
       Deferred.doneUnsafe(task.done, Effect.succeed("stopped" as const));
+      Deferred.doneUnsafe(task.acknowledged, Effect.succeed(false));
     }
   };
+  const stopTask = Effect.fn("CodemodeTasks.stopTask")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly taskId: string;
+  }): Effect.fn.Return<StopOutcome> {
+    const task = active.get(input.taskId);
+    if (!task || task.caller.threadId !== input.threadId || task.runId !== input.runId)
+      return "not_running";
+    if (!task.stopAck) return "unsupported";
+    return yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const current = yield* task.lock.withPermits(1)(
+          Effect.sync(() => {
+            if (active.get(task.id) !== task) return false;
+            Deferred.doneUnsafe(task.done, Effect.succeed("stopped" as const));
+            return true;
+          }),
+        );
+        if (!current) return "not_running" as const;
+        const confirmed = yield* Deferred.await(task.acknowledged).pipe(
+          Effect.interruptible,
+          Effect.timeoutOption("5 seconds"),
+        );
+        if (active.get(task.id) === task) {
+          active.delete(task.id);
+          yield* task.publish;
+        }
+        return Option.getOrElse(confirmed, () => false)
+          ? ("stopped" as const)
+          : ("unconfirmed" as const);
+      }),
+    );
+  });
+
   const pending = (threadId: ThreadId) =>
     active.values().some((task) => task.caller.threadId === threadId);
   const pendingForSession = (session: ProviderSessionId) =>
@@ -172,10 +224,14 @@ export const makeCodemodeTasks = Effect.gen(function* () {
       },
       (effect, task) => task.publication.withPermits(1)(effect),
     );
-    const finish = (task: Task, failed: boolean, text: string) =>
+    const finish = (task: Task, failed: boolean, text: string, fromWorker = false) =>
       task.lock.withPermits(1)(
         Effect.gen(function* () {
           if (active.get(task.id) !== task) return 204;
+          if (Deferred.isDoneUnsafe(task.done)) {
+            if (fromWorker) yield* Deferred.succeed(task.acknowledged, true);
+            return 204;
+          }
           const { threadId, providerInstanceId } = task.caller;
           const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
             "providerThreads",
@@ -239,8 +295,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           !caller ||
           invocation.client ||
           request.method !== "POST" ||
-          (caller.providerInstanceId !== "codex-stack" &&
-            caller.providerInstanceId !== "claudeAgent")
+          !acceptsCodemode(caller.providerInstanceId)
         )
           return 403;
         const body = Option.getOrUndefined(
@@ -258,11 +313,26 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           if (
             !existing ||
             existing.caller.providerSessionId !== caller.providerSessionId ||
+            existing.caller.providerInstanceId !== caller.providerInstanceId ||
             existing.caller.threadId !== caller.threadId
           )
             return 404;
+          if (body.status === "stop") {
+            if (caller.providerInstanceId !== "pi") return 403;
+            const outcome = yield* stopTask({
+              threadId: caller.threadId,
+              runId: existing.runId,
+              taskId: body.taskId,
+            });
+            return outcome === "stopped" ? 204 : 409;
+          }
+          if (body.status === "stopped") {
+            if (!Deferred.isDoneUnsafe(existing.done)) return 409;
+            yield* Deferred.succeed(existing.acknowledged, true);
+            return 204;
+          }
           return yield* Effect.uninterruptible(
-            finish(existing, body.status === "failed", body.text),
+            finish(existing, body.status === "failed", body.text, true),
           );
         }
         const shell = yield* projections.getThreadShell(caller.threadId);
@@ -288,8 +358,13 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           .filter((t) => t.caller.threadId === caller.threadId)
           .toArray();
         if (siblings.length >= 16) return 429;
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
         const task: Task = {
           publication,
+          startedAt: new Date(Math.min(now, body.startedAtMs ?? now)).toISOString(),
+          stopAck: body.stopAck === true,
+          acknowledged: Deferred.makeUnsafe(),
+          publish: Effect.suspend(() => publish(task)).pipe(Effect.ignore({ log: true })),
           id: body.taskId,
           provider: provider.id,
           session: provider.providerSessionId,
@@ -304,11 +379,11 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             Effect.gen(function* () {
               if (
                 Deferred.isDoneUnsafe(task.done) &&
-                (yield* Deferred.await(task.done)) === "finished"
+                (active.get(task.id) === task || (yield* Deferred.await(task.done)) === "finished")
               )
                 return;
               if (active.get(task.id) === task) active.delete(task.id);
-              yield* publish(task).pipe(Effect.ignore({ log: true }));
+              yield* task.publish;
             }),
         );
         if (
@@ -361,5 +436,5 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         ),
       );
   };
-  return { overlay, hasProviderTasks, pending, pendingForSession, stop, bind };
+  return { overlay, hasProviderTasks, pending, pendingForSession, stop, stopTask, bind };
 });
