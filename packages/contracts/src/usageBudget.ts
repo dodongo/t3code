@@ -4,15 +4,20 @@ import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const UsageUsd = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
 
-/** Spend in one window. A null limit means the window has none. */
+/** Estimated cost in one window. A null limit means the window has none. */
 export const UsageBudgetWindow = Schema.Struct({
   costUsd: UsageUsd,
   softLimitUsd: Schema.NullOr(UsageUsd),
   hardLimitUsd: Schema.NullOr(UsageUsd),
+  /** Omitted when there is no known coverage issue. */
+  coverage: Schema.optionalKey(Schema.Literals(["partial", "unavailable"])),
 });
 export type UsageBudgetWindow = typeof UsageBudgetWindow.Type;
 
-/** Spend across every agent session on this machine, as the configured usage budget command prints it. */
+/**
+ * Estimated API cost of usage-enabled providers on this server, not the actual bill.
+ * The configured usage budget command still supplies limits and override state.
+ */
 export const UsageBudgetStatus = Schema.Struct({
   state: Schema.Literals(["normal", "soft", "hard", "override"]),
   /** The last 60 minutes. */

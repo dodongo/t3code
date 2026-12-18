@@ -1,5 +1,6 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import type { UsageBudgetStatus } from "@t3tools/contracts";
+import { UsageBudgetStatus } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -44,6 +45,18 @@ const contextWindow: ContextWindowSnapshot = {
 };
 
 describe("ComposerUsageMeters", () => {
+  it("accepts budget payloads both with and without cost coverage", () => {
+    const legacy = budget(16.91);
+    const withCoverage = {
+      ...legacy,
+      hour: { ...legacy.hour, coverage: "partial" },
+      day: { ...legacy.day, coverage: "unavailable" },
+    };
+    const decode = Schema.decodeUnknownSync(UsageBudgetStatus);
+    expect(decode(legacy)).toEqual(legacy);
+    expect(decode(withCoverage)).toEqual(withCoverage);
+  });
+
   it("shows the session context window and cache rate before hour and day spend", async () => {
     const screen = await render(
       <ComposerUsageMeters
@@ -73,6 +86,64 @@ describe("ComposerUsageMeters", () => {
     await expect.element(screen.getByLabelText("Hour: $17/$30")).toHaveFocus();
     await expect.element(page.getByText("Last 60 minutes: $16.91 of $30.00")).toBeVisible();
     await expect.element(page.getByText("Warns at $27.00")).toBeVisible();
+    await expect
+      .element(
+        page.getByText(
+          "Estimated API cost for providers enabled in Usage on this server, not your actual bill.",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("marks a partial estimate next to the bar and explains it on keyboard focus", async () => {
+    const status = budget(16.91);
+    const hour = { ...status.hour, coverage: "partial" as const };
+    await using screen = await render(
+      <ComposerUsageMeters
+        contextWindow={null}
+        cacheHitPercent={null}
+        budget={{ ...status, hour }}
+      />,
+    );
+    const meter = page.getByRole("group", { name: "Hour: $17/$30, partial estimate" });
+    await expect.element(meter).toBeVisible();
+    expect(meter.element().querySelector("svg.text-warning")).toBeVisible();
+    expect(meter.element().querySelector(".w-5")).not.toBeNull();
+    expect(meter.element().textContent).toBe("");
+    screen.container.querySelector<HTMLElement>('[aria-label="Today: $127/$200"]')?.focus();
+
+    await userEvent.tab({ shift: true });
+    await expect.element(meter).toHaveFocus();
+    await expect.element(page.getByText("Last 60 minutes: $16.91 of $30.00")).toBeVisible();
+    await expect.element(page.getByText("Warns at $27.00")).toBeVisible();
+    await expect
+      .element(page.getByText("Some usage is missing or unpriced. See Usage for details."))
+      .toBeVisible();
+  });
+
+  it("shows a keyboard-accessible unavailable warning instead of a zero-cost bar", async () => {
+    const status = budget(16.91);
+    const day = { ...status.day, costUsd: 0, coverage: "unavailable" as const };
+    await using screen = await render(
+      <ComposerUsageMeters
+        contextWindow={null}
+        cacheHitPercent={null}
+        budget={{ ...status, day }}
+      />,
+    );
+    const meter = page.getByRole("group", { name: "Today: cost estimate unavailable" });
+    await expect.element(meter).toBeVisible();
+    expect(meter.element().querySelector("svg.text-warning")).toBeVisible();
+    expect(meter.element().querySelector(".w-5")).toBeNull();
+    expect(meter.element().textContent).toBe("today");
+
+    screen.container.querySelector<HTMLElement>('[aria-label="Hour: $17/$30"]')?.focus();
+    await userEvent.tab();
+    await expect.element(meter).toHaveFocus();
+    await expect.element(page.getByText("Today: cost estimate unavailable")).toBeVisible();
+    await expect.element(page.getByText("Hard limit: $200.00")).toBeVisible();
+    await expect.element(page.getByText(/^Resets /)).toBeVisible();
+    await expect.element(page.getByText("See Usage for details.")).toBeVisible();
   });
 
   it("fills a window with a zero limit as exceeded", async () => {
