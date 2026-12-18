@@ -345,7 +345,8 @@ function BackgroundWorkDetailsContent(
                 ({ task, title, command, script, commandAsTitle, outputItemId, item }, index) => {
                   const isLast = index === other.length - 1 && watches.length === 0;
                   const taskStart = task.kind === "background_task" ? task.startedAt : undefined;
-                  const startedAt = taskStart ?? item?.startedAt;
+                  const startedAt =
+                    taskStart ?? (item?.startedAt ? DateTime.formatIso(item.startedAt) : null);
                   const waiting =
                     task.needsUserAction ||
                     (!taskStart &&
@@ -365,7 +366,7 @@ function BackgroundWorkDetailsContent(
                                 : taskStart
                                   ? "running"
                                   : (item?.status ?? "running"),
-                              startedAt: DateTime.formatIso(startedAt),
+                              startedAt,
                               completedAt: null,
                             }
                           : null

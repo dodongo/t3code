@@ -287,8 +287,7 @@ function backgroundWorkNowItem(
   const rows = presentation.items.map((task) => {
     const pending = input.tasks.find((pending) => pending.taskId === task.taskId)!;
     const item = backgroundWorkTurnItem(pending, input.turnItems);
-    const startedAt =
-      (pending.kind === "background_task" ? pending.startedAt : undefined) ?? item?.startedAt;
+    const taskStart = pending.kind === "background_task" ? pending.startedAt : undefined;
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
@@ -306,7 +305,11 @@ function backgroundWorkNowItem(
           task.label
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
-      startedAtMs: startedAt ? DateTime.toEpochMillis(startedAt) : null,
+      startedAtMs: taskStart
+        ? Date.parse(taskStart)
+        : item?.startedAt
+          ? DateTime.toEpochMillis(item.startedAt)
+          : null,
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
     };
   });

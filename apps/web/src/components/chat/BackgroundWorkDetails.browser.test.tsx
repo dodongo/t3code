@@ -38,13 +38,12 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
   };
 });
 
-import { fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
 it("offers to open a subagent running in a linked environment", async () => {
-  using _timers = fakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-11-09T00:00:15Z"));
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-09T00:00:15Z"));
   const remoteItemId = TurnItemId.make("subagent-item-1");
   const runId = RunId.make("current-run");
   const remoteItem = {
@@ -196,14 +195,13 @@ it("offers Details for a task the line already shows only when the line is cut o
 });
 
 it("shows codemode elapsed time and places actions on the line or in grouped Details", async () => {
-  using _timers = fakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-11-09T00:00:15Z"));
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-09T00:00:15Z"));
   const script = 'const r = await tools.bash({ command: "git status" });\nreturn r.output;';
   const task = {
     taskId: "k9pai4iac",
     nativeItemId: "toolu_1",
     kind: "background_task" as const,
-    startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+    startedAt: "2026-11-09T00:00:00Z",
     canStop: true as const,
     description: 'const r = await tools.bash({ command: "git status" }); return r.output;',
   };
@@ -318,7 +316,7 @@ it("places single-task actions on both the user-action and background lines", as
     description: "Sign in",
     kind: "background_task" as const,
     needsUserAction: true as const,
-    startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+    startedAt: "2026-11-09T00:00:00Z",
   };
   const running = { taskId: "build", description: "Build app", kind: "command" as const };
   const renderTaskAction = vi.fn((task: OrchestrationV2PendingBackgroundTask) => (
