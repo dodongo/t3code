@@ -766,8 +766,8 @@ it.effect.each(["strong", "weak", "workflow", "stale run"])(
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
-  "delegated task deadline ownership: %s run",
+it.effect.each(["initial", "wake", "restart", "manual", "follow-up"] as const)(
+  "delegated task deadline and targeted Stop ownership: %s run",
   (kind) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -848,7 +848,11 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
         yield* projections.apply({
           ...base,
           type: "run.updated",
-          payload: { ...initial, status: "completed", completedAt: now },
+          payload: {
+            ...initial,
+            status: kind === "restart" ? "cancelled" : "completed",
+            completedAt: now,
+          },
         });
       }
       const providerSessionId = ProviderSessionId.make(`deadline-session-${kind}`);
@@ -871,6 +875,7 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
           activeAttemptId,
           ...(kind === "initial" ? {} : { userMessageId: messageId }),
           ...(kind === "follow-up" ? { delegatedTaskId: NodeId.make("follow-up") } : {}),
+          ...(kind === "restart" ? { restartContinuationOfRunId: initial.id } : {}),
         },
       });
       if (kind === "wake" || kind === "manual") {
@@ -951,13 +956,29 @@ it.effect.each(["initial", "wake", "manual", "follow-up"] as const)(
           }),
         ),
       );
-      const stops = kind === "initial" || kind === "wake";
+      const stops = kind === "initial" || kind === "wake" || kind === "restart";
       yield* TestClock.adjust("59 seconds");
       assert.isEmpty(attempts);
       yield* TestClock.adjust("1 second");
       assert.deepEqual(
         attempts,
         stops ? [{ type: "run.interrupt", runId: activeId, reason: "time limit" }] : [],
+      );
+      const stop = makeStopBackgroundTask(yield* makeCodemodeTasks);
+      const result = yield* Effect.result(
+        stop(
+          { kind: "subagent", threadId: parentId, runId: parentRunId, taskId: task.id },
+          orchestrator,
+          Effect.succeed(CommandId.make(`targeted-stop-${kind}`)),
+        ),
+      );
+      assert.equal(result._tag, stops ? "Success" : "Failure");
+      const after = yield* orchestrator.getThreadProjection(childId);
+      assert.deepEqual(
+        after.turnItems
+          .filter((item) => item.type === "run_interrupt_request")
+          .map((item) => item.runId),
+        stops ? [activeId] : [],
       );
     }).pipe(Effect.provide(layerTest)),
 );

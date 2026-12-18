@@ -408,7 +408,7 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
-/** A follow-up's tagged runs and their untagged wakes and restart continuations. */
+/** A task's tagged runs, verified original run, and their untagged wakes and restart continuations. */
 export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -417,6 +417,7 @@ export function delegatedTaskRuns(
     >;
   },
   taskId: NodeId,
+  originalRunId?: OrchestrationV2Run["id"],
 ): ReadonlyArray<OrchestrationV2Run> {
   const owned = new Set(
     projection.runs.filter((run) => run.delegatedTaskId === taskId).map((run) => run.id),
@@ -424,6 +425,7 @@ export function delegatedTaskRuns(
   const untagged = new Set(
     projection.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id),
   );
+  if (originalRunId !== undefined && untagged.has(originalRunId)) owned.add(originalRunId);
   const successors = new Map<OrchestrationV2Run["id"], Array<OrchestrationV2Run["id"]>>();
   for (const { runId, delegatedCompletion } of projection.messages) {
     if (runId === null || !untagged.has(runId) || delegatedCompletion === undefined) continue;

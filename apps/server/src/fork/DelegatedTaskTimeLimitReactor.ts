@@ -119,15 +119,9 @@ export const start = Effect.fn("DelegatedTaskTimeLimitReactor.start")(function* 
                     )?.targetRunId
                   : undefined;
               const owned = delegatedTaskRuns(
-                {
-                  messages,
-                  runs: runs.map((candidate) =>
-                    candidate.id === initialRunId
-                      ? { ...candidate, delegatedTaskId: task.id }
-                      : candidate,
-                  ),
-                },
+                { messages, runs },
                 task.id,
+                initialRunId ?? undefined,
               );
               if (
                 run === undefined

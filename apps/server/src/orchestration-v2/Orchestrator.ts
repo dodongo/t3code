@@ -20587,9 +20587,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               child.thread.lineage.relationshipToParent === "subagent"
                 ? child.runs.find((run) => run.ordinal === 1 && run.delegatedTaskId === undefined)
                 : undefined;
-            const followupRuns = delegatedTaskRuns(child, input.taskId);
-            const taskRuns =
-              originalRun === undefined ? followupRuns : [originalRun, ...followupRuns];
+            const taskRuns = delegatedTaskRuns(child, input.taskId, originalRun?.id);
             if (targeted && Option.isSome(receipt)) {
               if (receipt.value.commandType === "queued-run.cancel") {
                 if (!taskRuns.some((run) => run.id === task?.cancelledRunId))
