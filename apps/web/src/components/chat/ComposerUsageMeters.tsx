@@ -196,7 +196,7 @@ function SpendMeter({
             {gt`Estimated API cost for providers enabled in Usage on this server, not your actual bill.`}
           </span>
           {coverage !== undefined ? (
-            <span className="text-warning">
+            <span className="text-warning-foreground">
               {partial
                 ? gt`Some usage is missing or unpriced. See Usage for details.`
                 : gt`See Usage for details.`}
@@ -263,7 +263,7 @@ function Meter({
           <UsageBar fill={fill} tone={tone} tick={tick} muted className="w-5" />
         ) : null}
         {showWarning ? (
-          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />
         ) : null}
         {barOnly ? null : (
           <>

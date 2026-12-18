@@ -107,7 +107,7 @@ describe("ComposerUsageMeters", () => {
     );
     const meter = screen.getByRole("group", { name: "Hour: $17/$30, partial estimate" });
     await expect.element(meter).toBeVisible();
-    expect(meter.element().querySelector("svg.text-warning")).toBeVisible();
+    expect(meter.element().querySelector("svg.text-warning-foreground")).toBeVisible();
     expect(meter.element().querySelector(".w-5")).not.toBeNull();
     expect(meter.element().textContent).toBe("");
     screen.container.querySelector<HTMLElement>('[aria-label="Today: $127/$200"]')?.focus();
@@ -133,7 +133,7 @@ describe("ComposerUsageMeters", () => {
     );
     const meter = screen.getByRole("group", { name: "Today: cost estimate unavailable" });
     await expect.element(meter).toBeVisible();
-    expect(meter.element().querySelector("svg.text-warning")).toBeVisible();
+    expect(meter.element().querySelector("svg.text-warning-foreground")).toBeVisible();
     expect(meter.element().querySelector(".w-5")).toBeNull();
     expect(meter.element().textContent).toBe("today");
 
