@@ -1,4 +1,5 @@
-import { type M, msg, useGT, useMessages } from "gt-react";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
+import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -9,6 +10,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import {
   isThreadWokeUnseen,
+  resolveBackgroundTaskStop,
   branchMismatchKey,
   isBranchMismatchDismissedForSession,
   shouldShowBranchMismatchBanner,
@@ -16,12 +18,14 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
+import { useNowAfterDeadlines, useNowAfter } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2PendingBackgroundTask,
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
@@ -29,11 +33,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
-  type BackgroundWorkStopRequest,
-  isBackgroundWorkStopPending,
-} from "@t3tools/client-runtime/state/thread-execution";
+import { BACKGROUND_WORK_STOP_RETRY_AFTER_MS } from "@t3tools/client-runtime/state/thread-execution";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
@@ -62,6 +62,8 @@ import { threadPopoutsSupported } from "../../threadPopoutStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { InlineButton } from "../ui/button";
 import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -111,7 +113,6 @@ interface ThreadLifecycleInput {
   readonly canOperateThread: boolean;
   readonly clientSettingsHydrated: boolean;
   readonly activeThread: EnvironmentThreadShell | undefined;
-  readonly activeThreadId: ThreadId | null;
   readonly activeThreadRef: ScopedThreadRef | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   readonly threadDetailRef: ScopedThreadRef | null;
@@ -126,8 +127,7 @@ interface ThreadLifecycleInput {
   readonly serverConfig: EnvironmentServerConfig | null;
   readonly runtimeMode: RuntimeMode;
   readonly isWorking: boolean;
-  /** Also true while the server prepares, starts, or queues a run this client did not send. */
-  readonly runIsLive: boolean;
+  readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
   readonly pendingBackgroundTasks: Parameters<typeof backgroundWorkNowItems>[0]["tasks"];
   readonly visibleBackgroundTasks: Parameters<typeof backgroundWorkNowItems>[0]["tasks"];
   readonly turnItems: Parameters<typeof backgroundWorkNowItems>[0]["turnItems"];
@@ -169,7 +169,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     canOperateThread,
     clientSettingsHydrated,
     activeThread,
-    activeThreadId,
     activeThreadRef,
     threadDetailRef,
     activeThreadKey,
@@ -181,7 +180,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     serverConfig,
     runtimeMode,
     isWorking,
-    runIsLive,
+    subagents,
     pendingBackgroundTasks,
     visibleBackgroundTasks,
     turnItems,
@@ -219,7 +218,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
-  const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+  const stopBackgroundTask = useOrchestrationCommand(orchestrationEnvironment.stopBackgroundTask, {
     reportFailure: false,
   });
 
@@ -442,55 +441,56 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     void handleSwitchCheckoutToThread();
   });
   const activeBackgroundTasks = activeThread ? pendingBackgroundTasks : [];
-  const [backgroundWorkStops, setBackgroundWorkStops] = useState<
-    Record<string, BackgroundWorkStopRequest | undefined>
-  >({});
-  const backgroundWorkStop = backgroundWorkStops[`${environmentId}:${activeThreadId}`] ?? null;
-  const isStoppingBackgroundWork = isBackgroundWorkStopPending(
-    backgroundWorkStop,
-    `${environmentId}:${activeThreadId}`,
-    pendingBackgroundTasks,
-    useDeadlinePassed(backgroundWorkStop?.retryAt ?? null),
-  );
-  const handleStopBackgroundWork = async () => {
-    if (
-      isStoppingBackgroundWork ||
-      !activeThread ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    )
-      return;
-    const request: BackgroundWorkStopRequest = {
-      threadKey: `${environmentId}:${activeThread.id}`,
-      taskIds: pendingBackgroundTasks.map((task) => task.taskId),
-      retryAt: null,
-    };
-    setBackgroundWorkStops((current) => ({ ...current, [request.threadKey]: request }));
-    const result = await interruptThreadTurn({
+  const [stopDeadlines, setStopDeadlines] = useState<ReadonlyMap<string, number>>(new Map());
+  const stopClock = useNowAfterDeadlines([...stopDeadlines.values()]);
+  const renderTaskAction = (task: OrchestrationV2PendingBackgroundTask) => {
+    if (!activeThread || !canOperateThread || isPullRequestWatchTask(task)) return null;
+    const target = serverConfig?.environment.capabilities.backgroundTaskStop
+      ? resolveBackgroundTaskStop(activeThread.id, task, subagents)
+      : null;
+    if (target === null) {
+      return (
+        <span className="text-xs text-muted-foreground">
+          <T>Can’t stop separately</T>
+        </span>
+      );
+    }
+    const key = JSON.stringify([
       environmentId,
-      input: { threadId: activeThread.id },
-    });
-    setBackgroundWorkStops((current) =>
-      current[request.threadKey] !== request
-        ? current
-        : {
-            ...current,
-            [request.threadKey]:
-              result._tag === "Failure"
-                ? undefined
-                : { ...request, retryAt: Date.now() + BACKGROUND_WORK_STOP_RETRY_AFTER_MS },
-          },
-    );
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
+      target.threadId,
+      target.kind,
+      target.runId,
+      target.taskId,
+    ]);
+    const stopping = (stopDeadlines.get(key) ?? 0) > stopClock;
+    const stop = async () => {
+      if (stopping || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+      const now = Date.now();
+      setStopDeadlines((current) =>
+        new Map([...current].filter(([, deadline]) => deadline > now)).set(key, Infinity),
+      );
+      const result = await stopBackgroundTask({ environmentId, input: target });
+      const retryAt = Date.now() + BACKGROUND_WORK_STOP_RETRY_AFTER_MS;
+      setStopDeadlines((current) => {
+        const next = new Map(current);
+        if (result._tag === "Failure") next.delete(key);
+        else next.set(key, retryAt);
+        return next;
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
-          activeThread.id,
+          target.threadId,
           thrownErrorMessage(error, messages) ?? messages(msg("Failed to stop background work.")),
         );
       }
-    }
+    };
+    return (
+      <InlineButton disabled={stopping} onClick={() => void stop()}>
+        {stopping ? <T>Stopping...</T> : <T context="verb, stops background work">Stop</T>}
+      </InlineButton>
+    );
   };
-  const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
   const openRelatedThreadGenerationRef = useRef(0);
   // A task delegated to a linked environment opens there; the default is this thread's own.
   // `intent` comes from the rows that open a subagent, and says the thread is one.
@@ -664,10 +664,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           threadId: activeThread.id,
           tasks: visibleBackgroundTasks,
           turnItems,
-          // Interrupt stops the active run first, not this work; the composer owns that Stop.
-          stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
-          stopping: isStoppingBackgroundWork,
-          onStop: handleStopBackgroundWorkStable,
+          renderTaskAction,
           onOpenThread: onOpenRelatedThreadStable,
         },
         messages,

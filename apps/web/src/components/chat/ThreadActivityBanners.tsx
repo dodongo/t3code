@@ -239,17 +239,8 @@ export function backgroundWorkNowItems(
   const forUser = input.tasks.filter((task) => task.needsUserAction === true);
   const background = input.tasks.filter((task) => task.needsUserAction !== true);
   return {
-    // One Stop interrupts the whole run, so it goes on one line only.
-    userAction: backgroundWorkNowItem(
-      { ...input, tasks: forUser, showStop: background.length === 0 },
-      true,
-      resolve,
-    ),
-    background: backgroundWorkNowItem(
-      { ...input, tasks: background, showStop: true },
-      false,
-      resolve,
-    ),
+    userAction: backgroundWorkNowItem({ ...input, tasks: forUser }, true, resolve),
+    background: backgroundWorkNowItem({ ...input, tasks: background }, false, resolve),
   };
 }
 
@@ -258,10 +249,7 @@ interface BackgroundWorkNowInput {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly renderTaskAction?: (task: OrchestrationV2PendingBackgroundTask) => ReactNode;
-  readonly stopDisabled: boolean;
-  readonly stopping: boolean;
-  readonly onStop: () => Promise<void>;
+  readonly renderTaskAction: (task: OrchestrationV2PendingBackgroundTask) => ReactNode;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -270,7 +258,7 @@ interface BackgroundWorkNowInput {
 }
 
 function backgroundWorkNowItem(
-  input: BackgroundWorkNowInput & { readonly showStop: boolean },
+  input: BackgroundWorkNowInput,
   forUser: boolean,
   resolve: MessageResolver,
 ): ThreadNowItem | null {
@@ -378,19 +366,7 @@ function backgroundWorkNowItem(
           turnItems={input.turnItems}
           lineLabel={forUser ? undefined : only?.task.label}
         />
-        {input.renderTaskAction ? (
-          only ? (
-            input.renderTaskAction(only.pending)
-          ) : null
-        ) : input.showStop ? (
-          <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-            {input.stopping ? (
-              <T>Stopping...</T>
-            ) : (
-              <T context="verb, stops background work">Stop</T>
-            )}
-          </InlineButton>
-        ) : null}
+        {only ? input.renderTaskAction(only.pending) : null}
       </>
     ),
     details: (

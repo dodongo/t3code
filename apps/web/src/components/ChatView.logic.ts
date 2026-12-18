@@ -1,4 +1,5 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { resolveSubagentStopTarget } from "@t3tools/client-runtime/state/thread-subagents";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
@@ -7,6 +8,9 @@ import {
   findProviderHandoffAtRewindBoundary,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2StopBackgroundTaskInput,
+  type OrchestrationV2Subagent,
   type RunAttemptId,
 } from "@t3tools/contracts";
 import {
@@ -1728,6 +1732,43 @@ export function presentThreadShellFromProjection(
   };
 }
 
+export function resolveBackgroundTaskStop(
+  threadId: ThreadId,
+  task: OrchestrationV2PendingBackgroundTask,
+  subagents: ReadonlyArray<OrchestrationV2Subagent>,
+): OrchestrationV2StopBackgroundTaskInput | null {
+  const { runId, kind, taskId } = task;
+  if (
+    runId === undefined ||
+    (task.sourceThreadId !== undefined && task.sourceThreadId !== threadId)
+  ) {
+    return null;
+  }
+  if (kind === "background_task" && task.canStop === true) {
+    return { threadId, runId, kind, taskId };
+  }
+  if (kind !== "subagent") return null;
+  const matching = subagents.filter(
+    (agent) =>
+      agent.threadId === threadId &&
+      agent.runId === runId &&
+      (agent.origin === "app_owned"
+        ? agent.id === taskId
+        : agent.nativeTaskRef?.nativeId === taskId),
+  );
+  const [agent] = matching;
+  if (
+    !agent ||
+    matching.length !== 1 ||
+    agent.result !== null ||
+    agent.remoteChild !== undefined ||
+    (task.childThreadId !== undefined && task.childThreadId !== agent.childThreadId) ||
+    resolveSubagentStopTarget(agent)?.kind !== "subagent"
+  )
+    return null;
+  return { threadId, runId, kind, taskId: agent.id };
+}
+
 // Excludes `waiting`: that is post-terminal checkpoint drain, so its agent turn is over.
 const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]);
 
@@ -1758,7 +1799,9 @@ export function deriveThreadPendingBackgroundTasks(
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
     if (
       isOrchestrationV2WorkActive(item.status) &&
-      ((item.type === "subagent" && item.origin === "app_owned") ||
+      ((item.type === "subagent" &&
+        (item.origin === "app_owned" ||
+          (item.driver === "claudeAgent" && item.nativeItemRef?.strength === "strong"))) ||
         (item.type === "dynamic_tool" && item.background === true))
     ) {
       liveBackgroundItems.push(item);

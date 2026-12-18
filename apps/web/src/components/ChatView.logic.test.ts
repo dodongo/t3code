@@ -1063,6 +1063,31 @@ describe("deriveThreadPendingBackgroundTasks", () => {
   } as const;
   const thread = { ...base.thread, activeProviderThreadId: providerThreadId };
 
+  it("lists the active native Claude subagent by task reference without adding foreground commands", () => {
+    const childThreadId = ThreadId.make("claude-child");
+    const native = {
+      ...item(2, "subagent", "native-agent", ""),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      origin: "provider_native",
+      childThreadId,
+      subagentId: NodeId.make("projected-node"),
+      nativeItemRef: { driver: "claudeAgent", nativeId: "native-agent", strength: "strong" },
+    };
+    const tasks = deriveThreadPendingBackgroundTasks(
+      projection({
+        thread,
+        runs: [run(2, "running")],
+        providerThreads: [providerThread],
+        turnItems: [native, item(2, "command_execution", "foreground", "pwd")],
+      }),
+    );
+    expect(tasks.pending).toEqual([]);
+    expect(tasks.visible).toEqual([
+      { kind: "subagent", taskId: "native-agent", runId: native.runId, childThreadId },
+      visibleLease,
+    ]);
+  });
+
   it.each(["queued", "running"] as const)(
     "shows the lease during the first %s run without changing pending routing",
     (status) => {

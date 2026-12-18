@@ -423,18 +423,6 @@ function BackgroundWorkDetailsContent(
           {watches.length > 0 ? (
             <div className="ps-6">
               <WatchedPullRequests threadRef={parentRef} tasks={watches} />
-              {watches.map((task) => {
-                const action = props.renderTaskAction?.(task);
-                return action == null ? null : (
-                  <div
-                    key={task.taskId}
-                    className="flex items-center justify-between gap-2 px-2 text-xs"
-                  >
-                    {task.description}
-                    {action}
-                  </div>
-                );
-              })}
             </div>
           ) : null}
         </div>

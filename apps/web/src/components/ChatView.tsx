@@ -3004,7 +3004,6 @@ export default function ChatView(props: ChatViewProps) {
     canOperateThread,
     clientSettingsHydrated,
     activeThread,
-    activeThreadId,
     activeThreadRef,
     threadDetailRef: routeThreadDetailRef,
     activeThreadKey,
@@ -3016,8 +3015,7 @@ export default function ChatView(props: ChatViewProps) {
     serverConfig,
     runtimeMode,
     isWorking,
-    // A waiting run is checkpoint drain; Stop there reaches its background work.
-    runIsLive: (isWorking && activeRuntime?.status !== "waiting") || phase === "connecting",
+    subagents: projectedSubagents,
     pendingBackgroundTasks,
     visibleBackgroundTasks,
     turnItems: serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,

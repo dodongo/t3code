@@ -100,9 +100,7 @@ it("offers to open a subagent running in a linked environment", async () => {
               startedAt: DateTime.makeUnsafe("2026-11-08T23:58:00Z"),
             },
           ],
-          stopDisabled: false,
-          stopping: false,
-          onStop: async () => undefined,
+          renderTaskAction: () => null,
           onOpenThread: () => undefined,
         }).background
       }
@@ -160,9 +158,7 @@ it("offers Details for a task the line already shows only when the line is cut o
                 input: "sleep 600 && echo done",
               },
             ],
-            stopDisabled: false,
-            stopping: false,
-            onStop: async () => undefined,
+            renderTaskAction: () => null,
             onOpenThread: () => undefined,
           }).background
         }
@@ -171,7 +167,9 @@ it("offers Details for a task the line already shows only when the line is cut o
   );
   await using screen = await render(view(600));
   await expect.element(page.getByText("Waiting · sleep 600 && echo done")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Stop", exact: true }))
+    .not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "Details", exact: true }))
     .not.toBeInTheDocument();
@@ -254,9 +252,6 @@ it("shows codemode elapsed time and places actions on the line or in grouped Det
               output: null,
             },
           ],
-          stopDisabled: false,
-          stopping: false,
-          onStop: async () => undefined,
           onOpenThread,
         }).background
       }
@@ -328,9 +323,6 @@ it("places single-task actions on both the user-action and background lines", as
     tasks: [waiting, running],
     turnItems: [],
     renderTaskAction,
-    stopDisabled: false,
-    stopping: false,
-    onStop: async () => undefined,
     onOpenThread: () => undefined,
   });
   await using screen = await render(
