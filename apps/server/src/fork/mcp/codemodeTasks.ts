@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -30,7 +31,7 @@ const decode = Schema.decodeUnknownOption(
     Schema.Struct({
       taskId,
       status: Schema.Literal("running"),
-      timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 14_400_000 })),
+      timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_147_483_647 })),
     }),
     Schema.Struct({
       taskId,
@@ -62,7 +63,7 @@ interface Services {
 }
 
 export const makeCodemodeTasks = Effect.gen(function* () {
-  const scope = yield* Effect.scope;
+  const publications = yield* RcMap.make({ lookup: (_: ThreadId) => Semaphore.make(1) });
   const active = new Map<string, Task>();
   const overlay = (thread: OrchestrationV2ProviderThread): OrchestrationV2ProviderThread => {
     if (thread.providerInstanceId !== "codex-stack" && thread.providerInstanceId !== "claudeAgent")
@@ -122,14 +123,29 @@ export const makeCodemodeTasks = Effect.gen(function* () {
       function* (task: Task) {
         const { threadId } = task.caller;
         for (let attempt = 0; attempt < 4; attempt++) {
-          const { providerThreads } = yield* projections.getThreadRecords(threadId, [
+          const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
             "providerThreads",
           ]);
           const expected = providerThreads.find(
             (p) => p.id === task.provider && p.providerSessionId === task.session,
           );
-          if (!expected || (expected.status !== "active" && expected.status !== "idle"))
+          if (
+            thread.archivedAt !== null ||
+            thread.deletedAt !== null ||
+            !expected ||
+            (expected.status !== "active" && expected.status !== "idle")
+          )
             return false;
+          const before = expected.pendingBackgroundTasks ?? [];
+          const after = overlay(expected).pendingBackgroundTasks ?? [];
+          if (
+            before.length === after.length &&
+            before.every(
+              (entry, index) =>
+                entry.taskId === after[index]?.taskId && entry.runId === after[index]?.runId,
+            )
+          )
+            return true;
           const now = yield* DateTime.now;
           const { committed } = yield* sink.writeIfProviderThreadUnchanged({
             expected,
@@ -194,8 +210,12 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             });
           }
           active.delete(task.id);
-          yield* Deferred.succeed(task.done, "finished");
-          if (!(yield* publish(task)) && current)
+          if (
+            !(yield* publish(task).pipe(
+              Effect.ensuring(Deferred.succeed(task.done, "finished")),
+            )) &&
+            current
+          )
             yield* Effect.logWarning("Could not clear finished Codemode task", {
               threadId,
               taskId: task.id,
@@ -232,7 +252,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             existing.caller.threadId !== caller.threadId
           )
             return 404;
-          return yield* finish(existing, body.status === "failed", body.text);
+          return yield* Effect.uninterruptible(
+            finish(existing, body.status === "failed", body.text),
+          );
         }
         const shell = yield* projections.getThreadShell(caller.threadId);
         if (
@@ -250,6 +272,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             p.id === shell.activeProviderThreadId &&
             p.providerInstanceId === caller.providerInstanceId,
         );
+        const publication = yield* RcMap.get(publications, caller.threadId);
         if (!provider || active.has(body.taskId)) return 409;
         const siblings = active
           .values()
@@ -257,7 +280,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           .toArray();
         if (siblings.length >= 16) return 429;
         const task: Task = {
-          publication: siblings[0]?.publication ?? Semaphore.makeUnsafe(1),
+          publication,
           id: body.taskId,
           provider: provider.id,
           session: provider.providerSessionId,
@@ -266,57 +289,51 @@ export const makeCodemodeTasks = Effect.gen(function* () {
           done: Deferred.makeUnsafe(),
           lock: Semaphore.makeUnsafe(1),
         };
-        active.set(task.id, task);
-        const registered = yield* projections
-          .hasRunInterruptRequest(caller.threadId, task.runId)
-          .pipe(
-            Effect.flatMap((stopped) => (stopped ? Effect.succeed(false) : publish(task))),
-            Effect.onError(() => Effect.sync(() => active.delete(task.id))),
-          );
-        if (!registered || active.get(task.id) !== task) {
-          active.delete(task.id);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => active.set(task.id, task)),
+          () =>
+            Effect.gen(function* () {
+              if (
+                Deferred.isDoneUnsafe(task.done) &&
+                (yield* Deferred.await(task.done)) === "finished"
+              )
+                return;
+              if (active.get(task.id) === task) active.delete(task.id);
+              yield* publish(task).pipe(Effect.ignore({ log: true }));
+            }),
+        );
+        if (
+          (yield* projections.hasRunInterruptRequest(caller.threadId, task.runId)) ||
+          !(yield* publish(task)) ||
+          active.get(task.id) !== task
+        )
           return 409;
-        }
-        yield* Deferred.await(task.done).pipe(
-          Effect.timeoutOption(body.timeoutMs + 60000),
-          Effect.flatMap(
-            Option.match({
-              onSome: (reason) =>
-                reason === "stopped" ? Effect.asVoid(publish(task)) : Effect.void,
-              onNone: () =>
-                finish(
+        const wait = Deferred.await(task.done).pipe(
+          Effect.timeoutOption(Math.min(2_147_483_647, body.timeoutMs + 60000)),
+          Effect.flatMap((done) =>
+            Option.isSome(done)
+              ? Effect.void
+              : finish(
                   task,
                   true,
                   "Background worker did not report a result before its delivery deadline.",
                 ),
-            }),
           ),
-          Effect.catchCause(() =>
-            Effect.gen(function* () {
-              active.delete(task.id);
-              yield* Effect.logError("Codemode delivery deadline cleanup failed", {
-                taskId: task.id,
-              });
-              yield* publish(task).pipe(Effect.ignore({ log: true }));
-            }),
-          ),
-          Effect.forkIn(scope),
+          Effect.ignore({ log: true }),
         );
         return eventStreamResponse(
           Stream.make("ready").pipe(
-            Stream.concat(Stream.fromEffectDrain(Deferred.await(task.done))),
+            Stream.concat(Stream.fromEffectDrain(wait)),
             Stream.ensuring(
-              Effect.suspend(() => {
-                if (active.get(task.id) !== task) return Effect.void;
-                active.delete(task.id);
-                return Effect.asVoid(Deferred.succeed(task.done, "stopped"));
-              }),
+              finish(task, true, "Codemode lost its connection before reporting a result.").pipe(
+                Effect.ignore({ log: true }),
+              ),
             ),
           ),
           () => Effect.succeed("{}"),
         );
       }).pipe(
-        Effect.uninterruptible,
+        Effect.interruptible,
         Effect.orElseSucceed(() => 503),
         Effect.map((result) =>
           typeof result === "number" ? HttpServerResponse.empty({ status: result }) : result,
