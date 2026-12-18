@@ -35,43 +35,48 @@ it.effect.each(["live", "noop"] as const)(
       const now = yield* DateTime.now;
       const thread = makeThread(ThreadId.make("thread:compaction"), now);
       const notices = [
-        ...reports.map((message) => ({ message })),
-        { message: report, level: "info" as const },
-        { message: report, level: "warning" as const },
-        { message: report, level: "error" as const },
-        { message: report, status: "failed" as const },
-        { message: report, mcpSignIn: { server: "example" } },
-        { message: `${report}\nCould not restore context` },
-        { message: "session-compact: kept no messages due to an error" },
-        { message: "session-compact: automatic compaction failed: timeout" },
-      ].map((fields, index) => ({
-        id: TurnItemId.make(`notice:${index}`),
-        type: "system_notice" as const,
-        threadId: thread.id,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: index + 1,
-        status: "completed" as const,
-        title: "preCompact hook (sessionFlags)",
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        ...fields,
+        ...reports.map((message) => ({ fields: { message }, informational: true })),
+        ...[
+          { message: report, level: "info" as const },
+          { message: report, level: "warning" as const },
+          { message: report, level: "error" as const },
+          { message: report, status: "failed" as const },
+          { message: report, mcpSignIn: { server: "example" } },
+          { message: `${report}\nCould not restore context` },
+          { message: "session-compact: kept no messages due to an error" },
+          { message: "session-compact: automatic compaction failed: timeout" },
+        ].map((fields) => ({ fields, informational: false })),
+      ].map(({ fields, informational }, index) => ({
+        informational,
+        item: {
+          id: TurnItemId.make(`notice:${index}`),
+          type: "system_notice" as const,
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 1,
+          status: "completed" as const,
+          title: "preCompact hook (sessionFlags)",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          ...fields,
+        },
       }));
       const sink = yield* EventSinkV2;
       const projections = yield* ProjectionStoreV2;
       const stored = yield* sink.write({
         events: [
           threadCreatedEvent("created", thread),
-          ...notices.map((item) => turnItemUpdatedEvent(`event:${item.id}`, item)),
+          ...notices.map(({ item }) => turnItemUpdatedEvent(`event:${item.id}`, item)),
         ],
       });
-      const expected = notices.map((item, index) =>
-        mode === "live" && index < reports.length ? { ...item, level: "info" } : item,
+      const expected = notices.map(({ item, informational }) =>
+        mode === "live" && informational ? { ...item, level: "info" } : item,
       );
       expect(stored.slice(1).map(({ event }) => event.payload)).toEqual(expected);
       const projection = yield* projections.getThreadProjection(thread.id);
