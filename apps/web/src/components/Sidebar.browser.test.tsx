@@ -1496,113 +1496,116 @@ describe("sidebar thread group collapse", () => {
   );
 });
 
-describe("sidebar pinned group working member", () => {
-  it("lists it once in Working and shows its status on the collapsed Pinned heading", async () => {
-    await using _viewport = await useDesktopViewport();
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    const previousCollapsed = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
-    stack.defer(() =>
-      previousCollapsed === null
-        ? window.localStorage.removeItem("t3code:sidebar:collapsed-groups")
-        : window.localStorage.setItem("t3code:sidebar:collapsed-groups", previousCollapsed),
-    );
-    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
-    const proj = project("t3code");
-    const group = { id: "shared-group", name: "Shared Group" };
-    const runner = makeThreadFixture({
-      environmentId: proj.environmentId,
-      id: ThreadId.make("runner"),
-      projectId: proj.id,
-      title: "Runner",
-      group,
-      runtime: {
-        status: "running",
-        activeRunId: RunId.make("run-runner"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "codex",
-        lastError: null,
-        updatedAt: "2026-06-20T00:05:00.000Z",
-      },
-      latestRun: {
-        runId: RunId.make("run-runner"),
-        status: "running",
-        requestedAt: "2026-06-20T00:00:00.000Z",
-        startedAt: "2026-06-20T00:00:00.000Z",
-        completedAt: null,
-        assistantMessageId: null,
-      },
-    });
-    const idle = makeThreadFixture({
-      environmentId: proj.environmentId,
-      id: ThreadId.make("idle"),
-      projectId: proj.id,
-      title: "Idle",
-      group,
-    });
-    vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([runner, idle]);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          proj.environmentId,
-          {
-            environment: { environmentId: proj.environmentId },
-            settings: {
-              threadGroupsEnabled: true,
-              threadGroupPins: [{ id: group.id, orderKey: "m" }],
-            },
-          } as never,
-        ],
-      ]),
-    );
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
-      defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
+describe("sidebar group working member", () => {
+  it.each(["pinned", "active"] as const)(
+    "lists it once in Working and shows its status on the collapsed %s heading",
+    async (section) => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      const previousCollapsed = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
+      stack.defer(() =>
+        previousCollapsed === null
+          ? window.localStorage.removeItem("t3code:sidebar:collapsed-groups")
+          : window.localStorage.setItem("t3code:sidebar:collapsed-groups", previousCollapsed),
+      );
+      window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+      const proj = project("t3code");
+      const group = { id: "shared-group", name: "Shared Group" };
+      const runner = makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("runner"),
+        projectId: proj.id,
+        title: "Runner",
+        group,
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run-runner"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: "codex",
+          lastError: null,
+          updatedAt: "2026-06-20T00:05:00.000Z",
+        },
+        latestRun: {
+          runId: RunId.make("run-runner"),
+          status: "running",
+          requestedAt: "2026-06-20T00:00:00.000Z",
+          startedAt: "2026-06-20T00:00:00.000Z",
+          completedAt: null,
+          assistantMessageId: null,
+        },
+      });
+      const idle = makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("idle"),
+        projectId: proj.id,
+        title: "Idle",
+        group,
+      });
+      vi.mocked(useProjects).mockReturnValue([proj]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([runner, idle]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            proj.environmentId,
+            {
+              environment: { environmentId: proj.environmentId },
+              settings: {
+                threadGroupsEnabled: true,
+                threadGroupPins: section === "pinned" ? [{ id: group.id, orderKey: "m" }] : [],
+              },
+            } as never,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: null,
+      });
 
-    await using screen = await render(
-      <SidebarProvider>
-        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </div>
-      </SidebarProvider>,
-    );
+      await using screen = await render(
+        <SidebarProvider>
+          <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>,
+      );
 
-    const workingToggle = screen.getByRole("button", { name: /^Working\s*1$/ });
-    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
-      await userEvent.click(workingToggle);
-    }
-    const heading = (section: string) =>
-      screen.container.querySelector<HTMLButtonElement>(
-        `button[data-sidebar-row="group:${section}:shared-group"]`,
-      )!;
-    const rows = (id: string) =>
-      screen.container.querySelectorAll<HTMLElement>(`[data-thread-item$="${id}"]`);
-    await expect.element(heading("working")).toHaveAttribute("aria-expanded", "true");
-    expect(rows("runner")).toHaveLength(1);
-    expect(rows("idle")).toHaveLength(1);
-    const follows = (a: Node, b: Node) =>
-      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    expect(follows(heading("pinned"), rows("idle")[0]!)).toBe(true);
-    expect(follows(rows("idle")[0]!, heading("working"))).toBe(true);
-    expect(follows(heading("working"), rows("runner")[0]!)).toBe(true);
-    expect(heading("pinned").textContent).not.toContain("Working");
+      const workingToggle = screen.getByRole("button", { name: /^Working\s*1$/ });
+      if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
+        await userEvent.click(workingToggle);
+      }
+      const heading = (section: string) =>
+        screen.container.querySelector<HTMLButtonElement>(
+          `button[data-sidebar-row="group:${section}:shared-group"]`,
+        )!;
+      const rows = (id: string) =>
+        screen.container.querySelectorAll<HTMLElement>(`[data-thread-item$="${id}"]`);
+      await expect.element(heading("working")).toHaveAttribute("aria-expanded", "true");
+      expect(rows("runner")).toHaveLength(1);
+      expect(rows("idle")).toHaveLength(1);
+      const follows = (a: Node, b: Node) =>
+        (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      expect(follows(heading(section), rows("idle")[0]!)).toBe(true);
+      expect(follows(rows("idle")[0]!, heading("working"))).toBe(true);
+      expect(follows(heading("working"), rows("runner")[0]!)).toBe(true);
+      expect(heading(section).textContent).not.toContain("Working");
 
-    await userEvent.click(heading("pinned"));
-    await expect.element(heading("pinned")).toHaveAttribute("aria-expanded", "false");
-    await expect.poll(() => heading("pinned").textContent).toContain("Working");
-    expect(heading("working").getAttribute("aria-expanded")).toBe("true");
-    expect(rows("runner")).toHaveLength(1);
-  });
+      await userEvent.click(heading(section));
+      await expect.element(heading(section)).toHaveAttribute("aria-expanded", "false");
+      await expect.poll(() => heading(section).textContent).toContain("Working");
+      expect(heading("working").getAttribute("aria-expanded")).toBe("true");
+      expect(rows("runner")).toHaveLength(1);
+    },
+  );
 });
 
 describe("sidebar thread hover card", () => {

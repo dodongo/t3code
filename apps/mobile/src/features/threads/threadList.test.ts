@@ -1251,7 +1251,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListItems>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("keeps a group and its rows in place while a member works and new members join", () => {
+  it("keeps a group in place while a member waits in Working and new members join", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
     const member = (id: string, createdAt: string, input: Partial<EnvironmentThreadShell> = {}) =>
@@ -1288,8 +1288,13 @@ describe("Working section beta", () => {
     ];
     for (const phase of phases) {
       const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
-      expect(layout.workingCount).toBe(0);
-      expect(ids(layout)).toEqual(["origin", "child", "remote", "newer", "older"]);
+      const working = phase.latestRun.status === "running" && !phase.hasPendingApprovals;
+      expect(layout.workingCount).toBe(working ? 1 : 0);
+      expect(ids(layout)).toEqual(
+        working
+          ? ["origin", "remote", "newer", "older"]
+          : ["origin", "child", "remote", "newer", "older"],
+      );
     }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],

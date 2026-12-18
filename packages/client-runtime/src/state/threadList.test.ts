@@ -55,7 +55,7 @@ describe("partitionThreadList", () => {
     expect(active.pinnedAt).toBeUndefined();
   });
 
-  it("moves working members of a pinned group to Working until they stop or wait on the user", () => {
+  it("moves working group members to Working until they stop or wait on the user", () => {
     const group = { id: "group-a", name: "Projects" };
     const now = "2026-04-10T12:00:00.000Z";
     const pinnedAt = "2026-04-10T11:00:00.000Z";
@@ -99,8 +99,22 @@ describe("partitionThreadList", () => {
     expect(ids(shelfOff.pinnedThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
 
     const unpinnedGroup = partition([runner, idle]);
-    expect(unpinnedGroup.workingThreads).toEqual([]);
-    expect(ids(unpinnedGroup.activeThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
+    expect(ids(unpinnedGroup.workingThreads)).toEqual([runner.id]);
+    expect(ids(unpinnedGroup.activeThreads)).toEqual([idle.id]);
+
+    for (const stopped of [
+      { ...runner, remoteWorking: false },
+      { ...runner, hasPendingApprovals: true },
+      { ...runner, hasPendingUserInput: true },
+    ]) {
+      const back = partition([stopped, idle]);
+      expect(back.workingThreads).toEqual([]);
+      expect(ids(back.activeThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
+    }
+
+    const unpinnedShelfOff = partition([runner, idle], { workingShelfEnabled: false });
+    expect(unpinnedShelfOff.workingThreads).toEqual([]);
+    expect(ids(unpinnedShelfOff.activeThreads).toSorted()).toEqual([idle.id, runner.id].toSorted());
   });
 
   it.each(["individual", "group"])(

@@ -84,7 +84,7 @@ interface Outline {
   readonly group: ThreadGroup;
   readonly settled: boolean;
   readonly members: readonly Thread[];
-  /** The members a collapsed heading takes its status from. Pinned adds the group's Working members. */
+  /** The members a collapsed heading takes its status from. Pinned and Active add the group's Working members. */
   readonly statusMembers: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
   readonly partial: boolean;
@@ -160,7 +160,8 @@ function sidebarOutlines(
       const id = `group:${section}:${groupId}`;
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);
-      const working = section === "pinned" ? workingGroups.get(groupId) : undefined;
+      const working =
+        section === "pinned" || section === "active" ? workingGroups.get(groupId) : undefined;
       const outline = {
         id,
         group: icon ? { ...group, icon } : group,
@@ -201,7 +202,7 @@ export function useSidebarOutlines(input: {
   readonly settledThreads: readonly Thread[];
   /** Every loaded thread, so a heading finds its group's icon in a closed section. */
   readonly loadedThreads: readonly Thread[];
-  /** Every Working thread, also under a closed shelf, so a pinned heading shows its members' work. */
+  /** Every Working thread, also under a closed shelf, so a pinned or active heading shows its members' work. */
   readonly workingThreads: readonly Thread[];
 }) {
   const { routeKey, threadKeys } = input;

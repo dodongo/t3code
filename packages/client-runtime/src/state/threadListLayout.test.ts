@@ -188,41 +188,47 @@ describe("buildThreadListItems", () => {
     ]);
   });
 
-  it("shows a pinned group's Working member once and keeps its status on the collapsed heading", () => {
-    const group = { id: "group-a", name: "Alpha" };
-    // The "pinned" sample runs and the "settledOther" sample is idle.
-    const runner = { ...pinned!, group };
-    const idle = { ...settledOther!, pinnedAt: "2026-06-01T00:00:00.000Z", group };
-    const layout = buildThreadListItems({
-      threads: [idle, runner],
-      environmentId: null,
-      searchQuery: "",
-      now: NOW,
-      workingShelfEnabled: true,
-      isWorking: (thread) => thread.id === runner.id,
-      workingShelfExpanded: true,
-      selectedThreadKey: null,
-      toggledGroupKeys: new Set([group.id]),
-    });
-    const rows = buildThreadListRowItems({
-      ...layout,
-      pendingTasks: [],
-      workingShelfExpanded: true,
-    });
+  it.each([
+    ["pinned", "2026-06-01T00:00:00.000Z"],
+    ["active", null],
+  ] as const)(
+    "shows the Working member of a %s group once and keeps its status on the collapsed heading",
+    (section, idlePinnedAt) => {
+      const group = { id: "group-a", name: "Alpha" };
+      // The "pinned" sample runs and the "settledOther" sample is idle.
+      const runner = { ...pinned!, pinnedAt: null, group };
+      const idle = { ...settledOther!, pinnedAt: idlePinnedAt, group };
+      const layout = buildThreadListItems({
+        threads: [idle, runner],
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        workingShelfEnabled: true,
+        isWorking: (thread) => thread.id === runner.id,
+        workingShelfExpanded: true,
+        selectedThreadKey: null,
+        toggledGroupKeys: new Set([group.id]),
+      });
+      const rows = buildThreadListRowItems({
+        ...layout,
+        pendingTasks: [],
+        workingShelfExpanded: true,
+      });
 
-    expect(
-      rows.map((row) =>
-        row.type === "list-group"
-          ? `group:${row.heading.section}:${row.heading.collapsed}:${row.heading.dot}`
-          : row.type === "list-thread"
-            ? row.item.thread.id
-            : row.type,
-      ),
-    ).toEqual([
-      "group:pinned:true:working",
-      "list-working-shelf",
-      "group:working:false:null",
-      runner.id,
-    ]);
-  });
+      expect(
+        rows.map((row) =>
+          row.type === "list-group"
+            ? `group:${row.heading.section}:${row.heading.collapsed}:${row.heading.dot}`
+            : row.type === "list-thread"
+              ? row.item.thread.id
+              : row.type,
+        ),
+      ).toEqual([
+        `group:${section}:true:working`,
+        "list-working-shelf",
+        "group:working:false:null",
+        runner.id,
+      ]);
+    },
+  );
 });

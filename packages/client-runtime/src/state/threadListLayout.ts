@@ -1326,7 +1326,7 @@ export function buildThreadListItems(input: {
       });
     }
   };
-  // A collapsed pinned group still shows the status of its members waiting in Working.
+  // A collapsed pinned or active group still shows the status of its members waiting in Working.
   push(
     "pinned",
     orderedPinned,
@@ -1345,7 +1345,13 @@ export function buildThreadListItems(input: {
     folders = built.folders;
     push("active", built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });
   } else {
-    push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
+    push(
+      "active",
+      orderedActive,
+      { variant: "card", snoozed: false, pinned: false },
+      orderedActive,
+      partition.workingThreads,
+    );
   }
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
