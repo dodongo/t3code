@@ -16,7 +16,7 @@
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#90e95358f7b9404aa2df086b443065506818b471",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#e8a29c86961214009917b535d44ccb8b125797e1",
     "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
