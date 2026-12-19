@@ -1,5 +1,6 @@
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Effect from "effect/Effect";
 import type { CodexSettings, ThreadId } from "@t3tools/contracts";
 import { sha256 } from "@noble/hashes/sha2";
@@ -268,10 +269,12 @@ export const makeCodexStack = Path.Path.pipe(
         const deniedNames = [
           ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
         ].sort();
+        const token = policy.environment?.GH_TOKEN;
         config["mcp_servers.codemode"] = {
           command: `${profile.home}/.agents/core/bin/codemode-mcp`,
           args: ["--session-env", sessionVariable, "--mcp-config", servers],
           env: {
+            ...(token === undefined ? {} : { GH_TOKEN: Redacted.value(token) }),
             ...scopedRole,
             HOME: profile.home,
             XDG_STATE_HOME: profile.stateHome,

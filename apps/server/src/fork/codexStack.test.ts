@@ -10,6 +10,7 @@ import {
 import { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ServerSettings from "../serverSettings.ts";
 import { ForkHooks } from "./ForkHooks.ts";
@@ -334,6 +335,35 @@ describe("codexStack", () => {
     }),
   );
   it.effect(
+    "scopes the workspace GitHub token to codemode and reloads on rotation or removal",
+    Effect.fnUntraced(function* () {
+      const stack = (yield* makeCodexStack)(options);
+      if (!stack) throw new Error("missing profile");
+      const withToken = (token: string) =>
+        stack.params({
+          ...input,
+          runtimePolicy: {
+            ...runtimePolicy,
+            environment: {
+              GH_TOKEN: Redacted.make(token),
+              PI_SUBAGENT_PROFILE: Redacted.make("reviewer"),
+              T3_MCP_BEARER_TOKEN: Redacted.make("wrong"),
+            },
+          },
+        });
+      const loaded = withToken("first");
+      expect(loaded.config[server]).toMatchObject({
+        env: { GH_TOKEN: "first", T3_MCP_BEARER_TOKEN: "synthetic" },
+      });
+      expect(loaded.config[server]).not.toHaveProperty("env.PI_SUBAGENT_PROFILE");
+      expect(stack.needsReload(loaded, withToken("first"))).toBe(false);
+      expect(stack.needsReload(loaded, withToken("second"), true)).toBe(true);
+      const unbound = stack.params(input);
+      expect(unbound.config[server]).not.toHaveProperty("env.GH_TOKEN");
+      expect(stack.needsReload(loaded, unbound)).toBe(true);
+    }),
+  );
+  it.effect(
     "uses the shared profile policy only inside the delegated thread's codemode process",
     Effect.fnUntraced(function* () {
       const codexStack = yield* makeCodexStack;
@@ -347,6 +377,7 @@ describe("codexStack", () => {
         ...runtimePolicy,
         delegationProfile: "reviewer-technical-security",
         profileEnvironment: environment,
+        environment: { GH_TOKEN: Redacted.make("workspace-token") },
       };
       const delegatedInstructions = "delegated Stack opening";
       const child = stack?.params({ ...input, runtimePolicy: delegated, delegatedInstructions });
@@ -367,6 +398,7 @@ describe("codexStack", () => {
           [server]: {
             env: {
               ...environment,
+              GH_TOKEN: "workspace-token",
               T3_MCP_BEARER_TOKEN: "synthetic",
               T3_PI_SKILL_POLICY:
                 '{"deniedNames":["alpha","beta"],"deniedRoots":[],"deniedFiles":[]}',
