@@ -8,6 +8,7 @@ import { expect, it } from "@effect/vitest";
 import {
   ChatImageAttachment,
   CommandId,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -425,3 +426,91 @@ it.effect.each([
     ),
   );
 });
+
+const rootId = ThreadId.make("delete-root");
+const parentId = ThreadId.make("delete-parent");
+const callerId = ThreadId.make("delete-caller");
+const otherId = ThreadId.make("delete-other");
+
+const deleteShell = (id: ThreadId, parent: ThreadId | null): OrchestrationV2ThreadShell => ({
+  ...McpToolAccessTestkit.liveThreadShell(id, id === callerId ? {} : { activeRunId: null }),
+  lineage: {
+    rootThreadId: rootId,
+    parentThreadId: parent,
+    relationshipToParent: parent === null ? null : "subagent",
+  },
+});
+const deleteShells = new Map([
+  [rootId, deleteShell(rootId, null)],
+  [parentId, deleteShell(parentId, rootId)],
+  [callerId, deleteShell(callerId, parentId)],
+  [otherId, deleteShell(otherId, rootId)],
+]);
+
+const deleteThread = (threadId: ThreadId) => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({ name: "t3_thread_organize", arguments: { action: "delete", threadId } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          thread: { ...scope.thread!, threadId: callerId },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    return { result, dispatched };
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(ServerSettings.layerTest({})),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(deleteShells.get(id) ?? null),
+            getProjectThreadRecords: ({ threadId }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(deleteShells.get(threadId)!),
+              ),
+            getThreadRecords: (id) =>
+              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(deleteShells.get(id)!)),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                return { sequence: 1 } as never;
+              }),
+          }),
+        ),
+        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+      ),
+    ),
+  );
+};
+
+it.effect("t3_thread_organize deletes another thread", () =>
+  Effect.gen(function* () {
+    const { result, dispatched } = yield* deleteThread(otherId);
+    expect(result.isError).toBe(false);
+    expect(dispatched).toMatchObject([{ type: "thread.delete", threadId: otherId }]);
+  }),
+);
+
+it.effect.each([callerId, parentId, rootId])(
+  "t3_thread_organize refuses to delete the caller or its ancestor %s",
+  (threadId) =>
+    Effect.gen(function* () {
+      const { result, dispatched } = yield* deleteThread(threadId);
+      expect(declaredFailure(result)).toMatchObject({
+        code: "invalid_request",
+        message: "Cannot delete the calling thread or one of its ancestors.",
+      });
+      expect(dispatched).toEqual([]);
+    }),
+);

@@ -13,6 +13,7 @@ import { rejectedReasoningHistory } from "./codexReasoningHistory.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { makeReadUsageBudget } from "./usageBudget.ts";
+import { makeDeletedThreadFiles } from "./threadDeleteCleanup.ts";
 import { ForkHooks, ForkRefusal } from "./ForkHooks.ts";
 import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
@@ -35,7 +36,10 @@ export const layerHostPullRequests = BitbucketServerPullRequests.layer.pipe(
 export { layer as layerCheckpointDiffs } from "./vcs/checkpointDiffs.ts";
 export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 
-const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
+const makeLayer = (
+  mainOrchestrator: Effect.Effect<ThreadId | undefined>,
+  deletedThreadFiles?: ForkHooks["Service"]["deletedThreadFiles"],
+) =>
   Layer.effect(
     ForkHooks,
     Effect.gen(function* () {
@@ -59,6 +63,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
           ),
         piUsageLimits: piCodexLimits,
         readUsageBudget: yield* makeReadUsageBudget,
+        ...(deletedThreadFiles ? { deletedThreadFiles } : {}),
         agentWorkspace,
         mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
         beforeAgentRun: (input) =>
@@ -93,6 +98,6 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig;
     const { current } = yield* makeMainOrchestrator(stateDir);
-    return makeLayer(current);
+    return makeLayer(current, yield* makeDeletedThreadFiles);
   }),
 ).pipe(Layer.provide(ForkReadModel.layer));

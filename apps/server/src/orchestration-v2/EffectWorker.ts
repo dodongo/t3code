@@ -1,4 +1,4 @@
-import { SteerQueueFallback } from "../fork/ForkHooks.ts";
+import { ForkHooks, SteerQueueFallback } from "../fork/ForkHooks.ts";
 import { CommandId, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
@@ -126,6 +126,9 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const deletedThreadFiles = Option.getOrUndefined(
+      yield* Effect.serviceOption(ForkHooks),
+    )?.deletedThreadFiles;
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -730,7 +733,8 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            return (deletedThreadFiles?.(effect.threadId, projectionStore) ?? Effect.void).pipe(
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

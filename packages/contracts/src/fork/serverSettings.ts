@@ -169,6 +169,13 @@ const McpAppAllowedServers = Schema.Array(TrimmedNonEmptyString).check(Schema.is
     "MCP server names allowed to render apps in T3. Omit to allow all servers, or use an empty list to allow none.",
 });
 
+const ThreadDeleteFolders = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isPattern(/^(?:~\/|\/).*\{sessionId\}/)),
+).annotate({
+  description:
+    "Folders to remove with a deleted thread. Each path starts with / or ~/ and contains {sessionId}, which becomes the provider session id.",
+});
+
 export const forkServerSettingsFields = {
   mcpAppAllowedServers: Schema.optionalKey(McpAppAllowedServers),
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
@@ -176,6 +183,7 @@ export const forkServerSettingsFields = {
     Schema.withDecodingDefault(Effect.succeed({ providerByVendor: {}, profiles: {} })),
   ),
   usageBudgetCommand: UsageBudgetCommand.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  threadDeleteFolders: ThreadDeleteFolders.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 };
 
 export const forkServerSettingsPatchFields = {
@@ -183,4 +191,5 @@ export const forkServerSettingsPatchFields = {
   agentConfigRevision: Schema.optionalKey(AgentConfigRevision),
   delegation: Schema.optionalKey(DelegationSettings),
   usageBudgetCommand: Schema.optionalKey(UsageBudgetCommand),
+  threadDeleteFolders: Schema.optionalKey(ThreadDeleteFolders),
 };

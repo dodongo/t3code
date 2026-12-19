@@ -19,6 +19,7 @@ import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.
 import type { makeCodexStack } from "./codexStack.ts";
 import type { makeProfileFallback } from "./orchestration/ProfileFallback.ts";
 import type { makeReadUsageBudget } from "./usageBudget.ts";
+import type { makeDeletedThreadFiles } from "./threadDeleteCleanup.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import type { InlineOutput } from "./mcp/inlineResults.ts";
 import type { PiUsageLimits } from "@t3tools/provider-pi/server";
@@ -67,6 +68,8 @@ interface ForkHooksShape {
   readonly automaticCheckpoints?: boolean;
   readonly piUsageLimits?: PiUsageLimits["Service"];
   readonly readUsageBudget?: Effect.Success<typeof makeReadUsageBudget>;
+  /** Removes a deleted thread's temp folders before its content is purged, logging failures. */
+  readonly deletedThreadFiles?: Effect.Success<typeof makeDeletedThreadFiles>;
   readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
   readonly startReactors?: (
     engine: Parameters<typeof DeviceThreadActivity.run>[0],

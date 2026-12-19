@@ -135,6 +135,7 @@
       "locked": true
     },
     "textGenerators": { "value": {}, "locked": true },
+    "threadDeleteFolders": { "value": [], "locked": true },
     "threadGroupPins": { "value": [], "locked": true },
     "threadGroupsEnabled": { "value": false, "locked": true },
     "threadTitleInstructions": { "value": "", "locked": true },
