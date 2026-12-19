@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -9,9 +10,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -20,30 +24,85 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { makeDeletedThreadFiles } from "../threadDeleteCleanup.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
-const adapter = {
-  instanceId,
-  driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("No provider process needed for deletes"),
-} as ProviderAdapter.ProviderAdapter["Service"];
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+const adapterFor = (id: ProviderInstanceId) =>
+  ({
+    instanceId: id,
+    driver: ProviderDriverKind.make(id),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+    openSession: () => Effect.die("No provider process needed for deletes"),
+  }) as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "thread-delete-mode-limit" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    ProviderAdapterRegistry.layerFromAdapters([
+      adapterFor(instanceId),
+      adapterFor(claudeInstanceId),
+    ]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
+  ServerSettingsService.layerTest({ threadDeleteFolders: ["~/tmp/{sessionId}"] }),
+  NodeServices.layer,
 );
 
 const supervised = { runtimeMode: "approval-required", interactionMode: "default" } as const;
 const projectId = ProjectId.make("project:thread-delete-mode-limit");
 
-it.layer(layerTest)("thread delete under a dispatch mode limit", (it) => {
+it.layer(layerTest)("thread delete", (it) => {
+  it.effect("finds the deleted thread's session folder in the stored projection", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-delete-seam-" });
+      const sessionId = "ba6966d5-754e-4bec-8682-d94f9e870702";
+      const folder = path.join(home, "tmp", sessionId);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      const threadId = ThreadId.make("thread:delete-session-folder");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId,
+        title: "Imported Claude session",
+        modelSelection: { instanceId: claudeInstanceId, model: "claude-opus" },
+        ...supervised,
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        importedNativeThread: {
+          ref: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            nativeId: sessionId,
+            strength: "strong",
+          },
+        },
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make(`delete:${threadId}`),
+        threadId,
+      });
+
+      const removeFolders = yield* makeDeletedThreadFiles;
+      yield* removeFolders(threadId, projections).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+
+      assert.isFalse(yield* fs.exists(folder));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses to delete a parent whose subagent runs above the limit", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
