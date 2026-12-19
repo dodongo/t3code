@@ -1029,6 +1029,15 @@ describe("CodexAdapter Stack lifecycle", () => {
           });
         }
       }).pipe(Effect.exit);
+      if (method === "thread/start") {
+        const unflagged = Exit.isFailure(result) ? Cause.squash(result.cause) : undefined;
+        assert.notProperty(unflagged, "selectionRefused");
+        const prepared = yield* harness.session
+          .ensureThread({ threadId, modelSelection, runtimePolicy, prepareModel: true })
+          .pipe(Effect.exit);
+        const refusal = Exit.isFailure(prepared) ? Cause.squash(prepared.cause) : undefined;
+        assert.propertyVal(refusal, "selectionRefused", true);
+      }
       const sent = controller
         .requests()
         .slice(firstRequest)
