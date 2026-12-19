@@ -446,6 +446,15 @@ export function derivePendingBackgroundWork(input: {
         continue;
       }
       const { description: rawDescription, ...named } = task;
+      if (
+        named.kind === "background_task" &&
+        input.activeProviderThreadId === null &&
+        named.runId === undefined
+      ) {
+        delete named.providerInstanceId;
+      } else if (named.kind === "subagent" || named.kind === "background_task") {
+        named.providerInstanceId = providerThread.providerInstanceId;
+      }
       const nativeId = task.nativeItemId ?? task.taskId;
       const item = input.turnItems.findLast(
         (candidate) => nativeTaskIdFromTurnItem(candidate) === nativeId,
@@ -453,9 +462,6 @@ export function derivePendingBackgroundWork(input: {
       const description = (item && codemodeDescription(item)) ?? rawDescription?.trim();
       byTaskId.set(task.taskId, {
         ...named,
-        ...(task.kind === "subagent" || task.kind === "background_task"
-          ? { providerInstanceId: providerThread.providerInstanceId }
-          : {}),
         ...(description === undefined || description.length === 0 ? {} : { description }),
       });
     }

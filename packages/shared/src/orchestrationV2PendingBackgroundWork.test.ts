@@ -97,6 +97,26 @@ describe("derivePendingBackgroundWork", () => {
     ]);
   });
 
+  it("keeps unbound roster tasks visible without granting a provider lease", () => {
+    const owner = ProviderInstanceId.make("old-provider");
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      activeProviderThreadId: null,
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("previous"),
+          providerInstanceId: owner,
+          pendingBackgroundTasks: [
+            { taskId: "old", kind: "background_task", providerInstanceId: owner },
+          ],
+        },
+      ],
+      turnItems: [],
+    });
+    expect(tasks).toEqual([{ taskId: "old", kind: "background_task" }]);
+    expect(hasPendingProviderWork(tasks, owner)).toBe(false);
+  });
+
   it("takes a roster subagent's instance from its owning provider thread", () => {
     const owner = ProviderInstanceId.make("claude-owner");
     const tasks = derivePendingBackgroundWork({
