@@ -15,6 +15,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import { ServerConfig } from "../config.ts";
+import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   type DeletedThreadStore,
@@ -38,14 +40,29 @@ interface StoredThread {
   readonly providerInstanceId?: string;
   readonly deletedThreadId?: ThreadId;
   readonly turnRefs?: ReadonlyArray<OrchestrationV2ProviderRef>;
+  readonly worktreePath?: string;
+  readonly liveWorktreePaths?: ReadonlyArray<string>;
 }
 
 const store = (
   threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>,
-  { providerInstanceId = "codex", turnRefs = [] }: StoredThread,
+  {
+    providerInstanceId = "codex",
+    turnRefs = [],
+    worktreePath = null,
+    liveWorktreePaths = [],
+  }: StoredThread,
 ): DeletedThreadStore => ({
+  getThreadWorktreePaths: (options) =>
+    Effect.succeed(
+      (options?.includeArchived === true ? liveWorktreePaths : []).map((path) => ({
+        threadId: ThreadId.make("thread:live"),
+        worktreePath: path,
+      })),
+    ),
   getThreadRecords: (() =>
     Effect.succeed({
+      thread: { worktreePath },
       providerThreads: threadRefs.map((nativeThreadRef) => ({
         providerInstanceId: nativeThreadRef.driver === "codex" ? providerInstanceId : "other",
         nativeThreadRef,
@@ -67,12 +84,19 @@ const setup = Effect.gen(function* () {
       .makeDirectory(target, { recursive: true })
       .pipe(Effect.andThen(fs.writeFileString(path.join(target, "notes.md"), "notes")));
   yield* folder(home);
-  const cleanup = yield* makeDeletedThreadFiles;
+  const scratch = path.join(home, ".t3", "scratch");
+  const projectRoots: Array<string> = [];
+  const cleanup = yield* makeDeletedThreadFiles.pipe(
+    Effect.provideService(ServerConfig, { baseDir: path.join(home, ".t3") } as ServerConfig["Service"]),
+    Effect.provideService(ProjectStoreV2, {
+      list: () => Effect.succeed(projectRoots.map((workspaceRoot) => ({ workspaceRoot }))),
+    } as unknown as ProjectStoreV2["Service"]),
+  );
   const run = (threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>, stored: StoredThread = {}) =>
     cleanup(stored.deletedThreadId ?? threadId, store(threadRefs, stored)).pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
     );
-  return { fs, path, home, folder, run };
+  return { fs, path, home, folder, run, scratch, projectRoots };
 });
 
 const scoped = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer> | Scope.Scope>) =>
@@ -150,6 +174,64 @@ describe("deleted thread files", () => {
 
         expect(yield* fs.exists(path.join(project, "notes.md"))).toBe(true);
         expect(yield* fs.exists(path.join(home, "tmp", claudeId))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("removes the scratch folder that no other thread or project uses", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, folder, run, scratch } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        const sibling = path.join(scratch, "2026-12-19-task-2");
+        yield* folder(task);
+        yield* folder(sibling);
+
+        yield* run([], { worktreePath: task, liveWorktreePaths: [sibling, scratch] });
+
+        expect(yield* fs.exists(task)).toBe(false);
+        expect(yield* fs.exists(path.join(sibling, "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("keeps a scratch folder that another thread or a project inside it uses", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch, projectRoots } = yield* setup;
+        const shared = path.join(scratch, "shared");
+        const aliased = path.join(scratch, "aliased");
+        const project = path.join(scratch, "project");
+        for (const target of [shared, aliased, path.join(project, "app")]) yield* folder(target);
+        yield* fs.symlink(aliased, path.join(home, "alias"));
+        projectRoots.push(path.join(project, "app"));
+
+        yield* run([], { worktreePath: shared, liveWorktreePaths: [shared] });
+        yield* run([], { worktreePath: aliased, liveWorktreePaths: [path.join(home, "alias")] });
+        yield* run([], { worktreePath: project });
+
+        expect(yield* fs.exists(path.join(shared, "notes.md"))).toBe(true);
+        expect(yield* fs.exists(path.join(aliased, "notes.md"))).toBe(true);
+        expect(yield* fs.exists(path.join(project, "app", "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("keeps a thread folder outside the scratch root and a linked scratch folder", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch } = yield* setup;
+        const project = path.join(home, "project");
+        yield* folder(project);
+        yield* fs.makeDirectory(scratch, { recursive: true });
+        yield* fs.symlink(project, path.join(scratch, "linked"));
+
+        yield* run([], { worktreePath: project });
+        yield* run([], { worktreePath: path.join(scratch, "linked") });
+        yield* run([], { worktreePath: scratch });
+
+        expect(yield* fs.exists(path.join(project, "notes.md"))).toBe(true);
+        expect(yield* fs.exists(path.join(scratch, "linked"))).toBe(true);
       }),
     ),
   );

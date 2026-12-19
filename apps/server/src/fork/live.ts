@@ -4,6 +4,7 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
@@ -100,4 +101,4 @@ export const layer = Layer.unwrap(
     const { current } = yield* makeMainOrchestrator(stateDir);
     return makeLayer(current, yield* makeDeletedThreadFiles);
   }),
-).pipe(Layer.provide(ForkReadModel.layer));
+).pipe(Layer.provide(Layer.merge(ForkReadModel.layer, ProjectStore.layer)));

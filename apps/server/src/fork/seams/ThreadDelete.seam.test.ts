@@ -14,17 +14,19 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import { ServerConfig } from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkHooks } from "../ForkHooks.ts";
@@ -70,7 +72,11 @@ const createParent = (threadId: ThreadId) =>
 const appendRaisedChild = (
   childId: ThreadId,
   parentId: ThreadId,
-  input: { readonly sideChat: boolean; readonly archived: boolean },
+  input: {
+    readonly sideChat: boolean;
+    readonly archived: boolean;
+    readonly worktreePath?: string;
+  },
 ) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -91,7 +97,7 @@ const appendRaisedChild = (
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: null,
+        worktreePath: input.worktreePath ?? null,
         activeProviderThreadId: null,
         lineage: input.sideChat
           ? {
@@ -139,7 +145,7 @@ const appendRaisedChild = (
     });
   });
 
-const layerDeleteWorker = (home: string, removed: Deferred.Deferred<void>) =>
+const layerDeleteWorker = (home: string, purged: Queue.Queue<ThreadId>) =>
   ProviderReplayHarness.layerWithRegistry(
     { name: "thread-delete-worker" },
     ProviderAdapterRegistry.layerFromAdapters([adapterFor(claudeInstanceId)]),
@@ -155,7 +161,7 @@ const layerDeleteWorker = (home: string, removed: Deferred.Deferred<void>) =>
             deletedThreadFiles: (threadId, store) =>
               removeFolders(threadId, store).pipe(
                 Effect.provideService(HostProcess.HomeDirectory, home),
-                Effect.ensuring(Deferred.succeed(removed, undefined)),
+                Effect.ensuring(Queue.offer(purged, threadId)),
               ),
           };
         }),
@@ -164,6 +170,10 @@ const layerDeleteWorker = (home: string, removed: Deferred.Deferred<void>) =>
           Layer.mergeAll(
             ForkHooks.noop,
             ServerSettingsService.layerTest({ threadDeleteFolders: ["~/tmp/{sessionId}"] }),
+            Layer.succeed(ServerConfig, { baseDir: home } as ServerConfig["Service"]),
+            Layer.succeed(ProjectStoreV2, {
+              list: () => Effect.succeed([]),
+            } as unknown as ProjectStoreV2["Service"]),
             NodeServices.layer,
           ),
         ),
@@ -180,7 +190,7 @@ it.live("removes the deleted thread's session folder from the effect worker", ()
     const folder = path.join(home, "tmp", sessionId);
     yield* fs.makeDirectory(folder, { recursive: true });
     const threadId = ThreadId.make("thread:delete-session-folder");
-    const removed = yield* Deferred.make<void>();
+    const purged = yield* Queue.unbounded<ThreadId>();
 
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -210,8 +220,59 @@ it.live("removes the deleted thread's session folder from the effect worker", ()
         threadId,
       });
 
-      yield* Deferred.await(removed);
-    }).pipe(Effect.timeout("10 seconds"), Effect.provide(layerDeleteWorker(home, removed)));
+      yield* Queue.take(purged);
+    }).pipe(Effect.timeout("10 seconds"), Effect.provide(layerDeleteWorker(home, purged)));
+
+    assert.isFalse(yield* fs.exists(folder));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("removes a scratch folder once the last thread working in it is deleted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-delete-scratch-" });
+    const folder = path.join(home, "scratch", "2026-12-19-task");
+    yield* fs.makeDirectory(folder, { recursive: true });
+    yield* fs.writeFileString(path.join(folder, "notes.md"), "notes");
+    const parentId = ThreadId.make("thread:delete-scratch-parent");
+    const childId = ThreadId.make("thread:delete-scratch-subagent");
+    const purged = yield* Queue.unbounded<ThreadId>();
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const remove = (threadId: ThreadId) =>
+        orchestrator
+          .dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`delete:${threadId}`),
+            threadId,
+          })
+          .pipe(Effect.andThen(Queue.take(purged)));
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${parentId}`),
+        threadId: parentId,
+        projectId,
+        title: "Scratch task",
+        modelSelection: { instanceId: claudeInstanceId, model: "claude-opus" },
+        ...supervised,
+        branch: null,
+        worktreePath: folder,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* appendRaisedChild(childId, parentId, {
+        sideChat: false,
+        archived: false,
+        worktreePath: folder,
+      });
+
+      yield* remove(childId);
+      assert.isTrue(yield* fs.exists(path.join(folder, "notes.md")));
+
+      yield* remove(parentId);
+    }).pipe(Effect.timeout("10 seconds"), Effect.provide(layerDeleteWorker(home, purged)));
 
     assert.isFalse(yield* fs.exists(folder));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
