@@ -298,7 +298,11 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
           new PiRpcError({
             operation: "spawn",
             cause,
-            ...(cause.reason._tag === "NotFound" ? { processUnavailable: true } : {}),
+            ...(cause.reason._tag === "NotFound" &&
+            cause.reason.module === "ChildProcess" &&
+            cause.reason.method === "spawn"
+              ? { processUnavailable: true }
+              : {}),
           }),
       ),
     );

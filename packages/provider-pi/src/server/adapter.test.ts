@@ -7519,7 +7519,7 @@ describe("PiRpc early process exit", () => {
             ? Effect.fail(
                 PlatformError.systemError({
                   _tag: when,
-                  module: "ChildProcessSpawner",
+                  module: "ChildProcess",
                   method: "spawn",
                 }),
               )

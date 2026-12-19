@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import {
   makePiRpcConnection,
@@ -76,6 +78,19 @@ const app = { type: "t3_mcp_app" };
 const state = { type: "get_state" };
 
 describe("makePiRpcConnection", () => {
+  it.live("distinguishes a missing executable from a missing workspace", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const missing = path.join(cwd, "unavailable");
+      const spawn = (command: string, cwd: string) =>
+        makePiRpcConnection({ command, args: [], cwd, env: {} }).pipe(Effect.flip);
+      assert.isUndefined((yield* spawn(process.execPath, missing)).processUnavailable);
+      assert.isTrue((yield* spawn(missing, cwd)).processUnavailable);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("distinguishes a provider exit during setup from an unanswered request", () =>
     Effect.gen(function* () {
       const connection = yield* makePiRpcConnection({
