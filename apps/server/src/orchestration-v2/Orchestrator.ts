@@ -5481,6 +5481,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
       });
     }
+    if (origin === "side-chat")
+      yield* refuseAboveDispatchModeLimit(command, command.threadId, thread);
     if (command.type === "thread.unarchive" && thread.archivedAt === null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -18887,8 +18889,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
-          const sideChat = yield* findThread(threadId);
-          const sideChatArchivedAt = sideChat?.archivedAt ?? null;
+          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
               ? sideChatArchivedAt === null
@@ -18897,7 +18898,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 DateTime.toEpochMillis(sideChatArchivedAt) >=
                   DateTime.toEpochMillis(parentArchivedAt);
           if (!follows) continue;
-          if (sideChat !== null) yield* refuseAboveDispatchModeLimit(command, threadId, sideChat);
           yield* dispatchThreadMutation(
             {
               ...command,

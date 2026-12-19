@@ -5,14 +5,17 @@ import {
   CommandId,
   ContextTransferId,
   EventId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -26,6 +29,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { ForkHooks } from "../ForkHooks.ts";
 import { makeDeletedThreadFiles } from "../threadDeleteCleanup.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -147,18 +151,57 @@ const appendRaisedChild = (
     });
   });
 
-it.layer(layerTest)("thread delete", (it) => {
-  it.effect("finds the deleted thread's session folder in the stored projection", () =>
-    Effect.gen(function* () {
+const layerDeleteWorker = (home: string, removed: Deferred.Deferred<void>) =>
+  Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "thread-delete-worker" },
+      ProviderAdapterRegistry.layerFromAdapters([adapterFor(claudeInstanceId)]),
+      { databaseLayer: layerDatabase },
+    ),
+    NodeServices.layer,
+  ).pipe(
+    Layer.provide(
+      Layer.effect(
+        ForkHooks,
+        Effect.gen(function* () {
+          const hooks = yield* ForkHooks;
+          const removeFolders = yield* makeDeletedThreadFiles;
+          return {
+            ...hooks,
+            deletedThreadFiles: (threadId, store) =>
+              removeFolders(threadId, store).pipe(
+                Effect.provideService(HostProcess.HomeDirectory, home),
+                Effect.ensuring(Deferred.succeed(removed, undefined)),
+              ),
+          };
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ForkHooks.noop,
+            ServerSettingsService.layerTest({ threadDeleteFolders: ["~/tmp/{sessionId}"] }),
+            NodeServices.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
+it.live("removes the deleted thread's session folder from the effect worker", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-delete-seam-" });
+    const sessionId = "ba6966d5-754e-4bec-8682-d94f9e870702";
+    const folder = path.join(home, "tmp", sessionId);
+    yield* fs.makeDirectory(folder, { recursive: true });
+    const threadId = ThreadId.make("thread:delete-session-folder");
+    const removed = yield* Deferred.make<void>();
+
+    yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-delete-seam-" });
-      const sessionId = "ba6966d5-754e-4bec-8682-d94f9e870702";
-      const folder = path.join(home, "tmp", sessionId);
-      yield* fs.makeDirectory(folder, { recursive: true });
-      const threadId = ThreadId.make("thread:delete-session-folder");
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`create:${threadId}`),
@@ -185,15 +228,14 @@ it.layer(layerTest)("thread delete", (it) => {
         threadId,
       });
 
-      const removeFolders = yield* makeDeletedThreadFiles;
-      yield* removeFolders(threadId, projections).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, home),
-      );
+      yield* Deferred.await(removed);
+    }).pipe(Effect.timeout("10 seconds"), Effect.provide(layerDeleteWorker(home, removed)));
 
-      assert.isFalse(yield* fs.exists(folder));
-    }).pipe(Effect.scoped),
-  );
+    assert.isFalse(yield* fs.exists(folder));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
+it.layer(layerTest)("thread delete", (it) => {
   it.effect("refuses to delete a parent whose subagent runs above the limit", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -248,6 +290,40 @@ it.layer(layerTest)("thread delete", (it) => {
         archived: true,
       });
       const archivedAt = (yield* projections.findThread(archivedSideChat))?.archivedAt;
+      const busyParent = ThreadId.make("thread:archive-limit-busy-parent");
+      const busySideChat = ThreadId.make("thread:archive-limit-busy-side-chat");
+      yield* createParent(busyParent);
+      yield* appendRaisedChild(busySideChat, busyParent, { sideChat: true, archived: false });
+      const now = yield* DateTime.now;
+      const taskId = NodeId.make("node:busy-side-chat-task");
+      yield* projections.apply({
+        id: EventId.make("event:busy-side-chat-task"),
+        type: "subagent.updated",
+        threadId: busySideChat,
+        occurredAt: now,
+        nodeId: taskId,
+        payload: {
+          id: taskId,
+          threadId: busySideChat,
+          runId: RunId.make("run:busy-side-chat"),
+          parentNodeId: NodeId.make("node:busy-side-chat-root"),
+          childThreadId: ThreadId.make("thread:busy-side-chat-task"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: instanceId,
+          providerThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Work",
+          title: null,
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      });
 
       const refused = yield* archive(liveParent).pipe(Effect.flip);
       assert.ok(refused._tag === "OrchestratorThreadAboveModeLimitError");
@@ -258,6 +334,10 @@ it.layer(layerTest)("thread delete", (it) => {
       yield* archive(archivedParent);
       assert.isNotNull((yield* projections.findThread(archivedParent))?.archivedAt ?? null);
       assert.deepEqual((yield* projections.findThread(archivedSideChat))?.archivedAt, archivedAt);
+
+      yield* archive(busyParent);
+      assert.isNotNull((yield* projections.findThread(busyParent))?.archivedAt ?? null);
+      assert.isNull((yield* projections.findThread(busySideChat))?.archivedAt);
     }),
   );
 });
