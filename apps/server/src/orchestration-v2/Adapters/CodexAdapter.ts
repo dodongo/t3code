@@ -2417,6 +2417,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       return Effect.succeed(CodexProviderCapabilities);
     }),
     planSelectionTransition: Effect.fn("CodexAdapter.planSelectionTransition")(function () {
+      const classifyStartupExit = (cause: unknown) =>
+        cause instanceof CodexErrors.CodexAppServerProcessExitedError
+          ? new ProviderSetupError({
+              instanceId: adapterOptions.instanceId,
+              operation: "runtime",
+              detail: "The Codex app-server process exited before startup completed.",
+              cause,
+            })
+          : cause;
+
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
@@ -10067,7 +10077,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : new ProviderAdapter.ProviderAdapterEnsureThreadError({
                       driver: CODEX_PROVIDER,
                       threadId: threadInput.threadId,
-                      cause,
+                      cause: classifyStartupExit(cause),
                     }),
               ),
             ),
@@ -11558,7 +11568,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               : new ProviderAdapter.ProviderAdapterOpenSessionError({
                   driver: CODEX_PROVIDER,
                   providerSessionId: input.providerSessionId,
-                  cause,
+                  cause: classifyStartupExit(cause),
                 }),
           ),
         ),
