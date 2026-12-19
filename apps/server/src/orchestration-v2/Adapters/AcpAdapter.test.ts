@@ -3026,14 +3026,10 @@ describe("AcpAdapter", () => {
 
   it.effect("unwraps long T3 prompts replayed in chunks and echoed live", () =>
     Effect.gen(function* () {
-      const state = {
-        interactionMode: "default",
-        hasT3Mcp: false,
-        hasDeviceTools: false,
-        hasBrowserTools: false,
-      } as const;
+      const state = { hasT3Mcp: true };
       const prompt = `${"x".repeat(79_997)}END`;
       const envelope = t3AcpPromptWithInstructions({ prompt, state });
+      assert.notEqual(envelope, prompt);
       const runtimeBlock = `\n${buildRuntimeInstructions({ harness: "acp", model: "default" })}`;
       const replayed = (chunks: ReadonlyArray<string>) =>
         Effect.gen(function* () {

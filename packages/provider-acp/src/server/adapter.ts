@@ -2123,6 +2123,7 @@ interface ActiveAcpTurn {
   readonly completed: Deferred.Deferred<void, never>;
   readonly itemOrdinals: Map<string, number>;
   readonly outgoingPrompt?: ReadonlyArray<EffectAcpSchema.ContentBlock> | undefined;
+  readonly echoedPrompt?: { readonly text: string; readonly runtime: string } | undefined;
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   readonly appContextCommittedSequence: Map<string, number>;
   appContextSequence: number;
@@ -8870,10 +8871,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (display === undefined) return [];
                   if (update.sessionUpdate !== "user_message") return [display];
                   // Unwrap before the display cut: the cut can drop the envelope's closing tag.
-                  const shown =
-                    content.type === "text"
-                      ? boundedContentText(stripT3PromptInstructions(content.text))
-                      : stripT3PromptInstructions(display);
+                  const raw = content.type === "text" ? content.text : display;
+                  const echo = context.echoedPrompt;
+                  const prompt = echo && raw === `${echo.text}\n${echo.runtime}` ? echo.text : raw;
+                  const shown = boundedContentText(stripT3PromptInstructions(prompt));
                   return shown.length === 0 ? [] : [shown];
                 })
                 .join("\n");
@@ -12531,6 +12532,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return {
             prompt,
+            promptText,
             instructionState: text === messageText ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
             appContextEntries,
@@ -13122,6 +13124,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               startedAt,
               completed,
               itemOrdinals: new Map(),
+              echoedPrompt: promptParts?.runtimeInstructions
+                ? { text: promptParts.promptText, runtime: promptParts.runtimeInstructions }
+                : undefined,
               outgoingPrompt:
                 (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
                   ? promptParts?.prompt
