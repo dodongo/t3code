@@ -1872,7 +1872,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        const selectionRefused =
+          profileLaunch &&
+          loaded.failure._tag === "ProviderAdapterEnsureThreadError" &&
+          loaded.failure.selectionRefused;
+        if (input.willRetry === true && !selectionRefused && !outcomeUnknown(loaded.failure)) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({

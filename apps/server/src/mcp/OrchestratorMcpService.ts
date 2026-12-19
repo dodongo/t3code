@@ -1834,7 +1834,6 @@ const make = Effect.gen(function* () {
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
   const profiles = yield* makeProfileDelegation({
-    resolveTarget,
     workspaceCatalog,
     parentWorkspaceCwd,
     loadOrchestrationCapableInstanceIds,

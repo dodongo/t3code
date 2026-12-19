@@ -6,7 +6,6 @@ import {
   type CommandId,
   type NodeId,
   type OrchestratorMcpDelegateTaskResult,
-  type OrchestratorMcpTarget,
   type EnvironmentId,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -25,7 +24,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { resolveDelegationRoute } from "../../mcp/delegationProfiles.ts";
 import { makeProfileRoutes } from "./profileRoutes.ts";
-import type { ResolvedTarget } from "./providerTarget.ts";
 import { assertSameLink } from "../../mcp/linkOrigin.ts";
 import {
   McpInvocationContext,
@@ -115,11 +113,6 @@ type Profile = DelegationSettings["profiles"][string];
 type RestoreInterruptibility = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
 export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: {
-  readonly resolveTarget: (input: {
-    readonly parent: ThreadRecord;
-    readonly providers: ReadonlyArray<ServerProvider>;
-    readonly target: OrchestratorMcpTarget;
-  }) => Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
   readonly workspaceCatalog: MakeWorkspaceCatalog;
   readonly parentWorkspaceCwd: (
     parent: ThreadRecord,
@@ -137,7 +130,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   readonly requestKey: (clientRequestId: string | undefined) => Effect.Effect<string>;
 }) {
   const {
-    resolveTarget,
     workspaceCatalog,
     parentWorkspaceCwd,
     loadOrchestrationCapableInstanceIds,
@@ -190,27 +182,10 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     Effect.tap((snapshot) => requireDelegationSettings(snapshot.problem)),
   );
 
-  const currentMain = Effect.fnUntraced(function* (parent: ThreadRecord) {
-    let main = parent.thread;
-    const visited = new Set<ThreadId>();
-    while (main.lineage?.relationshipToParent === "subagent") {
-      const id = main.lineage.parentThreadId;
-      if (id === null || visited.has(id)) {
-        return yield* failure(
-          "orchestration_error",
-          "Cannot trace this delegation to its main thread.",
-        );
-      }
-      visited.add(id);
-      main = (yield* loadThread(id)).thread;
-    }
-    return main.modelSelection;
-  });
-
-  const resolvePreferences = makeProfileRoutes(
+  const { currentMain, resolvePreferences } = makeProfileRoutes(
     providerAdapters,
     Option.getOrUndefined(hooks)?.profileUnavailable,
-    { currentMain, resolveTarget },
+    loadThread,
   );
 
   const readCapabilitySettings = Effect.fnUntraced(function* (

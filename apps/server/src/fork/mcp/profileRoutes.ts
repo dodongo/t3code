@@ -5,10 +5,10 @@ import {
   type OrchestrationV2Run,
   resolveProjectProviderInstanceEnabled,
   type DelegationSettings,
-  ModelSelection,
+  type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestratorMcpDelegateTaskInput,
-  type OrchestratorMcpTarget,
+  type ThreadId,
   type ProjectId,
   type RuntimeMode,
   type ServerProvider,
@@ -16,8 +16,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
-import type { ResolvedTarget } from "./providerTarget.ts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveProviderTarget, type ResolvedTarget } from "./providerTarget.ts";
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
   advertisedModel,
@@ -104,7 +104,6 @@ const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(functi
   );
 });
 
-const sameSelection = Schema.toEquivalence(ModelSelection);
 export const profileSettingsKey = ({ delegation }: Settings, name: string) =>
   Hex.encode(
     sha256(
@@ -122,18 +121,26 @@ export const profileSettingsKey = ({ delegation }: Settings, name: string) =>
 export function makeProfileRoutes(
   providerAdapters: ProviderAdapterRegistryV2["Service"],
   profileUnavailable: ForkHooks["Service"]["profileUnavailable"],
-  main?: {
-    readonly currentMain: (
-      parent: ThreadRecord,
-    ) => Effect.Effect<ModelSelection, OrchestratorMcpFailure>;
-    readonly resolveTarget: (input: {
-      readonly parent: ThreadRecord;
-      readonly providers: ReadonlyArray<ServerProvider>;
-      readonly target: OrchestratorMcpTarget;
-    }) => Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
-  },
+  loadThread: (threadId: ThreadId) => Effect.Effect<ThreadRecord, OrchestratorMcpFailure>,
 ) {
-  return Effect.fn("ProfileDelegation.resolvePreferences")(function* (input: {
+  const currentMain = Effect.fnUntraced(function* (parent: ThreadRecord) {
+    let main = parent.thread;
+    const visited = new Set<ThreadId>();
+    while (main.lineage?.relationshipToParent === "subagent") {
+      const id = main.lineage.parentThreadId;
+      if (id === null || visited.has(id)) {
+        return yield* failure(
+          "orchestration_error",
+          "Cannot trace this delegation to its main thread.",
+        );
+      }
+      visited.add(id);
+      main = (yield* loadThread(id)).thread;
+    }
+    return main.modelSelection;
+  });
+
+  const resolvePreferences = Effect.fn("ProfileDelegation.resolvePreferences")(function* (input: {
     readonly profileName: string;
     readonly profile: Profile;
     readonly settings: Settings;
@@ -184,10 +191,10 @@ export function makeProfileRoutes(
       for (const candidate of profile.fallbacks ?? []) {
         attempts.push(resolveProfile({ ...context, profile: candidate }));
       }
-      if (parent !== undefined && useMain && main !== undefined) {
+      if (parent !== undefined && useMain) {
         attempts.push(
           Effect.gen(function* () {
-            const { instanceId, model, options } = yield* input.main ?? main.currentMain(parent);
+            const { instanceId, model, options } = yield* input.main ?? currentMain(parent);
             if (
               !resolveProjectProviderInstanceEnabled(settings, parent.thread.projectId, instanceId)
             ) {
@@ -197,7 +204,9 @@ export function makeProfileRoutes(
               );
             }
             return yield* catalog.resolve(instanceId, (providers) =>
-              main.resolveTarget({
+              resolveProviderTarget({
+                adapters,
+                instanceId,
                 parent,
                 providers,
                 target: { providerInstanceId: instanceId, model, options: options ?? [] },
@@ -217,7 +226,7 @@ export function makeProfileRoutes(
           const { instanceId, model } = candidate.modelSelection;
           if (
             input.after?.refused.some(({ selection }) =>
-              sameSelection(selection, candidate.modelSelection),
+              modelSelectionsEqual(selection, candidate.modelSelection),
             )
           ) {
             return yield* failure(
@@ -305,16 +314,13 @@ export function makeProfileRoutes(
       if (Result.isSuccess(resolved)) {
         const { instanceId, model } = resolved.success.modelSelection;
         const source =
-          useMain && main !== undefined && parent !== undefined && index === attempts.length - 1
+          useMain && parent !== undefined && index === attempts.length - 1
             ? "current Main"
             : `fallback ${index}`;
         return {
           ...resolved.success,
           profileLaunch:
-            !pinned &&
-            input.inherited === undefined &&
-            profile.fallbacks?.length &&
-            index <= profile.fallbacks.length
+            !pinned && input.inherited === undefined && attempts.length > 1
               ? {
                   ...input.after,
                   preference: index,
@@ -343,4 +349,5 @@ export function makeProfileRoutes(
     }
     return yield* failure(first?.code ?? "provider_unavailable", reasons.join(" "));
   });
+  return { currentMain, resolvePreferences };
 }

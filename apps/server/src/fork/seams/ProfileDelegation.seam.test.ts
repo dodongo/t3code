@@ -806,6 +806,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     allowWorkspacePreparation: boolean,
     trial?: {
       readonly profile: DelegationSettings["profiles"][string];
+      readonly profileName?: "ft-reviewer";
+      readonly parentSelection?: ModelSelection;
       readonly checkingBackup?: (
         settings: ServerSettings.ServerSettingsService["Service"],
       ) => Effect.Effect<void>;
@@ -841,6 +843,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       driver: ProviderDriverKind.make("claudeAgent"),
     };
+    const stack = { instanceId: ProviderInstanceId.make("codex-stack"), driver };
     const opened: ModelSelection[] = [];
     const prepared: ModelSelection[] = [];
     const prompted: ProviderAdapter.ProviderAdapterTurnInput[] = [];
@@ -850,7 +853,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       const { driver } = adapter;
       return {
         ...adapter,
+        supportsSkillDenyList: driver === piDriver,
         openSession: Effect.fnUntraced(function* (input) {
+          if (input.threadId === threadId) return yield* adapter.openSession(input);
           opened.push(input.modelSelection);
           const refusal = trial.refuse(input.modelSelection);
           const setupError = new ProviderSetupError({
@@ -929,6 +934,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     } as const;
     const initialSettings = {
       providerInstances: {
+        ...(trial?.profileName ? { [stack.instanceId]: { driver, enabled: true } } : {}),
         [claude.instanceId]: { driver: "claudeAgent", enabled: true },
         [pi]: { driver: "pi", enabled: true },
         [otherPi]: { driver: "pi", enabled: true },
@@ -940,7 +946,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           ...(trial ? { anthropic: claude.instanceId, google: antigravity.instanceId } : {}),
         },
         profiles: {
-          shared: trial?.profile ?? sharedProfile,
+          [trial?.profileName ?? "shared"]: trial?.profile ?? sharedProfile,
           worktree: { ...sharedProfile, checkout: "worktree" },
           advisor,
           antigravity: {
@@ -956,7 +962,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     } satisfies Parameters<typeof ServerSettings.layerTest>[0];
     const savedSettings = ServerSettings.layerTest(initialSettings);
     const adapters = ProviderAdapterRegistry.layerFromAdapters([
-      liveAdapter(),
+      instrument({ instanceId, driver }),
+      ...(trial?.profileName ? [instrument(stack)] : []),
       instrument({ instanceId: pi, driver: piDriver }),
       liveAdapter({ instanceId: otherPi, driver: piDriver }),
       instrument(antigravity),
@@ -1069,6 +1076,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             getProviders: Effect.succeed(
               [
                 { instanceId, driver },
+                ...(trial?.profileName ? [stack] : []),
                 { instanceId: pi, driver: piDriver },
                 { instanceId: otherPi, driver: piDriver },
                 antigravity,
@@ -1089,6 +1097,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                   "gemini-4-pro",
                   "openai-codex/gpt-6.2-sol",
                   "amazon-bedrock/gpt-6.1-sol",
+                  ...(trial?.profileName ? ["openai-codex/gpt-6.1-terra", "gpt-6.1-terra"] : []),
                   "claude-opus-5-5",
                 ].map((slug) => ({
                   slug,
@@ -1103,11 +1112,14 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                             ? "thought_level"
                             : provider === claude
                               ? "effort"
-                              : "thinking",
+                              : provider === stack
+                                ? "reasoningEffort"
+                                : "thinking",
                         label: "Thinking",
                         role: "reasoning",
                         options: [
                           { id: "medium", label: "Medium" },
+                          ...(slug.endsWith("-terra") ? [{ id: "max", label: "Max" }] : []),
                           provider === antigravity || provider === claude
                             ? { id: "high", label: "High" }
                             : { id: "xhigh", label: "Extra High" },
@@ -1181,11 +1193,11 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             thread: {
               threadId: parentThreadId,
               providerSessionId: providerSessionId!,
-              providerInstanceId: instanceId,
+              providerInstanceId: selection.instanceId,
             },
           } satisfies McpInvocationScope;
         });
-      const scope = yield* startParent(threadId);
+      const scope = yield* startParent(threadId, trial?.parentSelection);
       return {
         git,
         branches,
@@ -1336,6 +1348,104 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         prompted.map(({ modelSelection }) => modelSelection.model),
         ["openai-codex/gpt-6.2-sol"],
       );
+    }),
+  );
+
+  it.effect.each(["open", "prepare", "uncertain"] as const)(
+    "delegateTask: uses Opus only after both Terra launches definitively fail (Stack %s)",
+    (stage) =>
+      Effect.gen(function* () {
+        const terra = {
+          model: "openai:openai-codex/gpt-6.1-terra",
+          options: { thinking: "max" },
+        } as const;
+        const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+          profileName: "ft-reviewer",
+          profile: {
+            ...launchProfile,
+            ...terra,
+            environment: {
+              PI_SUBAGENT_PROFILE: "reviewer",
+              PI_SUBAGENT_DENIED_SKILLS: "[]",
+              GIT_REPO_DELEGATE: "1",
+            },
+            fallbacks: [
+              { ...terra, providerInstanceId: ProviderInstanceId.make("codex-stack") },
+              opusRoute,
+            ],
+          },
+          refuse: ({ instanceId }) =>
+            instanceId === "pi" ? "selection" : instanceId === "codex-stack" ? stage : undefined,
+        });
+        const task = yield* service.delegateTask(scope, {
+          ...startRequest,
+          profile: "ft-reviewer",
+        });
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+        const uncertain = stage === "uncertain";
+        assert.deepEqual(
+          opened.map(({ instanceId }) => instanceId),
+          uncertain ? ["pi", "codex-stack"] : ["pi", "codex-stack", "claudeAgent"],
+        );
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection.model),
+          uncertain ? [] : ["claude-opus-5-5"],
+        );
+        assert.equal(child.runs[0]?.profileLaunch?.preference, uncertain ? 1 : 2);
+        assert.isFalse(child.turnItems.some((item) => item.type === "error"));
+      }),
+  );
+
+  it.effect.each(["primary", "explicit backup", "excluded Main"] as const)(
+    "delegateTask: checks current Main after startup refuses the %s",
+    (stage) =>
+      Effect.gen(function* () {
+        const profile = {
+          ...codexRoute,
+          checkout: "shared",
+          deniedSkills: [],
+          ...(stage === "explicit backup" ? { fallbacks: [bedrockRoute] } : {}),
+          ...(stage === "excluded Main" ? { excludedModels: [modelSelection.model] } : {}),
+        } as const;
+        const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+          profile,
+          refuse: ({ instanceId }) => (instanceId === "pi" ? "selection" : undefined),
+        });
+        const task = yield* service.delegateTask(scope, startRequest);
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+        const excluded = stage === "excluded Main";
+        assert.deepEqual(
+          opened.map(({ instanceId }) => instanceId),
+          excluded ? ["pi"] : stage === "primary" ? ["pi", "codex"] : ["pi", "pi", "codex"],
+        );
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection.model),
+          excluded ? [] : [modelSelection.model],
+        );
+        assert.equal(child.runs[0]?.status, excluded ? "failed" : "running");
+        assert.equal(child.runs[0]?.profileLaunch?.preference, opened.length - 1);
+      }),
+  );
+
+  it.effect("delegateTask: never retries a refused selection as Main with empty options", () =>
+    Effect.gen(function* () {
+      const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+        profile: { checkout: "shared", deniedSkills: ["gh-cli"], model: codexRoute.model },
+        parentSelection: {
+          instanceId: ProviderInstanceId.make("pi"),
+          model: "openai-codex/gpt-6.2-sol",
+          options: [],
+        },
+        refuse: () => "selection",
+      });
+      const task = yield* service.delegateTask(scope, startRequest);
+      yield* worker.drain();
+      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+      assert.lengthOf(opened, 1);
+      assert.lengthOf(prompted, 0);
+      assert.equal(child.runs[0]?.status, "failed");
     }),
   );
 

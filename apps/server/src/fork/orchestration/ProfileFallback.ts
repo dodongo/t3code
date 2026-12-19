@@ -1,6 +1,6 @@
 import {
-  ModelSelection,
   OrchestrationV2DeniedSkills,
+  OrchestratorMcpFailure,
   resolveProjectProviderInstanceEnabled,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -14,6 +14,7 @@ import {
   ProviderAdapterEnsureThreadError,
   ProviderAdapterProtocolError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -36,7 +37,6 @@ import { makeProfileRoutes, profileSettingsKey } from "../mcp/profileRoutes.ts";
 import { makeWorkspaceModels } from "../mcp/workspaceModels.ts";
 
 const sameSkills = Schema.toEquivalence(OrchestrationV2DeniedSkills);
-const sameSelection = Schema.toEquivalence(ModelSelection);
 const sessionFailed = Schema.is(ProviderSessionOpenError);
 const ensureFailed = Schema.is(ProviderAdapterEnsureThreadError);
 const openFailed = Schema.is(ProviderAdapterOpenSessionError);
@@ -54,7 +54,14 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
   const store = yield* ProjectionStoreV2;
   const ids = yield* IdAllocatorV2;
   const sink = yield* EventSinkV2;
-  const routes = makeProfileRoutes(adapters, unavailable);
+  const { resolvePreferences } = makeProfileRoutes(adapters, unavailable, (threadId) =>
+    store.getThread(threadId).pipe(
+      Effect.map((thread) => ({ thread })),
+      Effect.mapError(
+        ({ message }) => new OrchestratorMcpFailure({ code: "orchestration_error", message }),
+      ),
+    ),
+  );
   return Effect.fn("ProfileFallback.advance")(function* (input: {
     readonly run: OrchestrationV2Run;
     readonly attempt: OrchestrationV2RunAttempt;
@@ -105,16 +112,19 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
       Option.isSome(problem) ||
       !profile ||
       profileSettingsKey(settings, profileName) !== launch.settingsKey ||
-      launch.preference >= (profile.fallbacks?.length ?? 0)
+      initial.lineage.relationshipToParent !== "subagent" ||
+      initial.lineage.parentThreadId === null
     )
       return false;
+    const caller = yield* store.findThread(initial.lineage.parentThreadId);
+    if (!caller || caller.deletedAt != null || caller.projectId !== initial.projectId) return false;
     const { workspaceCatalog } = makeWorkspaceModels(projects, registry);
     const refusedAt = yield* DateTime.now;
-    const resolved = yield* routes({
+    const resolved = yield* resolvePreferences({
       profileName,
       profile: { ...profile, deniedSkills: initial.deniedSkills ?? [] },
       settings,
-      parent: { thread: initial },
+      parent: { thread: caller },
       catalog: workspaceCatalog(yield* registry.getProviders, { cwd }),
       adapters: new Set(yield* adapters.list()),
       runtimeMode: initial.runtimeMode,
@@ -158,7 +168,7 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
         !pending ||
         pending.status !== "pending" ||
         pending.providerTurnId !== null ||
-        !sameSelection(starting.modelSelection, run.modelSelection) ||
+        !modelSelectionsEqual(starting.modelSelection, run.modelSelection) ||
         thread.archivedAt != null ||
         thread.activeProviderThreadId !== attempt.providerThreadId ||
         thread.delegationProfile !== profileName ||
@@ -185,7 +195,7 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
         thread.lineage.relationshipToParent !== "subagent" ||
         !spawn?.sourcePoint.turnItemId ||
         spawn.sourceThreadId !== thread.lineage.parentThreadId ||
-        !sameSelection(thread.modelSelection, run.modelSelection) ||
+        !modelSelectionsEqual(thread.modelSelection, run.modelSelection) ||
         !current ||
         current.nativeThreadRef !== null ||
         current.forkedFrom !== null ||
@@ -218,7 +228,7 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
         task.status !== "running" ||
         task.origin !== "app_owned" ||
         !task.modelSelection ||
-        !sameSelection(task.modelSelection, run.modelSelection)
+        !modelSelectionsEqual(task.modelSelection, run.modelSelection)
       )
         return false;
       const userItem = yield* store.getTurnItem({
