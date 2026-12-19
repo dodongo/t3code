@@ -1770,8 +1770,13 @@ describe("CodexAdapter session lifecycle & initialize", () => {
               : fallback(),
         },
       });
-      const ensured = yield* harness
-        .ensureThread({ threadId: ThreadId.make("thread-unanswered") })
+      const ensured = yield* harness.session
+        .ensureThread({
+          threadId: ThreadId.make("thread-unanswered"),
+          prepareModel: true,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        })
         .pipe(
           Effect.exit,
           Effect.timeoutOption("5 minutes"),
@@ -1782,6 +1787,11 @@ describe("CodexAdapter session lifecycle & initialize", () => {
 
       const settled = yield* Fiber.join(ensured);
       assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
+      const timeout = Option.getOrThrow(settled);
+      assert.notProperty(
+        Exit.isFailure(timeout) ? Cause.squash(timeout.cause) : undefined,
+        "selectionRefused",
+      );
       const retired = yield* harness.awaitStreamExit();
       assert.isTrue(Exit.isFailure(retired));
       const refused = yield* Effect.exit(

@@ -821,6 +821,7 @@ const decodeTurnReasoningEffort = Schema.decodeUnknownEffect(
 
 type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
+const isEnsureThreadError = Schema.is(ProviderAdapter.ProviderAdapterEnsureThreadError);
 const isProviderMcpSignInError = Schema.is(ProviderMcpSignInError);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
@@ -2504,7 +2505,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           toProtocolError(
             "Codex Stack requires an isolated session in Full access and Default mode with trusted compaction hooks, only codemode, and supported profile settings.",
           );
-        const requireStackBinding = (params: ReturnType<typeof codexThreadRuntimeParams>) =>
+        const requireStackBinding = (
+          params: ReturnType<typeof codexThreadRuntimeParams>,
+        ): Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError> =>
           stack && !Object.hasOwn(params.config, "mcp_servers.codemode")
             ? Effect.fail(invalidStackBinding())
             : Effect.void;
@@ -10049,15 +10052,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
               withAppServerDeadline("thread/start"),
-              Effect.mapError(
-                (cause) =>
-                  cause instanceof ProviderAdapter.ProviderAdapterEnsureThreadError
-                    ? cause
-                    : new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                        driver: CODEX_PROVIDER,
-                        threadId: threadInput.threadId,
-                        cause,
-                      }),
+              Effect.mapError((cause) =>
+                isEnsureThreadError(cause)
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                      driver: CODEX_PROVIDER,
+                      threadId: threadInput.threadId,
+                      cause,
+                    }),
               ),
             ),
           resumeThread: Effect.fn("CodexAdapter.resumeThread")(
