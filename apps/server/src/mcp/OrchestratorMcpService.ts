@@ -1,11 +1,16 @@
 import { checkAgentWorkspace } from "../fork/agentWorktrees/check.ts";
 import { makeSecretTools, type SecretTools } from "../fork/mcp/secretTools.ts";
 import { cancelLocalTask } from "../fork/mcp/taskCancellation.ts";
-import { makeWorkspaceModels } from "../fork/mcp/workspaceModels.ts";
+import {
+  makeWorkspaceModels,
+  withWorkspaceModels,
+  providerConstraints,
+} from "../fork/mcp/workspaceModels.ts";
 import { makeDelegationWorkspace } from "../fork/mcp/delegationWorkspace.ts";
 import { taskTimeLimitSeconds } from "../fork/delegatedTaskTime.ts";
 import { delegatedPrompt, verifyDelegationUserWords } from "../fork/mcp/delegatedPrompt.ts";
-import { makeProfileDelegation, type ResolvedTarget } from "../fork/mcp/profileDelegation.ts";
+import type { ResolvedTarget } from "../fork/mcp/profileRoutes.ts";
+import { makeProfileDelegation } from "../fork/mcp/profileDelegation.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
@@ -13,7 +18,6 @@ import {
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
-  isProviderAvailable,
   MessageId,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -170,11 +174,7 @@ import {
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import {
-  advertisedModel,
-  antigravitySuffixedModel,
-  CODEX_STACK_PROFILE_INSTANCE,
-} from "./delegationProfiles.ts";
+import { advertisedModel, antigravitySuffixedModel } from "./delegationProfiles.ts";
 
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -456,19 +456,7 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
 }
 
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-/** A folder's own provider config can add models that only its workspace snapshot lists. */
-export const withWorkspaceModels = (
-  providers: ReadonlyArray<ServerProvider>,
-  cwd: string | undefined,
-): ReadonlyArray<ServerProvider> =>
-  cwd === undefined
-    ? providers
-    : providers.map((provider) => {
-        const models = provider.workspaceSnapshots?.find(
-          (snapshot) => snapshot.cwd === cwd,
-        )?.models;
-        return models === undefined ? provider : { ...provider, models };
-      });
+export { withWorkspaceModels };
 const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
 
 /**
@@ -522,38 +510,6 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
-
-function providerConstraints(
-  provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
-): ReadonlyArray<string> {
-  const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
-  }
-  if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
-    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
-  }
-  if (!provider.enabled) {
-    constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
-  }
-  if (!provider.installed) constraints.push("Provider executable is not installed.");
-  if (provider.status === "error" || provider.status === "disabled") {
-    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
-  }
-  if (provider.auth.status === "unauthenticated") {
-    constraints.push("Provider is not authenticated.");
-  } else if (
-    provider.instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-    provider.auth.status !== "authenticated"
-  ) {
-    constraints.push("Codex Stack authentication is not confirmed.");
-  }
-  return constraints;
-}
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -1885,11 +1841,7 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const { listInWorkspace, workspaceCatalog } = makeWorkspaceModels(
-    projects,
-    providerRegistry,
-    withWorkspaceModels,
-  );
+  const { listInWorkspace, workspaceCatalog } = makeWorkspaceModels(projects, providerRegistry);
   const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
     projects
       .workspaceScanDirectory(cwd)
@@ -2120,7 +2072,6 @@ const make = Effect.gen(function* () {
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
   const profiles = yield* makeProfileDelegation({
-    providerConstraints,
     resolveTarget,
     workspaceCatalog,
     parentWorkspaceCwd,

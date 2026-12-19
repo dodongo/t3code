@@ -1,15 +1,63 @@
-import type { OrchestratorMcpFailure, ServerProvider } from "@t3tools/contracts";
+import {
+  isProviderAvailable,
+  type OrchestratorMcpFailure,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { ProjectService } from "../../project/ProjectService.ts";
 import type { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 
+import { CODEX_STACK_PROFILE_INSTANCE } from "../../mcp/delegationProfiles.ts";
+
+/** A folder's own provider config can add models that only its workspace snapshot lists. */
+export const withWorkspaceModels = (
+  providers: ReadonlyArray<ServerProvider>,
+  cwd: string | undefined,
+): ReadonlyArray<ServerProvider> =>
+  cwd === undefined
+    ? providers
+    : providers.map((provider) => {
+        const models = provider.workspaceSnapshots?.find(
+          (snapshot) => snapshot.cwd === cwd,
+        )?.models;
+        return models === undefined ? provider : { ...provider, models };
+      });
+
+export function providerConstraints(
+  provider: ServerProvider | undefined,
+  supportsOrchestrationV2: boolean,
+): ReadonlyArray<string> {
+  const constraints: Array<string> = [];
+  if (!supportsOrchestrationV2) {
+    constraints.push("No V2 provider adapter is registered.");
+  }
+  if (provider === undefined) return constraints;
+  if (!isProviderAvailable(provider)) {
+    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
+  }
+  if (!provider.enabled) {
+    constraints.push("Provider instance is disabled.");
+    // Disabled snapshots contain placeholders for installation, health, and auth.
+    return constraints;
+  }
+  if (!provider.installed) constraints.push("Provider executable is not installed.");
+  if (provider.status === "error" || provider.status === "disabled") {
+    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
+  }
+  if (provider.auth.status === "unauthenticated") {
+    constraints.push("Provider is not authenticated.");
+  } else if (
+    provider.instanceId === CODEX_STACK_PROFILE_INSTANCE &&
+    provider.auth.status !== "authenticated"
+  ) {
+    constraints.push("Codex Stack authentication is not confirmed.");
+  }
+  return constraints;
+}
+
 export function makeWorkspaceModels(
   projects: ProjectService["Service"],
   providerRegistry: ProviderRegistry["Service"],
-  withWorkspaceModels: (
-    providers: ReadonlyArray<ServerProvider>,
-    cwd: string | undefined,
-  ) => ReadonlyArray<ServerProvider>,
 ) {
   const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string) =>
     projects

@@ -8,12 +8,10 @@ import {
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpTarget,
   type EnvironmentId,
-  type ModelSelection,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpDelegateTaskInput,
-  type ProjectId,
   type RuntimeMode,
   type ServerProvider,
   type ServerSettings as Settings,
@@ -25,13 +23,8 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
-import {
-  advertisedModel,
-  CODEX_STACK_PROFILE_INSTANCE,
-  resolveDelegationModel,
-  resolveDelegationRoute,
-} from "../../mcp/delegationProfiles.ts";
+import { resolveDelegationRoute } from "../../mcp/delegationProfiles.ts";
+import { makeProfileRoutes, type ResolvedTarget } from "./profileRoutes.ts";
 import { assertSameLink } from "../../mcp/linkOrigin.ts";
 import {
   McpInvocationContext,
@@ -55,11 +48,10 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
-import { reviewTaskHead, evidenceProfile, isEvidenceModel } from "../reviewLoop/hooks.ts";
+import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks, ProfileLaunch } from "../ForkHooks.ts";
 import { makeDelegationRestriction } from "./agentToolGuards.ts";
-import { codexStackRoleEnvironment } from "../codexStack.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
 import type { makeWorkspaceModels } from "./workspaceModels.ts";
@@ -116,22 +108,12 @@ const selectDelegationProfileName = Effect.fnUntraced(function* (
 const failure = (code: OrchestratorMcpFailure["code"], message: string) =>
   new OrchestratorMcpFailure({ code, message });
 
-export interface ResolvedTarget {
-  readonly modelSelection: ModelSelection;
-  readonly slug: string;
-  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
-}
-
 type MakeWorkspaceCatalog = ReturnType<typeof makeWorkspaceModels>["workspaceCatalog"];
 type ThreadRecord = Pick<OrchestrationV2ThreadProjection, "thread">;
 type Profile = DelegationSettings["profiles"][string];
 type RestoreInterruptibility = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
 export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: {
-  readonly providerConstraints: (
-    provider: ServerProvider | undefined,
-    supportsOrchestrationV2: boolean,
-  ) => ReadonlyArray<string>;
   readonly resolveTarget: (input: {
     readonly parent: ThreadRecord;
     readonly providers: ReadonlyArray<ServerProvider>;
@@ -154,7 +136,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   readonly requestKey: (clientRequestId: string | undefined) => Effect.Effect<string>;
 }) {
   const {
-    providerConstraints,
     resolveTarget,
     workspaceCatalog,
     parentWorkspaceCwd,
@@ -170,7 +151,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const { getProviders: loadProviders } = yield* ProviderRegistry.ProviderRegistry;
   const forkHooks = yield* agentRunHooks;
   const hooks = yield* Effect.serviceOption(ForkHooks);
-  const profileUnavailable = Option.flatMapNullishOr(hooks, (hook) => hook.profileUnavailable);
   const delegationRestriction = makeDelegationRestriction(hooks);
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
   const settingsSnapshot = serverSettings.getSettingsSnapshot;
@@ -209,75 +189,6 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     Effect.tap((snapshot) => requireDelegationSettings(snapshot.problem)),
   );
 
-  const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(function* (input: {
-    readonly profile: Pick<Profile, "model" | "providerInstanceId" | "options">;
-    readonly modelOverride?: string | undefined;
-    readonly catalog: ReturnType<MakeWorkspaceCatalog>;
-    readonly adapters: ReadonlySet<ServerProvider["instanceId"]>;
-    readonly settings: Settings;
-    readonly projectId: ProjectId | undefined;
-  }) {
-    const { instanceId, driver, vendor, model } = yield* resolveDelegationRoute(
-      input.settings.delegation.providerByVendor,
-      input.profile.model,
-      input.profile.providerInstanceId,
-      input.modelOverride,
-    );
-    if (instanceId === null) {
-      return yield* failure(
-        "provider_unavailable",
-        `No provider instance is mapped for ${vendor}.`,
-      );
-    }
-    const usesProfileInstance = input.profile.providerInstanceId !== undefined;
-    const disabled =
-      input.projectId !== undefined &&
-      !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, instanceId);
-    return yield* input.catalog.resolve(
-      disabled ? undefined : instanceId,
-      Effect.fnUntraced(function* (providers) {
-        const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-        if (provider === undefined) {
-          return yield* failure(
-            "provider_unavailable",
-            `Provider instance ${instanceId} is not registered.`,
-          );
-        }
-        if (provider.driver !== driver) {
-          return yield* failure(
-            usesProfileInstance ? "invalid_request" : "provider_unavailable",
-            usesProfileInstance
-              ? `The delegation profile selects provider ${instanceId} with driver ${provider.driver}; the ${vendor} model requires ${driver}.`
-              : `The ${vendor} route maps to provider ${instanceId} with driver ${provider.driver}; it requires ${driver}.`,
-          );
-        }
-        if (disabled) {
-          return yield* failure(
-            "provider_unavailable",
-            `Provider instance ${instanceId} is disabled for this project.`,
-          );
-        }
-        const constraints = providerConstraints(provider, input.adapters.has(instanceId));
-        if (constraints.length > 0) {
-          return yield* failure(
-            "provider_unavailable",
-            `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
-          );
-        }
-        const modelSelection = yield* resolveDelegationModel({
-          provider,
-          model,
-          profile: input.profile,
-        });
-        return {
-          modelSelection,
-          slug: advertisedModel(provider, modelSelection.model)?.slug ?? modelSelection.model,
-          supportedRuntimeModes: provider.supportedRuntimeModes,
-        };
-      }),
-    );
-  });
-
   const currentMain = Effect.fnUntraced(function* (parent: ThreadRecord) {
     let main = parent.thread;
     const visited = new Set<ThreadId>();
@@ -295,189 +206,11 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     return main.modelSelection;
   });
 
-  const resolvePreferences = Effect.fn("ProfileDelegation.resolvePreferences")(function* (input: {
-    readonly profileName: string;
-    readonly profile: Profile;
-    readonly settings: Settings;
-    readonly parent: ThreadRecord | undefined;
-    readonly catalog: ReturnType<MakeWorkspaceCatalog>;
-    readonly adapters: ReadonlySet<ServerProvider["instanceId"]>;
-    readonly main?: ReturnType<typeof currentMain> | undefined;
-    readonly runtimeMode: RuntimeMode;
-    readonly requestedRuntimeMode?: OrchestratorMcpDelegateTaskInput["runtimeMode"];
-    readonly target?: OrchestratorMcpDelegateTaskInput["target"];
-    readonly inherited?: Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
-  }) {
-    const { profileName, profile, settings, parent, catalog, adapters, target } = input;
-    const context = { settings, catalog, adapters, projectId: parent?.thread.projectId };
-    const primary =
-      input.inherited ??
-      resolveProfile({
-        ...context,
-        profile,
-        modelOverride: target?.model,
-      });
-    const pinned =
-      target?.model !== undefined ||
-      target?.thinking !== undefined ||
-      target?.options !== undefined ||
-      target?.providerInstanceId !== undefined ||
-      target?.driverKind !== undefined;
-    const last = profile.fallbacks?.at(-1) ?? profile;
-    const endsWithOpus =
-      last.model === "anthropic:claude-opus-5-5" && last.options?.thinking === "high";
-    const useMain = profileName !== evidenceProfile && !endsWithOpus;
-    const stack = profile.fallbacks?.[0];
-    const terraBackups =
-      !pinned &&
-      input.inherited === undefined &&
-      profile.model === "openai:openai-codex/gpt-6.1-terra" &&
-      (profile.providerInstanceId ?? settings.delegation.providerByVendor?.openai) === "pi" &&
-      profile.options?.thinking === "max" &&
-      profile.fallbacks?.length === 2 &&
-      stack?.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
-      stack.model === profile.model &&
-      stack.options?.thinking === "max" &&
-      endsWithOpus;
-    const attempts = [primary];
-    if (!pinned) {
-      for (const candidate of profile.fallbacks ?? []) {
-        attempts.push(resolveProfile({ ...context, profile: candidate }));
-      }
-      if (parent !== undefined && useMain) {
-        attempts.push(
-          Effect.gen(function* () {
-            const { instanceId, model, options } = yield* input.main ?? currentMain(parent);
-            if (
-              !resolveProjectProviderInstanceEnabled(settings, parent.thread.projectId, instanceId)
-            ) {
-              return yield* failure(
-                "provider_unavailable",
-                `Provider instance ${instanceId} is disabled for this project.`,
-              );
-            }
-            return yield* catalog.resolve(instanceId, (providers) =>
-              resolveTarget({
-                parent,
-                providers,
-                target: { providerInstanceId: instanceId, model, options: options ?? [] },
-              }),
-            );
-          }),
-        );
-      }
-    }
-    const reasons: string[] = [];
-    let first: OrchestratorMcpFailure | undefined;
-    for (const [index, attempt] of attempts.entries()) {
-      const resolved = yield* Effect.result(
-        Effect.gen(function* () {
-          const candidate = yield* attempt;
-          const { instanceId, model } = candidate.modelSelection;
-          const { slug } = candidate;
-          if (
-            profileName === evidenceProfile &&
-            !isEvidenceModel(candidate.modelSelection, terraBackups ? index : undefined)
-          ) {
-            return yield* failure(
-              "model_unavailable",
-              "Functional review requires GPT-6.1 Terra Max, or Opus 5.5 High after both Terra routes are unavailable.",
-            );
-          }
-          if (
-            profile.excludedModels?.some(
-              (id) =>
-                id === model ||
-                id === slug ||
-                slug.endsWith(`/${id}`) ||
-                slug.endsWith(`.${id}`) ||
-                (instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-                  (id === `openai:openai-codex/${slug}` || id === `openai-codex/${slug}`)),
-            )
-          ) {
-            return yield* failure("model_unavailable", `Profile ${profileName} excludes ${slug}.`);
-          }
-          const runtimeMode = yield* resolveRuntimeMode(
-            input.runtimeMode,
-            input.requestedRuntimeMode,
-            candidate,
-          );
-          if (
-            instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-            (runtimeMode !== "full-access" ||
-              (parent !== undefined && parent.thread.interactionMode !== "default"))
-          ) {
-            return yield* failure(
-              "provider_unavailable",
-              "Codex Stack delegation requires full-access runtime and default interaction mode.",
-            );
-          }
-          if (
-            instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-            codexStackRoleEnvironment(profileName, profile.environment, profile.deniedSkills) ===
-              undefined
-          ) {
-            return yield* failure(
-              "provider_unavailable",
-              "Codex Stack delegation requires supported role and skill settings.",
-            );
-          }
-          yield* requireSkillDenyListSupport(providerAdapters, instanceId, {
-            deniedSkills: profile.deniedSkills,
-            delegationProfile: profileName,
-          }).pipe(
-            Effect.mapError((error) =>
-              failure(
-                "provider_unavailable",
-                error._tag === "SkillDenyListUnsupportedError"
-                  ? `Provider driver ${error.driver} cannot enforce a skill deny list.`
-                  : error.message,
-              ),
-            ),
-          );
-          if (Option.isSome(profileUnavailable)) {
-            const reason = yield* profileUnavailable
-              .value({ profile: profileName, providerInstanceId: instanceId, model })
-              .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
-            if (reason !== undefined) {
-              return yield* failure(
-                "provider_unavailable",
-                `Profile ${profileName} is unavailable on ${model} (${instanceId}). ${catalog.refresh === undefined ? "Cooling down." : reason}`,
-              );
-            }
-          }
-          return { modelSelection: candidate.modelSelection, runtimeMode };
-        }),
-      );
-      if (Result.isSuccess(resolved)) {
-        const { instanceId, model } = resolved.success.modelSelection;
-        const source =
-          useMain && parent !== undefined && index === attempts.length - 1
-            ? "current Main"
-            : `fallback ${index}`;
-        return {
-          ...resolved.success,
-          profileLaunch:
-            !pinned &&
-            input.inherited === undefined &&
-            profile.fallbacks?.length &&
-            index <= profile.fallbacks.length
-              ? { preference: index }
-              : undefined,
-          fallbackNotice:
-            index === 0
-              ? undefined
-              : `PROFILE FALLBACK: ${profileName} uses ${source}, ${model} (${instanceId}). ${reasons.join(" ")}`,
-        };
-      }
-      const error = resolved.failure;
-      if (error.code !== "provider_unavailable" && error.code !== "model_unavailable")
-        return yield* error;
-      first ??= error;
-      if (!reasons.includes(error.message)) reasons.push(error.message);
-    }
-    return yield* failure(first?.code ?? "provider_unavailable", reasons.join(" "));
-  });
+  const resolvePreferences = makeProfileRoutes(
+    providerAdapters,
+    Option.getOrUndefined(hooks)?.profileUnavailable,
+    { currentMain, resolveTarget },
+  );
 
   const readCapabilitySettings = Effect.fnUntraced(function* (
     scope: McpInvocationScope,
