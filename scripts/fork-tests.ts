@@ -8,6 +8,7 @@
 //   node scripts/fork-tests.ts --sync   also upstream's tests for fork-changed files
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -141,18 +142,19 @@ function requireEnginesNode(): void {
   }
 }
 
-function runTests(
+async function runTests(
   args: ReadonlyArray<string>,
   env: NodeJS.ProcessEnv,
   idleLimitMs: number,
   stop?: AbortSignal,
 ): Promise<number> {
-  return new Promise((resolve, reject) => {
+  using databaseRoot = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "t3-fork-db-"));
+  return await new Promise<number>((resolve, reject) => {
     const child = NodeChildProcess.spawn(NodePath.join(root, "node_modules/.bin/vp"), args, {
       cwd: root,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env,
+      env: { ...env, FORK_TEST_DB_ROOT: databaseRoot.path },
     });
     child.on("error", reject);
     const killGroup = () => {
