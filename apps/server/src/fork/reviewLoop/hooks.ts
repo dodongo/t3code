@@ -6,27 +6,37 @@ import { ForkReadModel } from "../ReadModel.ts";
 
 export const DEFAULT_REVIEW_APPROVE_SCORE = 4;
 export const evidenceProfile = "ft-reviewer";
+export const terra = "gpt-6.1-terra";
+export const bedrockTerra = `amazon-bedrock/us.openai.${terra}`;
 export const isEvidenceModel = (
   selection: ModelSelection | undefined,
   preference?: number | null,
 ) => {
-  if (selection === undefined) return false;
+  if (selection?.options?.length !== 1) return false;
   const { instanceId, model, options } = selection;
-  if (instanceId === "claudeAgent") {
+  const effort = options[0];
+  if (instanceId === "codex-stack") {
     return (
-      preference === 2 &&
-      model === "claude-opus-5-5" &&
-      options?.length === 1 &&
-      options[0]?.id === "effort" &&
-      options[0].value === "high"
+      (preference == null || preference === 0) &&
+      model === terra &&
+      effort?.id === "reasoningEffort" &&
+      effort.value === "max"
     );
   }
-  const stack = instanceId === "codex-stack";
+  if (instanceId === "pi") {
+    return (
+      preference === 1 &&
+      model === bedrockTerra &&
+      effort?.id === "thinking" &&
+      effort.value === "max"
+    );
+  }
   return (
-    (stack
-      ? model === "gpt-6.1-terra"
-      : instanceId === "pi" && model === "openai-codex/gpt-6.1-terra") &&
-    options?.find(({ id }) => id === (stack ? "reasoningEffort" : "thinking"))?.value === "max"
+    instanceId === "claudeAgent" &&
+    preference === 2 &&
+    model === "claude-opus-5-5" &&
+    effort?.id === "effort" &&
+    effort.value === "high"
   );
 };
 

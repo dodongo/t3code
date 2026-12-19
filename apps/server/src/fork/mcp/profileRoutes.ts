@@ -27,7 +27,7 @@ import {
 } from "../../mcp/delegationProfiles.ts";
 import type { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { requireSkillDenyListSupport } from "../../orchestration-v2/RuntimePolicy.ts";
-import { evidenceProfile, isEvidenceModel } from "../reviewLoop/hooks.ts";
+import { bedrockTerra, evidenceProfile, isEvidenceModel, terra } from "../reviewLoop/hooks.ts";
 import type { ForkHooks } from "../ForkHooks.ts";
 import { codexStackRoleEnvironment } from "../codexStack.ts";
 import { providerConstraints, type makeWorkspaceModels } from "./workspaceModels.ts";
@@ -41,6 +41,7 @@ type Profile = DelegationSettings["profiles"][string];
 const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(function* (input: {
   readonly profile: Pick<Profile, "model" | "providerInstanceId" | "options">;
   readonly modelOverride?: string | undefined;
+  readonly evidence: boolean;
   readonly catalog: ReturnType<MakeWorkspaceCatalog>;
   readonly adapters: ReadonlySet<ServerProvider["instanceId"]>;
   readonly settings: Settings;
@@ -88,6 +89,16 @@ const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(functi
         return yield* failure(
           "provider_unavailable",
           `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
+        );
+      }
+      if (
+        input.evidence &&
+        model === bedrockTerra &&
+        !provider.models.some(({ slug }) => slug === model)
+      ) {
+        return yield* failure(
+          "model_unavailable",
+          `Provider ${instanceId} does not advertise ${model}.`,
         );
       }
       const modelSelection = yield* resolveDelegationModel({
@@ -156,7 +167,8 @@ export function makeProfileRoutes(
     readonly requestedSeconds?: number | undefined;
   }) {
     const { profileName, profile, settings, parent, catalog, adapters, target } = input;
-    const context = { settings, catalog, adapters, projectId: parent?.thread.projectId };
+    const evidence = profileName === evidenceProfile;
+    const context = { settings, catalog, adapters, projectId: parent?.thread.projectId, evidence };
     const primary =
       input.inherited ??
       resolveProfile({
@@ -173,18 +185,18 @@ export function makeProfileRoutes(
     const last = profile.fallbacks?.at(-1) ?? profile;
     const endsWithOpus =
       last.model === "anthropic:claude-opus-5-5" && last.options?.thinking === "high";
-    const useMain = profileName !== evidenceProfile && !endsWithOpus;
-    const stack = profile.fallbacks?.[0];
+    const useMain = !evidence && !endsWithOpus;
+    const bedrock = profile.fallbacks?.[0];
     const terraBackups =
       !pinned &&
       input.inherited === undefined &&
-      profile.model === "openai:openai-codex/gpt-6.1-terra" &&
-      (profile.providerInstanceId ?? settings.delegation.providerByVendor?.openai) === "pi" &&
+      profile.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
+      profile.model === `openai:openai-codex/${terra}` &&
       profile.options?.thinking === "max" &&
       profile.fallbacks?.length === 2 &&
-      stack?.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
-      stack.model === profile.model &&
-      stack.options?.thinking === "max" &&
+      bedrock?.model === `openai:${bedrockTerra}` &&
+      (bedrock.providerInstanceId ?? settings.delegation.providerByVendor.openai) === "pi" &&
+      bedrock.options?.thinking === "max" &&
       endsWithOpus;
     const attempts = [primary];
     if (!pinned) {
@@ -236,12 +248,12 @@ export function makeProfileRoutes(
           }
           const { slug } = candidate;
           if (
-            profileName === evidenceProfile &&
-            !isEvidenceModel(candidate.modelSelection, terraBackups ? index : undefined)
+            evidence &&
+            ((index > 0 && !terraBackups) || !isEvidenceModel(candidate.modelSelection, index))
           ) {
             return yield* failure(
               "model_unavailable",
-              "Functional review requires GPT-6.1 Terra Max, or Opus 5.5 High after both Terra routes are unavailable.",
+              "Functional review requires GPT-6.1 Terra Max on Codex Stack, then Bedrock, then Opus 5.5 High.",
             );
           }
           if (

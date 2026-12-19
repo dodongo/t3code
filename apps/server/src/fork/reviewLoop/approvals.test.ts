@@ -204,9 +204,9 @@ it.effect(
       yield* thread("ft", "ft-reviewer");
       yield* task("ft", "ft", "completed", report);
       const selection = {
-        instanceId: "pi",
-        model: "openai-codex/gpt-6.1-terra",
-        options: [{ id: "thinking", value: "max" }],
+        instanceId: "codex-stack",
+        model: "gpt-6.1-terra",
+        options: [{ id: "reasoningEffort", value: "max" }],
       };
       const run = (modelSelection = selection) =>
         JSON.stringify({ modelSelection, activeAttemptId: "ft-attempt" });
@@ -259,7 +259,7 @@ it.effect(
         expect(yield* check()).toMatchObject(noProof);
       }
       yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${report}) WHERE subagent_id='ft'`;
-      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run({ ...selection, options: [{ id: "thinking", value: "xhigh" }] })} WHERE run_id='ft-run'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run({ ...selection, options: [{ id: "reasoningEffort", value: "xhigh" }] })} WHERE run_id='ft-run'`;
       expect(yield* check()).toMatchObject(noProof);
       yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run()} WHERE run_id='ft-run'`;
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
@@ -267,13 +267,31 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: selection.model })}, status='failed' WHERE provider_turn_id='turn'`;
       expect(yield* check()).toMatchObject(noProof);
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET status='completed' WHERE provider_turn_id='turn'`;
-      const stack = {
-        instanceId: "codex-stack",
-        model: "gpt-6.1-terra",
-        options: [{ id: "reasoningEffort", value: "max" }],
+      const bedrock = {
+        instanceId: "pi",
+        model: "amazon-bedrock/us.openai.gpt-6.1-terra",
+        options: [{ id: "thinking", value: "max" }],
       };
-      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run(stack)} WHERE run_id='ft-run'`;
-      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: stack.model })} WHERE provider_turn_id='turn'`;
+      const fallback = (modelSelection: typeof selection, preference: number) =>
+        sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(${run(modelSelection)}, '$.profileLaunch.preference', ${preference}) WHERE run_id='ft-run'`;
+      yield* fallback(selection, 1);
+      expect(yield* check()).toMatchObject(noProof);
+      yield* fallback(selection, 0);
+      expect(yield* check()).toMatchObject([
+        { result: { approvedHeads: [head], approvedRecording: digest } },
+      ]);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: bedrock.model })} WHERE provider_turn_id='turn'`;
+      yield* fallback(bedrock, 0);
+      expect(yield* check()).toMatchObject(noProof);
+      for (const invalid of [
+        { ...bedrock, instanceId: "codex-stack" },
+        { ...bedrock, options: [{ id: "thinking", value: "xhigh" }] },
+        { ...bedrock, options: [...bedrock.options, { id: "thinking", value: "low" }] },
+      ]) {
+        yield* fallback(invalid, 1);
+        expect(yield* check()).toMatchObject(noProof);
+      }
+      yield* fallback(bedrock, 1);
       expect(yield* check()).toMatchObject([
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
@@ -285,18 +303,16 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: opus.model })} WHERE provider_turn_id='turn'`;
       yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run(opus)} WHERE run_id='ft-run'`;
       expect(yield* check()).toMatchObject(noProof);
-      const fallback = (modelSelection: typeof opus) =>
-        sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(${run(modelSelection)}, '$.profileLaunch.preference', 2) WHERE run_id='ft-run'`;
       for (const invalid of [
         { ...opus, instanceId: "pi" },
         { ...opus, options: [{ id: "effort", value: "low" }] },
         { ...opus, options: [...opus.options, { id: "effort", value: "low" }] },
         { ...opus, options: [{ id: "thinking", value: "high" }] },
       ]) {
-        yield* fallback(invalid);
+        yield* fallback(invalid, 2);
         expect(yield* check()).toMatchObject(noProof);
       }
-      yield* fallback(opus);
+      yield* fallback(opus, 2);
       expect(yield* check()).toMatchObject([
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
