@@ -1818,6 +1818,40 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["initialize", "thread/start"] as const)(
+    "classifies a confirmed process exit during %s as runtime setup failure",
+    (method) =>
+      Effect.gen(function* () {
+        const cause = new CodexError.CodexAppServerProcessExitedError({
+          code: 17,
+          stderr: "private process output",
+        });
+        const opening = openCodexHarness({
+          ensureThread: false,
+          ...(method === "initialize" ? { compatibility: () => Effect.undefined } : {}),
+          client: {
+            onRequest: (request, _params, _ctrl, fallback) =>
+              request === method ? Effect.fail(cause) : fallback(),
+          },
+        });
+        const failure =
+          method === "initialize"
+            ? yield* opening.pipe(Effect.flip)
+            : yield* (yield* opening).harness.ensureThread().pipe(Effect.flip);
+        assert.equal(
+          failure._tag,
+          method === "initialize"
+            ? "ProviderAdapterOpenSessionError"
+            : "ProviderAdapterEnsureThreadError",
+        );
+        assert.instanceOf(failure.cause, ProviderSetupError);
+        assert.equal(failure.cause.instanceId, CODEX_DEFAULT_INSTANCE_ID);
+        assert.equal(failure.cause.operation, "runtime");
+        assert.notInclude(failure.cause.detail, "private process output");
+        assert.strictEqual(failure.cause.cause, cause);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("refuses to open a session on a Codex version marked broken", () =>
     Effect.gen(function* () {
       const failure = yield* openCodexHarness({

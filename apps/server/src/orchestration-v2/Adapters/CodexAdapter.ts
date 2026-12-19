@@ -424,6 +424,7 @@ const CODEX_THREAD_IN_USE_MESSAGE =
   "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
 
 const isCodexAppServerRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
+const isCodexAppServerProcessExit = Schema.is(CodexErrors.CodexAppServerProcessExitedError);
 
 // Codex holds a per-thread writer lock for as long as a thread stays loaded in
 // any app-server sharing the same CODEX_HOME, and reports a conflict this way.
@@ -2404,6 +2405,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  const classifyStartupExit = (cause: unknown) =>
+    isCodexAppServerProcessExit(cause)
+      ? new ProviderSetupError({
+          instanceId: adapterOptions.instanceId,
+          operation: "runtime",
+          detail: "The Codex app-server process exited before startup completed.",
+          cause,
+        })
+      : cause;
+
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -10067,7 +10078,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : new ProviderAdapter.ProviderAdapterEnsureThreadError({
                       driver: CODEX_PROVIDER,
                       threadId: threadInput.threadId,
-                      cause,
+                      cause: classifyStartupExit(cause),
                     }),
               ),
             ),
@@ -11558,7 +11569,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               : new ProviderAdapter.ProviderAdapterOpenSessionError({
                   driver: CODEX_PROVIDER,
                   providerSessionId: input.providerSessionId,
-                  cause,
+                  cause: classifyStartupExit(cause),
                 }),
           ),
         ),
