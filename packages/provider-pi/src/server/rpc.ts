@@ -19,6 +19,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
 } from "@t3tools/shared/toolOutput";
 
+import { isMissingProviderExecutable } from "@t3tools/provider-core/server/errors";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { PI_T3_SESSION_CWD_STATUS_KEY } from "./mcpExtensionSource.ts";
 
@@ -298,11 +299,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
           new PiRpcError({
             operation: "spawn",
             cause,
-            ...(cause.reason._tag === "NotFound" &&
-            cause.reason.module === "ChildProcess" &&
-            cause.reason.method === "spawn"
-              ? { processUnavailable: true }
-              : {}),
+            ...(isMissingProviderExecutable(cause) ? { processUnavailable: true } : {}),
           }),
       ),
     );

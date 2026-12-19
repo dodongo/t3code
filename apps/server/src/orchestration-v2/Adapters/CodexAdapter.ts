@@ -190,6 +190,7 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { isMissingProviderExecutable } from "@t3tools/provider-core/server/errors";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import {
   makeProviderFailure,
@@ -2228,17 +2229,14 @@ export const openCodexAppServerClient: (
         new ProviderAdapter.ProviderAdapterOpenSessionError({
           driver: CODEX_PROVIDER,
           providerSessionId: input.providerSessionId,
-          cause:
-            cause.reason._tag === "NotFound" &&
-            cause.reason.module === "ChildProcess" &&
-            cause.reason.method === "spawn"
-              ? new ProviderSetupError({
-                  instanceId: input.instanceId,
-                  operation: "runtime",
-                  detail: "The Codex executable could not be found.",
-                  cause,
-                })
-              : cause,
+          cause: isMissingProviderExecutable(cause)
+            ? new ProviderSetupError({
+                instanceId: input.instanceId,
+                operation: "runtime",
+                detail: "The Codex executable could not be found.",
+                cause,
+              })
+            : cause,
         }),
     ),
   );
