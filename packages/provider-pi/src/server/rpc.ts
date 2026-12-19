@@ -24,6 +24,7 @@ import { PI_T3_SESSION_CWD_STATUS_KEY } from "./mcpExtensionSource.ts";
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
+  responseRefused: Schema.optional(Schema.Literal(true)),
   detail: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -135,6 +136,7 @@ const TERMINATION_GRACE = Duration.seconds(1);
 const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
 interface PendingPiRequest {
+  readonly command: unknown;
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
 }
 
@@ -378,6 +380,9 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               pending.deferred,
               new PiRpcError({
                 operation: String(record["command"] ?? "request"),
+                ...(record["success"] === false && record["command"] === pending.command
+                  ? { responseRefused: true }
+                  : {}),
                 detail: summarizePiError(record["error"]),
                 ...(record["error"] === undefined ? {} : { cause: record["error"] }),
               }),
@@ -527,7 +532,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     }
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
-    transport.pendingRequests.set(id, { deferred });
+    transport.pendingRequests.set(id, { deferred, command: record["type"] });
     const response = Effect.raceFirst(
       Deferred.await(deferred),
       Deferred.await(transport.down),
