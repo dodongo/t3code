@@ -3071,17 +3071,17 @@ describe("AcpAdapter", () => {
 
       const live = yield* openAcpHarness({
         runtime: {
-          onPrompt: Effect.fn("longEcho.onPrompt")(function* (_p, _o, ctrl) {
+          onPrompt: Effect.fn("longEcho.onPrompt")(function* (payload, _o, ctrl) {
             yield* emit(ctrl, {
               sessionUpdate: "user_message",
               messageId: "user-1",
-              content: [{ type: "text", text: `${envelope}${runtimeBlock}` }],
+              content: [{ type: "text", text: promptText(payload) }],
             });
             return END_TURN;
           }),
         },
       });
-      yield* live.thread.turn("go");
+      yield* live.thread.turn(prompt);
       const echoed = live.items().filter((i) => i.type === "user_message");
       assert.isAbove(echoed.length, 0);
       assert.isTrue(echoed.every((i) => i.text === prompt.slice(0, 65_536)));
