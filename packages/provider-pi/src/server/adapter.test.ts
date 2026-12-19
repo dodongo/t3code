@@ -8,6 +8,7 @@ import {
   NodeId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderSetupError,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -7507,6 +7508,62 @@ describe("PiRpc early process exit", () => {
       getInputFd: () => Sink.drain,
       getOutputFd: () => Stream.empty,
     });
+
+  it.effect.each(["NotFound", "PermissionDenied", "discover", "verify", "prepare"] as const)(
+    "reports only confirmed Pi startup failures as runtime outages: %s",
+    (when) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const spawner = ChildProcessSpawner.make(() =>
+          when === "NotFound" || when === "PermissionDenied"
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: when,
+                  module: "ChildProcessSpawner",
+                  method: "spawn",
+                }),
+              )
+            : Effect.succeed(
+                makeHandle({
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                  stderr: Stream.empty,
+                }),
+              ),
+        );
+        const adapter = yield* makeAdapter(
+          { ...fake, spawner },
+          "",
+          undefined,
+          undefined,
+          undefined,
+          when === "discover" ? "pi" : "pi-agent-stack",
+        );
+        const selection = {
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("acme/model-a"),
+          runtimePolicy:
+            when === "verify" || when === "discover"
+              ? { ...runtimePolicy, deniedSkills: ["private"] }
+              : runtimePolicy,
+        };
+        const open = adapter.openSession(selection);
+        const failure =
+          when === "prepare"
+            ? yield* (yield* open)
+                .ensureThread({ ...selection, prepareModel: true })
+                .pipe(Effect.flip)
+            : yield* open.pipe(Effect.flip);
+        const reason = "cause" in failure ? failure.cause : undefined;
+        if (when === "PermissionDenied") {
+          assert.notInstanceOf(reason, ProviderSetupError);
+          return;
+        }
+        assert.instanceOf(reason, ProviderSetupError);
+        assert.equal(reason.operation, "runtime");
+        assert.equal(reason.instanceId, PI_INSTANCE_ID);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
 
   it.effect("reports a nonzero exit code instead of an unexplained stdout close", () =>
     Effect.gen(function* () {

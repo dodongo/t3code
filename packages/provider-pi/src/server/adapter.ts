@@ -92,7 +92,7 @@ import {
   piRecordNumber as recordNumber,
   piRecordString as recordString,
   type PiRpcConnection,
-  type PiRpcError,
+  PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
 import {
@@ -142,6 +142,7 @@ const isAppResult = Schema.is(
   }),
 );
 const isAppResource = Schema.is(Schema.Struct({ contents: Schema.Array(Schema.Unknown) }));
+const isPiRpcError = Schema.is(PiRpcError);
 const isPiCommandsInventory = Schema.is(
   Schema.Struct({
     commands: Schema.Array(
@@ -469,6 +470,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests } = options;
 
+  const runtimeIssue = (cause: unknown) =>
+    isPiRpcError(cause) && cause.processUnavailable
+      ? new ProviderSetupError({
+          instanceId: options.instanceId,
+          operation: "runtime",
+          detail: cause.message,
+          cause,
+        })
+      : undefined;
+  const skillQueryError = (operation: "discover" | "verify", cause: Error) =>
+    new ProviderAdapter.ProviderAdapterProtocolError({
+      driver: PI_PROVIDER,
+      detail: `Could not ${operation} Pi skills for the deny list: ${cause.message}`,
+      cause: runtimeIssue(cause),
+    });
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
       driver: PI_PROVIDER,
@@ -531,11 +547,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (deniedNames.size === 0) return;
         const inventory = yield* connection
           .request({ type: "get_commands" }, PI_REQUEST_TIMEOUT_MS)
-          .pipe(
-            Effect.mapError((cause) =>
-              protocolError(`Could not verify Pi skills for the deny list: ${cause.message}`),
-            ),
-          );
+          .pipe(Effect.mapError((cause) => skillQueryError("verify", cause)));
         const { skills, commands } = yield* parseSkillInventory(inventory, "verify");
         const denied = skills.find((skill) => deniedNames.has(skill.name));
         if (denied !== undefined) {
@@ -575,9 +587,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           PI_REQUEST_TIMEOUT_MS,
         ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.mapError((cause) =>
-            protocolError(`Could not discover Pi skills for the deny list: ${cause.message}`),
-          ),
+          Effect.mapError((cause) => skillQueryError("discover", cause)),
         );
         const { skills } = yield* parseSkillInventory(commands, "discover");
         const allowedPaths: string[] = [];
@@ -728,7 +738,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             : new ProviderAdapter.ProviderAdapterOpenSessionError({
                 driver: PI_PROVIDER,
                 providerSessionId: input.providerSessionId,
-                cause,
+                cause: runtimeIssue(cause) ?? cause,
               }),
         ),
       );
@@ -4705,7 +4715,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 : new ProviderAdapter.ProviderAdapterEnsureThreadError({
                     driver: PI_PROVIDER,
                     threadId: threadInput.threadId,
-                    cause,
+                    cause: runtimeIssue(cause) ?? cause,
                     ...(threadInput.prepareModel &&
                     cause._tag === "PiRpcError" &&
                     cause.responseRefused &&

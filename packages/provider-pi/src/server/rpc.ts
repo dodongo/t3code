@@ -25,6 +25,7 @@ import { PI_T3_SESSION_CWD_STATUS_KEY } from "./mcpExtensionSource.ts";
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
   responseRefused: Schema.optional(Schema.Literal(true)),
+  processUnavailable: Schema.optional(Schema.Literal(true)),
   detail: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -291,7 +292,16 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         stdin: { stream: "pipe", endOnDone: false },
       }),
     )
-    .pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new PiRpcError({
+            operation: "spawn",
+            cause,
+            ...(cause.reason._tag === "NotFound" ? { processUnavailable: true } : {}),
+          }),
+      ),
+    );
 
   let childExited = false;
   let diagnosingStdoutClose = false;
@@ -472,6 +482,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         return yield* failConnection(
           new PiRpcError({
             operation: "read",
+            ...(Option.isSome(maybeExitCode) ? { processUnavailable: true } : {}),
             detail: describePiStdoutClosure(
               Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
             ),

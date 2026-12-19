@@ -76,6 +76,20 @@ const app = { type: "t3_mcp_app" };
 const state = { type: "get_state" };
 
 describe("makePiRpcConnection", () => {
+  it.live("distinguishes a provider exit during setup from an unanswered request", () =>
+    Effect.gen(function* () {
+      const connection = yield* makePiRpcConnection({
+        command: process.execPath,
+        args: ["-e", "process.stdin.once('data', () => process.exit(1))"],
+        cwd: undefined,
+        env: {},
+      });
+      const failure = yield* failedRequest(connection, state, 5000);
+      if (failure._tag !== "PiRpcError") return assert.fail(failure.message);
+      assert.equal(failure.processUnavailable, true);
+      assert.equal(failure.detail, "pi process exited with code 1");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
   it.live("matches concurrent fd3 requests to fd4 replies while Pi uses stdin and stdout", () =>
     Effect.gen(function* () {
       const connection = yield* launch();
