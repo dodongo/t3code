@@ -205,6 +205,17 @@ export const resolveCodexStackProfile = (
   };
 };
 
+/**
+ * The `CODEX_AGENT_STACK_SESSION_ID` a Codex Stack thread runs with, or undefined when its id
+ * cannot name one.
+ */
+export const codexStackSessionId = (threadId: string): string | undefined =>
+  /^(?:mcp|thread):[\w.:%!~*'()-]+$/.test(threadId)
+    ? `t3-${Hex.encode(sha256(new TextEncoder().encode(threadId)))}`
+    : /^(?!(?:\.{1,2}|slow-commands|t3-[a-f0-9]{64})$)[\w.-]{1,160}$/i.test(threadId)
+      ? threadId
+      : undefined;
+
 export const makeCodexStack = Path.Path.pipe(
   Effect.provide(Path.layer),
   Effect.map((path) => (options: CodexStackOptions) => {
@@ -223,7 +234,7 @@ export const makeCodexStack = Path.Path.pipe(
     ) => {
       const { threadId, runtimePolicy: policy, mcpSession: session } = input;
       const tools = session?.tools;
-      const structuredId = threadId !== null && /^(?:mcp|thread):[\w.:%!~*'()-]+$/.test(threadId);
+      const stackSessionId = threadId === null ? undefined : codexStackSessionId(threadId);
       const scopedRole = codexStackRoleEnvironment(
         policy?.delegationProfile,
         policy?.profileEnvironment,
@@ -249,8 +260,7 @@ export const makeCodexStack = Path.Path.pipe(
         profile !== undefined &&
         !options.environment.T3CODE_CODEX_LAUNCH_ARGS?.trim() &&
         threadId !== null &&
-        (structuredId ||
-          /^(?!(?:\.{1,2}|slow-commands|t3-[a-f0-9]{64})$)[\w.-]{1,160}$/i.test(threadId)) &&
+        stackSessionId !== undefined &&
         session?.threadId === threadId &&
         session.providerInstanceId === options.instanceId &&
         /^Bearer \S+$/i.test(session.authorizationHeader) &&
@@ -278,9 +288,7 @@ export const makeCodexStack = Path.Path.pipe(
             ...scopedRole,
             HOME: profile.home,
             XDG_STATE_HOME: profile.stateHome,
-            [sessionVariable]: structuredId
-              ? `t3-${Hex.encode(sha256(new TextEncoder().encode(threadId)))}`
-              : threadId,
+            [sessionVariable]: stackSessionId,
             T3CODE_THREAD_ID: threadId,
             T3_CODEMODE_BACKGROUND: "automatic",
             T3_MCP_URL: session.endpoint,

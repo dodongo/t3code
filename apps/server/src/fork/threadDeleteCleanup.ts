@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 
 import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { codexStackSessionId } from "./codexStack.ts";
 
 const sessionIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -28,8 +29,9 @@ export type DeletedThreadStore = Pick<ProjectionStoreV2Shape, "getThreadRecords"
 
 /**
  * Removes the folders that the `threadDeleteFolders` setting names for a deleted thread's provider
- * sessions. It skips a folder that is a symbolic link and logs failures instead of failing, so the
- * purge that follows still runs. Storage cleanup owns the thread's scratch folder and worktree.
+ * sessions, including the Codex Stack session named after the thread. It skips a folder that is a
+ * symbolic link and logs failures instead of failing, so the purge that follows still runs.
+ * Storage cleanup owns the thread's scratch folder and worktree.
  */
 export const makeDeletedThreadFiles = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -57,7 +59,9 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
       const sessionIds = new Set(
         providerThreads.flatMap((providerThread) => {
           const id =
-            providerThread.nativeThreadRef && providerSessionId(providerThread.nativeThreadRef);
+            providerThread.providerInstanceId === "codex-stack"
+              ? codexStackSessionId(threadId)
+              : providerThread.nativeThreadRef && providerSessionId(providerThread.nativeThreadRef);
           return id ? [id] : [];
         }),
       );

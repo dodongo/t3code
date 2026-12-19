@@ -25,6 +25,7 @@ import {
 const threadId = ThreadId.make("thread:deleted");
 const claudeId = "ba6966d5-754e-4bec-8682-d94f9e870702";
 const piId = "01a28f79-cebf-70ba-ab5a-d3acddb92c6a";
+const structuredStackId = "t3-ad30602e4238e8375d531b81839eba96d8c911e4ca7c95ae55a161a9bd002c19";
 const ref = (driver: string, nativeId: string | null) =>
   ({ driver: ProviderDriverKind.make(driver), nativeId }) as OrchestrationV2ProviderRef;
 const refs = [
@@ -33,10 +34,16 @@ const refs = [
   ref("codex", "codex-thread"),
 ];
 
-const store = (threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>): DeletedThreadStore => ({
+const store = (
+  threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>,
+  providerInstanceId = "codex",
+): DeletedThreadStore => ({
   getThreadRecords: (() =>
     Effect.succeed({
-      providerThreads: threadRefs.map((nativeThreadRef) => ({ nativeThreadRef })),
+      providerThreads: threadRefs.map((nativeThreadRef) => ({
+        providerInstanceId: nativeThreadRef.driver === "codex" ? providerInstanceId : "other",
+        nativeThreadRef,
+      })),
     })) as never,
 });
 
@@ -54,8 +61,12 @@ const setup = Effect.gen(function* () {
       .pipe(Effect.andThen(fs.writeFileString(path.join(target, "notes.md"), "notes")));
   yield* folder(home);
   const cleanup = yield* makeDeletedThreadFiles;
-  const run = (threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>) =>
-    cleanup(threadId, store(threadRefs)).pipe(
+  const run = (
+    threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>,
+    providerInstanceId?: string,
+    deletedThreadId = threadId,
+  ) =>
+    cleanup(deletedThreadId, store(threadRefs, providerInstanceId)).pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
     );
   return { fs, path, home, folder, run };
@@ -69,7 +80,7 @@ describe("deleted thread files", () => {
     scoped(
       Effect.gen(function* () {
         const { fs, path, home, folder, run } = yield* setup;
-        for (const id of [claudeId, piId, "codex-thread"])
+        for (const id of [claudeId, piId, "codex-thread", structuredStackId])
           yield* folder(path.join(home, "tmp", id));
 
         yield* run(refs);
@@ -77,7 +88,26 @@ describe("deleted thread files", () => {
         expect(yield* fs.exists(path.join(home, "tmp", claudeId))).toBe(false);
         expect(yield* fs.exists(path.join(home, "tmp", piId))).toBe(false);
         expect(yield* fs.exists(path.join(home, "tmp", "codex-thread", "notes.md"))).toBe(true);
+        expect(yield* fs.exists(path.join(home, "tmp", structuredStackId, "notes.md"))).toBe(true);
         expect(yield* fs.exists(path.join(home, "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("removes the Codex Stack session folder named after the thread", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run } = yield* setup;
+        const plainId = ThreadId.make("plain-stack-thread");
+        for (const id of [structuredStackId, plainId, "codex-thread"])
+          yield* folder(path.join(home, "tmp", id));
+
+        yield* run([ref("codex", "codex-thread")], "codex-stack");
+        yield* run([ref("codex", "codex-thread")], "codex-stack", plainId);
+
+        expect(yield* fs.exists(path.join(home, "tmp", structuredStackId))).toBe(false);
+        expect(yield* fs.exists(path.join(home, "tmp", plainId))).toBe(false);
+        expect(yield* fs.exists(path.join(home, "tmp", "codex-thread", "notes.md"))).toBe(true);
       }),
     ),
   );
