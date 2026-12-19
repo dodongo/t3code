@@ -134,6 +134,7 @@ describe("threadDeleteFolders setting", () => {
       "~/tmp/{sessionId}/..",
       "~/tmp/{sessionId}/artifacts",
       "~/tmp/x{sessionId}",
+      "~/tmp/{sessionId}/{sessionId}",
     ])
       expect(decodes(template)).toBe(false);
   });
