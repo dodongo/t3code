@@ -311,6 +311,152 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("counts a Codex subscription once across Pi hosts and Codex Stack without moving redemption", () => {
+    const primary = { ...window, id: "primary", usedPercent: 75 };
+    const pi = provider({
+      instanceId: ProviderInstanceId.make("pi"),
+      driver: ProviderDriverKind.make("pi"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        credentialFingerprint: "5526b1199d78c78ee93216309be42a14",
+        windows: [{ ...primary, label: "Codex Session", providerIds: ["openai-codex"] }],
+      },
+    });
+    const native = provider({
+      instanceId: ProviderInstanceId.make("codex-stack"),
+      auth: {
+        status: "authenticated",
+        email: "Test@Example.com",
+        workspaceId: "mock-account-unique",
+        label: "ChatGPT Plus Subscription",
+      },
+      usageLimits: {
+        checkedAt,
+        resetCredits: { availableCount: 2 },
+        windows: [
+          { ...primary, usedPercent: 60 },
+          { ...weekly, id: "secondary", usedPercent: 10 },
+          { id: "individual", label: "Monthly credit limit", kind: "monthly", usedPercent: 12 },
+        ],
+      },
+    });
+    const desktop = EnvironmentId.make("desktop");
+    const mobile = EnvironmentId.make("laptop");
+    const reports = (codex: ServerProvider, mirror = pi) =>
+      new Map([
+        [mobile, { ...laptop, serverConfig: { providers: [mirror] } }],
+        [
+          desktop,
+          {
+            entry: { target: { label: "Desktop" } },
+            serverConfig: { providers: [codex, mirror] },
+          },
+        ],
+      ]);
+    for (const input of [reports(native), new Map([...reports(native)].reverse())]) {
+      const accounts = collectLimitAccounts(input);
+      expect(accounts).toHaveLength(1);
+      expect(accounts[0]).toMatchObject({
+        key: "desktop:codex-stack",
+        driver: "codex",
+        plan: native.auth.label,
+        redeem: { environmentId: desktop, input: { instanceId: "codex-stack" } },
+        limits: {
+          checkedAt: pi.usageLimits!.checkedAt,
+          resetCredits: native.usageLimits!.resetCredits,
+          windows: [primary, ...native.usageLimits!.windows.slice(1)],
+        },
+      });
+      expect(accounts[0]?.environments.map((env) => env.environmentId).sort()).toEqual([
+        desktop,
+        mobile,
+      ]);
+      const [session] = collectLimitPools(accounts, now)[0]!.windows;
+      expect(session).toMatchObject({ remainingPercent: 25, resets: [{ restoresPercent: 75 }] });
+      expect(session?.members).toHaveLength(1);
+      expect(session?.members[0]?.window.providerIds).toBeUndefined();
+    }
+    const fresh = {
+      ...native,
+      usageLimits: { ...native.usageLimits!, checkedAt: "2026-09-03T11:50:00.000Z" },
+    };
+    expect(collectLimitAccounts(reports(fresh))[0]?.limits).toEqual(fresh.usageLimits);
+    for (const auth of [
+      { ...native.auth, workspaceId: "other" },
+      { ...native.auth, email: "other@example.com" },
+      { ...native.auth, workspaceId: undefined },
+    ]) {
+      expect(collectLimitAccounts(reports({ ...native, auth }))).toHaveLength(2);
+    }
+    const unrelated = {
+      ...pi,
+      usageLimits: {
+        ...pi.usageLimits!,
+        windows: [{ ...primary, providerIds: ["amazon-bedrock"] }],
+      },
+    };
+    expect(collectLimitAccounts(reports(native, unrelated))).toHaveLength(2);
+    const mixed = {
+      ...pi,
+      usageLimits: {
+        ...pi.usageLimits!,
+        windows: [...pi.usageLimits!.windows, ...unrelated.usageLimits.windows],
+      },
+    };
+    const split = collectLimitAccounts(reports(native, mixed));
+    expect(split.find((account) => account.driver === "pi")?.limits.windows).toEqual(
+      unrelated.usageLimits.windows,
+    );
+    expect(split.find((account) => account.driver === "codex")?.limits.windows[0]).toEqual(primary);
+    expect(
+      collectLimitAccounts(
+        reports(native, {
+          ...pi,
+          usageLimits: { ...pi.usageLimits!, credentialFingerprint: undefined },
+        }),
+      ),
+    ).toHaveLength(3);
+    const [hub] = collectLimitAccounts(
+      new Map([
+        [
+          desktop,
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [pi],
+              usageLimitSources: [
+                {
+                  ...source,
+                  accounts: [
+                    {
+                      id: "one",
+                      driver: native.driver,
+                      email: native.auth.email,
+                      workspaceId: native.auth.workspaceId,
+                      usageLimits: {
+                        checkedAt,
+                        windows: native.usageLimits!.windows.slice(1),
+                        resetCredits: { availableCount: 1, nextCreditId: "reset" },
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(hub?.redeem).toEqual({
+      environmentId: desktop,
+      input: { sourceId: source.id, accountId: "one", creditId: "reset" },
+    });
+    expect(hub?.limits.windows).toContainEqual(primary);
+    expect(
+      collectLimitAccounts(reports({ ...native, enabled: false })).map((a) => a.driver),
+    ).toEqual(["pi"]);
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),

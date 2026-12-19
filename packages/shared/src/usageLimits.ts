@@ -18,7 +18,9 @@ import {
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 
+import { sha256 } from "@noble/hashes/sha2";
 import * as DateTime from "effect/DateTime";
+import * as Hex from "effect/encoding/Hex";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
@@ -416,12 +418,27 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
+function combinedEnvironments(previous: LimitAccount, next: LimitAccount) {
+  return [
+    ...previous.environments,
+    ...next.environments.filter(
+      (candidate) =>
+        !previous.environments.some((seen) => seen.environmentId === candidate.environmentId),
+    ),
+  ];
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const merge = (key: string, next: LimitAccount) => {
+  const subscriptions = new Map<string, string>();
+  const merge = (key: string, workspaceId: string | undefined, next: LimitAccount) => {
+    if (next.driver === "codex" && next.email?.trim() && workspaceId?.trim()) {
+      const identity = `codex-subscription\0${next.email.trim().toLowerCase()}\0${workspaceId.trim()}`;
+      subscriptions.set(Hex.encode(sha256(identity).subarray(0, 16)), key);
+    }
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -453,13 +470,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       return;
     }
     const fresher = Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
-    const environments = [
-      ...previous.environments,
-      ...next.environments.filter(
-        (candidate) =>
-          !previous.environments.some((seen) => seen.environmentId === candidate.environmentId),
-      ),
-    ];
+    const environments = combinedEnvironments(previous, next);
     const winner = fresher ? next : previous;
     const creditSource = creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
@@ -494,7 +505,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
+      const key = nativeRowKey(resolveKey, environmentId, provider);
+      merge(key, provider.auth.workspaceId, {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
@@ -520,7 +532,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
+        const rowKey = hubRowKey(resolveKey, environmentId, source, account);
+        merge(rowKey, account.workspaceId, {
           key,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
@@ -543,6 +556,54 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         });
       }
     }
+  }
+  for (const [key, pi] of accounts) {
+    if (pi.driver !== "pi" || !pi.limits.credentialFingerprint) continue;
+    const subscription = subscriptions.get(pi.limits.credentialFingerprint);
+    if (!subscription) continue;
+    const codex = accounts.get(subscription)!;
+    const newer = Date.parse(pi.limits.checkedAt) > Date.parse(codex.limits.checkedAt);
+    const windows = [...codex.limits.windows];
+    const separate: ServerProviderUsageWindow[] = [];
+    for (const window of pi.limits.windows) {
+      if (
+        (window.id !== "primary" && window.id !== "secondary") ||
+        window.providerIds?.length !== 1 ||
+        window.providerIds[0] !== "openai-codex" ||
+        window.modelIds
+      ) {
+        separate.push(window);
+        continue;
+      }
+      const index = windows.findIndex(
+        (native) =>
+          native.kind === window.kind &&
+          (native.id === "primary" || native.id === "secondary") &&
+          !native.modelIds &&
+          !native.providerIds,
+      );
+      const { providerIds: _, ...reading } = window;
+      const native = windows[index];
+      if (native) {
+        if (newer) windows[index] = { ...reading, id: native.id, label: native.label };
+      } else if (windows.some((other) => other.id === window.id)) {
+        separate.push(window);
+      } else {
+        windows.push({ ...reading, label: window.label.replace(/^Codex /, "") });
+      }
+    }
+    if (separate.length === pi.limits.windows.length) continue;
+    accounts.set(subscription, {
+      ...codex,
+      environments: combinedEnvironments(codex, pi),
+      limits: {
+        ...codex.limits,
+        checkedAt: newer ? pi.limits.checkedAt : codex.limits.checkedAt,
+        windows,
+      },
+    });
+    if (separate.length === 0) accounts.delete(key);
+    else accounts.set(key, { ...pi, limits: { ...pi.limits, windows: separate } });
   }
   return [...accounts.values()];
 }
