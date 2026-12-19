@@ -45,6 +45,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -72,7 +74,12 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  CodexAppServerClientFactory,
+  layerAppServerClientFactory,
+} from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -655,6 +662,8 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly clientFactory?: CodexAdapter.CodexAdapterOptions["clientFactory"];
+    readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -690,7 +699,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     instanceId: options.runtime?.instanceId ?? CODEX_DEFAULT_INSTANCE_ID,
     settings: options.runtime?.settings ?? DEFAULT_CODEX_SETTINGS,
     environment: options.runtime?.environment ?? {},
-    clientFactory: {
+    clientFactory: options.clientFactory ?? {
       open: () =>
         Effect.succeed(
           options.windowsShellThreads === undefined
@@ -698,6 +707,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
             : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
         ),
     },
+    ...(options.resolveRuntime === undefined ? {} : { resolveRuntime: options.resolveRuntime }),
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
@@ -1599,6 +1609,95 @@ describe("CodexAdapter Stack lifecycle", () => {
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  const openStackWithSpawnFailure = Effect.fnUntraced(function* (
+    cause: PlatformError.PlatformError,
+  ) {
+    const instanceId = ProviderInstanceId.make("codex-stack");
+    const spawner = ChildProcessSpawner.make((command) => {
+      assert.equal(command._tag, "StandardCommand");
+      if (command._tag === "StandardCommand") assert.equal(command.command, "codex");
+      return Effect.fail(cause);
+    });
+    const clientFactory = yield* CodexAppServerClientFactory.pipe(
+      Effect.provide(layerAppServerClientFactory),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
+      Effect.provide(PortScanner.layerTest),
+    );
+
+    return yield* openCodexHarness({
+      scenario: "stack-spawn-failure",
+      runtime: {
+        instanceId,
+        settings: { ...DEFAULT_CODEX_SETTINGS, binaryPath: "codex" },
+        environment: {},
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, instanceId },
+      },
+      clientFactory,
+      ensureThread: false,
+    }).pipe(Effect.flip);
+  });
+
+  it.effect("reports a missing Codex executable as a runtime setup failure", () =>
+    Effect.gen(function* () {
+      const cause = PlatformError.systemError({
+        _tag: "NotFound",
+        module: "ChildProcess",
+        method: "spawn",
+      });
+      const failure = yield* openStackWithSpawnFailure(cause);
+
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.equal(failure.providerSessionId, "provider-session-stack-spawn-failure");
+      assert.instanceOf(failure.cause, ProviderSetupError);
+      assert.equal(failure.cause.instanceId, "codex-stack");
+      assert.equal(failure.cause.operation, "runtime");
+      assert.equal(failure.cause.detail, "The Codex executable could not be found.");
+      assert.strictEqual(failure.cause.cause, cause);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("preserves the original runtime resolution failure as the direct cause", () =>
+    Effect.gen(function* () {
+      const cause = new ProviderSetupError({
+        instanceId: CODEX_DEFAULT_INSTANCE_ID,
+        operation: "runtime",
+        detail: "The Codex runtime is unavailable.",
+      });
+      const failure = yield* openCodexHarness({
+        scenario: "runtime-resolution-failure",
+        resolveRuntime: Effect.fail(cause),
+        ensureThread: false,
+      }).pipe(Effect.flip);
+
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.strictEqual(failure.cause, cause);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    PlatformError.badArgument({ module: "ChildProcess", method: "spawn" }),
+    PlatformError.systemError({ _tag: "TimedOut", module: "ChildProcess", method: "spawn" }),
+    PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "ChildProcess",
+      method: "spawn",
+    }),
+    PlatformError.systemError({ _tag: "Unknown", module: "ChildProcess", method: "spawn" }),
+    PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method: "access" }),
+  ])("does not classify %s as a runtime setup failure", (cause) =>
+    Effect.gen(function* () {
+      const failure = yield* openStackWithSpawnFailure(cause);
+
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.instanceOf(failure.cause, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.strictEqual(failure.cause.cause, cause);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports pending Codemode work only for the owning Codex thread", () =>
     Effect.gen(function* () {
       const owner = ThreadId.make("thread-codemode-test");

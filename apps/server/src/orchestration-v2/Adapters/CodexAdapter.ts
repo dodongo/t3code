@@ -823,6 +823,7 @@ type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const isEnsureThreadError = Schema.is(ProviderAdapter.ProviderAdapterEnsureThreadError);
 const isProviderMcpSignInError = Schema.is(ProviderMcpSignInError);
+const isProviderSetupError = Schema.is(ProviderSetupError);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
@@ -2227,7 +2228,17 @@ export const openCodexAppServerClient: (
         new ProviderAdapter.ProviderAdapterOpenSessionError({
           driver: CODEX_PROVIDER,
           providerSessionId: input.providerSessionId,
-          cause,
+          cause:
+            cause.reason._tag === "NotFound" &&
+            cause.reason.module === "ChildProcess" &&
+            cause.reason.method === "spawn"
+              ? new ProviderSetupError({
+                  instanceId: input.instanceId,
+                  operation: "runtime",
+                  detail: "The Codex executable could not be found.",
+                  cause,
+                })
+              : cause,
         }),
     ),
   );
@@ -11543,13 +11554,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            cause._tag === "ProviderAdapterOpenSessionError" && isProviderSetupError(cause.cause)
+              ? cause
+              : new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
           ),
         ),
     ),
