@@ -170,10 +170,10 @@ const McpAppAllowedServers = Schema.Array(TrimmedNonEmptyString).check(Schema.is
 });
 
 const ThreadDeleteFolders = Schema.Array(
-  TrimmedNonEmptyString.check(Schema.isPattern(/^(?:~\/|\/).*\{sessionId\}/)),
+  TrimmedNonEmptyString.check(Schema.isPattern(/^~?\/(?:.*\/)?\{sessionId\}$/)),
 ).annotate({
   description:
-    "Folders to remove with a deleted thread. Each path starts with / or ~/ and contains {sessionId}, which becomes the provider session id.",
+    "Folders to remove with a deleted thread. Each path starts with / or ~/ and ends with the folder {sessionId}, which becomes the provider session id.",
 });
 
 export const forkServerSettingsFields = {
