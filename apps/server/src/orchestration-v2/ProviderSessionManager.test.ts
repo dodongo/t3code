@@ -3926,7 +3926,7 @@ it.effect(
             runtimePolicy: {
               ...runtimePolicy,
               delegationProfile: "coworker",
-              environment: { GIT_REPO_DELEGATE: "1" },
+              profileEnvironment: { GIT_REPO_DELEGATE: "1" },
             },
           })
           .pipe(Effect.flip);

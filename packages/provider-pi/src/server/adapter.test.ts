@@ -798,7 +798,7 @@ describe("PiAdapter", () => {
           ...runtimePolicy,
           cwd,
           deniedSkills: ["private:denied"],
-          environment: {
+          profileEnvironment: {
             PI_SUBAGENT_PROFILE: "coworker",
             PI_SUBAGENT_DENIED_SKILLS: '["role:denied"]',
             T3CODE_THREAD_ID: "spoofed",
@@ -852,7 +852,7 @@ describe("PiAdapter", () => {
         assert.equal(fake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
         assert.equal(
           fake.lastSpawn().env.PI_SUBAGENT_DENIED_SKILLS,
-          policy.environment.PI_SUBAGENT_DENIED_SKILLS,
+          policy.profileEnvironment.PI_SUBAGENT_DENIED_SKILLS,
         );
         assert.equal(fake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
         const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
@@ -876,7 +876,7 @@ describe("PiAdapter", () => {
         assert.equal(forkFake.lastSpawn().env.PI_SUBAGENT_PROFILE, "coworker");
         assert.equal(
           forkFake.lastSpawn().env.PI_SUBAGENT_DENIED_SKILLS,
-          policy.environment.PI_SUBAGENT_DENIED_SKILLS,
+          policy.profileEnvironment.PI_SUBAGENT_DENIED_SKILLS,
         );
         assert.equal(forkFake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
         assert.equal(
@@ -6315,7 +6315,7 @@ describe("PiAdapter", () => {
         const enabled = yield* Ref.make(true);
         const policy = {
           ...runtimePolicy,
-          environment: { OPENAI_API_KEY: "profile-only", T3CODE_THREAD_ID: "spoofed" },
+          profileEnvironment: { OPENAI_API_KEY: "profile-only", T3CODE_THREAD_ID: "spoofed" },
         };
         const { runtime, takeEvent } = yield* openRuntime(
           fake,

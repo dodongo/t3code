@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
+
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
@@ -40,6 +43,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -72,7 +76,7 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   deniedSkills: Schema.optional(OrchestrationV2DeniedSkills),
   delegationProfile: OrchestrationV2AppThread.fields.delegationProfile,
   /** The delegation profile's variables, set over the provider instance's environment. */
-  environment: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  profileEnvironment: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   instructions: Schema.optional(Schema.String),
   mainOrchestrator: Schema.optionalKey(Schema.Literal(true)),
   approvalPolicy: Schema.optional(Schema.Unknown),
@@ -83,8 +87,45 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /**
+   * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
+   * login Settings chose for its repository. Secret until the adapter hands them to a process.
+   */
+  environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
+
+/** The policy's workspace and profile variables as plain values, for a process's environment. */
+export function runtimePolicyEnvironment(
+  policy:
+    | Pick<ProviderAdapterRuntimePolicy, "environment" | "profileEnvironment">
+    | null
+    | undefined,
+): Record<string, string> {
+  return {
+    ...Object.fromEntries(
+      Object.entries(policy?.environment ?? {}).map(([name, value]) => [
+        name,
+        Redacted.value(value),
+      ]),
+    ),
+    ...policy?.profileEnvironment,
+  };
+}
+
+/** Tells processes started with different process variables apart, without holding a secret. */
+export function runtimePolicyEnvironmentKey(
+  policy:
+    | Pick<ProviderAdapterRuntimePolicy, "environment" | "profileEnvironment">
+    | null
+    | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(runtimePolicyEnvironment(policy))
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => [name, NodeCrypto.createHash("sha256").update(value).digest("hex")]),
+  );
+}
 
 export const ProviderAdapterTurnMessage = Schema.Struct({
   messageId: MessageId,
@@ -971,6 +1012,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly discardPreparedCompaction?: (
     prepared: ProviderAdapterPreparedCompaction,
   ) => Effect.Effect<void>;
+  /**
+   * Compaction retains user input verbatim, so delegated results and other threads' messages
+   * arrive as references the agent reads with a tool.
+   */
+  readonly prefersMessageReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (

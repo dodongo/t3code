@@ -493,6 +493,8 @@ function providerThreadLoadKey(input: {
     providerThread: providerThreadRuntimeKey(input.providerThread),
     modelSelection: modelSelection ?? null,
     runtimePolicy: input.runtimePolicy ?? null,
+    // Redacted values serialize as a placeholder, so a changed token needs its own digest.
+    environment: ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy),
   });
 }
 
@@ -4023,7 +4025,7 @@ export const layerWithOptions = (
                 instanceId: input.modelSelection.instanceId,
                 expectedDriver: input.expectedDriver,
               };
-              if (input.runtimePolicy.environment !== undefined) {
+              if (input.runtimePolicy.profileEnvironment !== undefined) {
                 const adapter = yield* lookupAdapter(target);
                 if (adapter.supportsSessionEnvironment !== true) {
                   return yield* new ProviderSessionOpenError({

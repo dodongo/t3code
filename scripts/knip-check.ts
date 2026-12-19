@@ -52,6 +52,7 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-gitlab",
   "packages/source-control-tanstack-source",
   "packages/source-control-testing",
+  "packages/terminal-ghostty",
 ];
 
 const UNCHECKED_EXPORT_WORKSPACES = [

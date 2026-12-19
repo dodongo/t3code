@@ -2592,20 +2592,22 @@ export function claudeQueryEnvironment(
   appThread: Pick<OrchestrationV2AppThread, "lineage">,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
   resume = false,
-  profileEnvironment?: ProviderAdapter.ProviderAdapterRuntimePolicy["environment"],
+  profileEnvironment?: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
+  const { T3_PI_SKILL_POLICY: _inheritedSkillPolicy, ...threadEnvironment } = {
+    ...environment,
+    ...profileEnvironment,
+  };
   const promptCacheTtl =
     appThread.lineage.relationshipToParent === "subagent" &&
     subagentPromptCacheTtl !== undefined &&
     environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
       ? subagentPromptCacheTtl
       : undefined;
-  const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
-  const { T3_PI_SKILL_POLICY: _inheritedSkillPolicy, ...threadEnvironment } = environment;
+  const blockingMcpConnect = resume && threadEnvironment.MCP_CONNECTION_NONBLOCKING === undefined;
   return {
     CLAUDE_CODE_MCP_APPS_HOST: "1",
     ...threadEnvironment,
-    ...profileEnvironment,
     ...(promptCacheTtl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl }),
     ...(blockingMcpConnect ? { MCP_CONNECTION_NONBLOCKING: "0" } : {}),
   };
@@ -4251,12 +4253,15 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
+    readonly environmentKey?: string;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
 ): string {
   return JSON.stringify({
     workspace,
+    environment: mcpOverrides.environmentKey ?? "[]",
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -5562,13 +5567,15 @@ function providerFailureFromResult(
           message.result.startsWith(
             "API Error: Request rejected (429) · All credentials for model ",
           )
-            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
+            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
                 message.result,
               ) ??
-                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
+                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
                   message.result,
                 ))
-            : /\(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(message.result),
+            : /\((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
+                message.result,
+              ),
           receivedAt,
         )
       : undefined;
@@ -5760,6 +5767,8 @@ interface ActiveClaudeTurnContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterTurnInput;
   contextLimits: ClaudeContextLimits | undefined;
+  // Loaded at turn start; a catalog refresh applies from the next turn.
+  readonly modelCatalog: ClaudeModelCatalog;
   readonly autoCompactWindow: string;
   readonly canPrepareCompaction: Deferred.Deferred<boolean>;
   nativeThreadId: string;
@@ -5924,6 +5933,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
   readonly skillDenyKey: string;
+  readonly environmentKey: string;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -6502,15 +6512,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const reportedContextWindows = new Map<string, number>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
-  const claudeApiModelId = (modelSelection: ModelSelection): string =>
-    compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId;
+  const claudeApiModelId = (modelSelection: ModelSelection, catalog = modelCatalog): string =>
+    compileClaudeModelSelection(modelSelection, catalog).apiModelId;
   // Idle release closes the runtime, but the resumed Claude session retains the same context.
   const adoptedCompactions = new Map<string, { inputTokens?: number }>();
-  const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
-    appliedContextWindows.get(claudeApiModelId(modelSelection)) ??
-    resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
-    claudeReportedContextWindow(reportedContextWindows, claudeApiModelId(modelSelection)) ??
-    null;
+  const claudeContextWindow = (
+    modelSelection: ModelSelection,
+    catalog = modelCatalog,
+  ): number | null => {
+    const apiModelId = claudeApiModelId(modelSelection, catalog);
+    return (
+      appliedContextWindows.get(apiModelId) ??
+      resolveClaudeCatalogContextWindowTokens(catalog, modelSelection) ??
+      claudeReportedContextWindow(reportedContextWindows, apiModelId) ??
+      null
+    );
+  };
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
@@ -7608,7 +7625,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
           const { maxTokens, autoCompactThreshold } = claudeEffectiveContextLimits(
             context.contextLimits,
-            context.contextLimits?.maxTokens ?? claudeContextWindow(context.input.modelSelection),
+            context.contextLimits?.maxTokens ??
+              claudeContextWindow(context.input.modelSelection, context.modelCatalog),
             context.autoCompactWindow,
           );
           const tokenUsage =
@@ -15343,19 +15361,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
+          const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
+            turnInput.runtimePolicy,
+          );
           const deniedSkills = [...deniedSkillsForTurn(turnInput)].sort();
           const skillDeny = yield* resolveSkillDeny(deniedSkills, turnInput.runtimePolicy.cwd);
           const skillDenyKey = encodeClaudeJson(skillDeny ?? null);
+          const queryKeyOverrides = { ...mcpOverrides, environmentKey };
           const openedQueryPolicyKey = encodeClaudeJson([
             claudeEffectiveQueryPolicyKey(
               queryPolicy,
-              mcpOverrides,
+              queryKeyOverrides,
               turnInput.runtimePolicy.workspace,
             ),
             skillDenyKey,
           ]);
           const queryPolicyKeyWithoutWorkspace = encodeClaudeJson([
-            claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides),
+            claudeEffectiveQueryPolicyKey(queryPolicy, queryKeyOverrides),
             skillDenyKey,
           ]);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
@@ -15367,6 +15389,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.skillDenyKey === skillDenyKey &&
+            existing.environmentKey === environmentKey &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
             const continuationSelection = compileClaudeModelSelection(
@@ -15613,7 +15636,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
                 : undefined,
               shouldResume,
-              turnInput.runtimePolicy.environment,
+              ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
             ),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
@@ -15734,6 +15757,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
             skillDenyKey,
+            environmentKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
@@ -15944,7 +15968,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
-            modelCatalog = yield* loadModelCatalog;
+            const turnCatalog = yield* loadModelCatalog;
+            modelCatalog = turnCatalog;
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
             const nativeTurnId = `turn:${turnInput.attemptId}`;
@@ -16055,7 +16080,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             const promptText = applyClaudePromptEffortPrefix(
               turnInput.message.text,
-              compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
+              compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
             const delivered = deliveredAppContext.get(nativeThreadId);
@@ -16132,6 +16157,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       ),
                     },
               contextLimits: undefined,
+              modelCatalog: turnCatalog,
               autoCompactWindow,
               canPrepareCompaction: yield* Deferred.make<boolean>(),
               queryPolicy: querySession.queryPolicy,
@@ -16242,7 +16268,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     Effect.sync(() => {
                       context.contextLimits = limits;
                       appliedContextWindows.set(
-                        claudeApiModelId(context.input.modelSelection),
+                        claudeApiModelId(context.input.modelSelection, context.modelCatalog),
                         limits.maxTokens,
                       );
                     }),
@@ -16700,7 +16726,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.message.text,
               (
                 liveSteerSelection ??
-                compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)
+                compileClaudeModelSelection(
+                  currentTurn.input.modelSelection,
+                  currentTurn.modelCatalog,
+                )
               ).promptEffort,
             );
             const prompt = yield* makeClaudeUserMessageWithAttachments({
@@ -16871,7 +16900,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           let found = false;
           let unreadable = false;
           for (const project of directoryCandidateNames(
-            yield* fileSystem.readDirectoryEntries(projectsDir),
+            yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+              Effect.catchIf(
+                (error) => error.reason._tag === "NotFound",
+                () => Effect.succeed([]),
+              ),
+            ),
           )) {
             const transcriptPath = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
             if (
@@ -16897,7 +16931,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             found = true;
           }
-          return found && !unreadable ? ("empty" as const) : ("missing" as const);
+          return unreadable
+            ? ("unreadable" as const)
+            : found
+              ? ("empty" as const)
+              : ("missing" as const);
         });
 
         // Untraced: the run's event stream calls this once per provider event.
@@ -17445,12 +17483,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
                 // An unreadable transcript leaves the resume to the CLI.
                 const transcript = yield* claudeTranscriptState(nativeThreadId).pipe(
-                  Effect.orElseSucceed(() => "missing" as const),
+                  Effect.orElseSucceed(() => "unreadable" as const),
                 );
-                // Opening a missing imported session would start an empty one under its id.
+                // This home (CLAUDE_CONFIG_DIR) has no such conversation, e.g. after a move to
+                // another instance; failing hands the thread's history to a fresh session.
                 if (
                   transcript === "empty" ||
-                  (transcript === "missing" && threadInput.importedNativeSession === true)
+                  transcript === "missing" ||
+                  (transcript === "unreadable" && threadInput.importedNativeSession === true)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CLAUDE_PROVIDER,

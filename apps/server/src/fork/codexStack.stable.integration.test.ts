@@ -835,7 +835,7 @@ skip_host_skill_discovery = true
           );
         const rolePolicy = (instructions: string) => ({
           delegationProfile: "coworker-technical",
-          environment: {
+          profileEnvironment: {
             PI_SUBAGENT_PROFILE: "coworker",
             PI_SUBAGENT_DENIED_SKILLS: '["slack"]',
             GIT_REPO_DELEGATE: "1",

@@ -16,18 +16,12 @@ import {
 import {
   deriveLatestThreadRun,
   deriveThreadRuntime,
+  deriveThreadPendingBackgroundTasks as derivePendingThreadTasks,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
-import {
-  appendPendingBackgroundTurnItemTasks,
-  derivePendingBackgroundWork,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  latestUnheldRun,
-  usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+import { appendPendingBackgroundTurnItemTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
@@ -117,7 +111,7 @@ import {
   formatInlineContextReference,
   removeInlineContextReference,
   stripInlineContextReferences,
-} from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   previewAnnotationContextLabel,
   reviewCommentContextLabel,
@@ -1785,18 +1779,13 @@ export function deriveThreadPendingBackgroundTasks(
     return { pending: shell.pendingBackgroundTasks, visible: shell.pendingBackgroundTasks };
   }
   if (projection === null) return { pending: [], visible: [] };
-  const sessionError =
-    projection.providerSessions.findLast(
-      (session) => session.providerInstanceId === projection.thread.providerInstanceId,
-    )?.lastError ?? null;
+  const pending = derivePendingThreadTasks(projection, shell);
   const liveRunIds = new Set(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
-  const foregroundTaskIds = new Set<string>();
   const liveBackgroundItems: Array<ThreadStructure["turnItems"][number]> = [];
   for (const item of projection.turnItems) {
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
-    if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
     if (
       isOrchestrationV2WorkActive(item.status) &&
       ((item.type === "subagent" &&
@@ -1807,25 +1796,6 @@ export function deriveThreadPendingBackgroundTasks(
       liveBackgroundItems.push(item);
     }
   }
-  const latestRun =
-    usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
-    latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
-  const pending = derivePendingBackgroundWork({
-    latestRun,
-    providerThreads: projection.providerThreads.map((thread) => ({
-      ...thread,
-      pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
-        (task) => !foregroundTaskIds.has(task.taskId),
-      ),
-    })),
-    turnItems: projection.turnItems.filter(
-      (item) => item.runId === null || !liveRunIds.has(item.runId),
-    ),
-    activeProviderThreadId: projection.thread.activeProviderThreadId,
-    hasActiveRun: false,
-    runs: projection.runs,
-    pullRequests: projection.thread.pullRequests,
-  });
   const visible = appendPendingBackgroundTurnItemTasks(pending, {
     turnItems: liveBackgroundItems,
     runs: projection.runs,

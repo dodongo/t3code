@@ -497,7 +497,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const deniedNames = new Set(input.runtimePolicy.deniedSkills);
       const sessionEnvironment = {
         ...options.environment,
-        ...input.runtimePolicy.environment,
+        ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: undefined } : {}),
         T3CODE_THREAD_ID: input.threadId,
       };

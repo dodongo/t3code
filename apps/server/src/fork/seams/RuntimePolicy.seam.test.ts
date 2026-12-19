@@ -1,13 +1,16 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as RuntimePolicy from "../../orchestration-v2/RuntimePolicy.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 
@@ -19,11 +22,19 @@ const resolve = (
   hooks: Layer.Layer<ForkHooks>,
   excluded?: "sideChat" | "workflowStep",
   delegationProfile = excluded === undefined ? undefined : "reviewer",
+  options?: {
+    readonly agentEnvironment?: Layer.Layer<AgentSourceControlEnvironment.AgentSourceControlEnvironment>;
+    readonly includeWorkspace?: boolean;
+    readonly onWorkspaceLookup?: () => void;
+  },
 ) =>
   Effect.gen(function* () {
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     return yield* policy.resolve({
       modelSelection,
+      ...(options?.includeWorkspace === undefined
+        ? {}
+        : { includeWorkspace: options.includeWorkspace }),
       thread: {
         id: threadId,
         projectId: ProjectId.make("project:fork-runtime-policy"),
@@ -60,13 +71,18 @@ const resolve = (
         Layer.provide(
           Layer.mergeAll(
             hooks,
+            options?.agentEnvironment ?? AgentSourceControlEnvironment.layerNone,
             ServerSettings.layerTest({}),
             Layer.mock(ProjectStore.ProjectStoreV2)({}),
             Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
               getInstance: () => Effect.undefined,
             }),
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({
-              forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+              forThread: () =>
+                Effect.sync(() => {
+                  options?.onWorkspaceLookup?.();
+                  return { folders: [], extraRoots: [] };
+                }),
             }),
           ),
         ),
@@ -139,7 +155,8 @@ describe("RuntimePolicyV2.resolve", () => {
     Effect.fnUntraced(function* () {
       const environment = { PI_SUBAGENT_PROFILE: "coworker", GIT_REPO_DELEGATE: "1" };
       const result = yield* resolve(environmentHooks(environment), undefined, "coworker");
-      expect(result.environment).toEqual(environment);
+      expect(result.profileEnvironment).toEqual(environment);
+      expect(result.environment).toBeUndefined();
     }),
   );
 
@@ -147,11 +164,62 @@ describe("RuntimePolicyV2.resolve", () => {
     "omits an empty or missing profile environment",
     Effect.fnUntraced(function* () {
       expect(yield* resolve(environmentHooks({}), undefined, "coworker")).not.toHaveProperty(
-        "environment",
+        "profileEnvironment",
       );
       expect(yield* resolve(environmentHooks(undefined), undefined, "coworker")).not.toHaveProperty(
-        "environment",
+        "profileEnvironment",
       );
+    }),
+  );
+
+  it.effect(
+    "keeps workspace variables redacted and applies profile overrides at the adapter",
+    Effect.fnUntraced(function* () {
+      const profileEnvironment = { PI_SUBAGENT_PROFILE: "coworker", SHARED: "profile-value" };
+      const workspaceEnvironment = {
+        GH_TOKEN: Redacted.make("workspace-token"),
+        SHARED: Redacted.make("workspace-value"),
+      };
+      const checkouts: Array<string> = [];
+      let workspaceLookups = 0;
+      const options = {
+        agentEnvironment: Layer.succeed(
+          AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+          {
+            forCheckout: (cwd) =>
+              Effect.sync(() => {
+                checkouts.push(cwd);
+                return workspaceEnvironment;
+              }),
+          },
+        ),
+        onWorkspaceLookup: () => {
+          workspaceLookups++;
+        },
+      };
+      const hooks = environmentHooks(profileEnvironment);
+      const checkpoint = yield* resolve(hooks, undefined, "coworker", {
+        ...options,
+        includeWorkspace: false,
+      });
+      expect(workspaceLookups).toBe(0);
+      expect(checkouts).toEqual([]);
+      expect(checkpoint.environment).toBeUndefined();
+      expect(checkpoint.profileEnvironment).toEqual(profileEnvironment);
+      expect(ProviderAdapter.runtimePolicyEnvironment(checkpoint)).toEqual(profileEnvironment);
+
+      const turn = yield* resolve(hooks, undefined, "coworker", options);
+      expect(workspaceLookups).toBe(1);
+      expect(checkouts).toEqual(["/project"]);
+      expect(turn.environment).toEqual(workspaceEnvironment);
+      expect(turn.profileEnvironment).toEqual(profileEnvironment);
+      expect(JSON.stringify(turn)).not.toContain("workspace-token");
+      expect(JSON.stringify(turn)).not.toContain("workspace-value");
+      expect(ProviderAdapter.runtimePolicyEnvironment(turn)).toEqual({
+        GH_TOKEN: "workspace-token",
+        PI_SUBAGENT_PROFILE: "coworker",
+        SHARED: "profile-value",
+      });
     }),
   );
 

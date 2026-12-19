@@ -139,7 +139,7 @@ const decodeRoleSkills = Schema.decodeUnknownOption(
 );
 export function codexStackRoleEnvironment(
   name: string | undefined,
-  environment: ProviderAdapterRuntimePolicy["environment"],
+  environment: ProviderAdapterRuntimePolicy["profileEnvironment"],
   deniedSkills: ProviderAdapterRuntimePolicy["deniedSkills"],
 ) {
   const role = name === "ft-reviewer" ? "reviewer" : name?.split("-", 1)[0];
@@ -225,7 +225,7 @@ export const makeCodexStack = Path.Path.pipe(
       const structuredId = threadId !== null && /^(?:mcp|thread):[\w.:%!~*'()-]+$/.test(threadId);
       const scopedRole = codexStackRoleEnvironment(
         policy?.delegationProfile,
-        policy?.environment,
+        policy?.profileEnvironment,
         policy?.deniedSkills,
       );
       const delegatedBase =
@@ -255,7 +255,7 @@ export const makeCodexStack = Path.Path.pipe(
         /^Bearer \S+$/i.test(session.authorizationHeader) &&
         policy?.runtimeMode === "full-access" &&
         policy.interactionMode === "default" &&
-        ((policy.delegationProfile === undefined && policy.environment === undefined) ||
+        ((policy.delegationProfile === undefined && policy.profileEnvironment === undefined) ||
           Boolean(delegatedBase)) &&
         policy.approvalPolicy === undefined &&
         policy.sandboxPolicy === undefined &&

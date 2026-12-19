@@ -14,6 +14,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -56,6 +57,7 @@ const scope: McpInvocationScope = {
 };
 
 const serviceDependencies = Layer.mergeAll(
+  Digest.layerWebCrypto,
   SecureRandom.layerWebCrypto,
   FileSystem.layerNoop({}),
   Path.layer,

@@ -86,6 +86,7 @@ const PI_DEFAULT_MODEL: ServerProviderModel = {
 
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;
+  /** Pi default runs Pi's active model, so it offers that model's options. */
   readonly authenticated: boolean;
   /** Pi's active model when Pi lists no model of its provider, so it cannot start a turn. */
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
@@ -300,7 +301,14 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         level && isPiThinkingLevel(level) ? PI_THINKING_LEVEL_LABELS[level] : undefined;
       const provider = activeProvider === "amazon-bedrock" ? "Bedrock" : activeProvider;
       const shortName = [name, thinking].filter(Boolean).join(" ") + " · " + provider;
-      defaultModel = { ...PI_DEFAULT_MODEL, name: "Pi default · " + shortName, shortName };
+      defaultModel = {
+        ...PI_DEFAULT_MODEL,
+        name: "Pi default · " + shortName,
+        shortName,
+        capabilities:
+          discoveredModels.find((model) => model.slug === `${activeProvider}/${activeModelId}`)
+            ?.capabilities ?? PI_DEFAULT_MODEL.capabilities,
+      };
     }
   }
   return {

@@ -346,7 +346,7 @@ describe("codexStack", () => {
       const delegated = {
         ...runtimePolicy,
         delegationProfile: "reviewer-technical-security",
-        environment,
+        profileEnvironment: environment,
       };
       const delegatedInstructions = "delegated Stack opening";
       const child = stack?.params({ ...input, runtimePolicy: delegated, delegatedInstructions });
@@ -394,12 +394,12 @@ describe("codexStack", () => {
         }).config[server],
       ).toBeDefined();
       for (const patch of [
-        { environment: undefined },
-        { environment: { ...environment, OTHER: "1" } },
-        { environment: { ...environment, PI_SUBAGENT_DENIED_SKILLS: '["different"]' } },
-        { environment: { ...environment, PI_SUBAGENT_DENIED_SKILLS: "not JSON" } },
-        { environment: { ...environment, PI_SUBAGENT_PROFILE: "coworker" } },
-        { environment: { ...environment, GIT_REPO_DELEGATE: "0" } },
+        { profileEnvironment: undefined },
+        { profileEnvironment: { ...environment, OTHER: "1" } },
+        { profileEnvironment: { ...environment, PI_SUBAGENT_DENIED_SKILLS: '["different"]' } },
+        { profileEnvironment: { ...environment, PI_SUBAGENT_DENIED_SKILLS: "not JSON" } },
+        { profileEnvironment: { ...environment, PI_SUBAGENT_PROFILE: "coworker" } },
+        { profileEnvironment: { ...environment, GIT_REPO_DELEGATE: "0" } },
         { delegationProfile: "other" },
         { delegationProfile: undefined },
       ]) {
@@ -421,7 +421,7 @@ describe("codexStack", () => {
       for (const patch of [
         { runtimeMode: "approval-required" as const },
         { interactionMode: "plan" as const },
-        { environment: { A: "1" } },
+        { profileEnvironment: { A: "1" } },
         { delegationProfile: "coworker" },
         { approvalPolicy: "never" },
         { sandboxPolicy: {} },
