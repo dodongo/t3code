@@ -221,6 +221,18 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
         if (before.kind !== "Union") return true;
         const node = nodeAt(newNodes, id);
         if (node.kind === "Literal:string") return !known.includes(node.value ?? "");
+        if (
+          (path === "index.OrchestrationV2Command[21].continuation" ||
+            path === "orchestration.dispatchCommand request[21].continuation") &&
+          node.kind === "Objects" &&
+          node.fields?.resumeRunId !== undefined
+        ) {
+          expect(Object.keys(node.fields).sort()).toEqual(["messageId", "resumeRunId"]);
+          for (const field of Object.values(node.fields)) {
+            expect(nodeAt(newNodes, field)).toEqual({ kind: "String" });
+          }
+          return false;
+        }
         if (conditionalTextGeneratorUpdatePaths.has(path) && node.kind === "Objects") {
           const update = node.fields?.update;
           if (update !== undefined && Object.keys(node.fields ?? {}).length === 1) {
@@ -443,6 +455,20 @@ it("lets stable mobile drop unknown keybinding commands without rejecting config
   expect(decodePinnedKeybindings(encoded)).toEqual([
     { command: "composer.sendAlternate", shortcut },
   ]);
+});
+
+it("accepts stable text continuations alongside resume requests", () => {
+  const decode = Schema.decodeUnknownSync(contracts.OrchestrationV2Command);
+  const update = { type: "thread.metadata.update", commandId: "command", threadId: "thread" };
+  expect(decode(update)).toEqual(update);
+  for (const continuation of [
+    { messageId: "message", text: "Continue" },
+    { messageId: "message", resumeRunId: "run" },
+  ]) {
+    const command = { ...update, continuation };
+    expect(decode(command)).toEqual(command);
+  }
+  expect(() => decode({ ...update, continuation: { messageId: "message" } })).toThrow();
 });
 
 it("accepts a stable mobile secret request answer", () => {
