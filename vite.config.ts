@@ -376,6 +376,7 @@ export default defineConfig({
                     extends: true,
                     test: {
                       name: "root",
+                      env: { NODE_COMPILE_CACHE: "" },
                       exclude: [
                         ...TEST_EXCLUDE,
                         ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
