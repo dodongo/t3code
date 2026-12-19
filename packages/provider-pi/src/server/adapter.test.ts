@@ -92,6 +92,23 @@ const FAKE_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/0001_abc.jsonl
 const FAKE_PID = 999_999_999;
 
 const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
+const reservedThread: OrchestrationV2ProviderThread = {
+  id: ProviderThreadId.make("thread:provider:pi:native-thread:pending:run:thread-pi-test:1"),
+  driver: PI_PROVIDER,
+  providerInstanceId: PI_INSTANCE_ID,
+  providerSessionId: SESSION_ID,
+  appThreadId: THREAD_ID,
+  ownerNodeId: null,
+  nativeThreadRef: null,
+  nativeConversationHeadRef: null,
+  status: "not_loaded",
+  firstRunOrdinal: 1,
+  lastRunOrdinal: 1,
+  handoffIds: [],
+  forkedFrom: null,
+  createdAt: at(0),
+  updatedAt: at(0),
+};
 
 const sessionMessage = (
   id: string,
@@ -2385,24 +2402,7 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
       const { runtime, takeEvent } = yield* openRuntime(fake);
-      const now = yield* DateTime.now;
-      const placeholder: OrchestrationV2ProviderThread = {
-        id: ProviderThreadId.make("thread:provider:pi:native-thread:pending:run:thread-pi-test:1"),
-        driver: PI_PROVIDER,
-        providerInstanceId: PI_INSTANCE_ID,
-        providerSessionId: SESSION_ID,
-        appThreadId: THREAD_ID,
-        ownerNodeId: null,
-        nativeThreadRef: null,
-        nativeConversationHeadRef: null,
-        status: "not_loaded",
-        firstRunOrdinal: 1,
-        lastRunOrdinal: 1,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-      };
+      const placeholder = reservedThread;
       const providerThread = yield* runtime.ensureThread({
         threadId: THREAD_ID,
         modelSelection: modelSelection("default"),
@@ -2419,67 +2419,83 @@ describe("PiAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect.each(["match", "model", "thinking", "mismatch", "missing", "malformed"] as const)(
-    "prepares a fresh profile selection before prompting: %s",
-    (scenario) =>
-      Effect.gen(function* () {
-        let thinkingSet = false;
-        const fake = yield* makeFakePiWithResponses((request, response) => {
-          const type = request["type"];
-          if (type === "set_model" && scenario === "model")
-            return Effect.succeed({ ...response, success: false, error: "model unavailable" });
-          if (type === "set_model" && scenario === "malformed")
-            return Effect.succeed({ ...response, success: null, error: "model unavailable" });
-          if (type === "set_thinking_level") {
-            thinkingSet = true;
-            if (scenario === "thinking")
-              return Effect.succeed({ ...response, success: false, error: "thinking unavailable" });
-          }
-          if (type === "get_state" && thinkingSet) {
-            if (scenario === "mismatch")
-              return Effect.succeed({
-                ...response,
-                data: { model: { provider: "acme", id: "model-a" }, thinkingLevel: "low" },
-              });
-            if (scenario === "missing") return Effect.succeed({ ...response, data: {} });
-          }
-          return Effect.succeed(response);
-        });
-        const { runtime } = yield* openRuntime(fake);
-        const selection: ModelSelection = {
-          ...modelSelection("acme/model-a"),
-          options: [
-            { id: "thinking", value: "high" },
-            { id: "serviceTier", value: "priority" },
-          ],
-        };
-        const ensure = runtime.ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: selection,
-          runtimePolicy,
-          prepareModel: true,
-        });
-        if (scenario === "match") {
-          const providerThread = yield* ensure;
-          assert.isFalse(fake.allRequests().some((request) => request.type === "prompt"));
-          assert.lengthOf(
-            fake.allRequests().filter((request) => request.type === "set_thinking_level"),
-            1,
-          );
-          yield* startTurn(runtime, providerThread, "default", [], "Hello Pi", selection);
-          assert.lengthOf(
-            fake.allRequests().filter((request) => request.type === "set_model"),
-            1,
-          );
-        } else {
-          const error = yield* ensure.pipe(Effect.flip);
-          assert.equal(
-            error.selectionRefused,
-            scenario === "missing" || scenario === "malformed" ? undefined : true,
-          );
-          assert.isFalse(fake.allRequests().some((request) => request.type === "prompt"));
+  it.effect.each([
+    "match",
+    "model",
+    "thinking",
+    "mismatch",
+    "provider",
+    "missing",
+    "malformed",
+    "uncorrelated",
+  ] as const)("prepares a fresh profile selection before prompting: %s", (scenario) =>
+    Effect.gen(function* () {
+      let thinkingSet = false;
+      const fake = yield* makeFakePiWithResponses((request, response) => {
+        const type = request["type"];
+        if (type === "set_model" && scenario === "model")
+          return Effect.succeed({ ...response, success: false, error: "model unavailable" });
+        if (type === "set_model" && scenario === "uncorrelated")
+          return Effect.succeed({ ...response, success: false, command: "get_state" });
+        if (type === "set_model" && scenario === "malformed")
+          return Effect.succeed({ ...response, success: null, error: "model unavailable" });
+        if (type === "set_thinking_level") {
+          thinkingSet = true;
+          if (scenario === "thinking")
+            return Effect.succeed({ ...response, success: false, error: "thinking unavailable" });
         }
-      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+        if (type === "get_state" && thinkingSet) {
+          if (scenario === "provider")
+            return Effect.succeed({
+              ...response,
+              data: { model: { provider: "other", id: "model-a" }, thinkingLevel: "high" },
+            });
+          if (scenario === "mismatch")
+            return Effect.succeed({
+              ...response,
+              data: { model: { provider: "acme", id: "model-a" }, thinkingLevel: "low" },
+            });
+          if (scenario === "missing") return Effect.succeed({ ...response, data: {} });
+        }
+        return Effect.succeed(response);
+      });
+      const { runtime } = yield* openRuntime(fake);
+      const selection: ModelSelection = {
+        ...modelSelection("acme/model-a"),
+        options: [
+          { id: "thinking", value: "high" },
+          { id: "serviceTier", value: "priority" },
+        ],
+      };
+      const ensure = runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: selection,
+        runtimePolicy,
+        existingProviderThread: reservedThread,
+        prepareModel: true,
+      });
+      if (scenario === "match") {
+        const providerThread = yield* ensure;
+        assert.isFalse(fake.allRequests().some((request) => request.type === "prompt"));
+        assert.lengthOf(
+          fake.allRequests().filter((request) => request.type === "set_thinking_level"),
+          1,
+        );
+        yield* startTurn(runtime, providerThread, "default", [], "Hello Pi", selection);
+        assert.lengthOf(
+          fake.allRequests().filter((request) => request.type === "set_model"),
+          1,
+        );
+      } else {
+        const error = yield* ensure.pipe(Effect.flip);
+        if (error._tag !== "ProviderAdapterEnsureThreadError") return assert.fail(error.message);
+        assert.equal(
+          error.selectionRefused,
+          ["missing", "malformed", "uncorrelated"].includes(scenario) ? undefined : true,
+        );
+        assert.isFalse(fake.allRequests().some((request) => request.type === "prompt"));
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("selects the provider and id Pi reported when either contains a slash", () =>

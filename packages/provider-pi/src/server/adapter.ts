@@ -4419,7 +4419,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           if (
             publish &&
             threadInput.prepareModel &&
-            existing === undefined &&
+            resumeId == null &&
             threadInput.modelSelection.model !== PI_INHERIT_MODEL_SLUG
           ) {
             yield* applySelection(threadInput.modelSelection, threadInput.threadId);
