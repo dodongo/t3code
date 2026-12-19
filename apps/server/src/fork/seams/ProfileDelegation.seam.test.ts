@@ -805,7 +805,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     allowWorkspacePreparation: boolean,
     trial?: {
       readonly profile: DelegationSettings["profiles"][string];
-      readonly checkingBackup?: Effect.Effect<void>;
+      readonly checkingBackup?: (
+        settings: ServerSettings.ServerSettingsService["Service"],
+      ) => Effect.Effect<void>;
       readonly refuse: (
         selection: ModelSelection,
       ) => "auth" | "selection" | "after-prompt" | undefined;
@@ -1200,11 +1202,15 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         beforeAgentRun: ForkHooks.allowAgentRun,
         beforeQueuedDelivery: () => Effect.void,
         runtimeInstructions: () => Effect.undefined,
-        profileFallback: makeProfileFallback,
-        profileUnavailable: ({ model }) =>
-          model.startsWith("amazon-bedrock/") && trial.checkingBackup
-            ? trial.checkingBackup.pipe(Effect.as(undefined))
-            : Effect.undefined,
+        profileFallback: () =>
+          Effect.gen(function* () {
+            const settings = yield* ServerSettings.ServerSettingsService;
+            return yield* makeProfileFallback(({ model }) =>
+              model.startsWith("amazon-bedrock/") && trial.checkingBackup
+                ? trial.checkingBackup(settings).pipe(Effect.as(undefined))
+                : Effect.undefined,
+            );
+          }),
       }),
     );
   const startRequest = { task: "Inspect", userWords: delegationUserWords, profile: "shared" };
@@ -1251,6 +1257,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         child.attempts.map(({ status }) => status),
         ["superseded", "superseded", "running"],
       );
+      assert.equal(child.thread.providerInstanceId, "claudeAgent");
       assert.deepEqual(child.thread.modelSelection, prompted[0]?.modelSelection);
       assert.equal(child.providerTurns.length, 1);
       assert.equal(child.contextTransfers[0]?.targetProviderInstanceId, "claudeAgent");
@@ -1295,32 +1302,66 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     }),
   );
 
-  it.effect("delegateTask: cancellation wins while T3 is checking the backup", () =>
-    Effect.gen(function* () {
-      const checking = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
-        profile: launchProfile,
-        refuse: ({ model }) => (model.startsWith("openai-codex/") ? "auth" : undefined),
-        checkingBackup: Deferred.succeed(checking, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-        ),
-      });
-      const task = yield* service.delegateTask(scope, startRequest);
-      const work = yield* worker.drain().pipe(Effect.forkChild);
-      yield* Deferred.await(checking);
-      yield* service
-        .cancelTask(scope, { taskId: task.taskId, clientRequestId: "cancel-pending-fallback" })
-        .pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
-      yield* Fiber.join(work);
-      yield* worker.drain();
-      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
-      assert.equal(child.runs[0]?.status, "interrupted");
-      assert.isFalse(child.turnItems.some((item) => item.type === "error"));
-      assert.lengthOf(child.attempts, 1);
-      assert.lengthOf(opened, 1);
-      assert.lengthOf(prompted, 0);
-    }),
+  it.effect.each(["cancellation", "rename", "policy change"] as const)(
+    "delegateTask: respects a %s while T3 is checking the backup",
+    (change) =>
+      Effect.gen(function* () {
+        const checking = yield* Deferred.make<ServerSettings.ServerSettingsService["Service"]>();
+        const release = yield* Deferred.make<void>();
+        const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+          profile: launchProfile,
+          refuse: ({ model }) => (model.startsWith("openai-codex/") ? "auth" : undefined),
+          checkingBackup: (settings) =>
+            Deferred.succeed(checking, settings).pipe(Effect.andThen(Deferred.await(release))),
+        });
+        const task = yield* service.delegateTask(scope, startRequest);
+        const threadId = task.childThreadId!;
+        const work = yield* worker.drain().pipe(Effect.forkChild);
+        const serverSettings = yield* Deferred.await(checking);
+        yield* Effect.gen(function* () {
+          if (change === "cancellation") {
+            yield* service.cancelTask(scope, {
+              taskId: task.taskId,
+              clientRequestId: "cancel-pending-fallback",
+            });
+          } else if (change === "rename") {
+            yield* orchestration.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("rename-during-fallback"),
+              threadId,
+              title: "User edit",
+            });
+          } else {
+            const { thread } = yield* orchestration.getThreadProjection(threadId);
+            yield* serverSettings.updateSettings({
+              projectSettingsOverrides: {
+                [thread.projectId]: {
+                  providerInstances: { [thread.modelSelection.instanceId]: { enabled: false } },
+                },
+              },
+            });
+          }
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        yield* Fiber.join(work);
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(threadId);
+        if (change === "rename") {
+          assert.equal(child.thread.title, "User edit");
+          assert.deepEqual(
+            prompted.map(({ modelSelection }) => modelSelection.model),
+            ["amazon-bedrock/gpt-6.1-sol"],
+          );
+          return;
+        }
+        assert.equal(child.runs[0]?.status, change === "cancellation" ? "interrupted" : "failed");
+        assert.equal(
+          child.turnItems.some((item) => item.type === "error"),
+          change === "policy change",
+        );
+        assert.lengthOf(child.attempts, 1);
+        assert.lengthOf(opened, 1);
+        assert.lengthOf(prompted, 0);
+      }),
   );
 
   it.effect.each(["pinned", "settings changed", "exhausted", "after prompt"] as const)(

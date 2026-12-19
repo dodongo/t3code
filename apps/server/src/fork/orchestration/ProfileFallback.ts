@@ -1,5 +1,7 @@
 import {
   ModelSelection,
+  OrchestrationV2DeniedSkills,
+  resolveProjectProviderInstanceEnabled,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -32,6 +34,7 @@ import type { ForkHooks } from "../ForkHooks.ts";
 import { makeProfileRoutes, profileSettingsKey } from "../mcp/profileRoutes.ts";
 import { makeWorkspaceModels } from "../mcp/workspaceModels.ts";
 
+const sameSkills = Schema.toEquivalence(OrchestrationV2DeniedSkills);
 const sameSelection = Schema.toEquivalence(ModelSelection);
 const sessionFailed = Schema.is(ProviderSessionOpenError);
 const ensureFailed = Schema.is(ProviderAdapterEnsureThreadError);
@@ -81,95 +84,34 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
     } else if (!(ensureFailed(refusal) && refusal.selectionRefused)) return false;
 
     const { threadId } = run;
-    const child = yield* store.getThreadRecords(threadId, [
-      "contextTransfers",
-      "providerThreads",
-      "nodes",
-      "messages",
-      "providerTurns",
-    ]);
-    const { thread } = child;
-    const profileName = thread.delegationProfile;
-    const spawn = child.contextTransfers.find(
-      (transfer) =>
-        transfer.type === "subagent_spawn" &&
-        transfer.targetRunId === run.id &&
-        transfer.targetThreadId === threadId,
-    );
-    const current = child.providerThreads.find((record) => record.id === attempt.providerThreadId);
-    const root = child.nodes.find((node) => node.id === attempt.rootNodeId);
-    const message = child.messages.find((entry) => entry.id === run.userMessageId);
-    if (
-      !profileName ||
-      thread.deletedAt != null ||
-      thread.lineage.relationshipToParent !== "subagent" ||
-      !spawn?.sourcePoint.turnItemId ||
-      spawn.sourceThreadId !== thread.lineage.parentThreadId ||
-      !sameSelection(thread.modelSelection, run.modelSelection) ||
-      !current ||
-      current.nativeThreadRef !== null ||
-      current.forkedFrom !== null ||
-      current.handoffIds.length > 0 ||
-      child.providerTurns.length > 0 ||
-      !root ||
-      root.status !== "pending" ||
-      message?.createdBy !== "agent"
-    )
-      return false;
-    const parentId = spawn.sourceThreadId;
-    const parent = yield* store.getThreadRecords(parentId, ["subagents"], {
-      subagentChildThreadIds: [threadId],
-    });
-    const taskItem = yield* store.getTurnItem({
-      threadId: parentId,
-      itemId: spawn.sourcePoint.turnItemId,
-    });
-    if (
-      taskItem?.type !== "subagent" ||
-      taskItem.status !== "running" ||
-      taskItem.childThreadId !== threadId ||
-      parent.thread.deletedAt != null
-    )
-      return false;
-    const task = parent.subagents.find((entry) => entry.id === taskItem.subagentId);
-    if (
-      !task?.runId ||
-      task.status !== "running" ||
-      task.origin !== "app_owned" ||
-      !task.modelSelection ||
-      !sameSelection(task.modelSelection, run.modelSelection)
-    )
-      return false;
-    const userItem = yield* store.getTurnItem({
-      threadId,
-      itemId: ids.derive.userTurnItem({ messageId: message.id }),
-    });
-    if (userItem?.type !== "user_message") return false;
-    const settings = yield* server.getSettings;
+    const initial = yield* store.getThread(threadId);
+    const profileName = initial.delegationProfile;
+    if (!profileName || initial.deletedAt != null || initial.archivedAt != null) return false;
+    const { settings, problem } = yield* server.getSettingsSnapshot;
     const profile = settings.delegation.profiles[profileName];
     if (
+      Option.isSome(problem) ||
       !profile ||
       profileSettingsKey(settings, profileName) !== launch.settingsKey ||
-      launch.preference >= (profile.fallbacks?.length ?? 0) ||
-      runtimeModeRank(thread.runtimeMode) > runtimeModeRank(parent.thread.runtimeMode)
+      launch.preference >= (profile.fallbacks?.length ?? 0)
     )
       return false;
     const { workspaceCatalog } = makeWorkspaceModels(projects, registry);
-    const now = yield* DateTime.now;
+    const refusedAt = yield* DateTime.now;
     const resolved = yield* routes({
       profileName,
-      profile: { ...profile, deniedSkills: thread.deniedSkills ?? [] },
+      profile: { ...profile, deniedSkills: initial.deniedSkills ?? [] },
       settings,
-      parent: child,
+      parent: { thread: initial },
       catalog: workspaceCatalog(yield* registry.getProviders, { cwd }),
       adapters: new Set(yield* adapters.list()),
-      runtimeMode: thread.runtimeMode,
-      requestedRuntimeMode: launch.fixedMode ? thread.runtimeMode : undefined,
+      runtimeMode: initial.runtimeMode,
+      requestedRuntimeMode: launch.fixedMode ? initial.runtimeMode : undefined,
       after: {
         ...launch,
         refused: [
           ...launch.refused,
-          { selection: run.modelSelection, at: DateTime.formatIso(now) },
+          { selection: run.modelSelection, at: DateTime.formatIso(refusedAt) },
         ],
       },
     }).pipe(Effect.result);
@@ -185,123 +127,229 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
       attemptId: activeAttemptId,
     });
     const providerSessionId = yield* ids.allocate.providerSession({ threadId, providerInstanceId });
-    const timeLimitSeconds = taskTimeLimitSeconds(profile, modelSelection, launch.requestedSeconds);
-    const notice = (seconds: number | undefined) =>
-      seconds === undefined ? "" : `\n\n${timeLimitNotice(seconds, settings.delegation)}`;
-    const previous = notice(message.timeLimitSeconds);
-    if (!message.text.endsWith(previous)) return false;
-    const text =
-      message.text.slice(0, message.text.length - previous.length) + notice(timeLimitSeconds);
-    const base = { threadId, runId: run.id, nodeId: root.id, providerInstanceId, occurredAt: now };
-    const source = { ...base, threadId: parentId, runId: task.runId, nodeId: task.id };
-    const changes = [
-      {
-        ...base,
-        type: "run-attempt.updated",
-        providerInstanceId: run.providerInstanceId,
-        payload: { ...attempt, status: "superseded", completedAt: now },
-      },
-      {
-        ...base,
-        type: "provider-thread.updated",
-        providerInstanceId: run.providerInstanceId,
-        payload: { ...current, status: "closed", updatedAt: now },
-      },
-      {
-        ...base,
-        type: "provider-thread.updated",
-        payload: {
-          ...current,
-          id: providerThreadId,
-          providerInstanceId,
-          driver,
-          providerSessionId,
-          status: "active",
-          createdAt: now,
-          updatedAt: now,
+
+    const rebind = Effect.gen(function* () {
+      const child = yield* store.getThreadRecords(threadId, [
+        "contextTransfers",
+        "providerThreads",
+        "nodes",
+        "messages",
+        "runs",
+        "attempts",
+        "providerTurns",
+      ]);
+      const { thread } = child;
+      const starting = child.runs.find((entry) => entry.id === run.id);
+      const pending = child.attempts.find((entry) => entry.id === attempt.id);
+      if (
+        !starting ||
+        !pending ||
+        pending.status !== "pending" ||
+        pending.providerTurnId !== null ||
+        !sameSelection(starting.modelSelection, run.modelSelection) ||
+        thread.archivedAt != null ||
+        thread.activeProviderThreadId !== attempt.providerThreadId ||
+        thread.delegationProfile !== profileName ||
+        thread.projectId !== initial.projectId ||
+        thread.runtimeMode !== initial.runtimeMode ||
+        thread.interactionMode !== initial.interactionMode ||
+        thread.worktreePath !== initial.worktreePath ||
+        !sameSkills(thread.deniedSkills ?? [], initial.deniedSkills ?? [])
+      )
+        return false;
+      const spawn = child.contextTransfers.find(
+        (transfer) =>
+          transfer.type === "subagent_spawn" &&
+          transfer.targetRunId === run.id &&
+          transfer.targetThreadId === threadId,
+      );
+      const current = child.providerThreads.find(
+        (record) => record.id === attempt.providerThreadId,
+      );
+      const root = child.nodes.find((node) => node.id === attempt.rootNodeId);
+      const message = child.messages.find((entry) => entry.id === run.userMessageId);
+      if (
+        thread.deletedAt != null ||
+        thread.lineage.relationshipToParent !== "subagent" ||
+        !spawn?.sourcePoint.turnItemId ||
+        spawn.sourceThreadId !== thread.lineage.parentThreadId ||
+        !sameSelection(thread.modelSelection, run.modelSelection) ||
+        !current ||
+        current.nativeThreadRef !== null ||
+        current.forkedFrom !== null ||
+        current.handoffIds.length > 0 ||
+        child.providerTurns.length > 0 ||
+        !root ||
+        root.status !== "pending" ||
+        message?.createdBy !== "agent"
+      )
+        return false;
+      const parentId = spawn.sourceThreadId;
+      const parent = yield* store.getThreadRecords(parentId, ["subagents"], {
+        subagentChildThreadIds: [threadId],
+      });
+      const taskItem = yield* store.getTurnItem({
+        threadId: parentId,
+        itemId: spawn.sourcePoint.turnItemId,
+      });
+      if (
+        taskItem?.type !== "subagent" ||
+        taskItem.status !== "running" ||
+        taskItem.childThreadId !== threadId ||
+        runtimeModeRank(runtimeMode) > runtimeModeRank(parent.thread.runtimeMode) ||
+        parent.thread.deletedAt != null
+      )
+        return false;
+      const task = parent.subagents.find((entry) => entry.id === taskItem.subagentId);
+      if (
+        !task?.runId ||
+        task.status !== "running" ||
+        task.origin !== "app_owned" ||
+        !task.modelSelection ||
+        !sameSelection(task.modelSelection, run.modelSelection)
+      )
+        return false;
+      const userItem = yield* store.getTurnItem({
+        threadId,
+        itemId: ids.derive.userTurnItem({ messageId: message.id }),
+      });
+      if (userItem?.type !== "user_message") return false;
+      const now = yield* DateTime.now;
+      const timeLimitSeconds = taskTimeLimitSeconds(
+        profile,
+        modelSelection,
+        launch.requestedSeconds,
+      );
+      const notice = (seconds: number | undefined) =>
+        seconds === undefined ? "" : `\n\n${timeLimitNotice(seconds, settings.delegation)}`;
+      const previous = notice(message.timeLimitSeconds);
+      if (!message.text.endsWith(previous)) return false;
+      const text =
+        message.text.slice(0, message.text.length - previous.length) + notice(timeLimitSeconds);
+      const base = {
+        threadId,
+        runId: run.id,
+        nodeId: root.id,
+        providerInstanceId,
+        occurredAt: now,
+      };
+      const source = { ...base, threadId: parentId, runId: task.runId, nodeId: task.id };
+      const changes = [
+        {
+          ...base,
+          type: "run-attempt.updated",
+          providerInstanceId: run.providerInstanceId,
+          payload: { ...pending, status: "superseded", completedAt: now },
         },
-      },
-      {
-        ...base,
-        type: "thread.provider-switched",
-        payload: {
-          ...thread,
-          modelSelection,
-          runtimeMode,
-          activeProviderThreadId: providerThreadId,
-          updatedAt: now,
+        {
+          ...base,
+          type: "provider-thread.updated",
+          providerInstanceId: run.providerInstanceId,
+          payload: { ...current, status: "closed", updatedAt: now },
         },
-      },
-      {
-        ...base,
-        type: "context-transfer.updated",
-        payload: { ...spawn, targetProviderInstanceId: providerInstanceId, updatedAt: now },
-      },
-      {
-        ...base,
-        type: "run.updated",
-        payload: {
-          ...run,
-          providerInstanceId,
-          modelSelection,
-          profileLaunch,
-          providerThreadId,
-          activeAttemptId,
+        {
+          ...base,
+          type: "provider-thread.updated",
+          payload: {
+            ...current,
+            id: providerThreadId,
+            providerInstanceId,
+            driver,
+            providerSessionId,
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          },
         },
-      },
-      {
-        ...base,
-        type: "run-attempt.created",
-        payload: {
-          ...attempt,
-          id: activeAttemptId,
-          attemptOrdinal,
-          providerInstanceId,
-          providerThreadId,
-          reason: "retry",
+        {
+          ...base,
+          type: "thread.provider-switched",
+          payload: {
+            ...thread,
+            providerInstanceId,
+            modelSelection,
+            runtimeMode,
+            activeProviderThreadId: providerThreadId,
+            updatedAt: now,
+          },
         },
-      },
-      { ...base, type: "node.updated", payload: { ...root, providerThreadId } },
-      {
-        ...base,
-        type: "message.updated",
-        payload: { ...message, timeLimitSeconds, text, updatedAt: now },
-      },
-      {
-        ...base,
-        type: "turn-item.updated",
-        payload: { ...userItem, providerThreadId, text, updatedAt: now },
-      },
-      {
-        ...source,
-        type: "subagent.updated",
-        payload: {
-          ...task,
-          driver,
-          providerInstanceId,
-          modelSelection,
-          model: modelSelection.model,
-          updatedAt: now,
+        {
+          ...base,
+          type: "context-transfer.updated",
+          payload: { ...spawn, targetProviderInstanceId: providerInstanceId, updatedAt: now },
         },
-      },
-      {
-        ...source,
-        type: "turn-item.updated",
-        payload: { ...taskItem, driver, providerInstanceId, updatedAt: now },
-      },
-    ] as const;
-    const events = yield* Effect.forEach(changes, (event) =>
-      ids.allocate
-        .event({ threadId: event.threadId })
-        .pipe(Effect.map((id): OrchestrationV2DomainEvent => ({ ...event, id }))),
+        {
+          ...base,
+          type: "run.updated",
+          payload: {
+            ...starting,
+            providerInstanceId,
+            modelSelection,
+            profileLaunch,
+            providerThreadId,
+            activeAttemptId,
+          },
+        },
+        {
+          ...base,
+          type: "run-attempt.created",
+          payload: {
+            ...pending,
+            id: activeAttemptId,
+            attemptOrdinal,
+            providerInstanceId,
+            providerThreadId,
+            reason: "retry",
+          },
+        },
+        { ...base, type: "node.updated", payload: { ...root, providerThreadId } },
+        {
+          ...base,
+          type: "message.updated",
+          payload: { ...message, timeLimitSeconds, text, updatedAt: now },
+        },
+        {
+          ...base,
+          type: "turn-item.updated",
+          payload: { ...userItem, providerThreadId, text, updatedAt: now },
+        },
+        {
+          ...source,
+          type: "subagent.updated",
+          payload: {
+            ...task,
+            driver,
+            providerInstanceId,
+            modelSelection,
+            model: modelSelection.model,
+            updatedAt: now,
+          },
+        },
+        {
+          ...source,
+          type: "turn-item.updated",
+          payload: { ...taskItem, driver, providerInstanceId, updatedAt: now },
+        },
+      ] as const;
+      const events = yield* Effect.forEach(changes, (event) =>
+        ids.allocate
+          .event({ threadId: event.threadId })
+          .pipe(Effect.map((id): OrchestrationV2DomainEvent => ({ ...event, id }))),
+      );
+      return (yield* sink.writeIfRunCurrent({
+        threadId,
+        runId: run.id,
+        activeAttemptId: attempt.id,
+        expectedStatus: "starting",
+        unlessInterruptRequested: input.interrupt,
+        events,
+      })).committed;
+    });
+    return yield* server.withSettingsSnapshot((latest) =>
+      profileSettingsKey(latest, profileName) === launch.settingsKey &&
+      resolveProjectProviderInstanceEnabled(latest, initial.projectId, providerInstanceId)
+        ? sink.withProviderBatch(rebind)
+        : Effect.succeed(false),
     );
-    return (yield* sink.writeIfRunCurrent({
-      threadId,
-      runId: run.id,
-      activeAttemptId: attempt.id,
-      expectedStatus: "starting",
-      unlessInterruptRequested: input.interrupt,
-      events,
-    })).committed;
   });
 });
