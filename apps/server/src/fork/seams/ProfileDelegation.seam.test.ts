@@ -16,6 +16,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSetupError,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type ServerProvider,
@@ -810,7 +811,17 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       ) => Effect.Effect<void>;
       readonly refuse: (
         selection: ModelSelection,
-      ) => "auth" | "selection" | "after-prompt" | undefined;
+      ) =>
+        | "auth"
+        | "selection"
+        | "after-prompt"
+        | "open"
+        | "probe"
+        | "prepare"
+        | "policy"
+        | "other instance"
+        | "uncertain"
+        | undefined;
     },
   ) {
     const fs = yield* FileSystem.FileSystem;
@@ -842,6 +853,25 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         openSession: Effect.fnUntraced(function* (input) {
           opened.push(input.modelSelection);
           const refusal = trial.refuse(input.modelSelection);
+          const setupError = new ProviderSetupError({
+            instanceId: refusal === "other instance" ? otherPi : input.modelSelection.instanceId,
+            operation: refusal === "policy" ? "verify_skill_deny_list" : "runtime",
+            detail: "Execution unavailable",
+          });
+          if (refusal === "probe" || refusal === "policy") {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver,
+              cause: setupError,
+              detail: setupError.detail,
+            });
+          }
+          if (refusal === "open" || refusal === "other instance" || refusal === "uncertain") {
+            return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              cause: refusal === "uncertain" ? new Error(setupError.detail) : setupError,
+            });
+          }
           if (refusal === "auth") {
             return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
               driver,
@@ -854,6 +884,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             ...session,
             ensureThread: Effect.fnUntraced(function* (ensure) {
               if (ensure.prepareModel) prepared.push(ensure.modelSelection);
+              if (refusal === "prepare") {
+                return yield* new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                  driver,
+                  threadId: ensure.threadId,
+                  cause: setupError,
+                });
+              }
               if (refusal === "selection") {
                 return yield* new ProviderAdapter.ProviderAdapterEnsureThreadError({
                   driver,
@@ -1300,6 +1337,32 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         ["openai-codex/gpt-6.2-sol"],
       );
     }),
+  );
+
+  it.effect.each(["open", "probe", "prepare", "policy", "other instance", "uncertain"] as const)(
+    "delegateTask: checks the cause and instance of a runtime refusal at %s",
+    (stage) =>
+      Effect.gen(function* () {
+        const { scope, service, worker, opened, prompted, orchestration } = yield* trialFixture({
+          profile: { ...launchProfile, fallbacks: [opusRoute] },
+          refuse: ({ instanceId }) => (instanceId === "pi" ? stage : undefined),
+        });
+        const task = yield* service.delegateTask(scope, startRequest);
+        yield* worker.drain();
+        const fallback = stage === "open" || stage === "probe" || stage === "prepare";
+        assert.deepEqual(
+          opened.map(({ instanceId }) => instanceId),
+          fallback ? ["pi", "claudeAgent"] : ["pi"],
+        );
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection.instanceId),
+          fallback ? ["claudeAgent"] : [],
+        );
+        const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+        assert.equal(child.runs[0]?.status, fallback ? "running" : "starting");
+        assert.lengthOf(child.attempts, fallback ? 2 : 1);
+        assert.isFalse(child.turnItems.some((item) => item.type === "error"));
+      }),
   );
 
   it.effect.each(["cancellation", "rename", "policy change"] as const)(

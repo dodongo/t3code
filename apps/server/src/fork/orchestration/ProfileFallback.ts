@@ -12,6 +12,7 @@ import { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import {
   ProviderAdapterOpenSessionError,
   ProviderAdapterEnsureThreadError,
+  ProviderAdapterProtocolError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -39,6 +40,7 @@ const sameSelection = Schema.toEquivalence(ModelSelection);
 const sessionFailed = Schema.is(ProviderSessionOpenError);
 const ensureFailed = Schema.is(ProviderAdapterEnsureThreadError);
 const openFailed = Schema.is(ProviderAdapterOpenSessionError);
+const protocolFailed = Schema.is(ProviderAdapterProtocolError);
 const setupFailed = Schema.is(ProviderSetupError);
 const missingAdapter = Schema.is(ProviderAdapterRegistryLookupError);
 
@@ -70,18 +72,28 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
       attempt.providerTurnId !== null
     )
       return false;
+    const runtimeUnavailable = (cause: unknown) =>
+      setupFailed(cause) &&
+      cause.operation === "runtime" &&
+      cause.instanceId === run.providerInstanceId;
     if (sessionFailed(refusal)) {
+      if (refusal.instanceId !== run.providerInstanceId) return false;
       const { cause } = refusal;
-      if (
-        !missingAdapter(cause) &&
-        !(
-          openFailed(cause) &&
-          (cause.requiresSignIn ||
-            (setupFailed(cause.cause) && cause.cause.operation === "runtime"))
+      if (missingAdapter(cause)) {
+        if (cause.instanceId !== run.providerInstanceId) return false;
+      } else if (openFailed(cause)) {
+        if (
+          cause.providerSessionId !== refusal.providerSessionId ||
+          (!cause.requiresSignIn && !runtimeUnavailable(cause.cause))
         )
-      )
-        return false;
-    } else if (!(ensureFailed(refusal) && refusal.selectionRefused)) return false;
+          return false;
+      } else if (!protocolFailed(cause) || !runtimeUnavailable(cause.cause)) return false;
+    } else if (
+      !ensureFailed(refusal) ||
+      refusal.threadId !== run.threadId ||
+      (!refusal.selectionRefused && !runtimeUnavailable(refusal.cause))
+    )
+      return false;
 
     const { threadId } = run;
     const initial = yield* store.getThread(threadId);
