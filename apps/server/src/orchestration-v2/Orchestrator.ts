@@ -18887,7 +18887,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const sideChat = yield* findThread(threadId);
+          const sideChatArchivedAt = sideChat?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
               ? sideChatArchivedAt === null
@@ -18896,6 +18897,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 DateTime.toEpochMillis(sideChatArchivedAt) >=
                   DateTime.toEpochMillis(parentArchivedAt);
           if (!follows) continue;
+          if (sideChat !== null) yield* refuseAboveDispatchModeLimit(command, threadId, sideChat);
           yield* dispatchThreadMutation(
             {
               ...command,
@@ -19423,7 +19425,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const limit = yield* DispatchModeLimit;
     if (limit !== undefined) {
       // Fork and merge-back sources are unlocked; validate the modes copied by their dispatch.
-      for (const threadId of [commandThreadId(command), ...cascadeIds]) {
+      const deletedIds = command.type === "thread.delete" ? cascadeIds : [];
+      for (const threadId of [commandThreadId(command), ...deletedIds]) {
         const shell = yield* projectionStore
           .getThreadShell(threadId)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));

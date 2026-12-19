@@ -28,9 +28,8 @@ export const providerSessionId = (ref: OrchestrationV2ProviderRef): string | und
 export type DeletedThreadStore = Pick<ProjectionStoreV2Shape, "getThreadRecords">;
 
 /**
- * Removes the folders that the `threadDeleteFolders` setting names for a deleted thread's provider
- * sessions, including the Codex Stack session named after the thread. It skips a folder that is a
- * symbolic link and logs failures instead of failing, so the purge that follows still runs.
+ * Removes the `threadDeleteFolders` folders of every provider session a deleted thread used.
+ * Skips symbolic links and logs failures so the purge that follows still runs.
  * Storage cleanup owns the thread's scratch folder and worktree.
  */
 export const makeDeletedThreadFiles = Effect.gen(function* () {
@@ -55,15 +54,21 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
       const templates = (yield* getSettings).threadDeleteFolders;
       if (templates.length === 0) return;
       const home = yield* HostProcess.HomeDirectory;
-      const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
+      const { providerThreads, providerTurns } = yield* store.getThreadRecords(threadId, [
+        "providerThreads",
+        "providerTurns",
+      ]);
       const sessionIds = new Set(
-        providerThreads.flatMap((providerThread) => {
-          const id =
+        [
+          ...providerThreads.map((providerThread) =>
             providerThread.providerInstanceId === "codex-stack"
               ? codexStackSessionId(threadId)
-              : providerThread.nativeThreadRef && providerSessionId(providerThread.nativeThreadRef);
-          return id ? [id] : [];
-        }),
+              : providerThread.nativeThreadRef && providerSessionId(providerThread.nativeThreadRef),
+          ),
+          ...providerTurns.map(
+            (turn) => turn.nativeThreadRef && providerSessionId(turn.nativeThreadRef),
+          ),
+        ].filter((id) => typeof id === "string"),
       );
       for (const id of sessionIds) {
         for (const template of templates) {
