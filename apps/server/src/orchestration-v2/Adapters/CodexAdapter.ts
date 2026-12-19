@@ -10001,6 +10001,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                   });
                   return yield* requireStackBinding(params).pipe(
+                    Effect.mapError((cause) =>
+                      threadInput.prepareModel === true
+                        ? new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                            driver: CODEX_PROVIDER,
+                            threadId: threadInput.threadId,
+                            cause,
+                            selectionRefused: true,
+                          })
+                        : cause,
+                    ),
                     Effect.andThen(
                       client.request("thread/start", {
                         ...params,
@@ -10041,11 +10051,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               withAppServerDeadline("thread/start"),
               Effect.mapError(
                 (cause) =>
-                  new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                    driver: CODEX_PROVIDER,
-                    threadId: threadInput.threadId,
-                    cause,
-                  }),
+                  cause instanceof ProviderAdapter.ProviderAdapterEnsureThreadError
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                        driver: CODEX_PROVIDER,
+                        threadId: threadInput.threadId,
+                        cause,
+                      }),
               ),
             ),
           resumeThread: Effect.fn("CodexAdapter.resumeThread")(
