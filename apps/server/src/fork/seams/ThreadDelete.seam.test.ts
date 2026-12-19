@@ -48,13 +48,9 @@ const layerTest = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "thread-delete-mode-limit" },
-    ProviderAdapterRegistry.layerFromAdapters([
-      adapterFor(instanceId),
-      adapterFor(claudeInstanceId),
-    ]),
+    ProviderAdapterRegistry.layerFromAdapters([adapterFor(instanceId)]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
-  ServerSettingsService.layerTest({ threadDeleteFolders: ["~/tmp/{sessionId}"] }),
   NodeServices.layer,
 );
 
@@ -152,15 +148,9 @@ const appendRaisedChild = (
   });
 
 const layerDeleteWorker = (home: string, removed: Deferred.Deferred<void>) =>
-  Layer.mergeAll(
-    layerDatabase,
-    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
-    ProviderReplayHarness.layerWithRegistry(
-      { name: "thread-delete-worker" },
-      ProviderAdapterRegistry.layerFromAdapters([adapterFor(claudeInstanceId)]),
-      { databaseLayer: layerDatabase },
-    ),
-    NodeServices.layer,
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "thread-delete-worker" },
+    ProviderAdapterRegistry.layerFromAdapters([adapterFor(claudeInstanceId)]),
   ).pipe(
     Layer.provide(
       Layer.effect(
