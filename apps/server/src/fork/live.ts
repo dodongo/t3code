@@ -22,6 +22,7 @@ import { makeMcpAppServerAllowed } from "./mcp/mcpAppServerPolicy.ts";
 import { agentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
 import { beforeQueuedDelivery } from "./queueBan/queueBan.ts";
+import { makeProfileFallback } from "./orchestration/ProfileFallback.ts";
 import { makeProfileCooldownHooks } from "./profileCooldown/hooks.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
@@ -65,6 +66,7 @@ const makeLayer = (mainOrchestrator: Effect.Effect<ThreadId | undefined>) =>
         threadSendNotice: review.threadSendNotice,
         beforeQueuedDelivery,
         profileUnavailable: cooldown.profileUnavailable,
+        profileFallback: makeProfileFallback,
         mainOrchestrator,
         runtimeInstructions: makeRuntimeInstructions(getSettings, mainOrchestrator),
         profileEnvironment: (profile) =>

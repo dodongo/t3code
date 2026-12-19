@@ -17,6 +17,7 @@ import type { rejectedReasoningHistory } from "./codexReasoningHistory.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import type { makeCodexStack } from "./codexStack.ts";
+import type { makeProfileFallback } from "./orchestration/ProfileFallback.ts";
 import type { makeReadUsageBudget } from "./usageBudget.ts";
 import type { Caller } from "../mcp/threadAccess.ts";
 import type { InlineOutput } from "./mcp/inlineResults.ts";
@@ -50,6 +51,7 @@ export class PullRequestHooks extends Context.Service<
 }
 
 interface ForkHooksShape {
+  readonly profileFallback?: typeof makeProfileFallback;
   readonly stopBackgroundTask?: ReturnType<typeof makeStopBackgroundTask>;
   readonly codemodeTasks?: Effect.Success<typeof makeCodemodeTasks>;
   readonly codemodeRequest?: ReturnType<Effect.Success<typeof makeCodemodeTasks>["bind"]>;

@@ -261,6 +261,7 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
 
 const CUT_TURN_SETTLED = "cut-turn-settled";
 const RETRY_ADMISSION = "retry-admission";
+const RETRY_PROFILE = "retry-profile";
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -514,6 +515,9 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+    const advanceProfile = hooks?.profileFallback
+      ? yield* hooks.profileFallback(hooks.profileUnavailable)
+      : undefined;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1527,6 +1531,30 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const profileLaunch =
+        advanceProfile &&
+        run.profileLaunch &&
+        run.ordinal === 1 &&
+        providerThread.nativeThreadRef === null &&
+        nativeForkTransfer === undefined &&
+        !handoffs.length &&
+        !providerMessage.text.trimStart().startsWith("/");
+      const retryProfile = Effect.fnUntraced(function* (refusal: Error) {
+        if (
+          !profileLaunch ||
+          !advanceProfile ||
+          !(yield* advanceProfile({
+            run,
+            attempt,
+            interrupt: runControls.interrupt,
+            refusal,
+            cwd: resolvedRuntimePolicy.cwd ?? undefined,
+          }))
+        )
+          return false;
+        yield* launches.finish(attempt.id, false);
+        return true;
+      });
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -1637,6 +1665,7 @@ export const layer: Layer.Layer<
       );
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
+        if (yield* retryProfile(failure)) return RETRY_PROFILE;
         const requiresSignIn =
           "cause" in failure &&
           isProviderAdapterOpenSessionError(failure.cause) &&
@@ -2614,7 +2643,7 @@ export const layer: Layer.Layer<
         }
         if (providerThread.nativeThreadRef === null) {
           // Pass the stored provider row for adoption; adapter-minted duplicates make activeProviderThreadId flap.
-          return yield* loadFromProvider(
+          const ready = yield* Effect.result(
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
@@ -2622,8 +2651,15 @@ export const layer: Layer.Layer<
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: providerThread,
+              ...(profileLaunch ? { prepareModel: true as const } : {}),
             }),
           );
+          if (ready._tag === "Success") return ready.success;
+          if (yield* retryProfile(ready.failure)) {
+            yield* providerSessions.close(providerSessionId);
+            return RETRY_PROFILE;
+          }
+          return yield* loadFromProvider(Effect.fail(ready.failure));
         }
         const uncertainDelivery = projection.contextHandoffs.some(
           (handoff) =>
@@ -2928,6 +2964,7 @@ export const layer: Layer.Layer<
         return replacement;
       });
       const loadedProviderThread = yield* loadProviderThread;
+      if (loadedProviderThread === RETRY_PROFILE) return RETRY_PROFILE;
       if (loadedProviderThread === undefined) return;
       if (!(yield* isCurrentAttemptInStatus("starting"))) {
         return;
@@ -3693,7 +3730,7 @@ export const layer: Layer.Layer<
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
-            (providerTurn && "worktreeSetup" in providerTurn)
+            (typeof providerTurn === "object" && "worktreeSetup" in providerTurn)
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
@@ -3701,6 +3738,7 @@ export const layer: Layer.Layer<
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
+          if (providerTurn === RETRY_PROFILE) return RETRY_PROFILE;
           if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.
@@ -3718,6 +3756,8 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.repeat({ while: (result) => result === RETRY_PROFILE }),
+          Effect.asVoid,
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>

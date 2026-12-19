@@ -97,6 +97,20 @@ it.effect(
       ]);
       expect(latestActiveAt && DateTime.formatIso(latestActiveAt)).toBe(minute(8));
       expect((yield* read(1)).ended).toHaveLength(1);
+      yield* thread("routed", "reviewer-neon");
+      yield* run("routed-1", "routed", 1, "running", minute(11), null, "claudeAgent");
+      const refused = [
+        { selection: { instanceId: "pi", model: "openai-codex/gpt" }, at: minute(12) },
+        { selection: { instanceId: "other", model: "amazon-bedrock/opus" }, at: minute(13) },
+      ];
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json=json_set(payload_json, '$.profileLaunch.refused', json(${JSON.stringify(refused)}))
+        WHERE run_id='routed-1'`;
+      const routed = yield* read(1, "openai-codex/gpt");
+      expect(routed.ended[0]?.status).toBe("failed");
+      expect(routed.ended[0]?.failure?.class).toBe("provider_error");
+      expect(DateTime.formatIso(routed.ended[0]!.at)).toBe(minute(12));
+      expect((yield* read(3)).ended).toEqual(ended);
     }).pipe(
       Effect.provide(
         ForkReadModel.layer.pipe(

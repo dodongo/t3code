@@ -3223,6 +3223,7 @@ const make = Effect.gen(function* () {
               adapters: yield* loadOrchestrationCapableInstanceIds(),
               runtimeMode: parent.thread.runtimeMode,
               requestedRuntimeMode: input.runtimeMode,
+              requestedSeconds: input.timeLimitSeconds,
               target: input.target,
               ...(profiled === undefined ? { inherited } : {}),
             });

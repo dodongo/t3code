@@ -264,6 +264,7 @@ export class ForkReadModel extends Context.Service<
             readonly status: "completed" | "failed";
             readonly at: string;
             readonly error: string | null;
+            readonly refused: number;
           }>`
             WITH recent AS MATERIALIZED (
               SELECT r.run_id AS runId, r.status AS status, r.completed_at AS at
@@ -271,10 +272,20 @@ export class ForkReadModel extends Context.Service<
               CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 ON r.thread_id = t.thread_id AND r.status IN ('completed', 'failed')
               WHERE ${profileThread} AND ${onModel} AND r.completed_at IS NOT NULL
-              ORDER BY r.completed_at DESC LIMIT ${limit}
+              UNION ALL
+              SELECT NULL AS runId, 'failed' AS status, json_extract(f.value, '$.at') AS at
+              FROM orchestration_v2_projection_threads t
+              CROSS JOIN orchestration_v2_projection_runs r INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+                ON r.thread_id = t.thread_id AND r.ordinal = 1
+              CROSS JOIN json_each(CASE WHEN json_valid(r.payload_json) THEN r.payload_json END, '$.profileLaunch.refused') f
+              WHERE ${profileThread} AND f.type = 'object'
+                AND json_extract(f.value, '$.selection.instanceId') = ${providerInstanceId}
+                AND json_extract(f.value, '$.selection.model') = ${model}
+                AND julianday(json_extract(f.value, '$.at')) IS NOT NULL
+              ORDER BY at DESC LIMIT ${limit}
             )
-            SELECT status, at,
-              CASE WHEN status = 'failed' THEN (
+            SELECT status, at, runId IS NULL AS refused,
+              CASE WHEN status = 'failed' AND runId IS NOT NULL THEN (
                 SELECT i.payload_json
                 FROM orchestration_v2_projection_turn_items i INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
                 WHERE i.run_id = recent.runId AND i.type = 'error'
@@ -293,11 +304,17 @@ export class ForkReadModel extends Context.Service<
               AND ${profileThread}
           `.pipe(readOnly);
           return {
-            ended: rows.map(({ status, at, error }) => ({
+            ended: rows.map(({ status, at, error, refused }): ProfileRunOutcome => ({
               status,
               at: DateTime.makeUnsafe(at),
-              failure:
-                error === null
+              failure: refused
+                ? {
+                    class: "provider_error",
+                    code: null,
+                    message: "Provider refused the profile before its first prompt.",
+                    retryable: true,
+                  }
+                : error === null
                   ? undefined
                   : Option.getOrUndefined(
                       Option.map(decodeErrorItem(error), (item) => item.failure),

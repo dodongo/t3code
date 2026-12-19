@@ -967,7 +967,15 @@ export const OrchestrationV2Run = Schema.Struct({
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),
-  profileLaunch: Schema.optional(Schema.Struct({ preference: NonNegativeInt })),
+  profileLaunch: Schema.optional(
+    Schema.Struct({
+      preference: NonNegativeInt,
+      settingsKey: Schema.String,
+      fixedMode: Schema.optional(Schema.Literal(true)),
+      requestedSeconds: Schema.optional(PositiveInt),
+      refused: Schema.Array(Schema.Struct({ selection: ModelSelection, at: IsoDateTime })),
+    }),
+  ),
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),

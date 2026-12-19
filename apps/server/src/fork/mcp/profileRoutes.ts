@@ -1,8 +1,11 @@
+import { sha256 } from "@noble/hashes/sha2";
+import * as Hex from "effect/encoding/Hex";
 import {
   OrchestratorMcpFailure,
+  type OrchestrationV2Run,
   resolveProjectProviderInstanceEnabled,
   type DelegationSettings,
-  type ModelSelection,
+  ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTarget,
@@ -13,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
   advertisedModel,
@@ -105,6 +109,21 @@ const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(functi
   );
 });
 
+const sameSelection = Schema.toEquivalence(ModelSelection);
+export const profileSettingsKey = ({ delegation }: Settings, name: string) =>
+  Hex.encode(
+    sha256(
+      new TextEncoder().encode(
+        JSON.stringify([
+          name,
+          delegation.profiles[name],
+          delegation.providerByVendor,
+          delegation.timeLimit,
+        ]),
+      ),
+    ),
+  );
+
 export function makeProfileRoutes(
   providerAdapters: ProviderAdapterRegistryV2["Service"],
   profileUnavailable: ForkHooks["Service"]["profileUnavailable"],
@@ -131,6 +150,8 @@ export function makeProfileRoutes(
     readonly requestedRuntimeMode?: OrchestratorMcpDelegateTaskInput["runtimeMode"];
     readonly target?: OrchestratorMcpDelegateTaskInput["target"];
     readonly inherited?: Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
+    readonly after?: NonNullable<OrchestrationV2Run["profileLaunch"]>;
+    readonly requestedSeconds?: number | undefined;
   }) {
     const { profileName, profile, settings, parent, catalog, adapters, target } = input;
     const context = { settings, catalog, adapters, projectId: parent?.thread.projectId };
@@ -194,10 +215,21 @@ export function makeProfileRoutes(
     const reasons: string[] = [];
     let first: OrchestratorMcpFailure | undefined;
     for (const [index, attempt] of attempts.entries()) {
+      if (input.after && index <= input.after.preference) continue;
       const resolved = yield* Effect.result(
         Effect.gen(function* () {
           const candidate = yield* attempt;
           const { instanceId, model } = candidate.modelSelection;
+          if (
+            input.after?.refused.some(({ selection }) =>
+              sameSelection(selection, candidate.modelSelection),
+            )
+          ) {
+            return yield* failure(
+              "provider_unavailable",
+              "This selection already refused the launch.",
+            );
+          }
           const { slug } = candidate;
           if (
             profileName === evidenceProfile &&
@@ -288,7 +320,19 @@ export function makeProfileRoutes(
             input.inherited === undefined &&
             profile.fallbacks?.length &&
             index <= profile.fallbacks.length
-              ? { preference: index }
+              ? {
+                  ...input.after,
+                  preference: index,
+                  settingsKey: profileSettingsKey(settings, profileName),
+                  refused: input.after?.refused ?? [],
+                  ...(input.requestedRuntimeMode !== undefined &&
+                  input.requestedRuntimeMode !== "inherit"
+                    ? { fixedMode: true as const }
+                    : {}),
+                  ...(input.requestedSeconds === undefined
+                    ? {}
+                    : { requestedSeconds: input.requestedSeconds }),
+                }
               : undefined,
           fallbackNotice:
             index === 0

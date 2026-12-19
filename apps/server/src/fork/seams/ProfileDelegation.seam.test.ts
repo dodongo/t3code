@@ -20,6 +20,8 @@ import {
   type OrchestrationV2ServerCommand,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeProfileFallback } from "../orchestration/ProfileFallback.ts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,6 +34,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -798,7 +801,16 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     }),
   );
 
-  const makeDelegationFixture = Effect.fnUntraced(function* (allowWorkspacePreparation: boolean) {
+  const makeDelegationFixture = Effect.fnUntraced(function* (
+    allowWorkspacePreparation: boolean,
+    trial?: {
+      readonly profile: DelegationSettings["profiles"][string];
+      readonly checkingBackup?: Effect.Effect<void>;
+      readonly refuse: (
+        selection: ModelSelection,
+      ) => "auth" | "selection" | "after-prompt" | undefined;
+    },
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const parentCwd = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-delegation-parent-" });
@@ -812,11 +824,104 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       driver: ProviderDriverKind.make("antigravity"),
     };
     const projectId = ProjectId.make("project:mcp-cwd");
+    const claude = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+    };
+    const opened: ModelSelection[] = [];
+    const prepared: ModelSelection[] = [];
+    const prompted: ProviderAdapter.ProviderAdapterTurnInput[] = [];
+    const instrument = (provider: typeof claude): ReturnType<typeof liveAdapter> => {
+      const adapter = liveAdapter(provider);
+      if (!trial) return adapter;
+      const { driver } = adapter;
+      return {
+        ...adapter,
+        openSession: Effect.fnUntraced(function* (input) {
+          opened.push(input.modelSelection);
+          const refusal = trial.refuse(input.modelSelection);
+          if (refusal === "auth") {
+            return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              requiresSignIn: true,
+            });
+          }
+          const session = yield* adapter.openSession(input);
+          return {
+            ...session,
+            ensureThread: Effect.fnUntraced(function* (ensure) {
+              if (ensure.prepareModel) prepared.push(ensure.modelSelection);
+              if (refusal === "selection") {
+                return yield* new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                  driver,
+                  threadId: ensure.threadId,
+                  selectionRefused: true,
+                });
+              }
+              return yield* session.ensureThread(ensure);
+            }),
+            startTurn: Effect.fnUntraced(function* (turn) {
+              prompted.push(turn);
+              if (refusal === "after-prompt") {
+                return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver,
+                  threadId: turn.threadId,
+                  providerThreadId: turn.providerThread.id,
+                  runId: turn.runId,
+                });
+              }
+              return yield* session.startTurn(turn);
+            }),
+          } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
+        }),
+      };
+    };
+    const sharedProfile = {
+      checkout: "shared",
+      model: "openai:gpt-5.4",
+      deniedSkills: [],
+    } as const;
+    const advisor = {
+      ...sharedProfile,
+      persistent: true,
+      model: "openai:gpt-6-sol",
+      options: { thinking: "xhigh" },
+    } as const;
+    const initialSettings = {
+      providerInstances: {
+        [claude.instanceId]: { driver: "claudeAgent", enabled: true },
+        [pi]: { driver: "pi", enabled: true },
+        [otherPi]: { driver: "pi", enabled: true },
+        [antigravity.instanceId]: { driver: "antigravity", enabled: true },
+      },
+      delegation: {
+        providerByVendor: {
+          openai: pi,
+          ...(trial ? { anthropic: claude.instanceId, google: antigravity.instanceId } : {}),
+        },
+        profiles: {
+          shared: trial?.profile ?? sharedProfile,
+          worktree: { ...sharedProfile, checkout: "worktree" },
+          advisor,
+          antigravity: {
+            ...advisor,
+            providerInstanceId: antigravity.instanceId,
+            model: "google:gemini-4-neon-high",
+            options: { thinking: "high" },
+          },
+          reviewer: { ...sharedProfile, persistent: true },
+          transient: { ...sharedProfile, persistent: false },
+        },
+      },
+    } satisfies Parameters<typeof ServerSettings.layerTest>[0];
+    const savedSettings = ServerSettings.layerTest(initialSettings);
     const adapters = ProviderAdapterRegistry.layerFromAdapters([
       liveAdapter(),
-      liveAdapter({ instanceId: pi, driver: piDriver }),
+      instrument({ instanceId: pi, driver: piDriver }),
       liveAdapter({ instanceId: otherPi, driver: piDriver }),
-      liveAdapter(antigravity),
+      instrument(antigravity),
+      instrument(claude),
     ]);
     const database = SqlitePersistence.layerMemory;
     const orchestrationLayer = ProviderReplayHarness.layerWithRegistry(
@@ -824,6 +929,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       adapters,
       {
         databaseLayer: database,
+        settings: initialSettings,
         runEffectWorker: false,
         workspace: parentCwd,
         vcsProcessLayer: Layer.mock(VcsProcess.VcsProcess)({
@@ -841,40 +947,6 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         }),
       },
     );
-    const sharedProfile = {
-      checkout: "shared",
-      model: "openai:gpt-5.4",
-      deniedSkills: [],
-    } as const;
-    const advisor = {
-      ...sharedProfile,
-      persistent: true,
-      model: "openai:gpt-6-sol",
-      options: { thinking: "xhigh" },
-    } as const;
-    const savedSettings = ServerSettings.layerTest({
-      providerInstances: {
-        [pi]: { driver: "pi", enabled: true },
-        [otherPi]: { driver: "pi", enabled: true },
-        [antigravity.instanceId]: { driver: "antigravity", enabled: true },
-      },
-      delegation: {
-        providerByVendor: { openai: pi },
-        profiles: {
-          shared: sharedProfile,
-          worktree: { ...sharedProfile, checkout: "worktree" },
-          advisor,
-          antigravity: {
-            ...advisor,
-            providerInstanceId: antigravity.instanceId,
-            model: "google:gemini-4-neon-high",
-            options: { thinking: "high" },
-          },
-          reviewer: { ...sharedProfile, persistent: true },
-          transient: { ...sharedProfile, persistent: false },
-        },
-      },
-    });
     const settingsFileProblem = yield* Ref.make<
       Effect.Success<
         ServerSettings.ServerSettingsService["Service"]["getSettingsSnapshot"]
@@ -961,6 +1033,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 { instanceId: pi, driver: piDriver },
                 { instanceId: otherPi, driver: piDriver },
                 antigravity,
+                claude,
               ].map((provider): ServerProvider => ({
                 ...provider,
                 enabled: true,
@@ -975,6 +1048,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                   "gpt-6-astra",
                   "gemini-4-neon",
                   "gemini-4-pro",
+                  "openai-codex/gpt-6.2-sol",
+                  "amazon-bedrock/gpt-6.1-sol",
+                  "claude-opus-5-5",
                 ].map((slug) => ({
                   slug,
                   name: slug,
@@ -983,12 +1059,17 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                     optionDescriptors: [
                       {
                         type: "select",
-                        id: provider === antigravity ? "thought_level" : "thinking",
+                        id:
+                          provider === antigravity
+                            ? "thought_level"
+                            : provider === claude
+                              ? "effort"
+                              : "thinking",
                         label: "Thinking",
                         role: "reasoning",
                         options: [
                           { id: "medium", label: "Medium" },
-                          provider === antigravity
+                          provider === antigravity || provider === claude
                             ? { id: "high", label: "High" }
                             : { id: "xhigh", label: "Extra High" },
                         ],
@@ -1086,11 +1167,205 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         beforeProviderRead,
         afterSettingsRead,
         settingsFileProblem,
+        opened,
+        prepared,
+        prompted,
       };
     }).pipe(Effect.provide(context));
   }, Effect.provide(NodeServices.layer));
 
   const delegationFixture = makeDelegationFixture(false);
+
+  const codexRoute = {
+    model: "openai:openai-codex/gpt-6.2-sol",
+    options: { thinking: "xhigh" },
+  } as const;
+  const bedrockRoute = {
+    model: "openai:amazon-bedrock/gpt-6.1-sol",
+    options: { thinking: "medium" },
+  } as const;
+  const opusRoute = { model: "anthropic:claude-opus-5-5", options: { thinking: "high" } } as const;
+  const launchProfile = {
+    ...codexRoute,
+    checkout: "shared",
+    deniedSkills: [],
+    timeLimitMinutes: 1,
+    fixedTimeLimitMinutesByModel: { "claude-opus-5-5": 3 },
+    fallbacks: [codexRoute, bedrockRoute, opusRoute],
+  } as const;
+  const trialFixture = (trial: NonNullable<Parameters<typeof makeDelegationFixture>[1]>) =>
+    makeDelegationFixture(false, trial).pipe(
+      Effect.provideService(ForkHooks, {
+        agentWorkspace: ForkHooks.keepAgentWorktree,
+        beforeAgentRun: ForkHooks.allowAgentRun,
+        beforeQueuedDelivery: () => Effect.void,
+        runtimeInstructions: () => Effect.undefined,
+        profileFallback: makeProfileFallback,
+        profileUnavailable: ({ model }) =>
+          model.startsWith("amazon-bedrock/") && trial.checkingBackup
+            ? trial.checkingBackup.pipe(Effect.as(undefined))
+            : Effect.undefined,
+      }),
+    );
+  const startRequest = { task: "Inspect", userWords: delegationUserWords, profile: "shared" };
+
+  it.effect("delegateTask: reroutes a fresh profile across harnesses before a single prompt", () =>
+    Effect.gen(function* () {
+      const { service, scope, orchestration, worker, opened, prepared, prompted } =
+        yield* trialFixture({
+          profile: launchProfile,
+          refuse: ({ instanceId }) => (instanceId === "pi" ? "selection" : undefined),
+        });
+      const task = yield* service.delegateTask(scope, { ...startRequest, timeLimitSeconds: 90 });
+      yield* worker.drain();
+      assert.lengthOf(prompted, 1);
+      yield* orchestration.streamStoredEvents.pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.threadId === task.childThreadId &&
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running",
+        ),
+        Stream.runHead,
+      );
+      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+      const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
+      assert.deepEqual(
+        opened.map(({ model }) => model),
+        ["openai-codex/gpt-6.2-sol", "amazon-bedrock/gpt-6.1-sol", "claude-opus-5-5"],
+      );
+      assert.deepEqual(prepared, opened);
+      assert.equal(prompted[0]?.modelSelection.instanceId, "claudeAgent");
+      assert.deepEqual(prompted[0]?.modelSelection.options, [{ id: "effort", value: "high" }]);
+      assert.include(prompted[0]!.message.text, "3 minutes");
+      assert.notInclude(prompted[0]!.message.text, "90 seconds");
+      assert.equal(child.messages[0]?.timeLimitSeconds, 180);
+      assert.lengthOf(child.messages, 1);
+      assert.lengthOf(child.runs, 1);
+      assert.equal(child.runs[0]?.status, "running");
+      assert.deepEqual(
+        child.runs[0]?.profileLaunch?.refused.map(({ selection }) => selection),
+        opened.slice(0, -1),
+      );
+      assert.deepEqual(
+        child.attempts.map(({ status }) => status),
+        ["superseded", "superseded", "running"],
+      );
+      assert.deepEqual(child.thread.modelSelection, prompted[0]?.modelSelection);
+      assert.equal(child.providerTurns.length, 1);
+      assert.equal(child.contextTransfers[0]?.targetProviderInstanceId, "claudeAgent");
+      assert.equal(
+        child.turnItems.some(({ type }) => type === "error"),
+        false,
+      );
+      assert.lengthOf(parent.subagents, 1);
+      assert.deepEqual(parent.subagents[0]?.modelSelection, child.thread.modelSelection);
+      assert.equal(parent.subagents[0]?.driver, "claudeAgent");
+      assert.equal(
+        parent.turnItems.find((item) => item.type === "subagent")?.providerInstanceId,
+        "claudeAgent",
+      );
+      assert.equal(parent.subagents[0]?.status, "running");
+      yield* worker.drain();
+      assert.lengthOf(prompted, 1);
+    }),
+  );
+
+  it.effect("delegateTask: falls back on a non-Pi sign-in refusal before a prompt", () =>
+    Effect.gen(function* () {
+      const { service, scope, worker, opened, prompted } = yield* trialFixture({
+        profile: {
+          ...launchProfile,
+          model: "google:gemini-4-neon",
+          options: { thinking: "high" },
+          fallbacks: [codexRoute, opusRoute],
+        },
+        refuse: ({ instanceId }) => (instanceId === "antigravity" ? "auth" : undefined),
+      });
+      yield* service.delegateTask(scope, startRequest);
+      yield* worker.drain();
+      assert.deepEqual(
+        opened.map(({ instanceId }) => instanceId),
+        ["antigravity", "pi"],
+      );
+      assert.deepEqual(
+        prompted.map(({ modelSelection }) => modelSelection.model),
+        ["openai-codex/gpt-6.2-sol"],
+      );
+    }),
+  );
+
+  it.effect("delegateTask: cancellation wins while T3 is checking the backup", () =>
+    Effect.gen(function* () {
+      const checking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+        profile: launchProfile,
+        refuse: ({ model }) => (model.startsWith("openai-codex/") ? "auth" : undefined),
+        checkingBackup: Deferred.succeed(checking, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        ),
+      });
+      const task = yield* service.delegateTask(scope, startRequest);
+      const work = yield* worker.drain().pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* service
+        .cancelTask(scope, { taskId: task.taskId, clientRequestId: "cancel-pending-fallback" })
+        .pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      yield* Fiber.join(work);
+      yield* worker.drain();
+      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+      assert.equal(child.runs[0]?.status, "interrupted");
+      assert.isFalse(child.turnItems.some((item) => item.type === "error"));
+      assert.lengthOf(child.attempts, 1);
+      assert.lengthOf(opened, 1);
+      assert.lengthOf(prompted, 0);
+    }),
+  );
+
+  it.effect.each(["pinned", "settings changed", "exhausted", "after prompt"] as const)(
+    "delegateTask: does not replay a launch when %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const {
+          service,
+          scope,
+          worker,
+          opened,
+          prepared,
+          prompted,
+          orchestration,
+          serverSettings,
+        } = yield* trialFixture({
+          profile: launchProfile,
+          refuse: () => (scenario === "after prompt" ? "after-prompt" : "auth"),
+        });
+        if (scenario === "settings changed") {
+          const { delegation } = yield* serverSettings.getSettings;
+          yield* serverSettings.updateSettings({
+            delegation: {
+              ...delegation,
+              profiles: { shared: { ...launchProfile, timeLimitMinutes: 7 } },
+            },
+          });
+        }
+        const task = yield* service.delegateTask(scope, {
+          ...startRequest,
+          ...(scenario === "pinned" ? { target: { model: codexRoute.model } } : {}),
+        });
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+        assert.lengthOf(child.runs, 1);
+        assert.lengthOf(opened, scenario === "exhausted" ? 3 : 1);
+        assert.lengthOf(prompted, scenario === "after prompt" ? 1 : 0);
+        assert.lengthOf(prepared, prompted.length);
+        assert.equal(child.runs[0]?.status, "failed");
+        assert.lengthOf(
+          child.turnItems.filter((item) => item.type === "error"),
+          1,
+        );
+      }),
+  );
 
   it.effect(
     "reports invalid settings when delegation would use startup defaults or a missing profile",
