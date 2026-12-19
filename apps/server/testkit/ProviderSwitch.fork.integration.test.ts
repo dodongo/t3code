@@ -31,6 +31,7 @@ import { ProjectId } from "@t3tools/contracts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import { PreviewAgentActivity } from "../src/preview/PreviewAgentActivity.ts";
+import { freshDatabase } from "./FreshDatabase.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -657,7 +658,7 @@ const unverifiedReplacementHarness = <A, E, R>(
               },
             },
             ProviderAdapterRegistry.layerFromAdapters(adapters),
-            { workspace: cwd },
+            { databaseLayer: freshDatabase, workspace: cwd },
           ),
         ),
       );

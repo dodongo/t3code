@@ -23,7 +23,7 @@ import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExe
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as PullRequestFilesViewed from "../src/persistence/PullRequestFilesViewed.ts";
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import { freshDatabase } from "./FreshDatabase.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
@@ -71,12 +71,11 @@ const makeIsolatedSupport = (prefix: string) => {
   );
   const layerSettings = ServerSettings.layerTest();
   const layerPolicy = ManagedPolicy.layerTest();
-  const layerDatabase = SqlitePersistence.layerMemory;
   const layerBase = Layer.mergeAll(
     layerConfig,
     layerSettings,
     layerPolicy,
-    layerDatabase,
+    freshDatabase,
     FeatureFlags.layer,
     FetchHttpClient.layer,
   ).pipe(Layer.provideMerge(layerNode));

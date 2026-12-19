@@ -39,6 +39,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
@@ -432,7 +433,7 @@ it.effect.each(deliveries)(
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-automatic-delivery" },
             ProviderAdapterRegistry.layerSingle(adapter),
-            { runEffectWorker: false },
+            { databaseLayer: freshDatabase, runEffectWorker: false },
           ),
         ),
       );
@@ -712,7 +713,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-cancelled-continuation" },
           registry,
-          { runEffectWorker: false },
+          { databaseLayer: freshDatabase, runEffectWorker: false },
         ),
       ),
     );
@@ -1073,7 +1074,7 @@ it.effect.each([
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-unread-steer" },
           ProviderAdapterRegistry.layerSingle(adapter),
-          { runEffectWorker: false },
+          { databaseLayer: freshDatabase, runEffectWorker: false },
         ).pipe(Layer.provide(hooks)),
       ),
     );
@@ -1328,7 +1329,7 @@ const exitWhileIdle = (options: {
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-idle-exit-awaited-task" },
             registry,
-            { runEffectWorker: false },
+            { databaseLayer: freshDatabase, runEffectWorker: false },
           ),
         ),
       );

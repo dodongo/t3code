@@ -37,7 +37,7 @@ import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 import { handlers, toolkit } from "./mcp/taskTime.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as Sqlite from "../persistence/Sqlite.ts";
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 import { start, timeLimitNotice } from "./DelegatedTaskTimeLimitReactor.ts";
@@ -474,11 +474,11 @@ it.effect.each([
       Layer.mergeAll(
         ProjectionStore.layer.pipe(
           Layer.provide(NodeCrypto.layerDigest),
-          Layer.provide(Sqlite.layerMemory),
+          Layer.provide(freshDatabase),
         ),
         ForkReadModel.layer.pipe(
           Layer.provide(NodeCrypto.layerDigest),
-          Layer.provide(Sqlite.layerMemory),
+          Layer.provide(freshDatabase),
         ),
         ServerSettings.layerTest({
           delegation: {

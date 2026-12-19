@@ -241,7 +241,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (sync) return runSync(base, files);
   const budget = AbortSignal.timeout(gateBudgetMs);
   const code = await runTests(
-    ["test", "run", "--reporter=verbose", "--fileParallelism", "--maxWorkers=25%", ...files],
+    ["test", "run", "--reporter=verbose", "--fileParallelism", "--maxWorkers=35%", ...files],
     {
       ...testEnvironment(process.env),
       FORK_TEST_LIMIT_MS: String(gateTestLimitMs),

@@ -52,7 +52,7 @@ import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -201,11 +201,10 @@ describe("orchestrator MCP toolkit", () => {
             Effect.die("This test exercises committed commands before provider execution."),
         })),
       );
-      const database = SqlitePersistence.layerMemory;
       const orchestration = ProviderReplayHarness.layerWithRegistry(
         { name: "mcp-delegation-profile", runtimePolicyOverride: { cwd } },
         registry,
-        { databaseLayer: database, runEffectWorker: false, workspace: cwd },
+        { databaseLayer: freshDatabase, runEffectWorker: false, workspace: cwd },
       );
       const settingsLayer = ServerSettings.layerTest({
         providerInstances: {
@@ -228,16 +227,19 @@ describe("orchestrator MCP toolkit", () => {
       const threads = ThreadManagementService.layer.pipe(
         Layer.provideMerge(orchestration),
         Layer.provide(
-          LegacyV1ThreadImporter.layer.pipe(Layer.provide(orchestration), Layer.provide(database)),
+          LegacyV1ThreadImporter.layer.pipe(
+            Layer.provide(orchestration),
+            Layer.provide(freshDatabase),
+          ),
         ),
-        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(database))),
+        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(freshDatabase))),
         Layer.provideMerge(settingsLayer),
       );
       const layerTest = Layer.merge(
         layerOrchestratorToolkit,
         McpHttpServer.toolkitRegistration(TaskTime.toolkit, TaskTime.handlers).pipe(
           Layer.provide(Layer.merge(ForkReadModel.layer, ProjectionStore.layer)),
-          Layer.provide(database),
+          Layer.provide(freshDatabase),
         ),
       ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -1225,7 +1227,7 @@ describe("orchestrator MCP toolkit", () => {
           grandchildScope,
         );
         expect(forwarded.isError, JSON.stringify(forwarded.content)).not.toBe(true);
-      }).pipe(Effect.provide(Layer.merge(layerTest, database)));
+      }).pipe(Effect.provide(Layer.merge(layerTest, freshDatabase)));
     }),
   );
 });

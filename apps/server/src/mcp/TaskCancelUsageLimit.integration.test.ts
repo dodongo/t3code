@@ -38,7 +38,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -139,6 +139,7 @@ const makeLayer = (
 ) => {
   const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
     name: "task-cancel-usage-limit",
+    databaseLayer: freshDatabase,
     adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
     providerRegistry: ProviderRegistryMock.layer(),
   });
@@ -152,7 +153,7 @@ const makeLayer = (
               sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
             }),
         }),
-        ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ProjectionStore.layer.pipe(Layer.provide(freshDatabase)),
         ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
       ),
     ),
@@ -1049,7 +1050,7 @@ it.effect.each([
             adapter,
             { ...adapter, instanceId: alternateInstanceId },
           ]),
-          { runEffectWorker: false },
+          { databaseLayer: freshDatabase, runEffectWorker: false },
         ).pipe(
           Layer.provide(
             Layer.effect(
