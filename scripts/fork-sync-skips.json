@@ -1,5 +1,10 @@
 [
   {
+    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+    "test": "matches an ASCII query against accented and differently cased branches",
+    "reason": "Fails on clean nightly 6444 on case-insensitive macOS. Git stores both loose refs under Feature/ and reports Feature/café instead of feature/café."
+  },
+  {
     "file": "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
     "test": "dismisses the floating toolbar on Escape and when the file reloads from disk",
     "reason": "Intermittent on clean nightly 6386 in Chromium: the selection toolbar is absent after Shift+ArrowDown and ArrowRight in a five-repeat run."
