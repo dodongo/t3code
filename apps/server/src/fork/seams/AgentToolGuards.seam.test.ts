@@ -53,6 +53,23 @@ import {
   scope,
 } from "../../mcp/toolkits/core.test-support.ts";
 
+const threadToolkit = (
+  threads: Layer.Layer<ThreadManagement.ThreadManagementService>,
+  scheduler: Layer.Layer<ScheduledTaskService.ScheduledTaskService>,
+) =>
+  McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(ServerSettings.layerTest({})),
+    Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(threads),
+    Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+    Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    Layer.provide(scheduler),
+  );
+
 it.effect.each([
   {
     name: "t3_queue",
@@ -100,45 +117,32 @@ it.effect.each([
     });
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provide(ServerSettings.layerTest({})),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () =>
-              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
-            getThreadRecords: () =>
-              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
-            dispatch: () => Effect.die("Dispatched after refusal"),
-          }),
-        ),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-            list: () =>
-              Effect.succeed({
-                tasks: [
-                  {
-                    ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
-                    threadId: ThreadId.make("binding-before-rebind"),
-                  },
-                ],
-              }),
-            runNow: (_input, check) =>
-              (
-                check?.({
+      threadToolkit(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(shell),
+          getProjectThreadRecords: () =>
+            Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
+          getThreadRecords: () => Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
+          dispatch: () => Effect.die("Dispatched after refusal"),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () =>
+            Effect.succeed({
+              tasks: [
+                {
                   ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
-                  threadId,
-                }) ?? Effect.void
-              ).pipe(Effect.andThen(Effect.die("Ran the schedule after refusal"))),
-          }),
-        ),
+                  threadId: ThreadId.make("binding-before-rebind"),
+                },
+              ],
+            }),
+          runNow: (_input, check) =>
+            (
+              check?.({
+                ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
+                threadId,
+              }) ?? Effect.void
+            ).pipe(Effect.andThen(Effect.die("Ran the schedule after refusal"))),
+        }),
       ),
     ),
   );
@@ -463,32 +467,20 @@ const deleteThread = (threadId: ThreadId) => {
     return { result, dispatched };
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provide(ServerSettings.layerTest({})),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => Effect.succeed(deleteShells.get(id) ?? null),
-            getProjectThreadRecords: ({ threadId }) =>
-              Effect.succeed(
-                McpToolAccessTestkit.idleThreadProjection(deleteShells.get(threadId)!),
-              ),
-            getThreadRecords: (id) =>
-              Effect.succeed(McpToolAccessTestkit.idleThreadProjection(deleteShells.get(id)!)),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                dispatched.push(command);
-                return { sequence: 1 } as never;
-              }),
-          }),
-        ),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+      threadToolkit(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) => Effect.succeed(deleteShells.get(id) ?? null),
+          getProjectThreadRecords: ({ threadId }) =>
+            Effect.succeed(McpToolAccessTestkit.idleThreadProjection(deleteShells.get(threadId)!)),
+          getThreadRecords: (id) =>
+            Effect.succeed(McpToolAccessTestkit.idleThreadProjection(deleteShells.get(id)!)),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: 1 } as never;
+            }),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
       ),
     ),
   );

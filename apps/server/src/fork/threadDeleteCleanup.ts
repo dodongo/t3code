@@ -33,8 +33,8 @@ export type DeletedThreadStore = Pick<
 
 /**
  * Removes a deleted thread's scratch folder, unless another thread works in it, and the session
- * folders that the `threadDeleteFolders` setting names. It never follows a symbolic link and
- * logs failures instead of failing, so the purge that follows still runs.
+ * folders that the `threadDeleteFolders` setting names. It never removes a folder that is itself a
+ * symbolic link and logs failures instead of failing, so the purge that follows still runs.
  */
 export const makeDeletedThreadFiles = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;

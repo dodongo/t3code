@@ -122,7 +122,7 @@ describe("deleted thread files", () => {
         const { fs, path, scratch, home, folder, run } = yield* setup;
         const outside = path.join(home, "project");
         yield* folder(outside);
-        yield* folder(path.join(scratch, "owner"));
+        yield* folder(path.join(scratch, "owner", "nested"));
         const linked = path.join(scratch, "linked");
         yield* fs.symlink(outside, linked);
         yield* fs.makeDirectory(path.join(home, "tmp"), { recursive: true });
@@ -135,7 +135,7 @@ describe("deleted thread files", () => {
         expect(yield* fs.exists(path.join(outside, "notes.md"))).toBe(true);
         expect(yield* fs.exists(linked)).toBe(true);
         expect(yield* fs.exists(path.join(home, "tmp", claudeId))).toBe(true);
-        expect(yield* fs.exists(path.join(scratch, "owner"))).toBe(true);
+        expect(yield* fs.exists(path.join(scratch, "owner", "nested", "notes.md"))).toBe(true);
       }),
     ),
   );
