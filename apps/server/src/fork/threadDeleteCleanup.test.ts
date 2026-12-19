@@ -40,7 +40,7 @@ interface StoredThread {
   readonly providerInstanceId?: string;
   readonly deletedThreadId?: ThreadId;
   readonly turnRefs?: ReadonlyArray<OrchestrationV2ProviderRef>;
-  readonly worktreePath?: string;
+  readonly worktreePath?: string | null;
   readonly liveWorktreePaths?: ReadonlyArray<string>;
 }
 
@@ -87,7 +87,9 @@ const setup = Effect.gen(function* () {
   const scratch = path.join(home, ".t3", "scratch");
   const projectRoots: Array<string> = [];
   const cleanup = yield* makeDeletedThreadFiles.pipe(
-    Effect.provideService(ServerConfig, { baseDir: path.join(home, ".t3") } as ServerConfig["Service"]),
+    Effect.provideService(ServerConfig, {
+      baseDir: path.join(home, ".t3"),
+    } as ServerConfig["Service"]),
     Effect.provideService(ProjectStoreV2, {
       list: () => Effect.succeed(projectRoots.map((workspaceRoot) => ({ workspaceRoot }))),
     } as unknown as ProjectStoreV2["Service"]),

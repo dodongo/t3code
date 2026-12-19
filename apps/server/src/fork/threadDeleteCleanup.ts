@@ -118,7 +118,11 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
       for (const folder of folders)
         yield* removeFolder(threadId, folder).pipe(
           Effect.catch((cause) =>
-            Effect.logWarning("Could not remove a deleted thread's folder", { threadId, folder }, cause),
+            Effect.logWarning(
+              "Could not remove a deleted thread's folder",
+              { threadId, folder },
+              cause,
+            ),
           ),
         );
     }).pipe(
