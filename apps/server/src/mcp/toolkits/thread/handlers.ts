@@ -461,6 +461,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      if (input.action === "delete") {
+        const visited = new Set<ThreadId>();
+        let ancestor = caller;
+        while (ancestor !== undefined && !visited.has(ancestor.id)) {
+          if (ancestor.id === common.threadId) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Cannot delete the calling thread or one of its ancestors.",
+            });
+          }
+          visited.add(ancestor.id);
+          const parentId = ancestor.lineage.parentThreadId;
+          ancestor =
+            parentId === null
+              ? undefined
+              : ((yield* threads.getThreadShell(parentId).pipe(Effect.mapError(unavailable))) ??
+                undefined);
+        }
+      }
       if (input.action === "settle") {
         return yield* threads
           .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
