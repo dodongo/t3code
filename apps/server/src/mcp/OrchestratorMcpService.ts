@@ -9,13 +9,17 @@ import {
 import { makeDelegationWorkspace } from "../fork/mcp/delegationWorkspace.ts";
 import { taskTimeLimitSeconds } from "../fork/delegatedTaskTime.ts";
 import { delegatedPrompt, verifyDelegationUserWords } from "../fork/mcp/delegatedPrompt.ts";
-import type { ResolvedTarget } from "../fork/mcp/profileRoutes.ts";
+import {
+  knownOptions,
+  LISTED_MODEL_LIMIT,
+  resolveProviderTarget,
+  type ResolvedTarget,
+} from "../fork/mcp/providerTarget.ts";
 import { makeProfileDelegation } from "../fork/mcp/profileDelegation.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
   CommandId,
-  ProviderDriverKind,
   type RunId,
   idleCompactionOf,
   MessageId,
@@ -66,7 +70,6 @@ import {
   type OrchestratorMcpThreadWaitResult,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
@@ -82,7 +85,7 @@ import {
   liveQuestionRequestIds,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -157,7 +160,6 @@ import * as SpawnGroup from "./spawnGroup.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
   interactionModeRank,
-  refuseAgentModePick,
   resolveInteractionMode,
   resolveRuntimeMode,
   runtimeModeRank,
@@ -174,7 +176,6 @@ import {
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import { advertisedModel, antigravitySuffixedModel } from "./delegationProfiles.ts";
 
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -362,7 +363,6 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
  * small official catalogs, so all their current models are listed.
  */
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
-const LISTED_MODEL_LIMIT = 8;
 
 type ModelPreferences =
   | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
@@ -425,25 +425,6 @@ function listCapabilityModels(input: {
 }
 
 /** Names advertised slugs to retry with: same last `/` segment first, else a short list. */
-function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, requested: string) {
-  const lastSegment = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1).toLowerCase();
-  const wanted = lastSegment(requested);
-  const close = models.filter((model) => lastSegment(model.slug) === wanted);
-  if (close.length > 0) {
-    return `Did you mean ${close
-      .slice(0, LISTED_MODEL_LIMIT)
-      .map((model) => model.slug)
-      .join(", ")}?`;
-  }
-  const listed = models
-    .toSorted((a, b) => Number(a.isLegacy ?? false) - Number(b.isLegacy ?? false))
-    .slice(0, LISTED_MODEL_LIMIT);
-  const omitted = models.length - listed.length;
-  return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
-    omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
-  }.`;
-}
-
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
 function capabilityModelOption(descriptor: ProviderOptionDescriptor): OrchestratorMcpModelOption {
   const defaultValue = getProviderOptionCurrentValue(descriptor);
@@ -454,127 +435,6 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
   };
 }
-
-const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-export { withWorkspaceModels };
-const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
-
-/**
- * On the generic ACP driver an unlisted model can belong to the catalog another picked option
- * switches to (an agent's provider choice). Returns the listed model whose descriptors offer that
- * switch; the ACP session checks the model against the catalog the agent advertises after applying
- * it. Other drivers hand an unknown slug straight to their CLI, so they keep the up-front refusal.
- */
-export const modelCatalogSwitchedByOptions = (
-  provider: ServerProvider,
-  model: string,
-  options: ReadonlyArray<ProviderOptionSelection> | undefined,
-) => {
-  if (
-    provider.driver !== ACP_DRIVER_KIND ||
-    options === undefined ||
-    advertisedModel(provider, model) !== undefined
-  ) {
-    return undefined;
-  }
-  return provider.models.find((candidate) =>
-    options.some((selection) => {
-      const descriptor = candidate.capabilities?.optionDescriptors?.find(
-        (entry) => entry.id === selection.id,
-      );
-      return (
-        descriptor?.type === "select" &&
-        descriptor.role === undefined &&
-        descriptor.currentValue !== selection.value &&
-        descriptor.options.some((choice) => choice.id === selection.value)
-      );
-    }),
-  );
-};
-
-/** A provider that lists no models accepts any slug. */
-export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
-  if (provider.models.length === 0 || advertisedModel(provider, model) !== undefined) {
-    return Effect.void;
-  }
-  const updateRequired = provider.updateRequiredModels?.find(
-    (candidate) => candidate.slug === model,
-  );
-  const detectedVersion = provider.installedVersion ?? provider.version;
-  return Effect.fail(
-    failure(
-      "model_unavailable",
-      updateRequired === undefined
-        ? `Model ${model} is not advertised by provider ${provider.instanceId}. ${advertisedModelsHint(provider.models, model)}`
-        : `Model ${model} needs provider ${provider.instanceId} at ${withV(updateRequired.minVersion)} or newer, but the detected CLI is ${detectedVersion === null ? "an unknown version" : withV(detectedVersion)}. Ask the user to update it or point the provider's binary path at a newer install.`,
-    ),
-  );
-};
-
-/** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
-function knownOptions(
-  options: ReadonlyArray<ProviderOptionSelection> | undefined,
-  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
-): ReadonlyArray<ProviderOptionSelection> | undefined {
-  if (options === undefined || descriptors === undefined) return options;
-  return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
-}
-
-/** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
-function invalidOptionSelections(
-  selections: ReadonlyArray<ProviderOptionSelection>,
-  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
-): ReadonlyArray<string> {
-  const problems: Array<string> = [];
-  const seen = new Set<string>();
-  for (const selection of selections) {
-    if (seen.has(selection.id)) {
-      problems.push(`Option ${selection.id} was specified more than once.`);
-      continue;
-    }
-    seen.add(selection.id);
-    if (descriptors === undefined) continue;
-    const descriptor = descriptors.find((candidate) => candidate.id === selection.id);
-    if (descriptor === undefined) {
-      const known = descriptors.map((candidate) => candidate.id).join(", ");
-      problems.push(`Unknown option ${selection.id}; supported options: ${known || "none"}.`);
-      continue;
-    }
-    if (descriptor.type === "boolean" && typeof selection.value !== "boolean") {
-      problems.push(`Option ${selection.id} expects a boolean value.`);
-      continue;
-    }
-    if (
-      descriptor.type === "select" &&
-      !descriptor.options.some((choice) => choice.id === selection.value)
-    ) {
-      const choices = descriptor.options.map((choice) => choice.id).join(", ");
-      problems.push(`Option ${selection.id} must be one of: ${choices}.`);
-    }
-  }
-  return problems;
-}
-
-/** Validate and normalize requested options against the model's advertised option descriptors. */
-export const validateModelOptions = (
-  provider: ServerProvider,
-  model: string,
-  options: ReadonlyArray<ProviderOptionSelection> | undefined,
-  descriptorModel: ServerProviderModel | undefined = advertisedModel(provider, model),
-): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = descriptorModel?.capabilities?.optionDescriptors;
-  const normalized = withLegacyUltracodeEffort(descriptors, options);
-  if (normalized === undefined) return Effect.undefined;
-  const invalid = invalidOptionSelections(normalized, descriptors);
-  return invalid.length > 0
-    ? Effect.fail(
-        failure(
-          "invalid_request",
-          `Model ${model} on provider ${provider.instanceId} rejected options: ${invalid.join(" ")}`,
-        ),
-      )
-    : Effect.succeed(normalized);
-};
 
 function taskStatusForRun(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
@@ -1963,110 +1823,12 @@ const make = Effect.gen(function* () {
     }
     instanceId ??= input.parent.thread.modelSelection.instanceId;
 
-    const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
-    if (provider === undefined) {
-      return yield* failure(
-        "provider_unavailable",
-        `Provider instance ${instanceId} is not registered.`,
-      );
-    }
-    if (requestedDriver !== undefined && provider.driver !== requestedDriver) {
-      return yield* failure(
-        "invalid_request",
-        `Provider instance ${instanceId} uses driver ${provider.driver}, not ${requestedDriver}.`,
-      );
-    }
-    const constraints = providerConstraints(
-      provider,
-      orchestrationCapableInstanceIds.has(provider.instanceId),
-    );
-    if (constraints.length > 0) {
-      return yield* failure(
-        "provider_unavailable",
-        `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
-      );
-    }
-
-    const inheritedSelection = input.parent.thread.modelSelection;
-    const requestedModel = input.target?.model;
-    const antigravityTarget =
-      requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
-    const model =
-      antigravityTarget?.model ??
-      requestedModel ??
-      (instanceId === inheritedSelection.instanceId
-        ? inheritedSelection.model
-        : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its accepted command, so it resolves as before preferences.
-            provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
-    if (model === undefined) {
-      return yield* failure(
-        "model_unavailable",
-        `Provider ${instanceId} has no model available for inheritance.`,
-      );
-    }
-    const optionCatalogModel =
-      requestedModel === undefined
-        ? undefined
-        : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
-      yield* requireAdvertisedModel(provider, model);
-    }
-    const advertised = advertisedModel(provider, model);
-    const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const validatedOptions = validateModelOptions(
-      provider,
-      model,
-      input.target?.options,
-      optionCatalogModel,
-    );
-    // A retry only replays its accepted command; options it can no longer validate must not refuse it.
-    const requestedOptions = yield* input.skipAgentModeRefusal === true
-      ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
-      : validatedOptions;
-    if (input.skipAgentModeRefusal !== true) {
-      yield* refuseAgentModePick({
-        callerRuntimeMode: input.parent.thread.runtimeMode,
-        picked: requestedOptions,
-        descriptors: descriptors ?? [],
-        held:
-          instanceId === input.parent.thread.modelSelection.instanceId
-            ? input.parent.thread.modelSelection.options
-            : undefined,
-      });
-    }
-
-    const inheritsOptions =
-      instanceId === inheritedSelection.instanceId &&
-      (advertised?.slug ?? model) ===
-        (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
-    let options = inheritsOptions
-      ? knownOptions(
-          withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
-          descriptors,
-        )
-      : undefined;
-    if (requestedOptions !== undefined || antigravityTarget !== undefined) {
-      const selections = new Map(
-        (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
-          selection.id,
-          selection,
-        ]),
-      );
-      if (antigravityTarget !== undefined && requestedOptions?.length !== 0) {
-        selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
-      }
-      for (const selection of requestedOptions ?? []) {
-        selections.set(selection.id, selection);
-      }
-      options = [...selections.values()];
-    }
-    return {
-      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
-      slug: advertised?.slug ?? model,
-      supportedRuntimeModes: provider.supportedRuntimeModes,
-    };
+    return yield* resolveProviderTarget({
+      ...input,
+      instanceId,
+      adapters: orchestrationCapableInstanceIds,
+      ...(input.skipProjectEnablementFilter ? {} : { instanceDefaultModel }),
+    });
   });
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>

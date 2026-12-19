@@ -17,6 +17,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type { ResolvedTarget } from "./providerTarget.ts";
 import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
   advertisedModel,
@@ -33,12 +34,6 @@ import { providerConstraints, type makeWorkspaceModels } from "./workspaceModels
 
 const failure = (code: OrchestratorMcpFailure["code"], message: string) =>
   new OrchestratorMcpFailure({ code, message });
-
-export interface ResolvedTarget {
-  readonly modelSelection: ModelSelection;
-  readonly slug: string;
-  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
-}
 
 type MakeWorkspaceCatalog = ReturnType<typeof makeWorkspaceModels>["workspaceCatalog"];
 type ThreadRecord = Pick<OrchestrationV2ThreadProjection, "thread">;

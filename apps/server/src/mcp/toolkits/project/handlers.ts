@@ -55,7 +55,12 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
+import {
+  modelCatalogSwitchedByOptions,
+  requireAdvertisedModel,
+  validateModelOptions,
+} from "../../../fork/mcp/providerTarget.ts";
+import { withWorkspaceModels } from "../../../fork/mcp/workspaceModels.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
@@ -510,7 +515,7 @@ const launchesThread = McpToolAccess.startsThreads(
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,
         ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
-          const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+          const provider = withWorkspaceModels(providers, cwd).find(
             (candidate) => candidate.instanceId === instanceId,
           );
           // Checked with the same provider snapshot that validates the options below.
@@ -524,15 +529,15 @@ const launchesThread = McpToolAccess.startsThreads(
                 : undefined,
           });
           if (provider === undefined) return requestedSelection;
-          const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
+          const optionCatalogModel = modelCatalogSwitchedByOptions(
             provider,
             model,
             requestedSelection.options,
           );
           if (optionCatalogModel === undefined) {
-            yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
+            yield* requireAdvertisedModel(provider, model);
           }
-          const options = yield* OrchestrationMcp.validateModelOptions(
+          const options = yield* validateModelOptions(
             provider,
             model,
             requestedSelection.options,
@@ -838,7 +843,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const scanCwd = yield* projects.workspaceScanDirectory(cwd);
           providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
         }
-        const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+        const provider = withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
         yield* refuseAgentModePick({

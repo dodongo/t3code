@@ -24,7 +24,8 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { resolveDelegationRoute } from "../../mcp/delegationProfiles.ts";
-import { makeProfileRoutes, type ResolvedTarget } from "./profileRoutes.ts";
+import { makeProfileRoutes } from "./profileRoutes.ts";
+import type { ResolvedTarget } from "./providerTarget.ts";
 import { assertSameLink } from "../../mcp/linkOrigin.ts";
 import {
   McpInvocationContext,
