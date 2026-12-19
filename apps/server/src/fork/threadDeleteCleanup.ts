@@ -108,7 +108,15 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
         ].filter((id) => typeof id === "string"),
       );
       const folders = [
-        ...(yield* unusedScratchFolder(thread.worktreePath, store)),
+        ...(yield* unusedScratchFolder(thread.worktreePath, store).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "Could not check who uses a deleted thread's scratch folder",
+              { threadId },
+              cause,
+            ).pipe(Effect.as([])),
+          ),
+        )),
         ...[...sessionIds].flatMap((id) =>
           templates.map((template) =>
             path.resolve(template.replace(/^~(?=\/)/, home).replace("{sessionId}", id)),
