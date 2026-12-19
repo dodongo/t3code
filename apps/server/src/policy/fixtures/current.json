@@ -4,6 +4,7 @@
   "supportUrl": "https://it.example/t3",
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
+    "agentConfigRevision": { "value": "example", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
@@ -60,6 +61,8 @@
     "hideTaggedThreads": { "value": false, "locked": true },
     "idleCompaction": { "value": "off", "locked": true },
     "keepAwakeWhileAgentsWork": { "value": true, "locked": true },
+    "delegation": { "value": { "providerByVendor": {}, "profiles": {} }, "locked": true },
+    "mcpAppAllowedServers": { "value": [], "locked": true },
     "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
@@ -132,8 +135,10 @@
       "locked": true
     },
     "textGenerators": { "value": {}, "locked": true },
+    "threadGroupPins": { "value": [], "locked": true },
     "threadGroupsEnabled": { "value": false, "locked": true },
     "threadTitleInstructions": { "value": "", "locked": true },
+    "usageBudgetCommand": { "value": [], "locked": true },
     "usageHistoryRetentionDays": { "value": 92, "locked": true },
     "usageLimitSources": { "value": {}, "locked": true },
     "usageModelAliases": { "value": {}, "locked": true },

@@ -446,7 +446,8 @@ it.effect("hides move targets and refuses handoff before contacting the destinat
   Effect.scoped(
     Effect.gen(function* () {
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const { handoff } = yield* makeLaptop("/missing", turns);
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const { handoff } = yield* makeLaptop((yield* Path.Path).join(root, "missing"), turns);
       expect(yield* handoff.options(threadId)).toEqual({ options: [], scratch: false });
       const failure = yield* Effect.flip(
         handoff.start({
@@ -709,14 +710,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         .pipe(Effect.flip);
       expect(refused.message).toContain("subagents are still working");
 
-      // Dispose before stopping so the completion cannot wake the parent during the move.
       const [task] = (yield* a.orchestrator.getThreadProjection(threadId)).subagents;
-      yield* a.orchestrator.dispatch({
-        type: "delegated_task.completion-delivery.dispose",
-        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
-        parentThreadId: threadId,
-        taskId: task!.id,
-      });
       yield* a.threads.stopDelegatedTasks({
         threadId,
         commandId: CommandId.make("command:delegate:laptop-login:stop"),

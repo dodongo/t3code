@@ -855,7 +855,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               ),
             ),
           ).not.toHaveProperty("permissions");
-          expect(h.launches.at(-1)?.args).toEqual([
+          expect(h.launches.findLast((launch) => launch.agent)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,

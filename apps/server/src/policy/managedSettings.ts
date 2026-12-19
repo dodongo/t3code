@@ -39,6 +39,7 @@ const ENVIRONMENT_OVERRIDDEN_KEYS: ReadonlySet<string> = new Set(["observability
 /** Legacy settings the server derives from another on every write; manage that one instead. */
 const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
   ["compactIdleThreads", "idleCompaction"],
+  ["linkedEnvironmentsEnabled", "limits.linkedEnvironments"],
 ]);
 
 /**
