@@ -6,9 +6,21 @@ import { ForkReadModel } from "../ReadModel.ts";
 
 export const DEFAULT_REVIEW_APPROVE_SCORE = 4;
 export const evidenceProfile = "ft-reviewer";
-export const isTerraMax = (selection: ModelSelection | undefined) => {
+export const isEvidenceModel = (
+  selection: ModelSelection | undefined,
+  preference?: number | null,
+) => {
   if (selection === undefined) return false;
   const { instanceId, model, options } = selection;
+  if (instanceId === "claudeAgent") {
+    return (
+      preference === 2 &&
+      model === "claude-opus-5-5" &&
+      options?.length === 1 &&
+      options[0]?.id === "effort" &&
+      options[0].value === "high"
+    );
+  }
   const stack = instanceId === "codex-stack";
   return (
     (stack

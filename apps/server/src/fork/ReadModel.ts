@@ -60,7 +60,12 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<RunId>, Error>;
-    readonly reviewExecution: (id: string) => Effect.Effect<ModelSelection | undefined, SqlError>;
+    readonly reviewExecution: (
+      id: string,
+    ) => Effect.Effect<
+      { readonly selection: ModelSelection; readonly preference: number | null } | undefined,
+      SqlError
+    >;
     readonly childReviewTasks: (
       parent: ThreadId,
       profiles: ReadonlyArray<string>,
@@ -157,8 +162,13 @@ export class ForkReadModel extends Context.Service<
           },
         ),
         reviewExecution: Effect.fn("ForkReadModel.reviewExecution")(function* (id) {
-          const [row] = yield* sql<{ selection: string; actual: string | null }>`
+          const [row] = yield* sql<{
+            selection: string;
+            actual: string | null;
+            preference: number | null;
+          }>`
             SELECT json_extract(r.payload_json, '$.modelSelection') AS selection,
+              CASE WHEN r.ordinal=1 THEN json_extract(r.payload_json, '$.profileLaunch.preference') END AS preference,
               (SELECT CASE WHEN p.status='completed' THEN json_extract(p.payload_json, '$.model') END
                FROM orchestration_v2_projection_provider_turns p INDEXED BY orchestration_v2_projection_provider_turns_attempt_idx
                WHERE p.run_attempt_id=json_extract(r.payload_json, '$.activeAttemptId')
@@ -172,7 +182,7 @@ export class ForkReadModel extends Context.Service<
           if (!row?.actual) return undefined;
           const selection = decodeSelection(row.selection);
           return Option.isSome(selection) && selection.value.model === row.actual
-            ? selection.value
+            ? { selection: selection.value, preference: row.preference }
             : undefined;
         }),
         childReviewTasks: Effect.fn("ForkReadModel.childReviewTasks")(

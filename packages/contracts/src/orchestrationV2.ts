@@ -967,6 +967,7 @@ export const OrchestrationV2Run = Schema.Struct({
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),
+  profileLaunch: Schema.optional(Schema.Struct({ preference: NonNegativeInt })),
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),

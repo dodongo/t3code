@@ -1,5 +1,7 @@
 import type {
+  CommandId,
   MessageId,
+  OrchestrationV2Run,
   OrchestratorMcpFailure,
   RunId,
   ProviderInstanceId,
@@ -153,6 +155,14 @@ export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/
     runtimeInstructions: Effect.fn("ForkHooks.runtimeInstructions")(() => Effect.undefined),
   });
 }
+
+export const ProfileLaunch = Context.Reference<
+  | {
+      readonly commandId: CommandId;
+      readonly launch: NonNullable<OrchestrationV2Run["profileLaunch"]>;
+    }
+  | undefined
+>("t3/fork/ProfileLaunch", { defaultValue: () => undefined });
 
 export const ResultRecoveryOrder = Context.Reference<ReadonlyMap<MessageId, number> | undefined>(
   "t3/fork/ResultRecoveryOrder",

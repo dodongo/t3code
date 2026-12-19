@@ -277,6 +277,31 @@ it.effect(
       expect(yield* check()).toMatchObject([
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
+      const opus = {
+        instanceId: "claudeAgent",
+        model: "claude-opus-5-5",
+        options: [{ id: "effort", value: "high" }],
+      };
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: opus.model })} WHERE provider_turn_id='turn'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run(opus)} WHERE run_id='ft-run'`;
+      expect(yield* check()).toMatchObject(noProof);
+      const fallback = (modelSelection: typeof opus) =>
+        sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(${run(modelSelection)}, '$.profileLaunch.preference', 2) WHERE run_id='ft-run'`;
+      for (const invalid of [
+        { ...opus, instanceId: "pi" },
+        { ...opus, options: [{ id: "effort", value: "low" }] },
+        { ...opus, options: [...opus.options, { id: "effort", value: "low" }] },
+        { ...opus, options: [{ id: "thinking", value: "high" }] },
+      ]) {
+        yield* fallback(invalid);
+        expect(yield* check()).toMatchObject(noProof);
+      }
+      yield* fallback(opus);
+      expect(yield* check()).toMatchObject([
+        { result: { approvedHeads: [head], approvedRecording: digest } },
+      ]);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
+      expect(yield* check()).toMatchObject(noProof);
       yield* thread("ft-retry", "ft-reviewer");
       yield* task("ft-retry", "ft-retry", "running", null);
       expect(yield* check()).toMatchObject(noProof);

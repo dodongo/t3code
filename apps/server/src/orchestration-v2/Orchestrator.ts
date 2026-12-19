@@ -148,7 +148,12 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import { delegatedTaskResult } from "../fork/reviewLoop/report.ts";
-import { ForkHooks, ResultRecoveryOrder, SteerQueueFallback } from "../fork/ForkHooks.ts";
+import {
+  ForkHooks,
+  ProfileLaunch,
+  ResultRecoveryOrder,
+  SteerQueueFallback,
+} from "../fork/ForkHooks.ts";
 import { makeProviderSessionSelection } from "../fork/orchestration/ProviderSessionSelection.ts";
 import {
   delegatedChildSettings,
@@ -9000,7 +9005,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const output = outputSchema === undefined ? {} : { outputSchema };
+    const profile = yield* ProfileLaunch;
+    const runOptions = {
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(profile?.commandId === command.commandId ? { profileLaunch: profile.launch } : {}),
+    };
     if (
       (freshContext || command.outputSchema !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -9714,7 +9723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
-        ...output,
+        ...runOptions,
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -10138,7 +10147,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
-        ...output,
+        ...runOptions,
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -11007,7 +11016,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
-      ...output,
+      ...runOptions,
     };
     const attempt: OrchestrationV2RunAttempt = {
       id: attemptId,

@@ -55,9 +55,9 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
-import { reviewTaskHead, evidenceProfile, isTerraMax } from "../reviewLoop/hooks.ts";
+import { reviewTaskHead, evidenceProfile, isEvidenceModel } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
-import { ForkHooks } from "../ForkHooks.ts";
+import { ForkHooks, ProfileLaunch } from "../ForkHooks.ts";
 import { makeDelegationRestriction } from "./agentToolGuards.ts";
 import { codexStackRoleEnvironment } from "../codexStack.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
@@ -323,12 +323,28 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       target?.options !== undefined ||
       target?.providerInstanceId !== undefined ||
       target?.driverKind !== undefined;
+    const last = profile.fallbacks?.at(-1) ?? profile;
+    const endsWithOpus =
+      last.model === "anthropic:claude-opus-5-5" && last.options?.thinking === "high";
+    const useMain = profileName !== evidenceProfile && !endsWithOpus;
+    const stack = profile.fallbacks?.[0];
+    const terraBackups =
+      !pinned &&
+      input.inherited === undefined &&
+      profile.model === "openai:openai-codex/gpt-6.1-terra" &&
+      (profile.providerInstanceId ?? settings.delegation.providerByVendor?.openai) === "pi" &&
+      profile.options?.thinking === "max" &&
+      profile.fallbacks?.length === 2 &&
+      stack?.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
+      stack.model === profile.model &&
+      stack.options?.thinking === "max" &&
+      endsWithOpus;
     const attempts = [primary];
     if (!pinned) {
       for (const candidate of profile.fallbacks ?? []) {
         attempts.push(resolveProfile({ ...context, profile: candidate }));
       }
-      if (parent !== undefined) {
+      if (parent !== undefined && useMain) {
         attempts.push(
           Effect.gen(function* () {
             const { instanceId, model, options } = yield* input.main ?? currentMain(parent);
@@ -359,10 +375,13 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           const candidate = yield* attempt;
           const { instanceId, model } = candidate.modelSelection;
           const { slug } = candidate;
-          if (profileName === evidenceProfile && !isTerraMax(candidate.modelSelection)) {
+          if (
+            profileName === evidenceProfile &&
+            !isEvidenceModel(candidate.modelSelection, terraBackups ? index : undefined)
+          ) {
             return yield* failure(
               "model_unavailable",
-              "Functional review requires GPT-6.1 Terra Max.",
+              "Functional review requires GPT-6.1 Terra Max, or Opus 5.5 High after both Terra routes are unavailable.",
             );
           }
           if (
@@ -433,11 +452,18 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       if (Result.isSuccess(resolved)) {
         const { instanceId, model } = resolved.success.modelSelection;
         const source =
-          parent !== undefined && index === attempts.length - 1
+          useMain && parent !== undefined && index === attempts.length - 1
             ? "current Main"
             : `fallback ${index}`;
         return {
           ...resolved.success,
+          profileLaunch:
+            !pinned &&
+            input.inherited === undefined &&
+            profile.fallbacks?.length &&
+            index <= profile.fallbacks.length
+              ? { preference: index }
+              : undefined,
           fallbackNotice:
             index === 0
               ? undefined
@@ -1052,6 +1078,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     input,
     key,
     delegatedFirstMessage,
+    profileLaunch,
     persistent,
     finishDelegation: finish,
     command,
@@ -1061,6 +1088,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
     input: OrchestratorMcpDelegateTaskInput;
     key: string;
     delegatedFirstMessage: string;
+    profileLaunch: OrchestrationV2Run["profileLaunch"];
     persistent: ReturnType<typeof persistentReuse>;
     finishDelegation: ReturnType<typeof finishDelegation>;
     command: Omit<
@@ -1083,6 +1111,10 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             delegatedFirstMessage,
           )
           .pipe(
+            Effect.provideService(
+              ProfileLaunch,
+              profileLaunch && { commandId: command.commandId, launch: profileLaunch },
+            ),
             Effect.mapError((error) =>
               error._tag === "ThreadManagementProviderInstanceDisabledError"
                 ? threadManagementFailure(error)

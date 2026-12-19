@@ -10,7 +10,7 @@ import {
   DEFAULT_REVIEW_APPROVE_SCORE,
   reviewTaskHead,
   evidenceProfile,
-  isTerraMax,
+  isEvidenceModel,
 } from "./hooks.ts";
 
 const recentReviewTaskLimit = 50;
@@ -97,6 +97,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const score =
         delegation.profiles[evidenceProfile]?.reviewLoop?.approveScore ??
         DEFAULT_REVIEW_APPROVE_SCORE;
+      const execution = yield* store.reviewExecution(latest.id);
       if (
         !recording ||
         header?.[1] !== "APPROVE" ||
@@ -107,7 +108,7 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
           `RECORDING: ${recording}\nVIEWED: PASS\n${replay}: PASS\n`,
           header[0].length,
         ) ||
-        !isTerraMax(yield* store.reviewExecution(latest.id))
+        !isEvidenceModel(execution?.selection, execution?.preference)
       )
         return blocked;
       return { ...council, approvedRecording: recording };

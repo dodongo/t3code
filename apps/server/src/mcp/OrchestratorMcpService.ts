@@ -3247,33 +3247,34 @@ const make = Effect.gen(function* () {
       const cwd = requestedCwd ?? (yield* parentWorkspaceCwd(parent));
       const catalog = workspaceCatalog(providers, { cwd });
       const inherited = resolveTargetRechecking({ parent, target: input.target, catalog });
-      const { modelSelection, runtimeMode, fallbackNotice } = yield* childProfileName ===
-        undefined || childProfile === undefined
-        ? Effect.gen(function* () {
-            const target = yield* inherited;
-            const runtimeMode = yield* resolveRuntimeMode(
-              parent.thread.runtimeMode,
-              input.runtimeMode,
-              target,
-            );
-            return {
-              modelSelection: target.modelSelection,
-              runtimeMode,
-              fallbackNotice: undefined,
-            };
-          })
-        : profiles.resolvePreferences({
-            profileName: childProfileName,
-            profile: childProfile,
-            settings,
-            parent,
-            catalog,
-            adapters: yield* loadOrchestrationCapableInstanceIds(),
-            runtimeMode: parent.thread.runtimeMode,
-            requestedRuntimeMode: input.runtimeMode,
-            target: input.target,
-            ...(profiled === undefined ? { inherited } : {}),
-          });
+      const { modelSelection, runtimeMode, fallbackNotice, profileLaunch } =
+        yield* childProfileName === undefined || childProfile === undefined
+          ? Effect.gen(function* () {
+              const target = yield* inherited;
+              const runtimeMode = yield* resolveRuntimeMode(
+                parent.thread.runtimeMode,
+                input.runtimeMode,
+                target,
+              );
+              return {
+                modelSelection: target.modelSelection,
+                runtimeMode,
+                profileLaunch: undefined,
+                fallbackNotice: undefined,
+              };
+            })
+          : profiles.resolvePreferences({
+              profileName: childProfileName,
+              profile: childProfile,
+              settings,
+              parent,
+              catalog,
+              adapters: yield* loadOrchestrationCapableInstanceIds(),
+              runtimeMode: parent.thread.runtimeMode,
+              requestedRuntimeMode: input.runtimeMode,
+              target: input.target,
+              ...(profiled === undefined ? { inherited } : {}),
+            });
       const interactionMode = parent.thread.interactionMode;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
@@ -3368,6 +3369,7 @@ const make = Effect.gen(function* () {
         input,
         key,
         delegatedFirstMessage,
+        profileLaunch,
         persistent,
         finishDelegation,
         errorMessage,

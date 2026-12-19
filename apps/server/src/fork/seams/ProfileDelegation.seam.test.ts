@@ -82,7 +82,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
   it.effect("routes profile defaults and three-vendor overrides through the caller's catalog", () =>
     Effect.gen(function* () {
       const pi = ProviderInstanceId.make("pi-bedrock");
-      const claude = ProviderInstanceId.make("claude-local");
+      const claude = ProviderInstanceId.make("claudeAgent");
       const agy = antigravityInstanceId;
       const piReviewer = ProviderInstanceId.make("pi-reviewer");
       const piDisabled = ProviderInstanceId.make("pi-disabled");
@@ -155,7 +155,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             instanceId: claude,
             driver: ProviderDriverKind.make("claudeAgent"),
           }),
-          models: models("claude-test", "effort"),
+          models: [...models("claude-test", "effort"), ...models("claude-opus-5-5", "effort")],
         },
         {
           ...providerSnapshot({ instanceId: agy, driver: ProviderDriverKind.make("antigravity") }),
@@ -736,6 +736,64 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         });
         const downgraded = yield* start({ profile: "ft-reviewer" }).pipe(Effect.flip);
         assert.include(downgraded.message, "Terra Max");
+        const opus = { model: "anthropic:claude-opus-5-5", options: { thinking: "high" } } as const;
+        const terra = {
+          model: "openai:openai-codex/gpt-6.1-terra",
+          options: { thinking: "max" },
+        } as const;
+        const backup = { ...terra, providerInstanceId: stack };
+        const ft = {
+          ...worker,
+          ...terra,
+          fallbacks: [backup, opus],
+        };
+        const configure = (route: DelegationSettings["profiles"][string]) =>
+          settings.updateSettings({
+            delegation: {
+              mainProfiles: ["ft-reviewer"],
+              providerByVendor: { openai: ProviderInstanceId.make("pi"), anthropic: claude },
+              profiles: { "ft-reviewer": route },
+            },
+          });
+        yield* configure(ft);
+        const evidence = yield* start({ profile: "ft-reviewer" });
+        assert.equal(evidence.providerInstanceId, claude);
+        assert.include(evidence.notice ?? "", "fallback 2, claude-opus-5-5");
+        assert.deepEqual(dispatched.at(-1)?.modelSelection.options, [
+          { id: "effort", value: "high" },
+        ]);
+        const override = yield* start({
+          profile: "ft-reviewer",
+          target: { model: opus.model, thinking: "high" },
+        }).pipe(Effect.flip);
+        assert.include(override.message, "Terra Max");
+        for (const route of [
+          { ...ft, ...opus, fallbacks: [] },
+          { ...ft, fallbacks: [opus] },
+          { ...ft, fallbacks: [terra, opus] },
+          { ...ft, fallbacks: [backup, { ...opus, options: { thinking: "low" } }] },
+          { ...ft, fallbacks: [backup, opus, terra] },
+        ]) {
+          yield* configure(route);
+          const refused = yield* start({ profile: "ft-reviewer" }).pipe(Effect.flip);
+          assert.include(refused.message, "Terra Max");
+        }
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            mainProfiles: ["worker"],
+            profiles: {
+              worker: {
+                ...worker,
+                model: "openai:missing",
+                fallbacks: [opus],
+                excludedModels: ["claude-opus-5-5"],
+              },
+            },
+          },
+        });
+        const exhausted = yield* start({}).pipe(Effect.flip);
+        assert.include(exhausted.message, "excludes claude-opus-5-5");
       }).pipe(Effect.provide(serviceLayer));
     }),
   );
@@ -1521,13 +1579,19 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const restored = yield* service.delegateTask(scope, request);
         assert.isUndefined(restored.notice);
         assert.deepEqual(restored.options, [{ id: "thinking", value: "xhigh" }]);
-        for (const [result, seconds] of [
-          [first, 120],
-          [next, 90],
-          [restored, 180],
+        const explicit = yield* service.delegateTask(scope, {
+          ...request,
+          target: { model: "openai:gpt-5.4" },
+        });
+        for (const [result, seconds, preference] of [
+          [first, 120, 2],
+          [next, 90, 3],
+          [restored, 180, 0],
+          [explicit, 180, undefined],
         ] as const) {
           const child = yield* orchestration.getThreadProjection(result.childThreadId!);
           assert.equal(child.messages[0]?.timeLimitSeconds, seconds);
+          assert.equal(child.runs[0]?.profileLaunch?.preference, preference);
         }
       }),
   );
