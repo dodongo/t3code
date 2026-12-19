@@ -274,6 +274,11 @@ it.effect(
       };
       const fallback = (modelSelection: typeof selection, preference: number) =>
         sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(${run(modelSelection)}, '$.profileLaunch.preference', ${preference}) WHERE run_id='ft-run'`;
+      yield* fallback(
+        { ...selection, options: [...selection.options, { id: "reasoningEffort", value: "low" }] },
+        0,
+      );
+      expect(yield* check()).toMatchObject(noProof);
       yield* fallback(selection, 1);
       expect(yield* check()).toMatchObject(noProof);
       yield* fallback(selection, 0);

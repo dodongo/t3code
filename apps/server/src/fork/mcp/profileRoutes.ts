@@ -91,24 +91,21 @@ const resolveProfile = Effect.fn("OrchestratorMcpService.resolveProfile")(functi
           `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
         );
       }
-      if (
-        input.evidence &&
-        model === bedrockTerra &&
-        !provider.models.some(({ slug }) => slug === model)
-      ) {
-        return yield* failure(
-          "model_unavailable",
-          `Provider ${instanceId} does not advertise ${model}.`,
-        );
-      }
       const modelSelection = yield* resolveDelegationModel({
         provider,
         model,
         profile: input.profile,
       });
+      const advertised = advertisedModel(provider, modelSelection.model);
+      if (input.evidence && model === bedrockTerra && advertised?.slug !== model) {
+        return yield* failure(
+          "model_unavailable",
+          `Provider ${instanceId} does not advertise ${model}.`,
+        );
+      }
       return {
         modelSelection,
-        slug: advertisedModel(provider, modelSelection.model)?.slug ?? modelSelection.model,
+        slug: advertised?.slug ?? modelSelection.model,
         supportedRuntimeModes: provider.supportedRuntimeModes,
       };
     }),

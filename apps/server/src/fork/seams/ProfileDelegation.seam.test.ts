@@ -126,7 +126,12 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           google: { ...worker, model: "google:gemini-test", deniedSkills: ["private:skill"] },
         },
       } satisfies DelegationSettings;
-      const models = (slug: string, id: string, aliases: ReadonlyArray<string> = []) => [
+      const models = (
+        slug: string,
+        id: string,
+        aliases: ReadonlyArray<string> = [],
+        levels = ["high", "low"],
+      ) => [
         {
           slug,
           name: slug,
@@ -139,10 +144,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 role: "reasoning" as const,
                 id,
                 label: "Thinking",
-                options: [
-                  { id: "high", label: "High" },
-                  { id: "low", label: "Low" },
-                ],
+                options: levels.map((value) => ({ id: value, label: value })),
               },
             ],
           },
@@ -770,7 +772,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         yield* configure(ft);
         const empty = yield* service.capabilities(caller, { profile: "ft-reviewer" });
         assert.equal(empty.profiles?.[0]?.selectedFallback?.instanceId, claude);
-        ftModels.push(...models("amazon-bedrock/us.openai.gpt-6.1-terra", "thinking"));
+        const terraSlug = "amazon-bedrock/us.openai.gpt-6.1-terra";
+        ftModels.push(
+          ...models("amazon-bedrock/global.openai.gpt-6.1-terra", "thinking", [terraSlug], ["max"]),
+        );
+        const alias = yield* service.capabilities(caller, { profile: "ft-reviewer" });
+        assert.equal(alias.profiles?.[0]?.selectedFallback?.instanceId, claude);
+        ftModels.push(...models(terraSlug, "thinking"));
         const evidence = yield* start({ profile: "ft-reviewer" });
         assert.include(evidence.notice ?? "", "does not advertise thinking max");
         assert.equal(evidence.providerInstanceId, claude);
