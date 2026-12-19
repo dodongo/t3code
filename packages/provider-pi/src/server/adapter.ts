@@ -28,6 +28,7 @@ import {
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type ThreadId,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { MCP_APP_OUTPUT_KEY, mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
@@ -4415,6 +4416,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           );
           lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
           leafCursorStale = baselineEntries === undefined;
+          if (
+            publish &&
+            threadInput.prepareModel &&
+            existing === undefined &&
+            threadInput.modelSelection.model !== PI_INHERIT_MODEL_SLUG
+          ) {
+            yield* applySelection(threadInput.modelSelection, threadInput.threadId);
+          }
           if (publish)
             yield* emit({
               type: "provider_thread.updated",
@@ -4439,8 +4448,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ),
       );
 
-      const applySelection = Effect.fnUntraced(function* (modelSelection: ModelSelection) {
+      const applySelection = Effect.fnUntraced(function* (
+        modelSelection: ModelSelection,
+        prepareThreadId?: ThreadId,
+      ) {
         const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+        if (
+          prepareThreadId !== undefined &&
+          thinking !== undefined &&
+          !PI_THINKING_LEVELS.has(thinking)
+        ) {
+          return yield* protocolError(`Invalid Pi thinking level '${thinking}'`);
+        }
         // pi.setModel and /preset can change the model without an RPC event.
         // Confirm cached selections against Pi before skipping them.
         const modelCached =
@@ -4537,6 +4556,38 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ) {
           yield* request({ type: "set_thinking_level", level: thinking });
           appliedThinking = thinking;
+        }
+        if (prepareThreadId !== undefined) {
+          const expected = resolvePiModelSlug(modelSelection.model, discoveredModels);
+          const state = yield* request({ type: "get_state" });
+          const actual = recordField(state, "model");
+          const provider = recordString(actual, "provider");
+          const modelId = recordString(actual, "id");
+          const level = recordString(state, "thinkingLevel");
+          if (
+            expected === null ||
+            !provider ||
+            !modelId ||
+            (thinking !== undefined && (level === undefined || !PI_THINKING_LEVELS.has(level)))
+          ) {
+            return yield* protocolError(
+              "Pi did not report the prepared model and thinking level",
+              state,
+            );
+          }
+          if (
+            provider !== expected.provider ||
+            modelId !== expected.modelId ||
+            (thinking !== undefined && level !== thinking)
+          ) {
+            return yield* new ProviderAdapter.ProviderAdapterEnsureThreadError({
+              driver: PI_PROVIDER,
+              threadId: prepareThreadId,
+              selectionRefused: true,
+              cause: "Pi did not apply the requested model or thinking level",
+            });
+          }
+          return;
         }
         const requestedTier = getModelSelectionStringOptionValue(modelSelection, "serviceTier");
         const serviceTier =
@@ -4648,13 +4699,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         },
         ensureThread: (threadInput) =>
           registerThread(threadInput).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                  driver: PI_PROVIDER,
-                  threadId: threadInput.threadId,
-                  cause,
-                }),
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderAdapterEnsureThreadError"
+                ? cause
+                : new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                    driver: PI_PROVIDER,
+                    threadId: threadInput.threadId,
+                    cause,
+                    ...(threadInput.prepareModel &&
+                    cause._tag === "PiRpcError" &&
+                    cause.responseRefused &&
+                    (cause.operation === "set_model" || cause.operation === "set_thinking_level")
+                      ? { selectionRefused: true }
+                      : {}),
+                  }),
             ),
           ),
         resumeThread: (threadInput) =>

@@ -424,6 +424,7 @@ export class ProviderAdapterEnsureThreadError extends Schema.TaggedError<Provide
   {
     driver: ProviderDriverKind,
     threadId: ThreadId,
+    selectionRefused: Schema.optional(Schema.Literal(true)),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -654,6 +655,7 @@ export interface ProviderAdapterOpenSessionInput {
 }
 
 export interface ProviderAdapterEnsureThreadInput {
+  readonly prepareModel?: true;
   readonly threadId: ThreadId;
   readonly title?: string;
   readonly modelSelection: ModelSelection;
