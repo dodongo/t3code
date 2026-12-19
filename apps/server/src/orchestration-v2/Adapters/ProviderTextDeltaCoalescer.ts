@@ -23,6 +23,7 @@ export interface ProviderTextDeltaCoalescer {
     readonly finalText?: string;
     readonly emitEmpty?: boolean;
   }) => Effect.Effect<string>;
+  readonly discard: (turnId: string, itemId: string) => Effect.Effect<void>;
   readonly flushTurn: (
     turnId: string,
     discardItem?: (itemId: string) => boolean,
@@ -151,6 +152,13 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             return text;
           }),
         ),
+      discard: (turnId, itemId) =>
+        drain({
+          predicate: (message) => message.turnId === turnId && message.itemId === itemId,
+          completed: true,
+          onlyDirty: false,
+          discardItem: () => true,
+        }),
       flushTurn: (turnId, discardItem) =>
         drain({
           predicate: (message) => message.turnId === turnId,

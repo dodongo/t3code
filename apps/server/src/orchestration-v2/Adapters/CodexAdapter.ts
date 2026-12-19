@@ -1505,6 +1505,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
   retriedFinalAnswers?: Map<string, "awaiting-replacement" | "superseded">;
+  commentaryDraft?: { readonly id: string; steered: boolean };
   latestProviderFailure?: {
     readonly needsQuotaCheck?: boolean;
     readonly nativeMessage: string;
@@ -3042,10 +3043,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const markSteerRecorded = (
           context: ActiveCodexTurnContext,
           clientId: string | null | undefined,
-        ) =>
-          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
-            discard: true,
-          });
+        ) => {
+          const receipts = recordCodexSteers(context, clientId);
+          if (context.commentaryDraft && receipts.some((receipt) => receipt.atPromptStart)) {
+            context.commentaryDraft.steered = true;
+          }
+          return Effect.forEach(receipts, emitProviderEvent, { discard: true });
+        };
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still
@@ -5079,6 +5083,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
         });
 
+        const reconcileCommentary = (context: ActiveCodexTurnContext, itemId: string) => {
+          const draft = context.commentaryDraft;
+          if (!draft || draft.id === itemId || !draft.steered) return Effect.void;
+          delete context.commentaryDraft;
+          return agentMessageDeltas.discard(context.nativeTurnId, draft.id);
+        };
+
         const emitSubagentUserMessage =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (
@@ -5983,6 +5994,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
               yield* completeProviderRetry(context, yield* DateTime.now);
+              if (
+                context.messagePhases.get(payload.itemId) === "commentary" &&
+                !context.asyncMessageIds.has(payload.itemId)
+              ) {
+                context.commentaryDraft = { id: payload.itemId, steered: false };
+              }
             }
             yield* agentMessageDeltas.append({
               turnId: payload.turnId,
@@ -6656,6 +6673,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (payload.item.type === "agentMessage") {
+              if (payload.item.delivery !== "async")
+                yield* reconcileCommentary(context, payload.item.id);
               if (payload.item.phase != null)
                 context.messagePhases.set(payload.item.id, payload.item.phase);
               if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
@@ -7060,6 +7079,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
+            if (context.commentaryDraft?.id === payload.item.id) delete context.commentaryDraft;
+            else if (payload.item.delivery !== "async")
+              yield* reconcileCommentary(context, payload.item.id);
             if (payload.item.delivery === "async" && payload.item.questions?.length) {
               const artifacts = yield* buildUserInputRequestArtifacts({
                 context,

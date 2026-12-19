@@ -5382,6 +5382,99 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["replaced", "resumed", "unrecorded"] as const)(
+    "reconciles an in-flight commentary across a steer (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `commentary-steer-${outcome}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const item = {
+                  type: "agentMessage",
+                  id: "draft",
+                  text: "",
+                  phase: "commentary",
+                  memoryCitation: null,
+                } as const;
+                yield* controller.emitItem({ phase: "started", threadId, turnId, item });
+                const delta = (text: string) =>
+                  controller.emitNotification("item/agentMessage/delta", {
+                    threadId,
+                    turnId,
+                    itemId: item.id,
+                    delta: text,
+                  });
+                yield* delta("The first");
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "userMessage",
+                    id: "notification",
+                    clientId: outcome === "unrecorded" ? "other" : "codemode:done",
+                    content: [{ type: "text", text: "Completed", text_elements: [] }],
+                  },
+                });
+                if (outcome === "resumed") yield* delta(" reply");
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: { ...item, id: "replacement", text: "The complete reply" },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Work.");
+        const providerTurn = yield* turn.awaitStarted();
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("50 millis");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.streaming,
+        );
+        yield* harness.session.steerTurn({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId: providerTurn.id,
+          message: {
+            messageId: MessageId.make("codemode:done"),
+            createdBy: "agent",
+            creationSource: "server",
+            text: "Completed",
+            attachments: [],
+          },
+        });
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+        const replies = assistantMessages(harness).map((e) => e.message.text);
+        if (outcome === "replaced") {
+          assert.deepEqual(replies, ["The complete reply"]);
+          const items = harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
+          const draft = items.findLast((i) => i.nativeItemRef?.nativeId === "draft");
+          assert.include(draft, { status: "cancelled", streaming: false, text: "" });
+          assert.isBelow(
+            items.indexOf(draft!),
+            items.findIndex((i) => i.nativeItemRef?.nativeId === "replacement"),
+          );
+        } else {
+          assert.sameMembers(replies, [
+            "The complete reply",
+            outcome === "resumed" ? "The first reply" : "The first",
+          ]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["final", "draft-1"])(
     "persists only the completed reply after stream retries (completed item: %s)",
     (completedItemId) =>
