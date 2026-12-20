@@ -2088,17 +2088,19 @@ function activityGroupForVisibility(
   visibility: ToolCallVisibility,
   revealedActivityId?: TurnItemId | null,
 ): ThreadFeedActivityGroup | null {
-  const revealed = revealedActivityId == null
-    ? undefined
-    : entry.activities.find((activity) => activity.projectedItem.item.id === revealedActivityId);
+  const revealed =
+    revealedActivityId == null
+      ? undefined
+      : entry.activities.find((activity) => activity.projectedItem.item.id === revealedActivityId);
   const cached = visibleActivityGroups.get(entry);
   if (!revealed && cached?.visibility === visibility) return cached.group;
-  const activities = entry.activities.filter((activity) =>
-    activity === revealed ||
-    (visibility === "zen"
-      ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        activity.projectedItem.item.deferredWork?.deferredTurn === true),
+  const activities = entry.activities.filter(
+    (activity) =>
+      activity === revealed ||
+      (visibility === "zen"
+        ? zenKeepsActivity(activity)
+        : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
+          activity.projectedItem.item.deferredWork?.deferredTurn === true),
   );
   if (revealed) {
     return {
@@ -2474,7 +2476,11 @@ export function deriveThreadFeedPresentation(
       (toolCallVisibility !== "showAll" || display.revealedActivityId != null) &&
       !(display.hasSubagents && isAgentGroup(entry))
     ) {
-      const shown = activityGroupForVisibility(entry, toolCallVisibility, display.revealedActivityId);
+      const shown = activityGroupForVisibility(
+        entry,
+        toolCallVisibility,
+        display.revealedActivityId,
+      );
       if (shown === null) continue;
       entry = shown;
     } else if (
@@ -2703,7 +2709,8 @@ export function deriveThreadFeedPresentation(
       entry.runId === activeRunId &&
       !staysOutOfFold(entry) &&
       entry.activities.every(
-        ({ status, workEntry }) =>
+        ({ status, workEntry, projectedItem }) =>
+          projectedItem.item.id !== display.revealedActivityId &&
           status !== "failure" &&
           (workEntry.itemType === "reasoning" ||
             workEntryHiddenByToolCallVisibility(workEntry, "hideAll")),
@@ -2719,6 +2726,7 @@ export function deriveThreadFeedPresentation(
       ) {
         const activities = visibleEntry.activities.filter(
           (activity) =>
+            activity.projectedItem.item.id === display.revealedActivityId ||
             !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),
         );
         visibleEntry =

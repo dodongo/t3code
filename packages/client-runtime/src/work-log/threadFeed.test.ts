@@ -66,16 +66,20 @@ describe("background task notification labels", () => {
   const source = { kind: "background_task" } as const;
   const sourceRunId = RunId.make("source-run");
   const detail = "First output line\nSecond output line";
-  it("only identifies the Codemode call that handed off work", () => {
+  it("distinguishes completed calls from background handoffs", () => {
     const text = `Background task ${taskId}`;
     const content = [{ type: "text", text }];
     for (const [toolName, output, expected] of [
-      ["codemode.codemode", content, "Codemode task ex00000000"],
-      ["codemode.codemode", [{ type: "content", content: content[0] }], "Codemode task ex00000000"],
-      ["mcp__codemode__codemode", text, "Codemode task ex00000000"],
-      ["mcp__codemode__codemode", { content }, "Codemode task ex00000000"],
-      ["codemode.codemode", "ok", "Codemode"],
-      ["codemode.codemode", text + "-not-a-task", "Codemode"],
+      ["codemode.codemode", content, "Codemode task ex3c6f27a7 running in background"],
+      [
+        "codemode.codemode",
+        [{ type: "content", content: content[0] }],
+        "Codemode task ex3c6f27a7 running in background",
+      ],
+      ["mcp__codemode__codemode", text, "Codemode task ex3c6f27a7 running in background"],
+      ["mcp__codemode__codemode", { content }, "Codemode task ex3c6f27a7 running in background"],
+      ["codemode.codemode", "ok", "Codemode task ex3c6f27a7 completed"],
+      ["codemode.codemode", text + "-not-a-task", "Codemode task ex3c6f27a7 completed"],
     ] as const) {
       const item = {
         ...base("call", "2026-08-29T00:00:00.000Z", 1),
@@ -91,6 +95,35 @@ describe("background task notification labels", () => {
       expect(activity?.summary).toBe(expected);
     }
   });
+
+  it.each(["showAll", "hideAll", "zen"] as const)(
+    "reveals just the selected call under %s",
+    (toolCallVisibility) => {
+      const calls = [1, 2, 3].map((ordinal) => ({
+        ...base(`call-${ordinal}`, "2026-08-29T00:00:00.000Z", ordinal),
+        type: "dynamic_tool" as const,
+        toolName: "codemode.codemode",
+        input: { code: "return 1" },
+        output: "ok",
+      }));
+      const feed = buildThreadFeed(calls.map((item, index) => projected(item, index)));
+      const cache = createThreadFeedCache();
+      const present = (revealedActivityId: TurnItemId | null) =>
+        deriveThreadFeedPresentation(feed, null, new Set([runId]), new Set(), null, false, cache, {
+          toolCallVisibility,
+          revealedMessageId: null,
+          revealedActivityId,
+        }).flatMap((entry) =>
+          entry.type === "activity-group"
+            ? [entry.activities.map((activity) => activity.projectedItem.item.id)]
+            : [],
+        );
+      const initial = present(null);
+      const selected = TurnItemId.make("call-2");
+      expect(present(selected)).toContainEqual([selected]);
+      expect(present(null)).toEqual(initial);
+    },
+  );
 
   it.each(["completed", "failed"] as const)("labels legacy and current %s results", (outcome) => {
     const label = `Codemode task ${outcome}`;

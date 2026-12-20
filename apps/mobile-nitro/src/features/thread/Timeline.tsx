@@ -1,4 +1,3 @@
-import type { TurnItemId } from "@t3tools/contracts";
 import type { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -59,6 +58,7 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
@@ -1545,7 +1545,9 @@ const WorkRow = memo(function WorkRow(props: {
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label = codemodeLink?.label ?? (readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m)));
+  const label =
+    codemodeLink?.label ??
+    (readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m)));
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)
@@ -1692,8 +1694,13 @@ const WorkRow = memo(function WorkRow(props: {
       {item.type === "notification" && codemodeLink ? (
         <View layout={WORK_READ_OUTER}>
           {header}
-          <Pressable onPress={() => jumpToCodemode(codemodeLink.originId)} layout={{ minHeight: 32, justifyContent: "center" }}>
-            <Text color={theme.primary} fontSize={12}>{m(msg("Go to message"))}</Text>
+          <Pressable
+            onPress={() => jumpToCodemode(codemodeLink.originId)}
+            layout={{ minHeight: 32, justifyContent: "center" }}
+          >
+            <Text color={theme.primary} fontSize={12}>
+              {m(msg("Go to message"))}
+            </Text>
           </Pressable>
         </View>
       ) : readTarget !== null && readTitle ? (
