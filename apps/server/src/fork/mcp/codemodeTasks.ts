@@ -2,6 +2,8 @@ import {
   CommandId,
   MessageId,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2GetTurnItemInput,
+  type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -14,12 +16,15 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import { derive, type IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import {
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
-import { CODEMODE_TASK_ID } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  CODEMODE_TASK_ID,
+  isCodemodeResultNotification,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import {
   codemodeScriptPreview,
   codemodeTaskId,
@@ -40,6 +45,7 @@ import type { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { queuedRunsInDeliveryOrder } from "../../orchestration-v2/QueuedRunOrder.ts";
 import type { ThreadManagementServiceShape } from "../../orchestration-v2/ThreadManagementService.ts";
+import { projectTurnItemForDetail } from "../../orchestration-v2/WireProjection.ts";
 
 const taskId = Schema.String.check(Schema.isPattern(CODEMODE_TASK_ID));
 const isTaskId = Schema.is(taskId);
@@ -499,6 +505,42 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     if (end > "codemode:".length && isTaskId(id.slice(end + 1)))
       return id.slice("codemode:".length, end);
   };
+  const resultMessageId = Option.liftThrowable((itemId: TurnItemId) => {
+    const messageId = MessageId.make(decodeURIComponent(itemId.slice("turn-item:message:".length)));
+    return derive.userTurnItem({ messageId }) === itemId ? messageId : undefined;
+  });
+  const withResultDetail = Effect.fn("CodemodeTasks.withResultDetail")(function* (
+    input: OrchestrationV2GetTurnItemInput,
+    result: OrchestrationV2GetTurnItemResult,
+    threads: Pick<ThreadManagementServiceShape, "getMessagesById">,
+  ) {
+    const { item } = result;
+    if (
+      item?.type !== "notification" ||
+      item.detail !== undefined ||
+      !isCodemodeResultNotification(item)
+    )
+      return result;
+    const id = Option.getOrUndefined(resultMessageId(item.id));
+    if (id === undefined || item.threadId !== input.threadId || item.id !== input.itemId)
+      return { item: null };
+    const message = (yield* threads.getMessagesById(input.threadId, [id])).get(id);
+    if (
+      message?.threadId !== input.threadId ||
+      message.role !== "user" ||
+      message.runId !== item.runId ||
+      message.notification === undefined ||
+      message.notification.sourceRunId !== item.sourceRunId ||
+      message.notification.outcome !== item.outcome ||
+      resultSession(id, message) === undefined
+    )
+      return { item: null };
+    const prefix = `${message.notification.summary}:\n`;
+    const detail = message.text.startsWith(prefix)
+      ? message.text.slice(prefix.length)
+      : message.text;
+    return { item: projectTurnItemForDetail({ ...item, detail }) };
+  });
   const unreadResults = Effect.fn("CodemodeTasks.unreadResults")(function* (
     threadId: ThreadId,
     pending: ReadonlyArray<OrchestrationV2TurnItem>,
@@ -609,6 +651,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     stopTask,
     bind,
     resultSession,
+    withResultDetail,
     unreadResults,
     resultQueuePosition,
     batchQueuedResults,
