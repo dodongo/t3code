@@ -112,6 +112,8 @@ export interface TimelineRowSharedState {
   workGroupViewState: WorkGroupViewState;
   codemodeLinks?: ReadonlyMap<string, { readonly originId: TurnItemId; readonly label: string }>;
   onJumpToCodemodeOrigin?: (originId: TurnItemId) => void;
+  codemodeOriginTarget?: { readonly originId: string; readonly groupRowId?: string } | null;
+  onCodemodeOriginFocused?: (originId: string) => void;
 }
 
 export interface TimelineRowActivityState {

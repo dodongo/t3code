@@ -13,6 +13,10 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
+  codemodeOriginId,
+  codemodeTaskLinks,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   workEntryDisplayIndicatesToolFailure,
@@ -81,11 +85,15 @@ describe("deriveMessagesTimelineRows", () => {
     expect.assert(notice?.kind === "work");
     expect(notice.entry.projectedItem?.item).toBe(item);
     expect.assert(callRow?.kind === "work" && syncRow?.kind === "work");
-    expect(workEntryDisplayLabel(callRow.entry, undefined)).toBe("Codemode task ex00000000");
-    expect(workEntryDisplayLabel(syncRow.entry, undefined)).not.toContain("ex00000000");
-    expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(
-      `Codemode task ex00000000 ${outcome}`,
+    const label = `Codemode task ${codemodeOriginId(call.id)}`;
+    expect(workEntryDisplayLabel(callRow.entry, undefined)).toBe(`${label} running in background`);
+    expect(workEntryDisplayLabel(syncRow.entry, undefined)).toBe(
+      `Codemode task ${codemodeOriginId(sync.id)} completed`,
     );
+    const links = codemodeTaskLinks([item, call, sync]);
+    expect(links.get(call.id)).toEqual({ originId: call.id, label: `${label} ${outcome}` });
+    expect(links.get(item.id)).toEqual({ originId: call.id, label: `${label} ${outcome}` });
+    expect(links.has(sync.id)).toBe(false);
   });
 
   it("hides only settled empty replies on Codemode-only turns", () => {

@@ -1,4 +1,3 @@
-import { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
@@ -52,6 +51,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
+import { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
@@ -63,6 +63,7 @@ import {
   useEffectEvent,
   useId,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -776,18 +777,28 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
   const codemodeLinks = useMemo(
-    () => codemodeTaskLinks(timelineEntries.flatMap((entry) =>
-      entry.kind === "work" && entry.entry.projectedItem ? [entry.entry.projectedItem.item] : [],
-    )),
+    () =>
+      codemodeTaskLinks(
+        timelineEntries.flatMap((entry) =>
+          entry.kind === "work" && entry.entry.projectedItem
+            ? [entry.entry.projectedItem.item]
+            : [],
+        ),
+      ),
     [timelineEntries],
   );
-  const [originJump, setOriginJump] = useState<{ originId: string; pending: boolean } | null>(null);
+  const [originJump, setOriginJump] = useState<{
+    originId: string;
+    phase: "open" | "scroll" | "done";
+    groupRowId?: string;
+  } | null>(null);
   if (identityChanged && originJump) setOriginJump(null);
   const revealedWorkEntryId = identityChanged ? undefined : originJump?.originId;
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
     revealedWorkEntryId,
+    openWorkEntryDisclosures: !identityChanged && originJump?.phase === "open",
     latestRun,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
@@ -919,17 +930,54 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const onJumpToCodemodeOrigin = useStableCallback((originId: string) => {
     navigateTimeline();
-    setOriginJump({ originId, pending: true });
+    listRef.current?.cancelScroll();
+    setOriginJump({ originId, phase: "open" });
   });
+  const onCodemodeOriginFocused = useStableCallback((originId: string) => {
+    setOriginJump((jump) =>
+      jump?.originId === originId && jump.phase === "scroll" ? { originId, phase: "done" } : jump,
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll to the origin after the outer virtual list receives its opened rows
   useLayoutEffect(() => {
-    if (!originJump?.pending || identityChanged) return;
+    if (originJump?.phase !== "open" || identityChanged) return;
     const list = listRef.current;
-    const index = rows.findIndex((row) => row.kind === "work" &&
-      row.groupedEntries.some((entry) => entry.id === originJump.originId));
-    if (!list || index < 0) return;
-    setOriginJump({ ...originJump, pending: false });
-    void list.scrollToIndex({ index, animated: false, viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET });
-  }, [identityChanged, originJump, rows, listRef]);
+    if (!list) return;
+    const index = rows.findIndex(
+      (row) => row.kind === "work" && row.originDisclosures !== undefined,
+    );
+    const row = rows[index];
+    if (row?.kind !== "work" || !row.originDisclosures) {
+      setOriginJump(null);
+      return;
+    }
+    const { runId, attemptId, workGroupId, collapsedActiveGroupId } = row.originDisclosures;
+    if (runId !== undefined) setExpandedRunIds((previous) => new Set(previous).add(runId));
+    if (attemptId !== undefined) {
+      setExpandedAttemptIds((previous) => new Set(previous).add(attemptId));
+    }
+    if (workGroupId !== undefined || collapsedActiveGroupId !== undefined) {
+      setExpandedWorkGroupIds((previous) => {
+        const next = new Set(previous);
+        if (workGroupId !== undefined) next.add(workGroupId);
+        if (collapsedActiveGroupId !== undefined) next.delete(collapsedActiveGroupId);
+        return next;
+      });
+    }
+    if (row.isExpandedToolGroup) {
+      workGroupViewState.scrollPositions.set(row.id, { entryId: originJump.originId, offset: 0 });
+    }
+    setOriginJump({
+      originId: originJump.originId,
+      phase: "scroll",
+      ...(row.isExpandedToolGroup ? { groupRowId: row.id } : {}),
+    });
+    void list.scrollToIndex({
+      index,
+      animated: false,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  }, [identityChanged, originJump, rows, listRef, workGroupViewState]);
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
@@ -1535,6 +1583,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const sharedState: TimelineRowSharedState = {
     codemodeLinks,
     onJumpToCodemodeOrigin,
+    codemodeOriginTarget: !identityChanged && originJump?.phase === "scroll" ? originJump : null,
+    onCodemodeOriginFocused,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,

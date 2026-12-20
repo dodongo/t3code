@@ -435,6 +435,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
   const syncLayout = useSyncLayout();
   const labelRef = useRef<HTMLSpanElement>(null);
+  const originRowRef = useRef<HTMLDivElement>(null);
+  const isOriginTarget = ctx.codemodeOriginTarget?.originId === workEntry.id;
+  const onOriginFocused = ctx.onCodemodeOriginFocused;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the origin after the virtual list mounts its DOM row
+  useLayoutEffect(() => {
+    const row = originRowRef.current;
+    if (!isOriginTarget || !row) return;
+    (row.querySelector<HTMLElement>('[role="button"]') ?? row).focus({ preventScroll: true });
+    onOriginFocused?.(workEntry.id);
+  }, [isOriginTarget, onOriginFocused, workEntry.id]);
   const [labelCutOff, setLabelCutOff] = useState(false);
   const toggleExpanded = () => {
     const next = !expanded;
@@ -456,7 +466,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
         : gt`Thought`
-      : questionHeading || (codemodeLink?.label ?? displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+      : questionHeading ||
+        (codemodeLink?.label ?? displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
@@ -721,6 +732,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
 
   return (
     <WorkLogRow
+      ref={codemodeLink?.originId === workEntry.id ? originRowRef : undefined}
+      tabIndex={codemodeLink?.originId === workEntry.id ? -1 : undefined}
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
@@ -744,6 +757,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           : undefined
       }
       toggle={rowToggleProps}
+      action={
+        item?.type === "notification" && codemodeLink && ctx.onJumpToCodemodeOrigin ? (
+          <button
+            type="button"
+            className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={(event) => {
+              event.stopPropagation();
+              ctx.onJumpToCodemodeOrigin?.(codemodeLink.originId);
+            }}
+          >
+            <T>Jump to tool call</T>
+          </button>
+        ) : undefined
+      }
       wrapLabel={wrapLabel}
       icon={
         <span
@@ -823,19 +850,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               timestampFormat={timestampFormat}
               className="leading-6"
             />
-          ) : null}
-          {item?.type === "notification" && codemodeLink && ctx.onJumpToCodemodeOrigin ? (
-            <button
-              type="button"
-              className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={(event) => {
-                event.stopPropagation();
-                ctx.onJumpToCodemodeOrigin?.(codemodeLink.originId);
-              }}
-              onKeyDown={stopRowToggle}
-            >
-              <T>Jump to tool call</T>
-            </button>
           ) : null}
           {createdThread ? (
             <button
