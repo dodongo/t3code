@@ -66,7 +66,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ForkReadModel } from "../../fork/ReadModel.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
-import { rejectedReasoningHistory } from "../../fork/codexReasoningHistory.ts";
+import { rejectedReasoningHistory } from "../../fork/codexHistoryRejection.ts";
 import { makeCodemodeTasks } from "../../fork/mcp/codemodeTasks.ts";
 import { layerWithReadModel } from "../../fork/live.ts";
 import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";

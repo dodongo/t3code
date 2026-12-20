@@ -13,7 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
-import type { rejectedReasoningHistory } from "./codexReasoningHistory.ts";
+import type { rejectedReasoningHistory } from "./codexHistoryRejection.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import type { makeCodexStack } from "./codexStack.ts";
