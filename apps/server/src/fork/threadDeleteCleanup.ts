@@ -36,7 +36,7 @@ export type DeletedThreadStore = Pick<
 
 /**
  * Removes the scratch folder that holds a deleted thread's folder once no other thread or project
- * uses it, checking again after moving it aside, and the `threadDeleteFolders` folders of every
+ * uses it, putting it back if a new user appears while it is moved aside, and the `threadDeleteFolders` folders of every
  * provider session the thread used. Skips symbolic links and logs failures so the purge still runs.
  */
 export const makeDeletedThreadFiles = Effect.gen(function* () {
@@ -81,8 +81,8 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
       const aliases = [folder, path.join(realRoot, name)];
       const usedBy = (user: string) =>
         aliases.some((alias) => user === alias || user.startsWith(alias + path.sep));
-      const inUse = Effect.gen(function* () {
-        const users = [
+      const readUsers = Effect.gen(function* () {
+        return new Set([
           ...(yield* store.getThreadWorktreePaths({ includeArchived: true })).map((thread) =>
             path.resolve(thread.worktreePath),
           ),
@@ -91,30 +91,38 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
               (folder) => path.resolve(folder),
             ),
           ),
-        ];
-        if (users.some(usedBy)) return true;
-        const realUsers = yield* Effect.forEach(users, realOrResolved, { concurrency: 16 });
-        return realUsers.some(usedBy);
+        ]);
       });
       yield* withWorkspaceLease(
         folder,
         Effect.gen(function* () {
-          if (yield* inUse) return;
+          const users = yield* readUsers;
+          if ([...users].some(usedBy)) return;
+          const realUsers = yield* Effect.forEach(users, realOrResolved, { concurrency: 16 });
+          if (realUsers.some(usedBy)) return;
           const real = yield* fs.realPath(folder);
           if (real !== path.join(realRoot, name)) return;
           if ((yield* fs.stat(real)).type !== "Directory") return;
-          const trash = yield* fs.makeTempDirectory({
-            directory: path.dirname(realRoot),
-            prefix: ".deleting-scratch-",
-          });
-          const moved = path.join(trash, name);
-          yield* fs.rename(real, moved);
-          const restore = fs.rename(moved, real).pipe(Effect.andThen(fs.remove(trash)));
-          if (yield* inUse.pipe(Effect.onError(() => Effect.ignore(restore)))) {
-            return yield* restore;
-          }
-          yield* fs.remove(trash, { recursive: true, force: true });
-          yield* Effect.logInfo("Removed a deleted thread's folder", { threadId, folder: real });
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const trash = yield* fs.makeTempDirectory({
+                directory: path.dirname(realRoot),
+                prefix: ".deleting-scratch-",
+              });
+              const moved = path.join(trash, name);
+              yield* fs
+                .rename(real, moved)
+                .pipe(Effect.onError(() => Effect.ignore(fs.remove(trash))));
+              const restore = fs.rename(moved, real).pipe(Effect.andThen(fs.remove(trash)));
+              const usersNow = yield* readUsers.pipe(Effect.onError(() => Effect.ignore(restore)));
+              if ([...usersNow].some((user) => !users.has(user))) return yield* restore;
+              yield* fs.remove(trash, { recursive: true, force: true });
+              yield* Effect.logInfo("Removed a deleted thread's folder", {
+                threadId,
+                folder: real,
+              });
+            }),
+          );
         }),
       );
     },

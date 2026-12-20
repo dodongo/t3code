@@ -7,8 +7,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -98,6 +100,7 @@ const setup = Effect.gen(function* () {
     available: true,
     availableUntilMoved: undefined as string | undefined,
   };
+  const renames = { after: Effect.void as Effect.Effect<void> };
   const missing = (target: string | null | undefined) =>
     target == null
       ? Effect.succeed(false)
@@ -106,6 +109,11 @@ const setup = Effect.gen(function* () {
           Effect.orDie,
         );
   const cleanup = yield* makeDeletedThreadFiles.pipe(
+    Effect.provideService(FileSystem.FileSystem, {
+      ...fs,
+      rename: (from, to) =>
+        fs.rename(from, to).pipe(Effect.andThen(Effect.suspend(() => renames.after))),
+    }),
     Effect.provideService(ServerConfig, {
       baseDir: path.join(home, ".t3"),
     } as ServerConfig["Service"]),
@@ -125,7 +133,7 @@ const setup = Effect.gen(function* () {
       stored.deletedThreadId ?? threadId,
       store(threadRefs, stored, missing(stored.worktreePath)),
     ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-  return { fs, path, home, folder, run, scratch, projects };
+  return { fs, path, home, folder, run, scratch, projects, renames };
 });
 
 const scoped = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer> | Scope.Scope>) =>
@@ -250,6 +258,46 @@ describe("deleted thread files", () => {
         yield* run([], { worktreePath: task });
 
         expect(yield* fs.readFileString(path.join(task, "notes.md"))).toBe("notes");
+        expect(yield* fs.readDirectory(path.join(home, ".t3"))).toEqual(["scratch"]);
+      }),
+    ),
+  );
+
+  it.effect("keeps a scratch folder that a thread starts using through a link while it moves", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(task);
+        yield* fs.symlink(task, path.join(home, "alias"));
+
+        yield* run([], { worktreePath: task, movedWorktreePaths: [path.join(home, "alias")] });
+
+        expect(yield* fs.readFileString(path.join(task, "notes.md"))).toBe("notes");
+        expect(yield* fs.readDirectory(path.join(home, ".t3"))).toEqual(["scratch"]);
+      }),
+    ),
+  );
+
+  it.effect("finishes removing a moved scratch folder when interrupted", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch, renames } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(task);
+        const moved = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        renames.after = Deferred.succeed(moved, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+        );
+
+        const cleanup = yield* Effect.forkChild(run([], { worktreePath: task }));
+        yield* Deferred.await(moved);
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(cleanup));
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(interrupting);
+
+        expect(yield* fs.exists(task)).toBe(false);
         expect(yield* fs.readDirectory(path.join(home, ".t3"))).toEqual(["scratch"]);
       }),
     ),
