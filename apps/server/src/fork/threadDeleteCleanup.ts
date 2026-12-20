@@ -79,9 +79,13 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
       const name = scratchFolderName(root, target) ?? scratchFolderName(realRoot, realTarget);
       if (name === null) return;
       const folder = path.join(root, name);
-      const aliases = [folder, path.join(realRoot, name)];
+      const caseless = (target: string) => target.normalize("NFC").toLowerCase();
+      const aliases = [folder, path.join(realRoot, name)].map(caseless);
       const usedBy = (user: string) =>
-        aliases.some((alias) => user === alias || user.startsWith(alias + path.sep));
+        aliases.some((alias) => {
+          const key = caseless(user);
+          return key === alias || key.startsWith(alias + path.sep);
+        });
       const readUsers = Effect.gen(function* () {
         return new Set([
           ...(yield* store.getThreadWorktreePaths({ includeArchived: true })).map((thread) =>
@@ -94,17 +98,17 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
           ),
         ]);
       });
-      yield* withWorkspaceLease(
+      const attempt = withWorkspaceLease(
         folder,
         Effect.gen(function* () {
           const users = yield* readUsers;
-          if ([...users].some(usedBy)) return;
+          if ([...users].some(usedBy)) return false;
           const realUsers = yield* Effect.forEach(users, realOrResolved, { concurrency: 16 });
-          if (realUsers.some(usedBy)) return;
+          if (realUsers.some(usedBy)) return false;
           const real = yield* fs.realPath(folder);
-          if (real !== path.join(realRoot, name)) return;
-          if ((yield* fs.stat(real)).type !== "Directory") return;
-          yield* Effect.uninterruptible(
+          if (real !== path.join(realRoot, name)) return false;
+          if ((yield* fs.stat(real)).type !== "Directory") return false;
+          return yield* Effect.uninterruptible(
             Effect.gen(function* () {
               const trash = yield* fs.makeTempDirectory({
                 directory: path.dirname(realRoot),
@@ -116,16 +120,21 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
                 .pipe(Effect.onError(() => Effect.ignore(fs.remove(trash))));
               const restore = fs.rename(moved, real).pipe(Effect.andThen(fs.remove(trash)));
               const usersNow = yield* readUsers.pipe(Effect.onError(() => Effect.ignore(restore)));
-              if ([...usersNow].some((user) => !users.has(user))) return yield* restore;
+              if ([...usersNow].some((user) => !users.has(user))) {
+                yield* restore;
+                return true;
+              }
               yield* fs.remove(trash, { recursive: true, force: true });
               yield* Effect.logInfo("Removed a deleted thread's folder", {
                 threadId,
                 folder: real,
               });
+              return false;
             }),
           );
         }),
       );
+      for (let tries = 0; tries < 3 && (yield* attempt); tries++);
     },
     Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
   );

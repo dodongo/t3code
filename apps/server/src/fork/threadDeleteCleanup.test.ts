@@ -128,11 +128,18 @@ const setup = Effect.gen(function* () {
         ),
     } as unknown as ProjectStoreV2["Service"]),
   );
-  const run = (threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>, stored: StoredThread = {}) =>
-    cleanup(
-      stored.deletedThreadId ?? threadId,
-      store(threadRefs, stored, missing(stored.worktreePath)),
-    ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+  const run = (
+    threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>,
+    stored: StoredThread = {},
+  ) => {
+    let movedOnce = false;
+    const moved = missing(stored.worktreePath).pipe(
+      Effect.map((isMoved) => (movedOnce ||= isMoved)),
+    );
+    return cleanup(stored.deletedThreadId ?? threadId, store(threadRefs, stored, moved)).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+    );
+  };
   return { fs, path, home, folder, run, scratch, projects, renames };
 });
 
@@ -299,6 +306,41 @@ describe("deleted thread files", () => {
 
         expect(yield* fs.exists(task)).toBe(false);
         expect(yield* fs.readDirectory(path.join(home, ".t3"))).toEqual(["scratch"]);
+      }),
+    ),
+  );
+
+  it.effect("removes the scratch folder after an unrelated thread starts while it moves", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, folder, run, scratch } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        const other = path.join(scratch, "2026-12-19-other");
+        yield* folder(task);
+        yield* folder(other);
+
+        yield* run([], { worktreePath: task, movedWorktreePaths: [other] });
+
+        expect(yield* fs.exists(task)).toBe(false);
+        expect(yield* fs.exists(path.join(other, "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("keeps a scratch folder that a project tracks under another letter case", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch, projects } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(path.join(task, "app"));
+        projects.rows.push({
+          workspaceRoot: path.join(home, "project"),
+          trackedFolders: [{ path: path.join(scratch, "2026-12-19-TASK", "app") }],
+        });
+
+        yield* run([], { worktreePath: task });
+
+        expect(yield* fs.exists(path.join(task, "app", "notes.md"))).toBe(true);
       }),
     ),
   );
