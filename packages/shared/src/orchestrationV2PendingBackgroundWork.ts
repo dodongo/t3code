@@ -257,8 +257,12 @@ export function codemodeExecutionId(
   return itemId ? codemodeOriginId(itemId) : `ex${prefix}`;
 }
 
-export function codemodeTaskLabel(executionId: string): string {
-  return `Codemode task ${executionId}`;
+export function codemodeTaskLabel(
+  executionId: string,
+  status?: string,
+  operation?: string,
+): string {
+  return `Codemode task ${executionId}${status ? ` ${status}` : ""}${operation ? `: ${operation}` : ""}`;
 }
 
 export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notification" }>) {
@@ -271,17 +275,19 @@ export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notif
       ? fallback
       : /^Codemode task (ex[0-9a-f]{8}) /u.exec(item.summary)?.[1];
   if (!executionId) return undefined;
-  const summary = `${codemodeTaskLabel(executionId)} ${item.outcome}`;
+  const summary = codemodeTaskLabel(executionId, item.outcome);
+  const hasOperation = item.summary.startsWith(`${summary}: `);
   if (
     item.summary !== `Codemode ${taskId} ${item.outcome}` &&
     item.summary !== summary &&
-    !item.summary.startsWith(`${summary}: `)
+    !hasOperation
   )
     return undefined;
   return {
     taskId,
     executionId,
-    summary: item.summary.startsWith(`${summary}: `) ? item.summary : summary,
+    hasOperation,
+    summary: hasOperation ? item.summary : summary,
   };
 }
 
@@ -328,8 +334,7 @@ export function codemodeCallLabel(
       : isOrchestrationV2WorkActive(item.status) || item.status === "idle"
         ? "started"
         : item.status);
-  const description = codemodeOperation(item);
-  return `${codemodeTaskLabel(codemodeOriginId(item.id))} ${status}${description ? `: ${description}` : ""}`;
+  return codemodeTaskLabel(codemodeOriginId(item.id), status, codemodeOperation(item));
 }
 
 type CodemodeLink = { readonly originId: TurnItemId; readonly label: string };

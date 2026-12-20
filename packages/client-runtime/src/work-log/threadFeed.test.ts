@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { codemodeOriginId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
@@ -69,17 +70,18 @@ describe("background task notification labels", () => {
   it("distinguishes completed calls from background handoffs", () => {
     const text = `Background task ${taskId}`;
     const content = [{ type: "text", text }];
+    const label = `Codemode task ${codemodeOriginId("call")}`;
     for (const [toolName, output, expected] of [
-      ["codemode.codemode", content, "Codemode task ex3c6f27a7 running in background"],
+      ["codemode.codemode", content, `${label} running in background`],
       [
         "codemode.codemode",
         [{ type: "content", content: content[0] }],
-        "Codemode task ex3c6f27a7 running in background",
+        `${label} running in background`,
       ],
-      ["mcp__codemode__codemode", text, "Codemode task ex3c6f27a7 running in background"],
-      ["mcp__codemode__codemode", { content }, "Codemode task ex3c6f27a7 running in background"],
-      ["codemode.codemode", "ok", "Codemode task ex3c6f27a7 completed"],
-      ["codemode.codemode", text + "-not-a-task", "Codemode task ex3c6f27a7 completed"],
+      ["mcp__codemode__codemode", text, `${label} running in background`],
+      ["mcp__codemode__codemode", { content }, `${label} running in background`],
+      ["codemode.codemode", "ok", `${label} completed`],
+      ["codemode.codemode", text + "-not-a-task", `${label} completed`],
     ] as const) {
       const item = {
         ...base("call", "2026-08-29T00:00:00.000Z", 1),
@@ -113,14 +115,17 @@ describe("background task notification labels", () => {
           toolCallVisibility,
           revealedMessageId: null,
           revealedActivityId,
-        }).flatMap((entry) =>
-          entry.type === "activity-group"
-            ? [entry.activities.map((activity) => activity.projectedItem.item.id)]
-            : [],
-        );
+        }).flatMap((entry) => (entry.type === "activity-group" ? [entry.activities] : []));
       const initial = present(null);
       const selected = TurnItemId.make("call-2");
-      expect(present(selected)).toContainEqual([selected]);
+      const first = present(selected).find(
+        (activities) => activities[0]?.projectedItem.item.id === selected,
+      );
+      expect(first).toHaveLength(1);
+      const refreshed = present(selected).find(
+        (activities) => activities[0]?.projectedItem.item.id === selected,
+      );
+      expect(refreshed?.[0]).toBe(first?.[0]);
       expect(present(null)).toEqual(initial);
     },
   );

@@ -697,7 +697,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           createdAt,
           runId: item.runId,
           label:
-            executionId && !result.summary.includes(": ")
+            executionId && !result.hasOperation
               ? (input.resolve ?? mSource)(
                   item.outcome === "completed"
                     ? msg`Codemode task ${{ executionId }} completed`

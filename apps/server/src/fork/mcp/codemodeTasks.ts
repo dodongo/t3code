@@ -321,7 +321,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
                 sourceRunId: task.runId,
                 outcome,
                 summary: task.source
-                  ? `${codemodeTaskLabel(codemodeOriginId(task.source.itemId))} ${outcome}${task.operation ? `: ${task.operation}` : ""}`
+                  ? codemodeTaskLabel(codemodeOriginId(task.source.itemId), outcome, task.operation)
                   : summary,
               },
               attachments: [],

@@ -5,6 +5,7 @@ import {
   codemodeCallLabel,
   codemodeOriginId,
   codemodeTaskId,
+  codemodeTaskLabel,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   hasPendingProviderWork,
@@ -43,6 +44,7 @@ it("recognizes only validated handoffs and explicit proxy references", () => {
     });
     const state = ["pending", "running", "waiting"].includes(status) ? "started" : status;
     expect(label).toBe(`Codemode task ex3c6f27a7 ${state}: Run command`);
+    expect(codemodeTaskLabel(codemodeOriginId(call.id), state, "Run command")).toBe(label);
   }
   expect(codemodeCallLabel({ ...call, toolName: "other" })).toBeUndefined();
   expect(

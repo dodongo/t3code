@@ -2068,7 +2068,11 @@ function presentationRestart(
 
 const visibleActivityGroups = new WeakMap<
   ThreadFeedActivityGroup,
-  { readonly visibility: ToolCallVisibility; readonly group: ThreadFeedActivityGroup | null }
+  {
+    readonly visibility: ToolCallVisibility;
+    readonly revealed: ThreadFeedActivity | undefined;
+    readonly group: ThreadFeedActivityGroup | null;
+  }
 >();
 
 function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
@@ -2093,7 +2097,7 @@ function activityGroupForVisibility(
       ? undefined
       : entry.activities.find((activity) => activity.projectedItem.item.id === revealedActivityId);
   const cached = visibleActivityGroups.get(entry);
-  if (!revealed && cached?.visibility === visibility) return cached.group;
+  if (cached?.visibility === visibility && cached.revealed === revealed) return cached.group;
   const activities = entry.activities.filter(
     (activity) =>
       activity === revealed ||
@@ -2102,21 +2106,19 @@ function activityGroupForVisibility(
         : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
           activity.projectedItem.item.deferredWork?.deferredTurn === true),
   );
-  if (revealed) {
-    return {
-      ...entry,
-      activities: activities.map((activity) =>
-        activity === revealed ? { ...activity, prominent: true } : activity,
-      ),
-    };
-  }
-  const group =
-    activities.length === 0
+  const group = revealed
+    ? {
+        ...entry,
+        activities: activities.map((activity) =>
+          activity === revealed ? { ...activity, prominent: true } : activity,
+        ),
+      }
+    : activities.length === 0
       ? null
       : activities.length === entry.activities.length
         ? entry
         : { ...entry, activities };
-  visibleActivityGroups.set(entry, { visibility, group });
+  visibleActivityGroups.set(entry, { visibility, revealed, group });
   return group;
 }
 
