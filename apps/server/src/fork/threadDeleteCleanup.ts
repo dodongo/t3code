@@ -9,7 +9,7 @@ import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { canonicalize, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { codexStackSessionId } from "./codexStack.ts";
 
 const sessionIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -46,10 +46,7 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
   const { baseDir } = yield* ServerConfig;
   const projectStore = yield* ProjectStoreV2;
 
-  const realOrResolved = (target: string) => {
-    const resolved = path.resolve(target);
-    return fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
-  };
+  const realOrResolved = (target: string) => canonicalize(fs, path, path.resolve(target));
 
   const removeFolder = Effect.fn("deletedThreadFiles.removeFolder")(
     function* (threadId: ThreadId, folder: string) {
@@ -89,7 +86,11 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
           ...(yield* store.getThreadWorktreePaths({ includeArchived: true })).map((thread) =>
             path.resolve(thread.worktreePath),
           ),
-          ...(yield* projectStore.list()).map((project) => path.resolve(project.workspaceRoot)),
+          ...(yield* projectStore.list()).flatMap((project) =>
+            [project.workspaceRoot, ...project.trackedFolders.map((tracked) => tracked.path)].map(
+              (folder) => path.resolve(folder),
+            ),
+          ),
         ];
         if (users.some(usedBy)) return true;
         const realUsers = yield* Effect.forEach(users, realOrResolved, { concurrency: 16 });

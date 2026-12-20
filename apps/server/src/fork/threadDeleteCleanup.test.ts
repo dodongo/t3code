@@ -93,7 +93,10 @@ const setup = Effect.gen(function* () {
       .pipe(Effect.andThen(fs.writeFileString(path.join(target, "notes.md"), "notes")));
   yield* folder(home);
   const scratch = path.join(home, ".t3", "scratch");
-  const projects = { roots: [] as Array<string>, readsLeft: Number.POSITIVE_INFINITY };
+  const projects = {
+    rows: [] as Array<{ workspaceRoot: string; trackedFolders: Array<{ path: string }> }>,
+    readsLeft: Number.POSITIVE_INFINITY,
+  };
   const cleanup = yield* makeDeletedThreadFiles.pipe(
     Effect.provideService(ServerConfig, {
       baseDir: path.join(home, ".t3"),
@@ -101,7 +104,7 @@ const setup = Effect.gen(function* () {
     Effect.provideService(ProjectStoreV2, {
       list: () =>
         projects.readsLeft-- > 0
-          ? Effect.succeed(projects.roots.map((workspaceRoot) => ({ workspaceRoot })))
+          ? Effect.succeed(projects.rows)
           : Effect.fail(new ProjectStoreV2Error({ operation: "list", cause: "unavailable" })),
     } as unknown as ProjectStoreV2["Service"]),
   );
@@ -239,6 +242,42 @@ describe("deleted thread files", () => {
     ),
   );
 
+  it.effect("keeps a scratch folder that a project tracks as an added folder", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch, projects } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(path.join(task, "app"));
+        projects.rows.push({
+          workspaceRoot: path.join(home, "project"),
+          trackedFolders: [{ path: path.join(task, "app") }],
+        });
+
+        yield* run([], { worktreePath: task });
+
+        expect(yield* fs.exists(path.join(task, "app", "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("keeps a scratch folder that a thread reaches through a link to a missing folder", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(task);
+        yield* fs.symlink(task, path.join(home, "alias"));
+
+        yield* run([], {
+          worktreePath: task,
+          liveWorktreePaths: [path.join(home, "alias", "app")],
+        });
+
+        expect(yield* fs.exists(path.join(task, "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
   it.effect("removes the scratch folder that holds a nested thread folder", () =>
     scoped(
       Effect.gen(function* () {
@@ -278,7 +317,7 @@ describe("deleted thread files", () => {
         const project = path.join(scratch, "project");
         for (const target of [shared, aliased, path.join(project, "app")]) yield* folder(target);
         yield* fs.symlink(aliased, path.join(home, "alias"));
-        projects.roots.push(path.join(project, "app"));
+        projects.rows.push({ workspaceRoot: path.join(project, "app"), trackedFolders: [] });
 
         yield* run([], { worktreePath: shared, liveWorktreePaths: [shared] });
         yield* run([], { worktreePath: aliased, liveWorktreePaths: [path.join(home, "alias")] });
