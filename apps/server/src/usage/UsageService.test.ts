@@ -57,6 +57,7 @@ import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
+import * as LocalUsage from "../fork/localUsage.ts";
 import { makeReadUsageBudget, readUsageBudget } from "../fork/usageBudget.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
@@ -1124,6 +1125,49 @@ describe("UsageService", () => {
               [regional]: { input_cost_per_token: 0, output_cost_per_token: 2 },
               "us.anthropic.another-model": { input_cost_per_token: 0, output_cost_per_token: 3 },
             },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("reprices cached Pi history when local pricing is enabled", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const dir = NodePath.join(home, "pi", "sessions", "project");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(dir, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(dir, "session.jsonl"),
+          encodeUnknownJsonString({
+            type: "message",
+            id: "local",
+            timestamp: "2026-08-01T10:00:00Z",
+            message: {
+              role: "assistant",
+              provider: "local-model",
+              model: "new-model",
+              usage: { input: 12, output: 4, cost: { total: 0 } },
+            },
+          }) + "\n",
+        );
+      });
+      yield* Effect.gen(function* () {
+        const original = yield* UsageService.make;
+        assert.strictEqual((yield* original.readSummary(WINDOW)).buckets[0]?.unpricedRecords, 1);
+        yield* original.awaitPersisted;
+        const restarted = yield* UsageService.make.pipe(Effect.provide(LocalUsage.layer));
+        const summary = yield* restarted.readSummary(WINDOW);
+        assert.strictEqual(summary.buckets[0]?.unpricedRecords, 0);
+        assert.strictEqual(summary.buckets[0]?.costUsd, 0);
+        assert.strictEqual(summary.buckets[0]?.totals.uncachedInputTokens, 12);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "local-usage",
+            home,
+            settings: withDefaultInstances(settings, "pi"),
           }),
         ),
       );

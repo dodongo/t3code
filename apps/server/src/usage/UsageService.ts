@@ -38,6 +38,7 @@ import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/sh
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { UsageDefaultRate } from "../fork/ForkHooks.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -339,6 +340,7 @@ export class UsageService extends Context.Service<
 >()("t3/usage/UsageService") {}
 
 export const make = Effect.gen(function* () {
+  const defaultRate = yield* UsageDefaultRate;
   const serviceScope = yield* Effect.scope;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1095,6 +1097,7 @@ export const make = Effect.gen(function* () {
   ]);
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
+    defaultRateEnabled: defaultRate !== undefined,
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
     usagePriceOverrides: settings.usagePriceOverrides,
     usageModelAliases: settings.usageModelAliases,
@@ -2164,10 +2167,14 @@ export const make = Effect.gen(function* () {
 
     // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
     const rateModels = new Set<string>();
-    const addRateModel = (rawModel: string, rateModel: string | undefined) => {
+    const addRateModel = (
+      provider: UsageProviderKind,
+      rawModel: string,
+      rateModel: string | undefined,
+    ) => {
       const alias = modelAliases.get(rawModel);
       const model = alias ?? rawModel;
-      if (priceOverrides.has(model.trim())) return;
+      if (priceOverrides.has(model.trim()) || defaultRate?.(provider, model) !== undefined) return;
       rateModels.add(alias === undefined ? (rateModel ?? model) : model);
     };
     for (const files of filesByDir) {
@@ -2182,17 +2189,19 @@ export const make = Effect.gen(function* () {
             meta.allHaveDedupeKey ||
             (meta.minTimestampMs >= strictWindowMinMs && meta.maxTimestampMs <= strictWindowMaxMs)
           ) {
-            for (const item of meta.models) addRateModel(item.model, item.rateModel);
+            for (const item of meta.models)
+              addRateModel(file.cached.provider, item.model, item.rateModel);
             continue;
           }
           for (const record of file.records) {
             if (record.dedupeKey !== null || inWindow(record.timestampMs)) {
-              addRateModel(record.model, record.rateModel);
+              addRateModel(record.provider, record.model, record.rateModel);
             }
           }
           continue;
         }
-        for (const record of file.records) addRateModel(record.model, record.rateModel);
+        for (const record of file.records)
+          addRateModel(record.provider, record.model, record.rateModel);
       }
     }
     // Capture fileCacheVersion before refreshForUnlistedModels or resolveServiceTiers can yield
@@ -2224,6 +2233,7 @@ export const make = Effect.gen(function* () {
       resolution: input.resolution ?? "day",
       ...hourlyWindow,
       rates: scanRates,
+      defaultRate,
       priceOverrides,
       modelAliases,
       rateModel: rateModelResolver,
@@ -2342,6 +2352,7 @@ export const make = Effect.gen(function* () {
         {
           timeZone: input.timeZone,
           rates: scanRates,
+          defaultRate,
           priceOverrides,
           modelAliases,
           rateModel: rateModelResolver,

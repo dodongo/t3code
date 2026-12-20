@@ -365,6 +365,7 @@ const layerBackground = BackgroundPolicy.layer.pipe(
 );
 
 const layerUsage = UsageService.layer.pipe(
+  Layer.provide(Fork.layerUsagePricing),
   Layer.provide(
     Layer.mergeAll(
       AntigravityUsage.layer,

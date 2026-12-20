@@ -10,7 +10,12 @@ import type {
 } from "@t3tools/contracts";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
-import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
+import {
+  lookupRate,
+  priceUsageWithCacheSavings,
+  type ModelRate,
+  type RateTable,
+} from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
 function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
@@ -75,6 +80,9 @@ export interface AggregateOptions {
   readonly untilDay: string;
   readonly rates: RateTable;
   readonly priceOverrides?: RateTable;
+  readonly defaultRate?:
+    | ((provider: UsageRecord["provider"], model: string) => ModelRate | undefined)
+    | undefined;
   readonly modelAliases?: ReadonlyMap<string, string>;
   readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
   readonly modelFilter?: UsageModelFilter;
@@ -184,7 +192,13 @@ export interface PreAggregatedFileRollup {
 
 export type PreAggregateOptions = Pick<
   AggregateOptions,
-  "timeZone" | "rates" | "priceOverrides" | "modelAliases" | "rateModel" | "modelFilter"
+  | "timeZone"
+  | "rates"
+  | "priceOverrides"
+  | "defaultRate"
+  | "modelAliases"
+  | "rateModel"
+  | "modelFilter"
 >;
 
 /**
@@ -258,7 +272,7 @@ export function preAggregateFileRecords(
       }
       previous = entry;
     }
-    accumulateRecord(entry.bucket, record, options.rates, options.priceOverrides);
+    accumulateRecord(entry.bucket, record, options);
     if (record.sessionId.length > 0) entry.bucket.sessions.add(record.sessionId);
   }
   const result: PreAggregatedDayBucket[] = [];
@@ -291,10 +305,14 @@ export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) =
 function accumulateRecord(
   bucket: MutableBucket,
   record: UsageRecord,
-  rates: RateTable,
-  priceOverrides?: RateTable,
+  options: PreAggregateOptions,
 ): void {
-  const priced = priceUsageWithCacheSavings(rates, record, priceOverrides);
+  const priced = priceUsageWithCacheSavings(
+    options.rates,
+    record,
+    options.priceOverrides,
+    options.defaultRate?.(record.provider, record.model),
+  );
 
   const totals = bucket.totals;
   totals.uncachedInputTokens += record.totals.uncachedInputTokens;
@@ -551,7 +569,7 @@ export class UsageAggregator {
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord): void {
-    accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
+    accumulateRecord(bucket, record, this.#options);
   }
 
   // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.

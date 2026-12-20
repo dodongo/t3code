@@ -416,6 +416,7 @@ export function priceUsageWithCacheSavings(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
+  defaultRate?: ModelRate,
 ): PricedUsageWithSavings {
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
@@ -437,7 +438,7 @@ export function priceUsageWithCacheSavings(
     speedPremiumUsd: 0,
     cacheSavingsUsd: savings,
   });
-  const rate = override ?? recordRate(table, record);
+  const rate = override ?? defaultRate ?? recordRate(table, record);
   if (rate === null) {
     return reported === null ? unsplit(0, "unpriced", 0) : unsplit(reported, "providerReported", 0);
   }

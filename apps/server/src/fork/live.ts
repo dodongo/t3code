@@ -28,6 +28,7 @@ import { makeProfileFallback } from "./orchestration/ProfileFallback.ts";
 import { makeProfileCooldownHooks } from "./profileCooldown/hooks.ts";
 import { makeReviewLoopHooks } from "./reviewLoop/hooks.ts";
 
+export { layer as layerUsagePricing } from "./localUsage.ts";
 export { layerInlineResults } from "./mcp/inlineResults.ts";
 export { layerVoice } from "./voice.ts";
 export { makeSecretRequestDelivery } from "./secrets/SecretRequestDelivery.ts";

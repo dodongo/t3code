@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import type * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
+import type { AggregateOptions } from "../usage/usageAggregation.ts";
 import type { DeviceClient } from "../device/DeviceClient.ts";
 
 export class ForkRefusal extends Schema.TaggedError<ForkRefusal>()("ForkRefusal", {
@@ -160,6 +161,11 @@ export class ForkHooks extends Context.Service<ForkHooks, ForkHooksShape>()("t3/
     runtimeInstructions: Effect.fn("ForkHooks.runtimeInstructions")(() => Effect.undefined),
   });
 }
+
+export const UsageDefaultRate = Context.Reference<AggregateOptions["defaultRate"]>(
+  "t3/fork/UsageDefaultRate",
+  { defaultValue: () => undefined },
+);
 
 export const ProfileLaunch = Context.Reference<
   | {
