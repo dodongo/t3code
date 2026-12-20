@@ -196,7 +196,7 @@ it.effect(
       yield* task("followup", "three", "running", null);
       const digest = "c".repeat(64);
       const recording = `RECORDING: ${digest}`;
-      const report = `${approve}\n${recording}\nVIEWED: PASS\nAGENT-DEVICE: PASS\n00:04 Confirmed account page`;
+      const report = `${approve}\n${recording}\nLOGS: PASS\nCLAIMS: PASS\n00:04 Session established in log`;
       const check = () =>
         tools
           .handle("t3_review_approvals", { threadId: "main", evidenceHead: head })
@@ -210,8 +210,8 @@ it.effect(
       };
       const run = (modelSelection = selection) =>
         JSON.stringify({ modelSelection, activeAttemptId: "ft-attempt" });
-      const devicePrompt = `# Task: Verify\nHEAD: ${head}\n${recording}`;
-      yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at=${time},payload_json=json_set(payload_json,'$.prompt',${devicePrompt}) WHERE subagent_id='ft'`;
+      const evidencePrompt = `# Task: Verify\nHEAD: ${head}\n${recording}`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at=${time},payload_json=json_set(payload_json,'$.prompt',${evidencePrompt}) WHERE subagent_id='ft'`;
       yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json) VALUES ('ft-run','ft',1,'pi','completed',${time},${time},${run()})`;
       const noProof = [{ result: { approvedHeads: [head], approvedRecording: null } }];
       expect(yield* check()).toMatchObject(noProof);
@@ -219,25 +219,11 @@ it.effect(
       expect(yield* check()).toMatchObject([
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
-      const commandPrompt = `${devicePrompt}\nREPLAY: COMMANDS\nVerify the CLI`;
-      const commandReport = `${approve}\n${recording}\nVIEWED: PASS\nCOMMANDS: PASS\n00:04 Exit 0`;
-      for (const [prompt, result] of [
-        [devicePrompt, commandReport],
-        [`${devicePrompt}\nNotes\nREPLAY: COMMANDS`, commandReport],
-        [commandPrompt, report],
-        [commandPrompt, commandReport.replace("VIEWED: PASS", "VIEWED: FAIL")],
-        [commandPrompt, commandReport.replace("COMMANDS: PASS", "COMMANDS: FAIL")],
-        [commandPrompt, commandReport.replace("COMMANDS: PASS", "COMMANDS: PASS FAIL")],
-        [commandPrompt, commandReport.replace(digest, "d".repeat(64))],
-      ] as const) {
-        yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${prompt},'$.result',${result}) WHERE subagent_id='ft'`;
-        expect(yield* check()).toMatchObject(noProof);
-      }
-      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${commandPrompt.replaceAll("\n", "\r\n")},'$.result',${commandReport}) WHERE subagent_id='ft'`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${evidencePrompt.replaceAll("\n", "\r\n")},'$.result',${report}) WHERE subagent_id='ft'`;
       expect(yield* check()).toMatchObject([
         { result: { approvedHeads: [head], approvedRecording: digest } },
       ]);
-      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${devicePrompt}) WHERE subagent_id='ft'`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${evidencePrompt}) WHERE subagent_id='ft'`;
       for (const lineBreak of ["  \n", "  \r\n"]) {
         const markdown = report.replaceAll("\n", lineBreak);
         yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${markdown}) WHERE subagent_id='ft'`;
@@ -246,12 +232,16 @@ it.effect(
         ]);
       }
       for (const invalid of [
-        report.replace("VIEWED: PASS", "VIEWED: PASS  FAIL"),
-        report.replace("AGENT-DEVICE: PASS", "AGENT-DEVICE: PASS  FAIL"),
+        report.replace("LOGS: PASS", "LOGS: FAIL"),
+        report.replace("CLAIMS: PASS", "CLAIMS: FAIL"),
+        report.replace("LOGS: PASS\nCLAIMS: PASS", "VIEWED: PASS\nAGENT-DEVICE: PASS"),
+        report.replace("LOGS: PASS\nCLAIMS: PASS", "VIEWED: PASS\nCOMMANDS: PASS"),
+        report.replace("LOGS: PASS", "LOGS: PASS  FAIL"),
+        report.replace("CLAIMS: PASS", "CLAIMS: PASS  FAIL"),
         withExecutedModelNote(report, selection.model, "other"),
         report.replace(digest, "d".repeat(64)),
-        report.replace("VIEWED: PASS", ""),
-        report.replace("AGENT-DEVICE: PASS", ""),
+        report.replace("LOGS: PASS", ""),
+        report.replace("CLAIMS: PASS", ""),
         report.replace("4/5", "3/5"),
         report.replace("APPROVE", "CHANGES"),
       ]) {
