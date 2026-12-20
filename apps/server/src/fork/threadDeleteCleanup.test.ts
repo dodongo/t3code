@@ -42,7 +42,7 @@ interface StoredThread {
   readonly turnRefs?: ReadonlyArray<OrchestrationV2ProviderRef>;
   readonly worktreePath?: string | null;
   readonly liveWorktreePaths?: ReadonlyArray<string>;
-  readonly laterWorktreePaths?: ReadonlyArray<string>;
+  readonly movedWorktreePaths?: ReadonlyArray<string>;
 }
 
 const store = (
@@ -52,32 +52,32 @@ const store = (
     turnRefs = [],
     worktreePath = null,
     liveWorktreePaths = [],
-    laterWorktreePaths = [],
+    movedWorktreePaths = [],
   }: StoredThread,
-): DeletedThreadStore => {
-  let reads = 0;
-  return {
-    getThreadWorktreePaths: (options) =>
-      Effect.sync(() =>
+  moved: Effect.Effect<boolean>,
+): DeletedThreadStore => ({
+  getThreadWorktreePaths: (options) =>
+    moved.pipe(
+      Effect.map((isMoved) =>
         (options?.includeArchived === true
-          ? [...liveWorktreePaths, ...(reads++ === 0 ? [] : laterWorktreePaths)]
+          ? [...liveWorktreePaths, ...(isMoved ? movedWorktreePaths : [])]
           : []
         ).map((path) => ({
           threadId: ThreadId.make("thread:live"),
           worktreePath: path,
         })),
       ),
-    getThreadRecords: (() =>
-      Effect.succeed({
-        thread: { worktreePath },
-        providerThreads: threadRefs.map((nativeThreadRef) => ({
-          providerInstanceId: nativeThreadRef.driver === "codex" ? providerInstanceId : "other",
-          nativeThreadRef,
-        })),
-        providerTurns: turnRefs.map((nativeThreadRef) => ({ nativeThreadRef })),
-      })) as never,
-  };
-};
+    ),
+  getThreadRecords: (() =>
+    Effect.succeed({
+      thread: { worktreePath },
+      providerThreads: threadRefs.map((nativeThreadRef) => ({
+        providerInstanceId: nativeThreadRef.driver === "codex" ? providerInstanceId : "other",
+        nativeThreadRef,
+      })),
+      providerTurns: turnRefs.map((nativeThreadRef) => ({ nativeThreadRef })),
+    })) as never,
+});
 
 const layer = ServerSettingsService.layerTest({
   threadDeleteFolders: ["~/notes.md/{sessionId}", "~/tmp/{sessionId}"],
@@ -95,23 +95,36 @@ const setup = Effect.gen(function* () {
   const scratch = path.join(home, ".t3", "scratch");
   const projects = {
     rows: [] as Array<{ workspaceRoot: string; trackedFolders: Array<{ path: string }> }>,
-    readsLeft: Number.POSITIVE_INFINITY,
+    available: true,
+    availableUntilMoved: undefined as string | undefined,
   };
+  const missing = (target: string | null | undefined) =>
+    target == null
+      ? Effect.succeed(false)
+      : fs.exists(target).pipe(
+          Effect.map((exists) => !exists),
+          Effect.orDie,
+        );
   const cleanup = yield* makeDeletedThreadFiles.pipe(
     Effect.provideService(ServerConfig, {
       baseDir: path.join(home, ".t3"),
     } as ServerConfig["Service"]),
     Effect.provideService(ProjectStoreV2, {
       list: () =>
-        projects.readsLeft-- > 0
-          ? Effect.succeed(projects.rows)
-          : Effect.fail(new ProjectStoreV2Error({ operation: "list", cause: "unavailable" })),
+        missing(projects.availableUntilMoved).pipe(
+          Effect.flatMap((isMoved) =>
+            projects.available && !isMoved
+              ? Effect.succeed(projects.rows)
+              : Effect.fail(new ProjectStoreV2Error({ operation: "list", cause: "unavailable" })),
+          ),
+        ),
     } as unknown as ProjectStoreV2["Service"]),
   );
   const run = (threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>, stored: StoredThread = {}) =>
-    cleanup(stored.deletedThreadId ?? threadId, store(threadRefs, stored)).pipe(
-      Effect.provideService(HostProcess.HomeDirectory, home),
-    );
+    cleanup(
+      stored.deletedThreadId ?? threadId,
+      store(threadRefs, stored, missing(stored.worktreePath)),
+    ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
   return { fs, path, home, folder, run, scratch, projects };
 });
 
@@ -218,7 +231,7 @@ describe("deleted thread files", () => {
         const task = path.join(scratch, "2026-12-19-task");
         yield* folder(task);
 
-        yield* run([], { worktreePath: task, laterWorktreePaths: [path.join(task, "app")] });
+        yield* run([], { worktreePath: task, movedWorktreePaths: [path.join(task, "app")] });
 
         expect(yield* fs.readFileString(path.join(task, "notes.md"))).toBe("notes");
         expect(yield* fs.readDirectory(path.join(home, ".t3"))).toEqual(["scratch"]);
@@ -232,7 +245,7 @@ describe("deleted thread files", () => {
         const { fs, path, home, folder, run, scratch, projects } = yield* setup;
         const task = path.join(scratch, "2026-12-19-task");
         yield* folder(task);
-        projects.readsLeft = 1;
+        projects.availableUntilMoved = task;
 
         yield* run([], { worktreePath: task });
 
@@ -339,7 +352,7 @@ describe("deleted thread files", () => {
           const task = path.join(scratch, "2026-12-19-task");
           yield* folder(task);
           yield* folder(path.join(home, "tmp", claudeId));
-          projects.readsLeft = 0;
+          projects.available = false;
 
           yield* run([ref("claudeAgent", claudeId)], { worktreePath: task });
 
