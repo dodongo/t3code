@@ -10,7 +10,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
-import { rejectedReasoningHistory } from "./codexHistoryRejection.ts";
+import { codexHistoryRejection } from "./codexHistoryRejection.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { makeReadUsageBudget } from "./usageBudget.ts";
@@ -52,7 +52,7 @@ const makeLayer = (
       return {
         codemodeTasks,
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
-        rejectedReasoningHistory,
+        codexHistoryRejection,
         codexStack: yield* makeCodexStack,
         compactCommandError,
         normalizeSystemNotice,

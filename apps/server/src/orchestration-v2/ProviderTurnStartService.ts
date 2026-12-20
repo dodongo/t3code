@@ -2714,7 +2714,11 @@ export const layer: Layer.Layer<
               item.failure.code === "invalid_encrypted_content" ||
               classifyCodexManagedError(item.failure.message)?.code ===
                 "invalid_encrypted_content" ||
-              isCodexRejectedAudioInput(item.failure),
+              isCodexRejectedAudioInput(item.failure) ||
+              hooks?.codexHistoryRejection?.(
+                item.failure.message,
+                previous.modelSelection.model,
+              ) === "oversized_tool_arguments",
           );
         });
         const rejectedHistory = yield* readRejectedHistory;
@@ -3435,11 +3439,12 @@ export const layer: Layer.Layer<
       const recoverNativeSession = Effect.fn("ProviderTurnStartService.recoverNativeSession")(
         function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-          error: ProviderAdapter.ProviderAdapterError | "rejected_reasoning_history",
+          error: ProviderAdapter.ProviderAdapterError | ProviderAdapter.HistoryRejection,
           onReplaced: (thread: OrchestrationV2ProviderThread) => Effect.Effect<void>,
         ) {
           if (usedFreshSessionFallback) return false;
-          if (error === "rejected_reasoning_history") {
+          const historyRejected = typeof error === "string";
+          if (historyRejected) {
             const previous = projection.runs.findLast(
               (source) =>
                 source.ordinal < run.ordinal &&
@@ -3451,7 +3456,8 @@ export const layer: Layer.Layer<
               session.driver !== "codex" ||
               !sameNativeThread ||
               previous === undefined ||
-              previous.modelSelection.model === run.modelSelection.model ||
+              (error === "rejected_reasoning_history" &&
+                previous.modelSelection.model === run.modelSelection.model) ||
               attempt.reason !== "initial" ||
               run.freshContext ||
               run.manualContinuationOfRunId !== undefined ||
@@ -3473,7 +3479,7 @@ export const layer: Layer.Layer<
             driver: session.driver,
             providerThreadId: providerThread.id,
             runId,
-            ...(error === "rejected_reasoning_history"
+            ...(historyRejected
               ? { reason: error }
               : {
                   reason: "native_session_lost_on_start",
@@ -3546,7 +3552,7 @@ export const layer: Layer.Layer<
               )),
             ],
           });
-          if (error === "rejected_reasoning_history" && session.unloadThread) {
+          if (historyRejected && session.unloadThread) {
             const unused = recoveryWrite.committed ? runningProviderThread : replacement;
             yield* session.unloadThread({ providerThread: unused }).pipe(
               Effect.catch((cause) =>
@@ -3572,8 +3578,7 @@ export const layer: Layer.Layer<
             ...turnInput,
             providerThread: recoveredThread,
             nativeThreadHasTurns: false,
-            providerTurnOrdinal:
-              turnInput.providerTurnOrdinal + (error === "rejected_reasoning_history" ? 1 : 0),
+            providerTurnOrdinal: turnInput.providerTurnOrdinal + (historyRejected ? 1 : 0),
           });
           return true;
         },

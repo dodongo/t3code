@@ -3830,7 +3830,7 @@ export const layerWithOptions = (
                           entry.eventSubscribers,
                         )).values()) {
                           if (subscriber.turnKey !== key) continue;
-                          if (event.status === "failed" && event.rejectedReasoningHistory) {
+                          if (event.status === "failed" && event.historyRejection) {
                             subscriber.deferredIdle = observeActivity(id, idle);
                             return;
                           }

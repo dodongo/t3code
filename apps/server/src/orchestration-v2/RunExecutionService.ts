@@ -745,7 +745,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   ) => Effect.Effect<UnsettledWork, ProjectionStoreV2Error>;
   readonly recoverNativeSession?: (
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-    error: ProviderAdapter.ProviderAdapterError | "rejected_reasoning_history",
+    error: ProviderAdapter.ProviderAdapterError | ProviderAdapter.HistoryRejection,
     onReplaced: (thread: OrchestrationV2ProviderThread) => Effect.Effect<void>,
   ) => Effect.Effect<boolean, ProviderAdapter.ProviderAdapterError>;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
@@ -2344,7 +2344,7 @@ export const layer: Layer.Layer<
                     if (
                       event.type === "turn.terminal" &&
                       event.status === "failed" &&
-                      event.rejectedReasoningHistory &&
+                      event.historyRejection &&
                       !event.childTurnsContinue &&
                       rejectedTurnId === undefined &&
                       input.recoverNativeSession &&
@@ -2356,11 +2356,7 @@ export const layer: Layer.Layer<
                       const pending = usage.finish();
                       if (pending) yield* flushUsage(pending);
                       const result = yield* Effect.result(
-                        input.recoverNativeSession(
-                          prompt,
-                          "rejected_reasoning_history",
-                          onReplaced,
-                        ),
+                        input.recoverNativeSession(prompt, event.historyRejection, onReplaced),
                       );
                       if (result._tag === "Failure") {
                         return yield* ingestEvent(

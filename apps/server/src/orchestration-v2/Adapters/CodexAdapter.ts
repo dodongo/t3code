@@ -7861,7 +7861,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 failure = { ...failure, class: "transport_error" };
               }
               const { context } = input;
-              const rejectedReasoningHistory =
+              const historyRejection =
                 context.promptOnly &&
                 context.promptPending === false &&
                 !context.modelOutputSinceLateInterrupt &&
@@ -7869,11 +7869,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 !input.providerRetry &&
                 input.failureErrorInfo === "other" &&
                 input.failureMessage !== undefined &&
-                hooks?.rejectedReasoningHistory?.(
-                  input.failureMessage,
-                  context.input.modelSelection.model,
-                ) &&
-                !(yield* Ref.get(interruptingNativeTurns)).has(context.nativeTurnId);
+                !(yield* Ref.get(interruptingNativeTurns)).has(context.nativeTurnId)
+                  ? hooks?.codexHistoryRejection?.(
+                      input.failureMessage,
+                      context.input.modelSelection.model,
+                    )
+                  : undefined;
               const failureItemId = codexFailureItemId(input.context);
               const matchesNotification =
                 previousFailure &&
@@ -7896,7 +7897,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
                 ...(failureItemId === undefined ? {} : { failureItemId }),
                 status: terminalStatus,
-                ...(rejectedReasoningHistory ? { rejectedReasoningHistory: true } : {}),
+                ...(historyRejection ? { historyRejection } : {}),
                 ...(httpStatus === 429 ? { rateLimited: true } : {}),
                 failure:
                   failure.class === "usage_limit"

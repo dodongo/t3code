@@ -66,7 +66,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ForkReadModel } from "../../fork/ReadModel.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
-import { rejectedReasoningHistory } from "../../fork/codexHistoryRejection.ts";
+import { codexHistoryRejection } from "../../fork/codexHistoryRejection.ts";
 import { makeCodemodeTasks } from "../../fork/mcp/codemodeTasks.ts";
 import { layerWithReadModel } from "../../fork/live.ts";
 import { mockReadModel } from "../../fork/testkit/mock-read-model.ts";
@@ -4451,20 +4451,42 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     "other value",
     "other code",
     "other status",
-  ])("marks rejected reasoning history only before execution: %s", (scenario) =>
+    "oversized arguments",
+    "oversized arguments after tool",
+    "structured arguments error",
+    "oversized content",
+    "unrelated length error",
+  ])("marks rejected native history only before execution: %s", (scenario) =>
     Effect.gen(function* () {
       const model = scenario === "other model" ? "different" : CODEX_TEST_MODEL_SELECTION.model;
       const value = scenario === "other value" ? "high" : "disabled";
+      const param = scenario === "oversized content" ? "input[50].content" : "input[50].arguments";
+      const argumentError = {
+        type: "invalid_request_error",
+        code: null,
+        param: null,
+        message: `[StringParam] [${param}] [string_above_max_length] Invalid '${param}': string too long. Expected a string with maximum length 1048576, but got a string with length 1067130 instead.`,
+      };
       const error = {
         message: JSON.stringify({
           type: "error",
-          error: {
-            message: `Unsupported value: '${value}' is not supported with the '${model}' model. Supported values are: 'low', 'medium', and 'high'.`,
-            type: "invalid_request_error",
-            param:
-              scenario === "current effort" ? "reasoning.effort" : "input[19].reasoning.effort",
-            code: scenario === "other code" ? "invalid_value" : "unsupported_value",
-          },
+          error: scenario.startsWith("oversized")
+            ? argumentError
+            : scenario === "structured arguments error" || scenario === "unrelated length error"
+              ? {
+                  ...argumentError,
+                  code: "string_above_max_length",
+                  param: scenario === "structured arguments error" ? param : "tools[0].arguments",
+                }
+              : {
+                  message: `Unsupported value: '${value}' is not supported with the '${model}' model. Supported values are: 'low', 'medium', and 'high'.`,
+                  type: "invalid_request_error",
+                  param:
+                    scenario === "current effort"
+                      ? "reasoning.effort"
+                      : "input[19].reasoning.effort",
+                  code: scenario === "other code" ? "invalid_value" : "unsupported_value",
+                },
           status: scenario === "other status" ? 500 : 400,
         }),
         codexErrorInfo: "other",
@@ -4483,7 +4505,11 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   content: [{ type: "text", text: "Continue.", text_elements: [] }],
                 },
               });
-              if (scenario === "tool started" || scenario === "tool completed") {
+              if (
+                scenario === "tool started" ||
+                scenario === "tool completed" ||
+                scenario === "oversized arguments after tool"
+              ) {
                 yield* controller.emitCommand({
                   threadId,
                   turnId,
@@ -4510,15 +4536,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(
         Effect.provideService(ForkHooks, {
           ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          rejectedReasoningHistory,
+          codexHistoryRejection,
         }),
       );
       const turn = yield* thread.startTurn("Continue.");
       const terminal = yield* turn.awaitTerminal();
       assert.equal(terminal.status, "failed");
       assert.equal(
-        terminal.status === "failed" && terminal.rejectedReasoningHistory === true,
-        scenario === "prompt only",
+        terminal.status === "failed" ? terminal.historyRejection : undefined,
+        scenario === "prompt only"
+          ? "rejected_reasoning_history"
+          : scenario === "oversized arguments" || scenario === "structured arguments error"
+            ? "oversized_tool_arguments"
+            : undefined,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

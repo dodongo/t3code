@@ -150,6 +150,12 @@ export const ProviderAdapterSessionStatus = Schema.Literals([
 ]);
 export type ProviderAdapterSessionStatus = typeof ProviderAdapterSessionStatus.Type;
 
+const HistoryRejection = Schema.Literals([
+  "rejected_reasoning_history",
+  "oversized_tool_arguments",
+]);
+export type HistoryRejection = typeof HistoryRejection.Type;
+
 export const ProviderAdapterEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
@@ -302,7 +308,7 @@ export const ProviderAdapterEvent = Schema.Union([
     failureItemId: Schema.optional(TurnItemId),
     status: Schema.Literal("failed"),
     failure: OrchestrationV2ProviderFailure,
-    rejectedReasoningHistory: Schema.optional(Schema.Literal(true)),
+    historyRejection: Schema.optional(HistoryRejection),
     rateLimited: Schema.optional(Schema.Boolean),
     modelCooldown: Schema.optional(
       Schema.Struct({
