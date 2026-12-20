@@ -381,6 +381,25 @@ describe("deleted thread files", () => {
     ),
   );
 
+  it.effect("keeps a scratch folder that a project tracks through a link to a removed folder", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch, projects } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(task);
+        yield* fs.symlink(path.join(task, "app"), path.join(home, "alias"));
+        projects.rows.push({
+          workspaceRoot: path.join(home, "project"),
+          trackedFolders: [{ path: path.join(home, "alias") }],
+        });
+
+        yield* run([], { worktreePath: task });
+
+        expect(yield* fs.exists(path.join(task, "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
   it.effect("removes the scratch folder that holds a nested thread folder", () =>
     scoped(
       Effect.gen(function* () {

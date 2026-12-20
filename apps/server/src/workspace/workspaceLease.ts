@@ -140,19 +140,31 @@ const release = (reservation: Reservation) =>
 
 // A worktree removed by storage cleanup is recreated inside the reserved
 // section, so resolve its nearest existing ancestor: a symlink alias above it
-// must still canonicalize the same on both sides. Walks at most the path depth.
+// must still canonicalize the same on both sides. A dangling link resolves to
+// where it points. Walks at most the path depth plus 40 links.
 export const canonicalize = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   target: string,
+  links = 40,
 ): Effect.Effect<string> =>
   fileSystem.realPath(target).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => {
       const parent = path.dirname(target);
-      return parent === target
-        ? Effect.succeed(target)
-        : canonicalize(fileSystem, path, parent).pipe(
-            Effect.map((resolved) => path.join(resolved, path.basename(target))),
+      const viaParent =
+        parent === target
+          ? Effect.succeed(target)
+          : canonicalize(fileSystem, path, parent, links).pipe(
+              Effect.map((resolved) => path.join(resolved, path.basename(target))),
+            );
+      return links === 0
+        ? viaParent
+        : fileSystem.readLink(target).pipe(
+            Effect.matchEffect({
+              onFailure: () => viaParent,
+              onSuccess: (link) =>
+                canonicalize(fileSystem, path, path.resolve(parent, link), links - 1),
+            }),
           );
     }),
     Effect.orElseSucceed(() => target),
