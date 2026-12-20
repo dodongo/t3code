@@ -337,7 +337,7 @@ type CodemodeLink = { readonly originId: TurnItemId; readonly label: string };
 /** Pair only loaded calls and results, independent of page or event arrival order. */
 export function codemodeTaskLinks(
   items: Iterable<OrchestrationV2TurnItem>,
-): ReadonlyMap<string, CodemodeLink> {
+): ReadonlyMap<string, readonly CodemodeLink[]> {
   const origins = new Map<string, OrchestrationV2TurnItem>();
   const results: Array<Extract<OrchestrationV2TurnItem, { type: "notification" }>> = [];
   for (const item of items) {
@@ -348,17 +348,23 @@ export function codemodeTaskLinks(
       results.push(item);
     }
   }
-  const links = new Map<string, CodemodeLink>();
+  const links = new Map<string, readonly CodemodeLink[]>();
   for (const result of results) {
     const task = codemodeResultLabel(result);
-    const origin = task && origins.get(task.taskId);
-    if (!origin || origin.runId !== result.sourceRunId || origin.threadId !== result.threadId)
-      continue;
-    const label = codemodeCallLabel(origin, result.outcome);
-    if (!label) continue;
-    const link = { originId: origin.id, label };
-    links.set(origin.id, link);
-    links.set(result.id, link);
+    const outcomes =
+      result.codemodeResults ?? (task ? [{ taskId: task.taskId, outcome: result.outcome }] : []);
+    const targets: CodemodeLink[] = [];
+    for (const { taskId, outcome } of outcomes) {
+      const origin = origins.get(taskId);
+      if (!origin || origin.runId !== result.sourceRunId || origin.threadId !== result.threadId)
+        continue;
+      const label = codemodeCallLabel(origin, outcome);
+      if (!label) continue;
+      const link = { originId: origin.id, label };
+      links.set(origin.id, [link]);
+      targets.push(link);
+    }
+    if (targets.length > 0) links.set(result.id, targets);
   }
   return links;
 }

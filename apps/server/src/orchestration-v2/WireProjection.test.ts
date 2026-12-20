@@ -212,11 +212,13 @@ describe("orchestration V2 wire projection", () => {
         [projectTurnItemForWire(notice), projected],
       ]) {
         const links = codemodeTaskLinks(items);
-        expect(links.get(call.id)).toEqual({
-          originId: call.id,
-          label: `${label} ${outcome}: Read file`,
-        });
-        expect(links.get(notice.id)).toBe(links.get(call.id));
+        expect(links.get(call.id)).toEqual([
+          {
+            originId: call.id,
+            label: `${label} ${outcome}: Read file`,
+          },
+        ]);
+        expect(links.get(notice.id)).toEqual(links.get(call.id));
       }
       for (const other of [
         { ...call, output: call.output.slice(0, -1) + "1" },
@@ -228,6 +230,29 @@ describe("orchestration V2 wire projection", () => {
       expect(
         codemodeTaskLinks([call, { ...notice, summary: "Codemode: 2 results (1 failed)" }]).size,
       ).toBe(0);
+      const otherId = taskId.slice(0, -1) + "1";
+      const second = {
+        ...call,
+        id: TurnItemId.make("second"),
+        output: `Background task ${otherId}`,
+      };
+      const batch = projectTurnItemForWire({
+        ...notice,
+        outcome: "failed",
+        summary: "Codemode: 2 results (1 failed)",
+        codemodeResults: [
+          { taskId, outcome },
+          { taskId: otherId, outcome: "failed" },
+        ],
+      });
+      const paired = codemodeTaskLinks([batch, second, projected]);
+      expect(paired.get(batch.id)).toEqual([
+        { originId: call.id, label: `${label} ${outcome}: Read file` },
+        {
+          originId: second.id,
+          label: `Codemode task ${codemodeOriginId(second.id)} failed: Read file`,
+        },
+      ]);
     },
   );
 

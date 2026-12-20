@@ -91,8 +91,8 @@ describe("deriveMessagesTimelineRows", () => {
       `Codemode task ${codemodeOriginId(sync.id)} completed`,
     );
     const links = codemodeTaskLinks([item, call, sync]);
-    expect(links.get(call.id)).toEqual({ originId: call.id, label: `${label} ${outcome}` });
-    expect(links.get(item.id)).toEqual({ originId: call.id, label: `${label} ${outcome}` });
+    expect(links.get(call.id)).toEqual([{ originId: call.id, label: `${label} ${outcome}` }]);
+    expect(links.get(item.id)).toEqual([{ originId: call.id, label: `${label} ${outcome}` }]);
     expect(links.has(sync.id)).toBe(false);
   });
 

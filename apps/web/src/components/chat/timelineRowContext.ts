@@ -1,3 +1,4 @@
+import type { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -110,7 +111,7 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
-  codemodeLinks?: ReadonlyMap<string, { readonly originId: TurnItemId; readonly label: string }>;
+  codemodeLinks?: ReturnType<typeof codemodeTaskLinks>;
   onJumpToCodemodeOrigin?: (originId: TurnItemId) => void;
   codemodeOriginTarget?: { readonly originId: string; readonly groupRowId?: string } | null;
   onCodemodeOriginFocused?: (originId: string) => void;

@@ -1735,6 +1735,14 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
 export type OrchestrationV2NotificationSource = typeof OrchestrationV2NotificationSource.Type;
 
 export const OrchestrationV2Notification = Schema.Struct({
+  codemodeResults: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        taskId: TrimmedNonEmptyString,
+        outcome: Schema.Literals(["completed", "failed"]),
+      }),
+    ),
+  ),
   source: OrchestrationV2NotificationSource,
   sourceRunId: Schema.optional(RunId),
   outcome: OrchestrationV2NotificationOutcome,

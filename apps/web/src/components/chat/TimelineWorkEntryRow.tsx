@@ -460,7 +460,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
-  const codemodeLink = ctx.codemodeLinks?.get(workEntry.id);
+  const targets = ctx.codemodeLinks?.get(workEntry.id);
+  const item = workEntry.projectedItem?.item;
+  const batch = item?.type === "notification" && item.codemodeResults !== undefined;
+  const codemodeLink = batch ? undefined : targets?.[0];
   const previewText =
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
@@ -468,7 +471,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt`Thought`
       : questionHeading ||
         (codemodeLink?.label ?? displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
-  const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
@@ -758,17 +760,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       toggle={rowToggleProps}
       action={
-        item?.type === "notification" && codemodeLink && ctx.onJumpToCodemodeOrigin ? (
-          <button
-            type="button"
-            className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-            onClick={(event) => {
-              event.stopPropagation();
-              ctx.onJumpToCodemodeOrigin?.(codemodeLink.originId);
-            }}
-          >
-            <T>Jump to tool call</T>
-          </button>
+        item?.type === "notification" && targets && ctx.onJumpToCodemodeOrigin ? (
+          <div className="flex max-w-[65%] flex-col items-start">
+            {targets.map(({ originId, label }) => (
+              <button
+                key={originId}
+                type="button"
+                className="max-w-full truncate rounded-sm text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  ctx.onJumpToCodemodeOrigin?.(originId);
+                }}
+              >
+                {batch ? label : <T>Jump to tool call</T>}
+              </button>
+            ))}
+          </div>
         ) : undefined
       }
       wrapLabel={wrapLabel}

@@ -698,7 +698,7 @@ export function LiveWorkEntryTimelineRow({
     ctx.threadRef !== null,
   );
   const label =
-    ctx.codemodeLinks?.get(row.entry.id)?.label ??
+    ctx.codemodeLinks?.get(row.entry.id)?.[0]?.label ??
     liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 

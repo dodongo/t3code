@@ -648,7 +648,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     const absorbed: OrchestrationV2Run[] = [];
     const parts = [head.text];
     let length = expandAssistantCitationsForProvider(head.text).length;
-    let failures = head.notification.outcome === "failed" ? 1 : 0;
+    const results = [head];
     for (const run of rest) {
       const message = messages.get(run.userMessageId);
       if (
@@ -670,17 +670,29 @@ export const makeCodemodeTasks = Effect.gen(function* () {
         parts.pop();
         break;
       }
-      if (message.notification.outcome === "failed") failures++;
+      results.push(message);
       absorbed.push(run);
     }
     if (!absorbed.length) return;
+    const codemodeResults = results.flatMap(
+      ({ id, notification }) =>
+        notification?.codemodeResults ?? [
+          {
+            taskId: id.slice(id.lastIndexOf(":") + 1),
+            outcome:
+              notification?.outcome === "failed" ? ("failed" as const) : ("completed" as const),
+          },
+        ],
+    );
+    const failures = codemodeResults.filter(({ outcome }) => outcome === "failed").length;
     const message: OrchestrationV2ConversationMessage = {
       ...head,
       text: parts.join("\n\n"),
       notification: {
         ...head.notification,
         outcome: failures ? "failed" : "completed",
-        summary: `Codemode: ${absorbed.length + 1} results (${failures} failed)`,
+        codemodeResults,
+        summary: `Codemode: ${codemodeResults.length} results (${failures} failed)`,
       },
     };
     return { message, absorbed };

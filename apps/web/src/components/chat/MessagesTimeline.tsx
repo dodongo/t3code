@@ -63,7 +63,6 @@ import {
   useEffectEvent,
   useId,
   useImperativeHandle,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -776,20 +775,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const codemodeLinks = useMemo(
-    () =>
-      codemodeTaskLinks(
-        timelineEntries.flatMap((entry) =>
-          entry.kind === "work" && entry.entry.projectedItem
-            ? [entry.entry.projectedItem.item]
-            : [],
-        ),
-      ),
-    [timelineEntries],
+  const codemodeLinks = codemodeTaskLinks(
+    timelineEntries.flatMap((entry) =>
+      entry.kind === "work" && entry.entry.projectedItem ? [entry.entry.projectedItem.item] : [],
+    ),
   );
   const [originJump, setOriginJump] = useState<{
     originId: string;
     phase: "open" | "scroll" | "done";
+    index?: number;
     groupRowId?: string;
   } | null>(null);
   if (identityChanged && originJump) setOriginJump(null);
@@ -938,46 +932,49 @@ const ConversationTimeline = memo(function ConversationTimeline({
       jump?.originId === originId && jump.phase === "scroll" ? { originId, phase: "done" } : jump,
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll to the origin after the outer virtual list receives its opened rows
-  useLayoutEffect(() => {
-    if (originJump?.phase !== "open" || identityChanged) return;
-    const list = listRef.current;
-    if (!list) return;
+  if (originJump?.phase === "open" && !identityChanged) {
     const index = rows.findIndex(
       (row) => row.kind === "work" && row.originDisclosures !== undefined,
     );
     const row = rows[index];
     if (row?.kind !== "work" || !row.originDisclosures) {
       setOriginJump(null);
-      return;
-    }
-    const { runId, attemptId, workGroupId, collapsedActiveGroupId } = row.originDisclosures;
-    if (runId !== undefined) setExpandedRunIds((previous) => new Set(previous).add(runId));
-    if (attemptId !== undefined) {
-      setExpandedAttemptIds((previous) => new Set(previous).add(attemptId));
-    }
-    if (workGroupId !== undefined || collapsedActiveGroupId !== undefined) {
-      setExpandedWorkGroupIds((previous) => {
-        const next = new Set(previous);
-        if (workGroupId !== undefined) next.add(workGroupId);
-        if (collapsedActiveGroupId !== undefined) next.delete(collapsedActiveGroupId);
-        return next;
+    } else {
+      const { runId, attemptId, workGroupId, collapsedActiveGroupId } = row.originDisclosures;
+      if (runId !== undefined) setExpandedRunIds((previous) => new Set(previous).add(runId));
+      if (attemptId !== undefined)
+        setExpandedAttemptIds((previous) => new Set(previous).add(attemptId));
+      if (workGroupId !== undefined || collapsedActiveGroupId !== undefined) {
+        setExpandedWorkGroupIds((previous) => {
+          const next = new Set(previous);
+          if (workGroupId !== undefined) next.add(workGroupId);
+          if (collapsedActiveGroupId !== undefined) next.delete(collapsedActiveGroupId);
+          return next;
+        });
+      }
+      setOriginJump({
+        originId: originJump.originId,
+        phase: "scroll",
+        index,
+        ...(row.isExpandedToolGroup ? { groupRowId: row.id } : {}),
       });
     }
-    if (row.isExpandedToolGroup) {
-      workGroupViewState.scrollPositions.set(row.id, { entryId: originJump.originId, offset: 0 });
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll to the origin after the outer virtual list receives its opened rows
+  useLayoutEffect(() => {
+    if (identityChanged || originJump?.phase !== "scroll" || originJump.index === undefined) return;
+    if (originJump.groupRowId !== undefined) {
+      workGroupViewState.scrollPositions.set(originJump.groupRowId, {
+        entryId: originJump.originId,
+        offset: 0,
+      });
     }
-    setOriginJump({
-      originId: originJump.originId,
-      phase: "scroll",
-      ...(row.isExpandedToolGroup ? { groupRowId: row.id } : {}),
-    });
-    void list.scrollToIndex({
-      index,
+    void listRef.current?.scrollToIndex({
+      index: originJump.index,
       animated: false,
       viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
     });
-  }, [identityChanged, originJump, rows, listRef, workGroupViewState]);
+  }, [identityChanged, originJump, listRef, workGroupViewState]);
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{

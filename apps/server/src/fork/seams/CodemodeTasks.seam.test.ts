@@ -199,6 +199,54 @@ const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } 
     };
   });
 
+it.effect("keeps each task's identity and outcome when batching queued results", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, now, projections } = yield* setup();
+    const {
+      runs: [run],
+    } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    if (!run) return yield* Effect.die("missing run");
+    const results = [
+      { taskId, outcome: "completed" },
+      { taskId: taskId.slice(0, -1) + "1", outcome: "failed" },
+    ] as const;
+    const messages = results.map(({ taskId, outcome }, i) => ({
+      id: MessageId.make(`codemode:session:${taskId}`),
+      threadId,
+      runId: RunId.make(`wake-${i}`),
+      nodeId: null,
+      createdBy: "agent" as const,
+      creationSource: "server" as const,
+      role: "user" as const,
+      text: `Codemode ${taskId} ${outcome}:\nresult`,
+      attachments: [],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+      notification: {
+        source: { kind: "background_task" as const },
+        sourceRunId: runId,
+        outcome,
+        summary: outcome,
+      },
+    }));
+    const runs = messages.map((message, i) => ({
+      ...run,
+      id: message.runId,
+      userMessageId: message.id,
+      status: "queued" as const,
+      ordinal: i + 2,
+      queuePosition: i + 2,
+    }));
+    const batch = codemodeTasks.batchQueuedResults({ messages, runs }, runs[0]!);
+    expect(batch?.message.text).toBe(messages.map(({ text }) => text).join("\n\n"));
+    expect(batch?.message.notification).toMatchObject({
+      outcome: "failed",
+      codemodeResults: results,
+    });
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
 it.effect("keeps Codemode work across provider updates and queues one result to its owner", () =>
   Effect.gen(function* () {
     const { codemodeTasks, messages, pending, post, projections, provider, sink, update } =

@@ -1516,7 +1516,8 @@ const WorkRow = memo(function WorkRow(props: {
   }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
-  const codemodeLink = codemodeLinks.get(item.id);
+  const targets = codemodeLinks.get(item.id);
+  const batch = item.type === "notification" && item.codemodeResults !== undefined;
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
       ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
@@ -1546,7 +1547,7 @@ const WorkRow = memo(function WorkRow(props: {
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
   const label =
-    codemodeLink?.label ??
+    (batch ? undefined : targets?.[0]?.label) ??
     (readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m)));
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
@@ -1691,17 +1692,22 @@ const WorkRow = memo(function WorkRow(props: {
   );
   return (
     <View>
-      {item.type === "notification" && codemodeLink ? (
+      {item.type === "notification" && targets ? (
         <View layout={WORK_READ_OUTER}>
           {header}
-          <Pressable
-            onPress={() => jumpToCodemode(codemodeLink.originId)}
-            layout={{ minHeight: 32, justifyContent: "center" }}
-          >
-            <Text color={theme.primary} fontSize={12}>
-              {m(msg("Go to message"))}
-            </Text>
-          </Pressable>
+          <View>
+            {targets.map(({ originId, label }) => (
+              <Pressable
+                key={originId}
+                onPress={() => jumpToCodemode(originId)}
+                layout={{ minHeight: 32, justifyContent: "center" }}
+              >
+                <Text color={theme.primary} fontSize={12}>
+                  {batch ? label : m(msg("Go to message"))}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
       ) : readTarget !== null && readTitle ? (
         // Beside the row, not inside it: a tap on the arrow must not also expand the row.
