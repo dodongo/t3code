@@ -237,6 +237,7 @@ it.live("removes a scratch folder once the last thread working in it is deleted"
     yield* fs.writeFileString(path.join(folder, "notes.md"), "notes");
     const parentId = ThreadId.make("thread:delete-scratch-parent");
     const childId = ThreadId.make("thread:delete-scratch-subagent");
+    const nestedId = ThreadId.make("thread:delete-scratch-nested");
     const purged = yield* Queue.unbounded<ThreadId>();
 
     yield* Effect.gen(function* () {
@@ -267,11 +268,26 @@ it.live("removes a scratch folder once the last thread working in it is deleted"
         archived: false,
         worktreePath: folder,
       });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${nestedId}`),
+        threadId: nestedId,
+        projectId,
+        title: "Nested task",
+        modelSelection: { instanceId: claudeInstanceId, model: "claude-opus" },
+        ...supervised,
+        branch: null,
+        worktreePath: path.join(folder, "app"),
+        createdBy: "user",
+        creationSource: "web",
+      });
 
       yield* remove(childId);
       assert.isTrue(yield* fs.exists(path.join(folder, "notes.md")));
-
       yield* remove(parentId);
+      assert.isTrue(yield* fs.exists(path.join(folder, "notes.md")));
+
+      yield* remove(nestedId);
     }).pipe(Effect.timeout("10 seconds"), Effect.provide(layerDeleteWorker(home, purged)));
 
     assert.isFalse(yield* fs.exists(folder));

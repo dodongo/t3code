@@ -9,6 +9,7 @@ import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { codexStackSessionId } from "./codexStack.ts";
 
 const sessionIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -34,8 +35,8 @@ export type DeletedThreadStore = Pick<
 >;
 
 /**
- * Removes a deleted thread's scratch folder once no other thread or project uses it, and the
- * `threadDeleteFolders` folders of every provider session the thread used.
+ * Removes the scratch folder that holds a deleted thread's folder once no other thread or project
+ * uses it, and the `threadDeleteFolders` folders of every provider session the thread used.
  * Skips symbolic links and logs failures so the purge that follows still runs.
  */
 export const makeDeletedThreadFiles = Effect.gen(function* () {
@@ -49,31 +50,6 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
     const resolved = path.resolve(target);
     return fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
   };
-  const within = (folder: string, target: string) =>
-    target === folder || target.startsWith(folder + path.sep);
-
-  const unusedScratchFolder = Effect.fn("deletedThreadFiles.unusedScratchFolder")(function* (
-    worktreePath: string | null,
-    store: DeletedThreadStore,
-  ) {
-    if (worktreePath === null) return [];
-    const folder = path.resolve(worktreePath);
-    const root = yield* realOrResolved(scratchFolderRoot(baseDir, path));
-    if ((yield* realOrResolved(path.dirname(folder))) !== root) return [];
-    const real = path.join(root, path.basename(folder));
-    const users = [
-      ...(yield* store.getThreadWorktreePaths({ includeArchived: true })).map(
-        (thread) => thread.worktreePath,
-      ),
-      ...(yield* projectStore.list()).map((project) => project.workspaceRoot),
-    ];
-    for (const user of users) {
-      const resolved = path.resolve(user);
-      if (within(folder, resolved) || within(real, resolved)) return [];
-      if (within(real, yield* realOrResolved(resolved))) return [];
-    }
-    return [folder];
-  });
 
   const removeFolder = Effect.fn("deletedThreadFiles.removeFolder")(
     function* (threadId: ThreadId, folder: string) {
@@ -85,6 +61,45 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
       yield* Effect.logInfo("Removed a deleted thread's folder", { threadId, folder: real });
     },
     Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+  );
+
+  const scratchFolderName = (root: string, target: string) => {
+    const [name = ""] = path.relative(root, target).split(path.sep);
+    return name === "" || name === ".." || path.isAbsolute(name) ? null : name;
+  };
+
+  const removeUnusedScratchFolder = Effect.fn("deletedThreadFiles.removeUnusedScratchFolder")(
+    function* (threadId: ThreadId, worktreePath: string | null, store: DeletedThreadStore) {
+      if (worktreePath === null) return;
+      const root = path.resolve(scratchFolderRoot(baseDir, path));
+      const realRoot = yield* realOrResolved(root);
+      const target = path.resolve(worktreePath);
+      const realTarget = path.join(
+        yield* realOrResolved(path.dirname(target)),
+        path.basename(target),
+      );
+      const name = scratchFolderName(root, target) ?? scratchFolderName(realRoot, realTarget);
+      if (name === null) return;
+      const folder = path.join(root, name);
+      const aliases = [folder, path.join(realRoot, name)];
+      const usedBy = (user: string) =>
+        aliases.some((alias) => user === alias || user.startsWith(alias + path.sep));
+      yield* withWorkspaceLease(
+        folder,
+        Effect.gen(function* () {
+          const users = [
+            ...(yield* store.getThreadWorktreePaths({ includeArchived: true })).map((thread) =>
+              path.resolve(thread.worktreePath),
+            ),
+            ...(yield* projectStore.list()).map((project) => path.resolve(project.workspaceRoot)),
+          ];
+          if (users.some(usedBy)) return;
+          const realUsers = yield* Effect.forEach(users, realOrResolved, { concurrency: 16 });
+          if (realUsers.some(usedBy)) return;
+          yield* removeFolder(threadId, folder);
+        }),
+      );
+    },
   );
 
   return (threadId: ThreadId, store: DeletedThreadStore) =>
@@ -107,22 +122,20 @@ export const makeDeletedThreadFiles = Effect.gen(function* () {
           ),
         ].filter((id) => typeof id === "string"),
       );
-      const folders = [
-        ...(yield* unusedScratchFolder(thread.worktreePath, store).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning(
-              "Could not check who uses a deleted thread's scratch folder",
-              { threadId },
-              cause,
-            ).pipe(Effect.as([])),
-          ),
-        )),
-        ...[...sessionIds].flatMap((id) =>
-          templates.map((template) =>
-            path.resolve(template.replace(/^~(?=\/)/, home).replace("{sessionId}", id)),
+      yield* removeUnusedScratchFolder(threadId, thread.worktreePath, store).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning(
+            "Could not remove a deleted thread's scratch folder",
+            { threadId },
+            cause,
           ),
         ),
-      ];
+      );
+      const folders = [...sessionIds].flatMap((id) =>
+        templates.map((template) =>
+          path.resolve(template.replace(/^~(?=\/)/, home).replace("{sessionId}", id)),
+        ),
+      );
       for (const folder of folders)
         yield* removeFolder(threadId, folder).pipe(
           Effect.catch((cause) =>

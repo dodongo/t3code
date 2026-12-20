@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import { ServerConfig } from "../config.ts";
-import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
+import { ProjectStoreV2, ProjectStoreV2Error } from "../orchestration-v2/ProjectStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   type DeletedThreadStore,
@@ -94,7 +94,7 @@ const setup = Effect.gen(function* () {
       list: () =>
         projects.available
           ? Effect.succeed(projects.roots.map((workspaceRoot) => ({ workspaceRoot })))
-          : Effect.fail(new Error("Project store unavailable")),
+          : Effect.fail(new ProjectStoreV2Error({ operation: "list", cause: "unavailable" })),
     } as unknown as ProjectStoreV2["Service"]),
   );
   const run = (threadRefs: ReadonlyArray<OrchestrationV2ProviderRef>, stored: StoredThread = {}) =>
@@ -196,6 +196,36 @@ describe("deleted thread files", () => {
 
         expect(yield* fs.exists(task)).toBe(false);
         expect(yield* fs.exists(path.join(sibling, "notes.md"))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("removes the scratch folder that holds a nested thread folder", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, folder, run, scratch } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(path.join(task, "app"));
+
+        yield* run([], { worktreePath: path.join(task, "app"), liveWorktreePaths: [scratch] });
+
+        expect(yield* fs.exists(task)).toBe(false);
+        expect(yield* fs.exists(scratch)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("removes a scratch folder reached through a linked parent folder", () =>
+    scoped(
+      Effect.gen(function* () {
+        const { fs, path, home, folder, run, scratch } = yield* setup;
+        const task = path.join(scratch, "2026-12-19-task");
+        yield* folder(task);
+        yield* fs.symlink(path.join(home, ".t3"), path.join(home, "t3-link"));
+
+        yield* run([], { worktreePath: path.join(home, "t3-link", "scratch", "2026-12-19-task") });
+
+        expect(yield* fs.exists(task)).toBe(false);
       }),
     ),
   );
