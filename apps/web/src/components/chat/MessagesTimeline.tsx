@@ -1,3 +1,4 @@
+import { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
@@ -774,9 +775,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
+  const codemodeLinks = useMemo(
+    () => codemodeTaskLinks(timelineEntries.flatMap((entry) =>
+      entry.kind === "work" && entry.entry.projectedItem ? [entry.entry.projectedItem.item] : [],
+    )),
+    [timelineEntries],
+  );
+  const [originJump, setOriginJump] = useState<{ originId: string; pending: boolean } | null>(null);
+  if (identityChanged && originJump) setOriginJump(null);
+  const revealedWorkEntryId = identityChanged ? undefined : originJump?.originId;
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
+    revealedWorkEntryId,
     latestRun,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
@@ -906,6 +917,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
+  const onJumpToCodemodeOrigin = useStableCallback((originId: string) => {
+    navigateTimeline();
+    setOriginJump({ originId, pending: true });
+  });
+  useLayoutEffect(() => {
+    if (!originJump?.pending || identityChanged) return;
+    const list = listRef.current;
+    const index = rows.findIndex((row) => row.kind === "work" &&
+      row.groupedEntries.some((entry) => entry.id === originJump.originId));
+    if (!list || index < 0) return;
+    setOriginJump({ ...originJump, pending: false });
+    void list.scrollToIndex({ index, animated: false, viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET });
+  }, [identityChanged, originJump, rows, listRef]);
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
@@ -1509,6 +1533,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
+    codemodeLinks,
+    onJumpToCodemodeOrigin,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,

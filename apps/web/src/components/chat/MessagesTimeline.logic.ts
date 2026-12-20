@@ -1872,6 +1872,7 @@ function timelineRowEntries(
     | "timelineEntries"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "revealedWorkEntryId"
     | "isWorking"
     | "latestRun"
     | "runningRunId"
@@ -1893,7 +1894,7 @@ function timelineRowEntries(
     const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
-        return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
+        return entry.id === input.revealedWorkEntryId || workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
       }
       const { message } = entry;
       return (
@@ -1910,6 +1911,7 @@ function timelineRowEntries(
     shown = entries.filter(
       (entry) =>
         entry.kind !== "work" ||
+        entry.id === input.revealedWorkEntryId ||
         !workEntryHiddenByToolCallVisibility(entry.entry, visibility) ||
         // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
         entry.entry.projectedItem?.item.deferredWork?.deferredTurn === true,
@@ -1928,6 +1930,7 @@ function deriveTimelineTurnFolds(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "revealedWorkEntryId"
   >,
   m: M,
 ) {
@@ -1980,6 +1983,7 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    revealedWorkEntryId?: string | undefined;
   },
   resolve: MessageResolver = mSource,
 ): MessagesTimelineRow[] {
@@ -2168,6 +2172,7 @@ export function deriveMessagesTimelineRows(
   }
 
   const isHiddenDeferredTurnAnchor = (entry: WorkLogEntry) =>
+    entry.id !== input.revealedWorkEntryId &&
     input.toolCallVisibility !== undefined &&
     input.toolCallVisibility !== "showAll" &&
     input.toolCallVisibility !== "zen" &&
@@ -2181,6 +2186,12 @@ export function deriveMessagesTimelineRows(
       isCommandCompletion(entry.structuredPayload)
     );
 
+  const revealedWorkEntryId = input.revealedWorkEntryId;
+  if (revealedWorkEntryId !== undefined) {
+    collapsedEntryIds.delete(revealedWorkEntryId);
+    collapsedSupersededEntryIds.delete(revealedWorkEntryId);
+  }
+
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
     input.isWorking &&
@@ -2192,6 +2203,7 @@ export function deriveMessagesTimelineRows(
       const entry = timelineEntries[index]!;
       if (
         entry.kind !== "work" ||
+        entry.id === revealedWorkEntryId ||
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
@@ -2531,6 +2543,7 @@ export function deriveMessagesTimelineRows(
 
     if (timelineEntry.kind === "work") {
       if (
+        timelineEntry.id === revealedWorkEntryId ||
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
@@ -2558,6 +2571,7 @@ export function deriveMessagesTimelineRows(
           if (
             !nextEntry ||
             nextEntry.kind !== "work" ||
+            nextEntry.id === revealedWorkEntryId ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
@@ -3073,6 +3087,7 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "revealedWorkEntryId"
   >,
   m: M,
 ): ReadonlyMap<string, RunId> {

@@ -450,12 +450,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const codemodeLink = ctx.codemodeLinks?.get(workEntry.id);
   const previewText =
     isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
         : gt`Thought`
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+      : questionHeading || (codemodeLink?.label ?? displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
@@ -822,6 +823,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               timestampFormat={timestampFormat}
               className="leading-6"
             />
+          ) : null}
+          {item?.type === "notification" && codemodeLink && ctx.onJumpToCodemodeOrigin ? (
+            <button
+              type="button"
+              className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={(event) => {
+                event.stopPropagation();
+                ctx.onJumpToCodemodeOrigin?.(codemodeLink.originId);
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              <T>Jump to tool call</T>
+            </button>
           ) : null}
           {createdThread ? (
             <button
