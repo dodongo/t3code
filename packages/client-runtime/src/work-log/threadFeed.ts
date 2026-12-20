@@ -1479,6 +1479,7 @@ export function messageFoldRunId(
   entryId: string,
   presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
   latestRun: ThreadFeedLatestRun | null = null,
+  matchesSource: (entry: ThreadFeedEntry, id: string) => boolean = threadFeedEntryMatchesSource,
 ): RunId | null {
   let runlessKey: RunId | null = null;
   const lastSteerIdByRunId = new Map<RunId, string>();
@@ -1495,7 +1496,7 @@ export function messageFoldRunId(
         lastSteerIdByRunId.set(foldKey(entry.message.runId), entry.id);
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
-    } else if (threadFeedEntryMatchesSource(entry, entryId)) {
+    } else if (matchesSource(entry, entryId)) {
       const ownRunId = feedEntryFoldRunId(entry, runlessKey);
       const runId = ownRunId === null ? null : foldKey(ownRunId);
       const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
@@ -2038,6 +2039,7 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
+    previous.display.revealedActivityId !== display.revealedActivityId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
@@ -2084,16 +2086,28 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
 function activityGroupForVisibility(
   entry: ThreadFeedActivityGroup,
   visibility: ToolCallVisibility,
+  revealedActivityId?: TurnItemId | null,
 ): ThreadFeedActivityGroup | null {
+  const revealed = revealedActivityId == null
+    ? undefined
+    : entry.activities.find((activity) => activity.projectedItem.item.id === revealedActivityId);
   const cached = visibleActivityGroups.get(entry);
-  if (cached?.visibility === visibility) return cached.group;
+  if (!revealed && cached?.visibility === visibility) return cached.group;
   const activities = entry.activities.filter((activity) =>
-    visibility === "zen"
+    activity === revealed ||
+    (visibility === "zen"
       ? zenKeepsActivity(activity)
       : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
-        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
-        activity.projectedItem.item.deferredWork?.deferredTurn === true,
+        activity.projectedItem.item.deferredWork?.deferredTurn === true),
   );
+  if (revealed) {
+    return {
+      ...entry,
+      activities: activities.map((activity) =>
+        activity === revealed ? { ...activity, prominent: true } : activity,
+      ),
+    };
+  }
   const group =
     activities.length === 0
       ? null
@@ -2290,6 +2304,7 @@ export interface ThreadFeedDisplay {
     | undefined;
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
+  readonly revealedActivityId?: TurnItemId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
 }
@@ -2456,10 +2471,10 @@ export function deriveThreadFeedPresentation(
     }
     if (
       entry.type === "activity-group" &&
-      toolCallVisibility !== "showAll" &&
+      (toolCallVisibility !== "showAll" || display.revealedActivityId != null) &&
       !(display.hasSubagents && isAgentGroup(entry))
     ) {
-      const shown = activityGroupForVisibility(entry, toolCallVisibility);
+      const shown = activityGroupForVisibility(entry, toolCallVisibility, display.revealedActivityId);
       if (shown === null) continue;
       entry = shown;
     } else if (

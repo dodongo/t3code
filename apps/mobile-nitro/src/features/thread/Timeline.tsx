@@ -1,3 +1,5 @@
+import type { TurnItemId } from "@t3tools/contracts";
+import type { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -134,6 +136,8 @@ import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSe
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
+  readonly codemodeLinks: ReturnType<typeof codemodeTaskLinks>;
+  readonly jumpToCodemode: (id: TurnItemId) => void;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
@@ -1495,7 +1499,7 @@ const WorkRow = memo(function WorkRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { copyWorkRow, toggleRow, threadRef } = useActions();
+  const { copyWorkRow, toggleRow, threadRef, codemodeLinks, jumpToCodemode } = useActions();
   const { row, expanded } = props;
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1512,6 +1516,7 @@ const WorkRow = memo(function WorkRow(props: {
   }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
+  const codemodeLink = codemodeLinks.get(item.id);
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
       ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
@@ -1540,7 +1545,7 @@ const WorkRow = memo(function WorkRow(props: {
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
+  const label = codemodeLink?.label ?? (readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m)));
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)
@@ -1684,7 +1689,14 @@ const WorkRow = memo(function WorkRow(props: {
   );
   return (
     <View>
-      {readTarget !== null && readTitle ? (
+      {item.type === "notification" && codemodeLink ? (
+        <View layout={WORK_READ_OUTER}>
+          {header}
+          <Pressable onPress={() => jumpToCodemode(codemodeLink.originId)} layout={{ minHeight: 32, justifyContent: "center" }}>
+            <Text color={theme.primary} fontSize={12}>{m(msg("Go to message"))}</Text>
+          </Pressable>
+        </View>
+      ) : readTarget !== null && readTitle ? (
         // Beside the row, not inside it: a tap on the arrow must not also expand the row.
         <View layout={WORK_READ_OUTER}>
           {header}

@@ -1,3 +1,6 @@
+import type { TurnItemId } from "@t3tools/contracts";
+import { codemodeTaskLinks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { messageFoldRunId } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -243,6 +246,10 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
+
+function matchesCodemodeSource(entry: ThreadFeedEntry, id: string): boolean {
+  return entry.type === "activity-group" && entry.activities.some(({ projectedItem }) => projectedItem.item.id === id);
+}
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
   <TimelineEntry row={item.data} />
@@ -1515,6 +1522,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
+  const codemodeLinks = useMemo(() => codemodeTaskLinks(items.map(({ item }) => item)), [items]);
+  const [revealedActivityId, setRevealedActivityId] = useState<TurnItemId | null>(null);
+  const [jumpPending, setJumpPending] = useState(false);
+  const [codemodeAnchor, setCodemodeAnchor] = useState<{ type: "activity-group"; key: string; alignment: number } | null>(null);
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
@@ -1680,6 +1691,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       {
         toolCallVisibility,
         revealedMessageId: null,
+        revealedActivityId,
         windowsHost,
         hasSubagents,
         environmentId,
@@ -1689,6 +1701,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       locale,
     );
     foldExpansion.syncPresentedFolds(presented);
+    const target = jumpPending && revealedActivityId !== null
+      ? presented.find((entry) => matchesCodemodeSource(entry, revealedActivityId))
+      : undefined;
+    if (jumpPending && revealedActivityId !== null && !target) {
+      const runId = messageFoldRunId(feed, revealedActivityId, presented, latestRun, matchesCodemodeSource);
+      if (runId !== null && !expandedRuns.has(runId)) {
+        const fold = presented.find((entry) => entry.type === "run-fold" && entry.runId === runId);
+        if (fold?.type === "run-fold") foldExpansion.toggle(runId, fold.deferredWorkItemIds);
+        else foldExpansion.toggle(runId);
+      }
+    }
+    const landCodemodeJump = () => {
+      if (!target) return;
+      setCodemodeAnchor({ type: "activity-group", key: target.id, alignment: 0.2 });
+      setJumpPending(false);
+    };
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun, feedCache);
     const lastAnswerByRun = new Map<RunId, string>();
@@ -1898,6 +1926,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         void waitForScrollIdle().then(() => {
           if (!cancelled) {
             rows.replaceData(listed);
+            landCodemodeJump();
             schedulePrewarm();
           }
         });
@@ -1908,6 +1937,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       }
       rows.replaceData(listed);
     }
+    landCodemodeJump();
     schedulePrewarm();
     return () => {
       cancelled = true;
@@ -1930,6 +1960,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyLoading,
     items,
+    jumpPending,
+    revealedActivityId,
     openAnchorKey,
     openAtLastUserMessage,
     latestRun,
@@ -1965,6 +1997,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
+      codemodeLinks,
+      jumpToCodemode: (id) => {
+        setCodemodeAnchor(null);
+        setRevealedActivityId(id);
+        setJumpPending(true);
+      },
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
@@ -2006,7 +2044,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [canQuote, codemodeLinks, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
   const timeline = useMemo(
@@ -2015,7 +2053,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
+        {...(codemodeAnchor ? { anchorItem: codemodeAnchor } : openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2026,7 +2064,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, openAnchorKey, codemodeAnchor, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =
