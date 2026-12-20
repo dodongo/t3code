@@ -17,9 +17,11 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
+import { codemodeOriginId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   createRef,
   Profiler,
@@ -652,6 +654,102 @@ describe("MessagesTimeline work rows", () => {
     ).toBeGreaterThan(500);
     expect(scrollTo).not.toHaveBeenCalled();
   });
+
+  it.each(["completed", "failed"] as const)(
+    "jumps from a %s notice into a loaded, virtualized origin without toggling the notice",
+    async (outcome) => {
+      setup();
+      const props = baseProps();
+      const { base, historyRunId, runId, threadId } = makeStreamingTimelineFixture();
+      const taskId = "codemode-12ab3400-0000-0000-0000-000000000000";
+      const calls = Array.from(
+        { length: 50 },
+        (_, index) =>
+          ({
+            ...base(`codemode-call-${index}`, historyRunId, index),
+            type: "dynamic_tool",
+            toolName: "codemode.codemode",
+            input: { code: "return 1" },
+            output: index === 45 ? { codemodeTaskId: taskId } : { taskId },
+          }) satisfies OrchestrationV2TurnItem,
+      );
+      const origin = calls[45]!;
+      const notice = {
+        ...base(`turn-item:message:codemode%3Asession%3A${taskId}`, runId, 300),
+        type: "notification",
+        source: { kind: "background_task" },
+        sourceRunId: historyRunId,
+        outcome,
+        summary: `Codemode ${taskId} ${outcome}`,
+        detail: "Background output is independently expandable.",
+      } satisfies OrchestrationV2TurnItem;
+      const reply = {
+        ...base("history-reply", historyRunId, 60),
+        type: "assistant_message",
+        messageId: MessageId.make("history-reply"),
+        text: "Historical response",
+        streaming: false,
+      } satisfies OrchestrationV2TurnItem;
+      const toEntries = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+        deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            item,
+            position,
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            visibility: "local",
+          })),
+          optimisticMessages: [],
+        });
+      const tail = Array.from({ length: 75 }, (_, index) =>
+        message(`Later message ${index}`, {}, `later-${index}`),
+      );
+      const [noticeEntry] = toEntries([notice]);
+      const timeline = (earlier: ReadonlyArray<Entry>) => (
+        <MessagesTimeline {...props} timelineEntries={[...earlier, ...tail, noticeEntry!]} />
+      );
+      await using screen = await renderElement(timeline([]));
+      const noticeSelector = `[data-work-entry-id="${notice.id}"]`;
+      const originSelector = `[data-work-entry-id="${origin.id}"]`;
+      const noticeToggle = () =>
+        screen.container.querySelector<HTMLElement>(`${noticeSelector} [role="button"]`);
+      await vi.waitFor(() => expect(noticeToggle()).not.toBeNull());
+      expect(screen.buttons("Jump to tool call")).toHaveLength(0);
+
+      await screen.rerender(timeline(toEntries([...calls, reply])));
+      const list = props.listRef.current!;
+      await act(() => void list.scrollToEnd({ animated: false }));
+      const label = `Codemode task ${codemodeOriginId(origin.id)} ${outcome}`;
+      await vi.waitFor(() => {
+        expect(screen.buttons("Jump to tool call")).toHaveLength(1);
+        expect(noticeToggle()?.getAttribute("aria-label")).toBe(label);
+      });
+      expect(screen.container.querySelector(originSelector)).toBeNull();
+      await click(noticeToggle()!);
+      expect(noticeToggle()?.getAttribute("aria-expanded")).toBe("true");
+      screen.button("Jump to tool call").focus();
+      await userEvent.keyboard("{Enter}");
+
+      await vi.waitFor(() => {
+        const row = screen.container.querySelector<HTMLElement>(originSelector);
+        const group = row?.closest<HTMLElement>("[data-tool-group-scroll]");
+        const viewport = list.getScrollableNode()!;
+        expect(row?.textContent).toContain(label);
+        expect(row?.contains(document.activeElement)).toBe(true);
+        expect(row?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+          Math.max(group!.getBoundingClientRect().top, viewport.getBoundingClientRect().top) - 1,
+        );
+        expect(row?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+          Math.min(group!.getBoundingClientRect().bottom, viewport.getBoundingClientRect().bottom) +
+            1,
+        );
+        expect(group?.scrollTop).toBeGreaterThan(0);
+      });
+
+      await act(() => void list.scrollToEnd({ animated: false }));
+      await vi.waitFor(() => expect(noticeToggle()?.getAttribute("aria-expanded")).toBe("true"));
+    },
+  );
 
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",

@@ -189,13 +189,26 @@ function ExpandedWorkGroupEntries({
   entries: TimelineWorkEntry[];
   workspaceRoot: string | undefined;
 }) {
-  const { workGroupViewState: viewState, onToggleWorkEntry } = use(TimelineRowCtx);
+  const {
+    workGroupViewState: viewState,
+    onToggleWorkEntry,
+    codemodeOriginTarget,
+  } = use(TimelineRowCtx);
   const gt = useGT();
   const [initialScrollIndex] = useState(() =>
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
   );
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll an already-mounted inner virtual list to the jump target
+  useLayoutEffect(() => {
+    if (codemodeOriginTarget?.groupRowId !== anchorKey) return;
+    const list = listRef.current;
+    const index = list?.getState().indexByKey(codemodeOriginTarget.originId);
+    if (index !== undefined && index >= 0) {
+      void list?.scrollToIndex({ index, animated: false });
+    }
+  }, [anchorKey, codemodeOriginTarget]);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
   const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
   const [appendState, setAppendState] = useState({ entries, follow: false });
@@ -684,7 +697,9 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const label =
+    ctx.codemodeLinks?.get(row.entry.id)?.label ??
+    liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;

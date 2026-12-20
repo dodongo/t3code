@@ -110,6 +110,10 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  codemodeLinks?: ReadonlyMap<string, { readonly originId: TurnItemId; readonly label: string }>;
+  onJumpToCodemodeOrigin?: (originId: TurnItemId) => void;
+  codemodeOriginTarget?: { readonly originId: string; readonly groupRowId?: string } | null;
+  onCodemodeOriginFocused?: (originId: string) => void;
 }
 
 export interface TimelineRowActivityState {

@@ -116,6 +116,7 @@ export function WorkLogButton({
 
 type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
   toggle?: LineProps | undefined;
+  action?: ReactNode;
 };
 
 /**
@@ -128,21 +129,32 @@ export function WorkLogRow({
   trailing,
   wrapLabel = false,
   toggle,
+  action,
   children,
   ...rowProps
 }: RowContent & RowProps) {
   const className = useRowClassName(rowProps.onClick !== undefined, false);
   const detailsId = useId();
+  const line = (
+    <WorkLogLine
+      aria-controls={toggle ? detailsId : undefined}
+      {...toggle}
+      icon={icon}
+      label={label}
+      trailing={trailing}
+      wrapLabel={wrapLabel}
+    />
+  );
   return (
     <div {...rowProps} className={className}>
-      <WorkLogLine
-        aria-controls={toggle ? detailsId : undefined}
-        {...toggle}
-        icon={icon}
-        label={label}
-        trailing={trailing}
-        wrapLabel={wrapLabel}
-      />
+      {action ? (
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">{line}</div>
+          {action}
+        </div>
+      ) : (
+        line
+      )}
       {toggle ? <div id={detailsId}>{children}</div> : children}
     </div>
   );
