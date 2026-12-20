@@ -95,8 +95,27 @@ describe("orchestration V2 wire projection", () => {
         detail: "worker output",
       } satisfies OrchestrationV2TurnItem;
       const summary = `Codemode task ex7a84f201 ${outcome}`;
+      const { detail: _detail, ...stored } = item;
+      for (const notice of [stored, { ...stored, summary: "Codemode: 3 results (1 failed)" }]) {
+        const row = projectTurnItemForWire(notice);
+        expect(row).toEqual({
+          ...notice,
+          summary: notice === stored ? summary : notice.summary,
+          detailTruncated: true,
+        });
+        expect(projectTurnItemForWire(row, { compactItemBodies: true })).toEqual(row);
+        expect(decodeMobileDetail(encodeDetail({ item: row }))).toMatchObject({
+          item: { id: item.id, detailTruncated: true },
+        });
+      }
       const projected = projectTurnItemForWire(item);
       expect(projected).toEqual({ ...item, summary });
+      const large = projectTurnItemForDetail({ ...item, detail: "🔵".repeat(70_000) });
+      expect(large.type).toBe("notification");
+      if (large.type === "notification") {
+        expect(large.detail).toMatch(/^🔵+\n… output truncated for transport$/u);
+        expect(Buffer.byteLength(large.detail!)).toBeLessThanOrEqual(256 * 1024);
+      }
       expect(projectTurnItemForWire(projected)).toEqual(projected);
       expect(projectTurnItemForDetail(item)).toEqual(projected);
       expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({

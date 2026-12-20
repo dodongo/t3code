@@ -26,6 +26,7 @@ import {
   codemodeScriptPreview,
   codemodeTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { isCodemodeResultNotification } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -546,6 +547,13 @@ export function projectTurnItemForWire(
   options?: WireProjectionOptions,
 ): OrchestrationV2TurnItem {
   const projected = projectTurnItemForWireBase(item);
+  if (
+    projected.type === "notification" &&
+    projected.detail === undefined &&
+    !projected.detailTruncated &&
+    isCodemodeResultNotification(projected)
+  )
+    return { ...projected, detailTruncated: true };
   return options?.compactItemBodies === true ? compactTurnItemBodyForWire(projected) : projected;
 }
 
@@ -650,7 +658,12 @@ function boundMcpAppResult(result: unknown): unknown {
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification":
-      if (item.source.kind !== "command") return projectTurnItemForWireBase(item);
+      if (item.source.kind !== "command") {
+        const detail = isCodemodeResultNotification(item)
+          ? truncateDetail(item.detail, MAX_ON_DEMAND_BYTES)
+          : item.detail;
+        return projectTurnItemForWireBase(detail === item.detail ? item : { ...item, detail });
+      }
       return item.detail !== undefined
         ? { ...item, detail: truncateDetail(item.detail, MAX_ON_DEMAND_BYTES) ?? "" }
         : item;

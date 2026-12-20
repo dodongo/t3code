@@ -13,6 +13,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   RunId,
   ThreadId,
+  TurnItemId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   ScheduledTaskId,
@@ -857,6 +858,53 @@ it.effect.each([
       yield* worker.drain();
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const texts = results.map((result) => result.text);
+      const { codemodeTasks } = yield* ForkHooks;
+      assert.isDefined(codemodeTasks);
+      if (mode === "read") {
+        const notices = projection.turnItems.filter((item) => item.type === "notification");
+        for (const [index, item] of notices.entries()) {
+          const input = { threadId, itemId: item.id };
+          const stored = { item: yield* orchestrator.getTurnItem(input) };
+          assert.deepEqual(yield* codemodeTasks.withResultDetail(input, stored, orchestrator), {
+            item: {
+              ...item,
+              summary: `Codemode task ex00000000 ${item.outcome}`,
+              detail: `result ${index}`,
+            },
+          });
+        }
+        const item = notices[0]!;
+        const message = projection.messages.find((row) => row.id === results[0]!.messageId)!;
+        const input = { threadId, itemId: item.id };
+        for (const bad of [
+          { ...message, createdBy: "user" as const },
+          { ...message, role: "assistant" as const },
+          { ...message, threadId: ThreadId.make("different") },
+          { ...message, runId: RunId.make("different") },
+        ]) {
+          const threads = {
+            getMessagesById: () => Effect.succeed(new Map([[message.id, bad]])),
+          };
+          assert.deepEqual(yield* codemodeTasks.withResultDetail(input, { item }, threads), {
+            item: null,
+          });
+        }
+        for (const other of [
+          { ...item, id: TurnItemId.make(`${item.id}%`) },
+          { ...item, id: TurnItemId.make(item.id.replace("%3Acodemode-", "%3acodemode-")) },
+          { ...item, threadId: ThreadId.make("elsewhere") },
+          { ...item, sourceRunId: RunId.make("another-run") },
+          { ...item, outcome: "failed" as const },
+        ]) {
+          const input = { threadId: other.threadId, itemId: other.id };
+          assert.deepEqual(
+            yield* codemodeTasks.withResultDetail(input, { item: other }, orchestrator),
+            {
+              item: null,
+            },
+          );
+        }
+      }
       assert.deepEqual(steered, queued ? [] : texts.slice(0, beforeEnd.length));
       assert.deepEqual(
         receipts,
@@ -1181,6 +1229,17 @@ it.effect.each([
         );
         return;
       }
+      if (mode === "not steerable") {
+        const item = after.visibleTurnItems.find(
+          ({ item }) => item.type === "notification" && item.runId === started[1]!.runId,
+        )!.item;
+        if (item.type !== "notification") assert.fail("missing result batch");
+        const input = { threadId, itemId: item.id };
+        const stored = { item: yield* orchestrator.getTurnItem(input) };
+        assert.deepEqual(yield* codemodeTasks.withResultDetail(input, stored, orchestrator), {
+          item: { ...item, detail: texts.join("\n\n") },
+        });
+      }
       assert.deepEqual(
         after.visibleTurnItems.flatMap(({ item }) =>
           item.type === "notification" && item.runId !== sourceRunId
@@ -1189,7 +1248,7 @@ it.effect.each([
         ),
         [[started[1]!.runId, "failed"]],
       );
-    }).pipe(Effect.provide(layer.pipe(Layer.provide(hooks))));
+    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(hooks))));
   }),
 );
 
