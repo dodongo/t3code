@@ -4440,117 +4440,111 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
 });
 
 describe("CodexAdapter retries, failure classification, reasoning & media", () => {
+  const effortMessage = (value = "disabled", model = CODEX_TEST_MODEL_SELECTION.model) =>
+    `Unsupported value: '${value}' is not supported with the '${model}' model. Supported values are: 'low', 'medium', and 'high'.`;
+  const reasoning = {
+    code: "unsupported_value",
+    param: "input[19].reasoning.effort",
+    message: effortMessage(),
+  };
+  const tooLong = (param: string) => ({
+    code: null,
+    param: null,
+    message: `[StringParam] [${param}] [string_above_max_length] Invalid '${param}': string too long. Expected a string with maximum length 1048576, but got a string with length 1067130 instead.`,
+  });
+  const oversized = tooLong("input[50].arguments");
+  const structured = {
+    code: "string_above_max_length",
+    param: "input[50].arguments",
+    message: "Invalid 'input[50].arguments': string too long.",
+  };
   it.effect.each([
-    "prompt only",
-    "tool started",
-    "tool completed",
-    "approval",
-    "assistant text",
-    "current effort",
-    "other model",
-    "other value",
-    "other code",
-    "other status",
-    "oversized arguments",
-    "oversized arguments after tool",
-    "structured arguments error",
-    "oversized content",
-    "unrelated length error",
-  ])("marks rejected native history only before execution: %s", (scenario) =>
-    Effect.gen(function* () {
-      const model = scenario === "other model" ? "different" : CODEX_TEST_MODEL_SELECTION.model;
-      const value = scenario === "other value" ? "high" : "disabled";
-      const param = scenario === "oversized content" ? "input[50].content" : "input[50].arguments";
-      const argumentError = {
-        type: "invalid_request_error",
-        code: null,
-        param: null,
-        message: `[StringParam] [${param}] [string_above_max_length] Invalid '${param}': string too long. Expected a string with maximum length 1048576, but got a string with length 1067130 instead.`,
-      };
-      const error = {
-        message: JSON.stringify({
-          type: "error",
-          error: scenario.startsWith("oversized")
-            ? argumentError
-            : scenario === "structured arguments error" || scenario === "unrelated length error"
-              ? {
-                  ...argumentError,
-                  code: "string_above_max_length",
-                  param: scenario === "structured arguments error" ? param : "tools[0].arguments",
+    { name: "prompt only", failure: reasoning, expected: "rejected_reasoning_history" },
+    { name: "tool started", failure: reasoning, action: "tool started" },
+    { name: "tool completed", failure: reasoning, action: "tool completed" },
+    { name: "approval", failure: reasoning, action: "approval" },
+    { name: "assistant text", failure: reasoning, action: "assistant text" },
+    { name: "current effort", failure: { ...reasoning, param: "reasoning.effort" } },
+    {
+      name: "other model",
+      failure: { ...reasoning, message: effortMessage("disabled", "different") },
+    },
+    { name: "other value", failure: { ...reasoning, message: effortMessage("high") } },
+    { name: "other code", failure: { ...reasoning, code: "invalid_value" } },
+    { name: "other status", failure: reasoning, status: 500 },
+    { name: "oversized arguments", failure: oversized, expected: "oversized_tool_arguments" },
+    { name: "oversized arguments after tool", failure: oversized, action: "tool completed" },
+    {
+      name: "structured arguments error",
+      failure: structured,
+      expected: "oversized_tool_arguments",
+    },
+    { name: "oversized content", failure: tooLong("input[50].content") },
+    { name: "unrelated length error", failure: { ...structured, param: "tools[0].arguments" } },
+  ])(
+    "marks rejected native history only before execution: $name",
+    ({ failure, status, action, expected }) =>
+      Effect.gen(function* () {
+        const error = {
+          message: JSON.stringify({
+            type: "error",
+            error: { type: "invalid_request_error", ...failure },
+            status: status ?? 400,
+          }),
+          codexErrorInfo: "other",
+        };
+        const { thread } = yield* openCodexHarness({
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "userMessage",
+                    id: turnId,
+                    content: [{ type: "text", text: "Continue.", text_elements: [] }],
+                  },
+                });
+                if (action === "tool started" || action === "tool completed") {
+                  yield* controller.emitCommand({
+                    threadId,
+                    turnId,
+                    id: "cmd",
+                    command: "echo 1",
+                    status: action === "tool started" ? "inProgress" : "completed",
+                  });
                 }
-              : {
-                  message: `Unsupported value: '${value}' is not supported with the '${model}' model. Supported values are: 'low', 'medium', and 'high'.`,
-                  type: "invalid_request_error",
-                  param:
-                    scenario === "current effort"
-                      ? "reasoning.effort"
-                      : "input[19].reasoning.effort",
-                  code: scenario === "other code" ? "invalid_value" : "unsupported_value",
-                },
-          status: scenario === "other status" ? 500 : 400,
-        }),
-        codexErrorInfo: "other",
-      };
-      const { thread } = yield* openCodexHarness({
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              yield* controller.emitItem({
-                phase: "completed",
-                threadId,
-                turnId,
-                item: {
-                  type: "userMessage",
-                  id: turnId,
-                  content: [{ type: "text", text: "Continue.", text_elements: [] }],
-                },
-              });
-              if (
-                scenario === "tool started" ||
-                scenario === "tool completed" ||
-                scenario === "oversized arguments after tool"
-              ) {
-                yield* controller.emitCommand({
-                  threadId,
-                  turnId,
-                  id: "cmd",
-                  command: "echo 1",
-                  status: scenario === "tool started" ? "inProgress" : "completed",
-                });
-              }
-              if (scenario === "approval") {
-                yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
-                  threadId,
-                  turnId,
-                  itemId: "cmd",
-                  command: "echo 1",
-                  startedAtMs: 0,
-                });
-              }
-              if (scenario === "assistant text")
-                yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
-              yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
-              yield* controller.completeTurn({ threadId, turnId, status: "failed", error });
-            }),
-        },
-      }).pipe(
-        Effect.provideService(ForkHooks, {
-          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          codexHistoryRejection,
-        }),
-      );
-      const turn = yield* thread.startTurn("Continue.");
-      const terminal = yield* turn.awaitTerminal();
-      assert.equal(terminal.status, "failed");
-      assert.equal(
-        terminal.status === "failed" ? terminal.historyRejection : undefined,
-        scenario === "prompt only"
-          ? "rejected_reasoning_history"
-          : scenario === "oversized arguments" || scenario === "structured arguments error"
-            ? "oversized_tool_arguments"
-            : undefined,
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+                if (action === "approval") {
+                  yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId: "cmd",
+                    command: "echo 1",
+                    startedAtMs: 0,
+                  });
+                }
+                if (action === "assistant text")
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
+                yield* controller.completeTurn({ threadId, turnId, status: "failed", error });
+              }),
+          },
+        }).pipe(
+          Effect.provideService(ForkHooks, {
+            ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+            codexHistoryRejection,
+          }),
+        );
+        const turn = yield* thread.startTurn("Continue.");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.equal(
+          terminal.status === "failed" ? terminal.historyRejection : undefined,
+          expected,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   const capacityError = {
