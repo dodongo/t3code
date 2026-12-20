@@ -1888,6 +1888,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let usedFreshSessionFallback = false;
+      let rejectedPromptRunId: RunId | undefined;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -2183,10 +2184,11 @@ export const layer: Layer.Layer<
           (source) =>
             source.ordinal < run.ordinal &&
             source.providerThreadId === providerThread.id &&
-            (source.status === "failed" ||
-              source.status === "interrupted" ||
-              (source.status === "cancelled" && droppedAttemptIds.has(source.activeAttemptId))) &&
-            !deliveredAttemptIds.has(source.activeAttemptId),
+            (source.id === rejectedPromptRunId ||
+              ((source.status === "failed" ||
+                source.status === "interrupted" ||
+                (source.status === "cancelled" && droppedAttemptIds.has(source.activeAttemptId))) &&
+                !deliveredAttemptIds.has(source.activeAttemptId))),
         );
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
@@ -2438,6 +2440,16 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
+      const unloadUnusedThread = (unused: OrchestrationV2ProviderThread) =>
+        session.unloadThread?.({ providerThread: unused }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to unload unused Codex thread", {
+              providerThreadId: unused.id,
+              runId,
+              cause,
+            }),
+          ),
+        ) ?? Effect.void;
       const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           let sourceProjection = yield* projectionStore.getThreadRecords(
@@ -2705,21 +2717,30 @@ export const layer: Layer.Layer<
           )
             return false;
           // The native resume RPC can succeed while persisted input still rejects every turn.
-          return (yield* projectionStore.getNodeErrorItems(
+          const errors = yield* projectionStore.getNodeErrorItems(
             input.threadId,
             previous.id,
             previous.rootNodeId,
-          )).some(
-            (item) =>
-              item.failure.code === "invalid_encrypted_content" ||
-              classifyCodexManagedError(item.failure.message)?.code ===
-                "invalid_encrypted_content" ||
-              isCodexRejectedAudioInput(item.failure) ||
-              hooks?.codexHistoryRejection?.(
-                item.failure.message,
-                previous.modelSelection.model,
-              ) === "oversized_tool_arguments",
           );
+          if (
+            errors.some(
+              ({ failure }) =>
+                failure.code === "invalid_encrypted_content" ||
+                classifyCodexManagedError(failure.message)?.code === "invalid_encrypted_content" ||
+                isCodexRejectedAudioInput(failure),
+            )
+          )
+            return true;
+          if (
+            !errors.some(
+              ({ failure }) =>
+                hooks?.codexHistoryRejection?.(failure.message, previous.modelSelection.model) ===
+                "oversized_tool_arguments",
+            )
+          )
+            return false;
+          rejectedPromptRunId = previous.id;
+          return true;
         });
         const rejectedHistory = yield* readRejectedHistory;
         const failForPendingWork = loadFromProvider(
@@ -2777,7 +2798,7 @@ export const layer: Layer.Layer<
         const resumed = yield* Effect.result(
           uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
-            rejectedHistory
+            (rejectedHistory && rejectedPromptRunId === undefined)
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -2802,7 +2823,13 @@ export const layer: Layer.Layer<
                   : { restartContinuationRunId: run.id }),
               }),
         );
-        if (resumed._tag === "Success" && nativeSessionLacksKeptTurns) {
+        if (
+          resumed._tag === "Success" &&
+          rejectedHistory &&
+          (yield* hasPendingWork(resumed.success))
+        )
+          return yield* failForPendingWork;
+        if (resumed._tag === "Success" && !rejectedHistory && nativeSessionLacksKeptTurns) {
           const {
             handoff,
             turnItem: handoffTurnItem,
@@ -2821,7 +2848,7 @@ export const layer: Layer.Layer<
           recoveryTurnItem = handoffTurnItem;
           return resumed.success;
         }
-        if (resumed._tag === "Success") {
+        if (resumed._tag === "Success" && !rejectedHistory) {
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
           resumedHandoffContext = context;
@@ -2880,7 +2907,12 @@ export const layer: Layer.Layer<
                 : resumed._tag === "Success"
                   ? "handoff_budget_exhausted"
                   : "resume_failed",
-          errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
+          errorTag:
+            resumed._tag === "Failure"
+              ? resumed.failure._tag
+              : rejectedHistory
+                ? undefined
+                : "ContextHandoffBudgetError",
         });
         // Until a replacement starts, a retry must not resume or prompt the abandoned native
         // session, even when opening the replacement fails (an initialize timeout).
@@ -2965,6 +2997,8 @@ export const layer: Layer.Layer<
           expectedStatus: "starting",
           events: recoveryEventList,
         });
+        if (resumed._tag === "Success" && rejectedHistory)
+          yield* unloadUnusedThread(replacementWrite.committed ? resumed.success : replacement);
         if (!replacementWrite.committed) return undefined;
         effectiveHandoffs = withRecoveryHandoff(handoff);
         usedFreshSessionFallback = true;
@@ -3552,18 +3586,10 @@ export const layer: Layer.Layer<
               )),
             ],
           });
-          if (historyRejected && session.unloadThread) {
-            const unused = recoveryWrite.committed ? runningProviderThread : replacement;
-            yield* session.unloadThread({ providerThread: unused }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to unload unused Codex thread", {
-                  providerThreadId: unused.id,
-                  runId,
-                  cause,
-                }),
-              ),
+          if (historyRejected)
+            yield* unloadUnusedThread(
+              recoveryWrite.committed ? runningProviderThread : replacement,
             );
-          }
           if (!recoveryWrite.committed) return false;
           usedFreshSessionFallback = true;
           yield* onReplaced(recoveredThread);

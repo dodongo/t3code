@@ -80,6 +80,7 @@ function makeTestAdapter(input: {
   readonly refusalCause?: unknown;
   readonly failInjectionOnce?: Ref.Ref<boolean>;
   readonly nativeThreadGeneration?: Ref.Ref<number>;
+  readonly activeWriter?: Ref.Ref<boolean>;
   readonly failResume?: boolean;
   readonly failResumeOnce?: Ref.Ref<boolean>;
   /** Like a replacement runtime whose initialize timed out. */
@@ -251,6 +252,13 @@ function makeTestAdapter(input: {
             }),
           resumeThread: ({ providerThread }) =>
             Effect.gen(function* () {
+              if (input.activeWriter && (yield* Ref.get(input.activeWriter)))
+                return yield* new ProviderAdapter.ProviderAdapterThreadInUseError({
+                  driver: input.driver,
+                  providerThreadId: providerThread.id,
+                  detail: "This conversation is open in another Codex client.",
+                  cause: new Error("Native conversation already has a writer"),
+                });
               if (
                 (input.brokenRunOrdinals !== undefined && providerThread.status === "error") ||
                 input.failResume ||
@@ -590,6 +598,7 @@ const unverifiedReplacementHarness = <A, E, R>(
     readonly dispatchRequest: (
       ordinal: number,
       selection: ModelSelection,
+      attachments?: ReadonlyArray<ChatAttachment>,
     ) => ReturnType<Orchestrator.OrchestratorV2["Service"]["dispatch"]>;
     readonly awaitSettled: (
       ordinal: number,
@@ -622,7 +631,7 @@ const unverifiedReplacementHarness = <A, E, R>(
         return yield* body({
           orchestrator,
           worker,
-          dispatchRequest: (ordinal, selection) =>
+          dispatchRequest: (ordinal, selection, attachments = []) =>
             orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(`unverified-replacement:${ordinal}`),
@@ -631,7 +640,7 @@ const unverifiedReplacementHarness = <A, E, R>(
               createdBy: "user",
               creationSource: "web",
               text: `Request ${ordinal}`,
-              attachments: [],
+              attachments,
               modelSelection: selection,
               dispatchMode: { type: "start_immediately" },
             }),
@@ -724,12 +733,21 @@ it.live("keeps recovering after the replacement session fails to open", () =>
   }),
 );
 
-it.live(
-  "leaves a Codex session with a saved oversized arguments rejection before the next prompt",
-  () =>
+it.live.each([false, true])(
+  "recovers saved oversized arguments only with native ownership (another writer: %s)",
+  (anotherWriter) =>
     Effect.gen(function* () {
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const activeWriter = yield* Ref.make(false);
+      const nativeThreadGeneration = yield* Ref.make(0);
+      const image: ChatAttachment = {
+        type: "image",
+        id: "saved-image",
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 125,
+      };
       yield* unverifiedReplacementHarness(
         "saved-oversized-arguments",
         [
@@ -762,22 +780,47 @@ it.live(
               code: "other",
               class: "provider_error",
             }),
-            nativeThreadGeneration: yield* Ref.make(0),
+            nativeThreadGeneration,
+            activeWriter,
           }),
         ],
-        ({ orchestrator, dispatchRequest, awaitSettled }) =>
+        ({ orchestrator, worker, dispatchRequest, awaitSettled }) =>
           Effect.gen(function* () {
-            for (const ordinal of [1, 2, 3]) {
-              yield* dispatchRequest(ordinal, CODEX_MODEL_SELECTION);
-              yield* awaitSettled(ordinal);
-            }
+            yield* dispatchRequest(1, CODEX_MODEL_SELECTION);
+            yield* awaitSettled(1);
+            yield* dispatchRequest(2, CODEX_MODEL_SELECTION, [image]);
+            yield* awaitSettled(2);
+            const providerSessionId = (yield* orchestrator.getThreadProjection(threadId))
+              .providerThreads[0]?.providerSessionId;
+            if (providerSessionId == null) return yield* Effect.die("Expected a provider session.");
+            yield* orchestrator.dispatch({
+              type: "provider-session.detach",
+              commandId: CommandId.make("saved-oversized-arguments:detach"),
+              threadId,
+              providerSessionId,
+            });
+            yield* worker.drain();
+            yield* Ref.set(activeWriter, anotherWriter);
+            yield* dispatchRequest(3, CODEX_MODEL_SELECTION);
+            yield* awaitSettled(3);
             const projection = yield* orchestrator.getThreadProjection(threadId);
+            const turns = yield* Ref.get(capturedTurns);
+            if (anotherWriter) {
+              assert.equal(yield* Ref.get(nativeThreadGeneration), 1);
+              assert.lengthOf(turns, 2);
+              assert.equal(projection.runs[2]?.status, "failed");
+              assert.equal(
+                projection.providerThreads[0]?.nativeThreadRef?.nativeId,
+                turns[1]!.nativeThreadId,
+              );
+              return;
+            }
             assert.deepEqual(
               projection.runs.map((run) => run.status),
               ["completed", "failed", "completed"],
             );
-            const turns = yield* Ref.get(capturedTurns);
             assert.lengthOf(turns, 3);
+            assert.deepEqual(turns[2]!.attachments, [image]);
             assert.notEqual(turns[2]!.nativeThreadId, turns[1]!.nativeThreadId);
             assert.equal(turns[2]!.text, "Request 3");
             const history = JSON.stringify(yield* Ref.get(injectedHistory));
