@@ -1,4 +1,6 @@
 import "~/index.css";
+import { codemodeOriginId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
 import {
   EnvironmentId,
   NodeId,
@@ -326,6 +328,7 @@ it("shows codemode elapsed time and places actions on the line or in grouped Det
 });
 
 it("opens exactly the script that returned the running task id", async () => {
+  const id = codemodeOriginId("call-1");
   const runId = RunId.make("script-run");
   const threadId = ThreadId.make("thread");
   const first = {
@@ -374,7 +377,7 @@ it("opens exactly the script that returned the running task id", async () => {
               : [
                   {
                     ...call(first.taskId, script, 1),
-                    title: "Codemode task ex7a84f201",
+                    title: `Codemode task ${id}`,
                     output: { codemodeTaskId: first.taskId },
                     outputOmitted: true,
                     input: {
@@ -412,16 +415,14 @@ it("opens exactly the script that returned the running task id", async () => {
   await using screen = await render(view([first]));
   expect(readTurnItem).not.toHaveBeenCalled();
   const preview = screen.getByRole("button", {
-    name: /Running · ex7a84f201 · const status = await tools.bash/,
+    name: new RegExp(`^Running · ${id} · const status = await tools\\.bash`, "u"),
   });
   await expect.element(preview).toBeVisible();
   expect(preview.element().textContent).toMatch(/git status.*…$/u);
   const details = page.getByRole("region", { name: "Background work" });
   await preview.click();
   await expect.element(details).toBeVisible();
-  await expect
-    .element(details.getByText("Codemode task ex7a84f201", { exact: true }))
-    .toBeVisible();
+  await expect.element(details.getByText(`Codemode task ${id}`, { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
   expect(readTurnItem).toHaveBeenCalledWith(
     expect.objectContaining({ input: expect.objectContaining({ threadId, itemId: "call-1" }) }),
@@ -444,9 +445,7 @@ it("opens exactly the script that returned the running task id", async () => {
   );
   expect(preview.query()).not.toBeNull();
   await preview.click();
-  await expect
-    .element(details.getByText("Codemode task ex7a84f201", { exact: true }))
-    .toBeVisible();
+  await expect.element(details.getByText(`Codemode task ${id}`, { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
   await preview.click();
   await screen.rerender(view([second, first]));

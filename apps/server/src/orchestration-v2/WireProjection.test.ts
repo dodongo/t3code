@@ -1,4 +1,8 @@
 import {
+  codemodeOriginId,
+  codemodeTaskLinks,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -102,6 +106,10 @@ describe("orchestration V2 wire projection", () => {
         const batch = "Codemode: 3 results (1 failed)";
         for (const [notice, label] of [
           [stored, summary],
+          [
+            { ...stored, summary: `Codemode task exe2c09f41 ${outcome}: Read file` },
+            `Codemode task exe2c09f41 ${outcome}: Read file`,
+          ],
           [{ ...stored, summary: batch }, batch],
         ] as const) {
           const row = projectTurnItemForWire(notice);
@@ -174,6 +182,55 @@ describe("orchestration V2 wire projection", () => {
       }),
   );
 
+  it.each(["completed", "failed"] as const)(
+    "pairs a %s result by full task ID and source run, even after compaction",
+    (outcome) => {
+      const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
+      const runId = RunId.make("launch");
+      const call = {
+        ...base,
+        runId,
+        toolName: "codemode.codemode",
+        input: { code: `await tools.read({path:"${"x".repeat(20000)}"})` },
+        output: `Background task ${taskId}`,
+      };
+      const notice = {
+        ...base,
+        id: TurnItemId.make(`turn-item:message:codemode%3Asession%3A${taskId}`),
+        type: "notification",
+        source: { kind: "background_task" },
+        sourceRunId: runId,
+        outcome,
+        summary: `Codemode ${taskId} ${outcome}`,
+      } satisfies OrchestrationV2TurnItem;
+      const projected = projectTurnItemForWire(call, { compactItemBodies: true });
+      expect(projectTurnItemForWire(projected)).toEqual(projected);
+      const label = `Codemode task ${codemodeOriginId(call.id)}`;
+      expect(projected.title).toBe(`${label} running in background: Read file`);
+      for (const items of [
+        [call, notice],
+        [projectTurnItemForWire(notice), projected],
+      ]) {
+        const links = codemodeTaskLinks(items);
+        expect(links.get(call.id)).toEqual({
+          originId: call.id,
+          label: `${label} ${outcome}: Read file`,
+        });
+        expect(links.get(notice.id)).toBe(links.get(call.id));
+      }
+      for (const other of [
+        { ...call, output: call.output.slice(0, -1) + "1" },
+        { ...call, runId: RunId.make("unrelated") },
+        { ...call, threadId: ThreadId.make("other") },
+      ]) {
+        expect(codemodeTaskLinks([other, notice]).size).toBe(0);
+      }
+      expect(
+        codemodeTaskLinks([call, { ...notice, summary: "Codemode: 2 results (1 failed)" }]).size,
+      ).toBe(0);
+    },
+  );
+
   it("keeps only the matching Codemode task ID and a script preview for large handoffs", () => {
     const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
     const text = `Background task ${taskId}`;
@@ -186,6 +243,7 @@ describe("orchestration V2 wire projection", () => {
       ["mcp__codemode__codemode", { content, _meta: { other: 1 } }],
     ] as const) {
       const item = { ...base, toolName, input, output };
+      const title = `Codemode task ${codemodeOriginId(item.id)} running in background`;
       const projected = projectTurnItemForWire(item, { compactItemBodies: true });
       expect(projected).toMatchObject({
         input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
@@ -193,13 +251,13 @@ describe("orchestration V2 wire projection", () => {
         outputOmitted: true,
       });
       expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
-        item: { title: "Codemode task ex7a84f201", toolName, output: { codemodeTaskId: taskId } },
+        item: { title, toolName, output: { codemodeTaskId: taskId } },
       });
       expect(projectTurnItemForWire(projected, { compactItemBodies: true })).toEqual(projected);
       expect(projectTurnItemForDetail(item)).toMatchObject({
         input,
         output,
-        title: "Codemode task ex7a84f201",
+        title,
       });
     }
     const proxy = {
@@ -221,7 +279,11 @@ describe("orchestration V2 wire projection", () => {
       { ...base, input, toolName: "codemode.codemode", output: `${text} finished` },
       { ...base, input, toolName: "codemode.codemode", output: [...content, ...content] },
     ]) {
-      expect(projectTurnItemForWire(item).title).toBe(base.title);
+      expect(projectTurnItemForWire(item).title).toBe(
+        item.toolName === base.toolName
+          ? base.title
+          : `Codemode task ${codemodeOriginId(item.id)} completed`,
+      );
       expect(projectTurnItemForWire(item, { compactItemBodies: true })).not.toHaveProperty(
         "output.codemodeTaskId",
       );

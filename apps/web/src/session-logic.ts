@@ -686,7 +686,8 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const attempt = resolveAttempt(item);
     const attemptMetadata = attempt === undefined ? {} : { attempt };
     if (item.type === "notification") {
-      const executionId = codemodeResultLabel(item)?.executionId;
+      const result = codemodeResultLabel(item);
+      const executionId = result?.executionId;
       entries.push({
         id: item.id,
         kind: "work",
@@ -695,13 +696,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           id: item.id,
           createdAt,
           runId: item.runId,
-          label: executionId
-            ? (input.resolve ?? mSource)(
-                item.outcome === "completed"
-                  ? msg`Codemode task ${{ executionId }} completed`
-                  : msg`Codemode task ${{ executionId }} failed`,
-              )
-            : item.summary,
+          label:
+            executionId && !result.summary.includes(": ")
+              ? (input.resolve ?? mSource)(
+                  item.outcome === "completed"
+                    ? msg`Codemode task ${{ executionId }} completed`
+                    : msg`Codemode task ${{ executionId }} failed`,
+                )
+              : item.summary,
           tone: "info",
           itemType: item.type,
           structuredPayload: item,

@@ -1,3 +1,4 @@
+import { codemodeOriginId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -255,7 +256,7 @@ it.effect("keeps Codemode work across provider updates and queues one result to 
 
 it.effect("keeps a pending script addressable when a bounded snapshot folds its launch", () =>
   Effect.gen(function* () {
-    const { codemodeTasks, now, pending, post, projections, provider, sink, update } =
+    const { codemodeTasks, messages, now, pending, post, projections, provider, sink, update } =
       yield* setup();
     expect(yield* post(running)).toBe(200);
     const launch = TurnItemId.make("call-42");
@@ -343,6 +344,12 @@ it.effect("keeps a pending script addressable when a bounded snapshot folds its 
     expect(yield* pending).toMatchObject([{ taskId, itemId: launch, description: "return 42" }]);
     expect(codemodeTasks.hasProviderTasks(codemodeTasks.overlay(provider))).toBe(false);
     expect(yield* post(success)).toBe(204);
+    expect(messages).toMatchObject([
+      {
+        text: `Codemode ${taskId} completed:\nhello`,
+        notification: { summary: `Codemode task ${codemodeOriginId(launch)} completed` },
+      },
+    ]);
     expect(yield* pending).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(stores)),
 );

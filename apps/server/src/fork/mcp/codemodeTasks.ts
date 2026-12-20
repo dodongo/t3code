@@ -28,6 +28,9 @@ import {
   isCodemodeResultNotification,
 } from "@t3tools/shared/orchestrationV2Timeline";
 import {
+  codemodeOperation,
+  codemodeOriginId,
+  codemodeTaskLabel,
   codemodeScriptPreview,
   codemodeTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -76,6 +79,7 @@ type StopOutcome = "stopped" | "unconfirmed" | "not_running" | "unsupported";
 
 interface Task {
   source?: { itemId: TurnItemId; description: string };
+  operation?: string | undefined;
   readonly startedAt: string;
   readonly stopAck: boolean;
   readonly acknowledged: Deferred.Deferred<boolean>;
@@ -117,9 +121,11 @@ export const makeCodemodeTasks = Effect.gen(function* () {
       item.providerThreadId !== task.provider
     )
       return;
-    const description = codemodeScriptPreview(item);
-    if (!description) return;
-    task.source = { itemId: item.id, description };
+    task.source = {
+      itemId: item.id,
+      description: codemodeScriptPreview(item) ?? "Codemode script",
+    };
+    task.operation = codemodeOperation(item);
     return task.publish;
   };
   const isProviderTask = (task: OrchestrationV2PendingBackgroundTask) =>
@@ -301,7 +307,8 @@ export const makeCodemodeTasks = Effect.gen(function* () {
                 (p.status === "idle" || p.status === "active"),
             );
           if (current && active.get(task.id) === task) {
-            const summary = `Codemode ${task.id} ${failed ? "failed" : "completed"}`;
+            const outcome = failed ? "failed" : "completed";
+            const summary = `Codemode ${task.id} ${outcome}`;
             const messageId = MessageId.make(`codemode:${task.session}:${task.id}`);
             yield* threads.dispatch({
               type: "message.dispatch",
@@ -312,8 +319,10 @@ export const makeCodemodeTasks = Effect.gen(function* () {
               notification: {
                 source: { kind: "background_task" },
                 sourceRunId: task.runId,
-                outcome: failed ? "failed" : "completed",
-                summary,
+                outcome,
+                summary: task.source
+                  ? `${codemodeTaskLabel(codemodeOriginId(task.source.itemId))} ${outcome}${task.operation ? `: ${task.operation}` : ""}`
+                  : summary,
               },
               attachments: [],
               dispatchMode: { type: "queue_after_active" },
@@ -572,7 +581,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
       resultSession(id, message) === undefined
     )
       return { item: null };
-    const prefix = `${message.notification.summary}:\n`;
+    const prefix = `Codemode ${id.slice(id.lastIndexOf(":") + 1)} ${message.notification.outcome}:\n`;
     const detail = message.text.startsWith(prefix)
       ? message.text.slice(prefix.length)
       : message.text;

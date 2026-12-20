@@ -106,7 +106,9 @@ function buildBackgroundSections(
       const description = task.description?.trim();
       const describedApart = !!description && description !== command?.trim();
       const executionId =
-        task.kind === "background_task" ? codemodeExecutionId(task.taskId) : undefined;
+        task.kind === "background_task"
+          ? codemodeExecutionId(task.taskId, task.itemId ?? item?.id)
+          : undefined;
       const script =
         item?.type === "dynamic_tool" && (codemodeScript(item) || codemodeScriptPreview(item))
           ? { itemId: item.id, item }

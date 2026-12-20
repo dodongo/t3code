@@ -271,7 +271,9 @@ function backgroundWorkNowItem(
   const work = input.tasks.map((pending) => {
     const item = backgroundWorkTurnItem(pending, input.turnItems);
     const executionId =
-      pending.kind === "background_task" ? codemodeExecutionId(pending.taskId) : undefined;
+      pending.kind === "background_task"
+        ? codemodeExecutionId(pending.taskId, pending.itemId ?? item?.id)
+        : undefined;
     const preview =
       pending.kind !== "background_task"
         ? undefined

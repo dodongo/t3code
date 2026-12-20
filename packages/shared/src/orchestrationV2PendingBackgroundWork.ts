@@ -6,8 +6,10 @@ import type {
   OrchestrationV2TurnItem,
   ThreadId,
   ThreadPullRequestLink,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
+import * as Hash from "effect/Hash";
 import * as Predicate from "effect/Predicate";
 
 import {
@@ -217,12 +219,15 @@ function isPersistentDynamicToolInput(input: unknown): boolean {
   return Reflect.get(input, "persistent") === true;
 }
 
+function isCodemodeCall(item: PendingBackgroundWorkTurnItem): boolean {
+  return (
+    item.type === "dynamic_tool" &&
+    /^(?:mcp__codemode(?:__|\.)|codemode[./])?codemode$/u.test(item.toolName ?? "")
+  );
+}
+
 export function codemodeTaskId(item: PendingBackgroundWorkTurnItem): string | undefined {
-  if (
-    item.type !== "dynamic_tool" ||
-    !/^(?:mcp__codemode__|codemode[./])?codemode$/u.test(item.toolName ?? "")
-  )
-    return undefined;
+  if (!isCodemodeCall(item)) return undefined;
   const output = item.output;
   let taskId: unknown;
   if (item.outputOmitted && Predicate.isObject(output)) {
@@ -238,9 +243,18 @@ export function codemodeTaskId(item: PendingBackgroundWorkTurnItem): string | un
   return typeof taskId === "string" && CODEMODE_TASK_ID.test(taskId) ? taskId : undefined;
 }
 
-export function codemodeExecutionId(taskId: string | undefined): string | undefined {
+/** Display only. Correlate results by the complete task ID and issuing run. */
+export function codemodeOriginId(itemId: string): string {
+  return `ex${(Hash.string(itemId) >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function codemodeExecutionId(
+  taskId: string | undefined,
+  itemId?: string,
+): string | undefined {
   const prefix = CODEMODE_TASK_ID.exec(taskId ?? "")?.[1];
-  return prefix ? `ex${prefix}` : undefined;
+  if (!prefix) return undefined;
+  return itemId ? codemodeOriginId(itemId) : `ex${prefix}`;
 }
 
 export function codemodeTaskLabel(executionId: string): string {
@@ -250,21 +264,103 @@ export function codemodeTaskLabel(executionId: string): string {
 export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notification" }>) {
   if (!isCodemodeResultNotification(item)) return undefined;
   const taskId = item.id.slice(item.id.lastIndexOf("%3A") + 3);
-  const executionId = codemodeExecutionId(taskId);
+  const fallback = codemodeExecutionId(taskId);
+  if (!fallback) return undefined;
+  const executionId =
+    item.summary === `Codemode ${taskId} ${item.outcome}`
+      ? fallback
+      : /^Codemode task (ex[0-9a-f]{8}) /u.exec(item.summary)?.[1];
   if (!executionId) return undefined;
   const summary = `${codemodeTaskLabel(executionId)} ${item.outcome}`;
-  return item.summary === `Codemode ${taskId} ${item.outcome}` || item.summary === summary
-    ? { executionId, summary }
-    : undefined;
+  if (
+    item.summary !== `Codemode ${taskId} ${item.outcome}` &&
+    item.summary !== summary &&
+    !item.summary.startsWith(`${summary}: `)
+  )
+    return undefined;
+  return {
+    taskId,
+    executionId,
+    summary: item.summary.startsWith(`${summary}: `) ? item.summary : summary,
+  };
 }
 
-export function codemodeCallLabel(item: PendingBackgroundWorkTurnItem): string | undefined {
+export function codemodeOperation(item: PendingBackgroundWorkTurnItem): string | undefined {
+  const input = item.input;
+  if (!Predicate.isObject(input)) return undefined;
+  if (typeof input.toolSummary === "string" && input.toolSummary.trim()) {
+    return input.toolSummary.trim().replace(/\s+/gu, " ").slice(0, 80);
+  }
+  const code = codemodeScript(item);
+  const tool = code && /\btools\.(\w+)\s*\(/u.exec(code.slice(0, 2048))?.[1];
+  switch (tool) {
+    case "bash":
+      return "Run command";
+    case "read":
+      return "Read file";
+    case "write":
+      return "Write file";
+    case "edit":
+      return "Edit file";
+    case "session_notes":
+      return "Update session notes";
+    default:
+      return tool?.startsWith("mcp__")
+        ? tool.split("__").at(-1)?.replaceAll("_", " ").slice(0, 80)
+        : undefined;
+  }
+}
+
+export function codemodeCallLabel(
+  item: PendingBackgroundWorkTurnItem,
+  outcome?: string,
+): string | undefined {
   const nativeId = item.nativeItemRef?.nativeId;
-  const taskId = nativeId?.startsWith("dotfiles-background:")
-    ? nativeId.slice("dotfiles-background:".length)
-    : codemodeTaskId(item);
-  const executionId = codemodeExecutionId(taskId);
-  return executionId ? codemodeTaskLabel(executionId) : undefined;
+  if (nativeId?.startsWith("dotfiles-background:")) {
+    const executionId = codemodeExecutionId(nativeId.slice("dotfiles-background:".length));
+    return executionId ? codemodeTaskLabel(executionId) : undefined;
+  }
+  if (!isCodemodeCall(item)) return undefined;
+  const status =
+    outcome ??
+    (item.status === "completed" && codemodeTaskId(item)
+      ? "running in background"
+      : isOrchestrationV2WorkActive(item.status) || item.status === "idle"
+        ? "started"
+        : item.status);
+  const description = codemodeOperation(item);
+  return `${codemodeTaskLabel(codemodeOriginId(item.id))} ${status}${description ? `: ${description}` : ""}`;
+}
+
+type CodemodeLink = { readonly originId: TurnItemId; readonly label: string };
+
+/** Pair only loaded calls and results, independent of page or event arrival order. */
+export function codemodeTaskLinks(
+  items: Iterable<OrchestrationV2TurnItem>,
+): ReadonlyMap<string, CodemodeLink> {
+  const origins = new Map<string, OrchestrationV2TurnItem>();
+  const results: Array<Extract<OrchestrationV2TurnItem, { type: "notification" }>> = [];
+  for (const item of items) {
+    if (item.type === "dynamic_tool" && item.status === "completed") {
+      const taskId = codemodeTaskId(item);
+      if (taskId) origins.set(taskId, item);
+    } else if (item.type === "notification" && isCodemodeResultNotification(item)) {
+      results.push(item);
+    }
+  }
+  const links = new Map<string, CodemodeLink>();
+  for (const result of results) {
+    const task = codemodeResultLabel(result);
+    const origin = task && origins.get(task.taskId);
+    if (!origin || origin.runId !== result.sourceRunId || origin.threadId !== result.threadId)
+      continue;
+    const label = codemodeCallLabel(origin, result.outcome);
+    if (!label) continue;
+    const link = { originId: origin.id, label };
+    links.set(origin.id, link);
+    links.set(result.id, link);
+  }
+  return links;
 }
 
 const CODE_PREVIEW_LENGTH = 100;
@@ -289,7 +385,7 @@ export function codemodeScriptPreview(item: PendingBackgroundWorkTurnItem): stri
       Predicate.isObject(input) &&
       input.truncated === true &&
       typeof input.summary === "string" &&
-      (codemodeTaskId(item) ||
+      (isCodemodeCall(item) ||
         item.nativeItemRef?.nativeId?.startsWith("dotfiles-background:codemode-"))
       ? input.summary
       : undefined;

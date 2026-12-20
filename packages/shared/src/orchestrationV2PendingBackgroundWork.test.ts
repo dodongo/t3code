@@ -3,6 +3,7 @@ import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   codemodeCallLabel,
+  codemodeOriginId,
   codemodeTaskId,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
@@ -21,7 +22,29 @@ it("recognizes only validated handoffs and explicit proxy references", () => {
     outputOmitted: true,
   } as const;
   expect(codemodeTaskId({ ...call, output: { codemodeTaskId: taskId + "-more" } })).toBeUndefined();
-  expect(codemodeCallLabel({ ...call, nativeItemRef: { nativeId: taskId } })).toBeUndefined();
+  expect(codemodeCallLabel({ ...call, nativeItemRef: { nativeId: taskId } })).toBe(
+    "Codemode task ex3c6f27a7 completed",
+  );
+  expect(codemodeOriginId("call")).toBe("ex3c6f27a7");
+  expect(codemodeOriginId("other")).not.toBe(codemodeOriginId("call"));
+  for (const status of [
+    "pending",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "interrupted",
+    "cancelled",
+  ] as const) {
+    const label = codemodeCallLabel({
+      ...call,
+      status,
+      input: { code: 'await tools.bash({ command: "private" })' },
+    });
+    const state = ["pending", "running", "waiting"].includes(status) ? "started" : status;
+    expect(label).toBe(`Codemode task ex3c6f27a7 ${state}: Run command`);
+  }
+  expect(codemodeCallLabel({ ...call, toolName: "other" })).toBeUndefined();
   expect(
     codemodeCallLabel({ ...call, nativeItemRef: { nativeId: `dotfiles-background:${taskId}` } }),
   ).toBe("Codemode task ex1234abcd");

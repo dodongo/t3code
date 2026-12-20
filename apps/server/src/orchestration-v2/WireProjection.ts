@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import {
   codemodeCallLabel,
+  codemodeOperation,
   codemodeResultLabel,
   codemodeScript,
   codemodeScriptPreview,
@@ -527,7 +528,12 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       let input = item.input;
       if (!script || script.length <= MAX_DYNAMIC_VALUE_BYTES) input = summarizeDynamicValue(input);
       if (script && (script.length > MAX_DYNAMIC_VALUE_BYTES || input !== item.input)) {
-        input = { truncated: true, summary: codemodeScriptPreview(item) ?? "Codemode" };
+        const toolSummary = codemodeOperation(item);
+        input = {
+          truncated: true,
+          summary: codemodeScriptPreview(item) ?? "Codemode",
+          ...(toolSummary ? { toolSummary } : {}),
+        };
       }
       return {
         ...projected,
