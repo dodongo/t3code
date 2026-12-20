@@ -272,7 +272,7 @@ export function preAggregateFileRecords(
       }
       previous = entry;
     }
-    accumulateRecord(entry.bucket, record, options);
+    accumulateRecord(entry.bucket, record, input.model, options);
     if (record.sessionId.length > 0) entry.bucket.sessions.add(record.sessionId);
   }
   const result: PreAggregatedDayBucket[] = [];
@@ -305,13 +305,14 @@ export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) =
 function accumulateRecord(
   bucket: MutableBucket,
   record: UsageRecord,
+  originalModel: string,
   options: PreAggregateOptions,
 ): void {
   const priced = priceUsageWithCacheSavings(
     options.rates,
     record,
     options.priceOverrides,
-    options.defaultRate?.(record.provider, record.model),
+    options.defaultRate?.(record.provider, originalModel),
   );
 
   const totals = bucket.totals;
@@ -435,6 +436,7 @@ function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
 
 interface Contribution {
   record: UsageRecord;
+  readonly originalModel: string;
   /** Null when the first copy fell outside the window. */
   readonly bucket: MutableBucket | null;
 }
@@ -491,13 +493,14 @@ export class UsageAggregator {
     }
 
     const bucket = this.#placeInWindow(record, sourcePath ?? "");
-    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
+    if (record.dedupeKey !== null)
+      this.#seen.set(record.dedupeKey, { record, bucket, originalModel: input.model });
     if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
     }
     // Keyed usage is counted in finish(), once all its copies are merged.
-    if (record.dedupeKey === null) this.#accumulate(bucket, record);
+    if (record.dedupeKey === null) accumulateRecord(bucket, record, input.model, this.#options);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
@@ -568,10 +571,6 @@ export class UsageAggregator {
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
-  #accumulate(bucket: MutableBucket, record: UsageRecord): void {
-    accumulateRecord(bucket, record, this.#options);
-  }
-
   // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
   #mapModel(record: UsageRecord): UsageRecord {
     const model = this.#options.modelAliases?.get(record.model);
@@ -630,8 +629,8 @@ export class UsageAggregator {
   }
 
   finish(): AggregateResult {
-    for (const { record, bucket } of this.#seen.values()) {
-      if (bucket !== null) this.#accumulate(bucket, record);
+    for (const { record, bucket, originalModel } of this.#seen.values()) {
+      if (bucket !== null) accumulateRecord(bucket, record, originalModel, this.#options);
     }
     this.#seen.clear();
     const buckets: UsageBucket[] = [];

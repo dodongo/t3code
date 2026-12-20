@@ -19,6 +19,12 @@ it.effect("prices local Pi requests without masking remote usage or explicit cha
       priceOverrides: createOverrideRateTable({
         "local-model/custom": { inputCostPerMillionTokens: 3, outputCostPerMillionTokens: 4 },
       }),
+      modelAliases: new Map([
+        ["hosted/mapped", "local-model/new"],
+        ["local-model/mapped", "hosted/known"],
+        ["local-model/manual", "local-model/custom"],
+      ]),
+      rateModel: (_provider: string, model: string) => model.slice(model.indexOf("/") + 1),
       defaultRate,
     };
     const timestamp = "2026-08-01T10:00:00Z";
@@ -30,6 +36,9 @@ it.effect("prices local Pi requests without masking remote usage or explicit cha
       ["local-model", "custom", 0, 7, 0],
       ["local-model", "known", 8, 8, 0],
       ["hosted", "known", 0, 3, 0],
+      ["hosted", "mapped", 0, 0, 1],
+      ["local-model", "mapped", 0, 0, 0],
+      ["local-model", "manual", 0, 7, 0],
       ["hosted", "engine-local/new", 0, 0, 1],
       ["local-model-cloud", "unknown", 0, 0, 1],
     ] as const) {
@@ -51,10 +60,11 @@ it.effect("prices local Pi requests without masking remote usage or explicit cha
         untilTimeMs: sinceTimeMs + 3_600_000,
       });
       for (const record of records) hourly.add(record);
+      const original = `${provider}/${model}`;
       for (const result of [hourly.finish(), preAggregateFileRecords(records, options)]) {
         expect(result.buckets).toMatchObject([
           {
-            model: `${provider}/${model}`,
+            model: options.modelAliases.get(original) ?? original,
             records: 1,
             totals: { outputTokens: 1_000_000 },
             costUsd: expected,

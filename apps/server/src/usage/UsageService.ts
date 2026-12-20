@@ -1097,7 +1097,7 @@ export const make = Effect.gen(function* () {
   ]);
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
-    defaultRateEnabled: defaultRate !== undefined,
+    defaultRateVersion: defaultRate === undefined ? undefined : 1,
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
     usagePriceOverrides: settings.usagePriceOverrides,
     usageModelAliases: settings.usageModelAliases,
@@ -2174,7 +2174,8 @@ export const make = Effect.gen(function* () {
     ) => {
       const alias = modelAliases.get(rawModel);
       const model = alias ?? rawModel;
-      if (priceOverrides.has(model.trim()) || defaultRate?.(provider, model) !== undefined) return;
+      if (priceOverrides.has(model.trim()) || defaultRate?.(provider, rawModel) !== undefined)
+        return;
       rateModels.add(alias === undefined ? (rateModel ?? model) : model);
     };
     for (const files of filesByDir) {

@@ -1157,7 +1157,7 @@ describe("UsageService", () => {
         assert.strictEqual((yield* original.readSummary(WINDOW)).buckets[0]?.unpricedRecords, 1);
         yield* original.awaitPersisted;
         const restarted = yield* UsageService.make.pipe(Effect.provide(LocalUsage.layer));
-        const summary = yield* restarted.readSummary(WINDOW);
+        const summary = yield* restarted.readSummary({ ...WINDOW, provisional: true });
         assert.strictEqual(summary.buckets[0]?.unpricedRecords, 0);
         assert.strictEqual(summary.buckets[0]?.costUsd, 0);
         assert.strictEqual(summary.buckets[0]?.totals.uncachedInputTokens, 12);
