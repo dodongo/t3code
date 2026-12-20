@@ -670,6 +670,7 @@ describe("MessagesTimeline work rows", () => {
             type: "dynamic_tool",
             toolName: "codemode.codemode",
             input: { code: "return 1" },
+            outputOmitted: true,
             output: index === 45 ? { codemodeTaskId: taskId } : { taskId },
           }) satisfies OrchestrationV2TurnItem,
       );
