@@ -27,6 +27,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
 import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
@@ -80,54 +81,97 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
-  it.each(["completed", "failed"] as const)(
-    "projects the same Codemode ID for a %s result on stable mobile",
-    (outcome) => {
-      const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
-      const item = {
-        ...base,
-        id: TurnItemId.make(`turn-item:message:codemode%3Asession%3A${taskId}`),
-        type: "notification",
-        source: { kind: "background_task" },
-        sourceRunId: RunId.make("run"),
-        outcome,
-        summary: `Codemode ${taskId} ${outcome}`,
-        detail: "worker output",
-      } satisfies OrchestrationV2TurnItem;
-      const summary = `Codemode task ex7a84f201 ${outcome}`;
-      const { detail: _detail, ...stored } = item;
-      for (const notice of [stored, { ...stored, summary: "Codemode: 3 results (1 failed)" }]) {
-        const row = projectTurnItemForWire(notice);
-        expect(row).toEqual({
-          ...notice,
-          summary: notice === stored ? summary : notice.summary,
-          detailTruncated: true,
+  it.effect.each(["completed", "failed"] as const)(
+    "offers a %s Codemode result only to its owner on stable mobile",
+    (outcome) =>
+      Effect.gen(function* () {
+        const tasks = yield* makeCodemodeTasks;
+        const taskId = "codemode-7a84f201-487a-4bed-81cb-25df98d45c30";
+        const item = {
+          ...base,
+          id: TurnItemId.make(`turn-item:message:codemode%3Asession%3A${taskId}`),
+          type: "notification",
+          source: { kind: "background_task" },
+          sourceRunId: RunId.make("run"),
+          outcome,
+          summary: `Codemode ${taskId} ${outcome}`,
+          detail: "worker output",
+        } satisfies OrchestrationV2TurnItem;
+        const summary = `Codemode task ex7a84f201 ${outcome}`;
+        const { detail: _detail, ...stored } = item;
+        const batch = "Codemode: 3 results (1 failed)";
+        for (const [notice, label] of [
+          [stored, summary],
+          [{ ...stored, summary: batch }, batch],
+        ] as const) {
+          const row = projectTurnItemForWire(notice);
+          expect(row).toEqual({ ...notice, summary: label });
+          expect(projectTurnItemForWire(row, { compactItemBodies: true })).toEqual(row);
+          const shared = projectThreadProjectionForWire({
+            ...idleThreadProjection(liveThreadShell(item.threadId)),
+            turnItems: [row],
+            visibleTurnItems: [
+              {
+                position: 0,
+                visibility: "local",
+                sourceThreadId: item.threadId,
+                sourceItemId: item.id,
+                item: row,
+              },
+            ],
+          });
+          const event = projectDomainEventForWire({
+            id: EventId.make("result"),
+            type: "turn-item.updated",
+            threadId: item.threadId,
+            occurredAt: item.updatedAt,
+            payload: notice,
+          });
+          const expected = { id: item.id, summary: label, detailTruncated: true };
+          const owner = (record: OrchestrationV2ThreadStreamItem) =>
+            decodeMobileStreamItem(encodeStreamItem(tasks.withStreamResultHints(record)));
+          expect(
+            owner({ kind: "snapshot", snapshotSequence: 1, projection: shared }),
+          ).toMatchObject({
+            projection: { turnItems: [expected], visibleTurnItems: [{ item: expected }] },
+          });
+          expect(owner({ kind: "event", sequence: 1, event })).toMatchObject({
+            event: { payload: expected },
+          });
+          expect(
+            decodeMobileHistory(
+              encodeHistory({
+                snapshotSequence: 1,
+                items: shared.visibleTurnItems.map(tasks.withRowResultHint),
+                nextCursor: null,
+                hasMoreHistory: false,
+              }),
+            ),
+          ).toMatchObject({ items: [{ item: expected }] });
+          expect(shared.visibleTurnItems[0]!.item).toEqual(row);
+          expect(event).toMatchObject({ payload: row });
+          expect(JSON.stringify([shared, event])).not.toContain("detailTruncated");
+        }
+        const projected = projectTurnItemForWire(item);
+        expect(projected).toEqual({ ...item, summary });
+        const large = projectTurnItemForDetail({ ...item, detail: "🔵".repeat(70_000) });
+        expect(large.type).toBe("notification");
+        if (large.type === "notification") {
+          expect(large.detail).toMatch(/^🔵+\n… output truncated for transport$/u);
+          expect(Buffer.byteLength(large.detail!)).toBeLessThanOrEqual(256 * 1024);
+        }
+        expect(projectTurnItemForWire(projected)).toEqual(projected);
+        expect(projectTurnItemForDetail(item)).toEqual(projected);
+        expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
+          item: { summary, detail: item.detail },
         });
-        expect(projectTurnItemForWire(row, { compactItemBodies: true })).toEqual(row);
-        expect(decodeMobileDetail(encodeDetail({ item: row }))).toMatchObject({
-          item: { id: item.id, detailTruncated: true },
-        });
-      }
-      const projected = projectTurnItemForWire(item);
-      expect(projected).toEqual({ ...item, summary });
-      const large = projectTurnItemForDetail({ ...item, detail: "🔵".repeat(70_000) });
-      expect(large.type).toBe("notification");
-      if (large.type === "notification") {
-        expect(large.detail).toMatch(/^🔵+\n… output truncated for transport$/u);
-        expect(Buffer.byteLength(large.detail!)).toBeLessThanOrEqual(256 * 1024);
-      }
-      expect(projectTurnItemForWire(projected)).toEqual(projected);
-      expect(projectTurnItemForDetail(item)).toEqual(projected);
-      expect(decodeMobileDetail(encodeDetail({ item: projected }))).toMatchObject({
-        item: { summary, detail: item.detail },
-      });
-      for (const other of [
-        { ...item, summary: "Codemode: 3 results (1 failed)" },
-        { ...item, summary: `${item.summary} with notes` },
-        { ...item, id: TurnItemId.make("other") },
-      ])
-        expect(projectTurnItemForWire(other)).toBe(other);
-    },
+        for (const other of [
+          { ...item, summary: "Codemode: 3 results (1 failed)" },
+          { ...item, summary: `${item.summary} with notes` },
+          { ...item, id: TurnItemId.make("other") },
+        ])
+          expect(projectTurnItemForWire(other)).toBe(other);
+      }),
   );
 
   it("keeps only the matching Codemode task ID and a script preview for large handoffs", () => {

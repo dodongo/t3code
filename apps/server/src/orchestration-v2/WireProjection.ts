@@ -547,13 +547,6 @@ export function projectTurnItemForWire(
   options?: WireProjectionOptions,
 ): OrchestrationV2TurnItem {
   const projected = projectTurnItemForWireBase(item);
-  if (
-    projected.type === "notification" &&
-    projected.detail === undefined &&
-    !projected.detailTruncated &&
-    isCodemodeResultNotification(projected)
-  )
-    return { ...projected, detailTruncated: true };
   return options?.compactItemBodies === true ? compactTurnItemBodyForWire(projected) : projected;
 }
 

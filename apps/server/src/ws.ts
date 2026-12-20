@@ -2988,6 +2988,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
+    const tasks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.codemodeTasks;
     // Rows the shell can omit, read with the same snapshot sequence the shell uses.
     const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
       function* (
@@ -3115,6 +3116,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
                     }),
                   )
             ).pipe(
+              Effect.map((projection) => tasks?.withResultHints(projection) ?? projection),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2GetThreadProjectionError({
@@ -3134,6 +3136,9 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadViewers.view(input.threadId)),
             Effect.andThen(subscribeOrchestrationV2Thread(input, providers.preloadAdapter)),
+            Effect.map((stream) =>
+              tasks ? Stream.map(stream, tasks.withStreamResultHints) : stream,
+            ),
           ),
         ),
       [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -3848,10 +3853,13 @@ const layerWsRpc = (
                               Effect.ignore,
                             ),
                     ),
-                    Effect.map((result) => ({
-                      ...result,
-                      projection: projectThreadProjectionForWire(result.projection),
-                    })),
+                    Effect.map((result) => {
+                      const projection = projectThreadProjectionForWire(result.projection);
+                      return {
+                        ...result,
+                        projection: hooks?.codemodeTasks?.withResultHints(projection) ?? projection,
+                      };
+                    }),
                     Effect.catchTags({
                       AttachmentClaimError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({

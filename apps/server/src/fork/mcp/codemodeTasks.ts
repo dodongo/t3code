@@ -5,9 +5,11 @@ import {
   type OrchestrationV2GetTurnItemInput,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type TurnItemId,
@@ -505,6 +507,41 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     if (end > "codemode:".length && isTaskId(id.slice(end + 1)))
       return id.slice("codemode:".length, end);
   };
+  const hinted = new WeakMap<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
+  const withResultHint = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+    if (
+      item.type !== "notification" ||
+      item.detail !== undefined ||
+      item.detailTruncated ||
+      !isCodemodeResultNotification(item)
+    )
+      return item;
+    const existing = hinted.get(item);
+    if (existing !== undefined) return existing;
+    const result = { ...item, detailTruncated: true as const };
+    hinted.set(item, result);
+    return result;
+  };
+  const withRowResultHint = (row: OrchestrationV2ProjectedTurnItem) => {
+    const item = withResultHint(row.item);
+    return item === row.item ? row : { ...row, item };
+  };
+  const withResultHints = (projection: OrchestrationV2ThreadProjection) => ({
+    ...projection,
+    turnItems: projection.turnItems.map(withResultHint),
+    visibleTurnItems: projection.visibleTurnItems.map(withRowResultHint),
+  });
+  const withStreamResultHints = (
+    record: OrchestrationV2ThreadStreamItem,
+  ): OrchestrationV2ThreadStreamItem => {
+    if (record.kind === "snapshot")
+      return { ...record, projection: withResultHints(record.projection) };
+    if (record.kind !== "event" || record.event.type !== "turn-item.updated") return record;
+    const payload = withResultHint(record.event.payload);
+    return payload === record.event.payload
+      ? record
+      : { ...record, event: { ...record.event, payload } };
+  };
   const resultMessageId = Option.liftThrowable((itemId: TurnItemId) => {
     const messageId = MessageId.make(decodeURIComponent(itemId.slice("turn-item:message:".length)));
     return derive.userTurnItem({ messageId }) === itemId ? messageId : undefined;
@@ -652,6 +689,9 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     bind,
     resultSession,
     withResultDetail,
+    withResultHints,
+    withStreamResultHints,
+    withRowResultHint,
     unreadResults,
     resultQueuePosition,
     batchQueuedResults,
