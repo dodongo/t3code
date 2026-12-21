@@ -195,7 +195,9 @@ export function makeProfileRoutes(
       (bedrock.providerInstanceId ?? settings.delegation.providerByVendor.openai) === "pi" &&
       bedrock.options?.thinking === "high";
     const attempts = [primary];
-    if (!pinned) {
+    const evidenceRequirement =
+      "Functional review requires GPT-6.1 Terra High on Codex Stack, then Bedrock.";
+    if (!pinned && (!evidence || terraBackup)) {
       for (const candidate of profile.fallbacks ?? []) {
         attempts.push(resolveProfile({ ...context, profile: candidate }));
       }
@@ -243,14 +245,8 @@ export function makeProfileRoutes(
             );
           }
           const { slug } = candidate;
-          if (
-            evidence &&
-            ((index > 0 && !terraBackup) || !isEvidenceModel(candidate.modelSelection, index))
-          ) {
-            return yield* failure(
-              "model_unavailable",
-              "Functional review requires GPT-6.1 Terra High on Codex Stack, then Bedrock.",
-            );
+          if (evidence && !isEvidenceModel(candidate.modelSelection, index)) {
+            return yield* failure("model_unavailable", evidenceRequirement);
           }
           if (
             profile.excludedModels?.some(
@@ -355,6 +351,8 @@ export function makeProfileRoutes(
       first ??= error;
       if (!reasons.includes(error.message)) reasons.push(error.message);
     }
+    if (evidence && !terraBackup && !reasons.includes(evidenceRequirement))
+      reasons.push(evidenceRequirement);
     return yield* failure(first?.code ?? "provider_unavailable", reasons.join(" "));
   });
   return { currentMain, resolvePreferences };

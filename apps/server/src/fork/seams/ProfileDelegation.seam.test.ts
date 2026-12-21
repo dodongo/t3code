@@ -1415,7 +1415,23 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     }),
   );
 
-  it.effect.each(["stack", "bedrock", "uncertain"] as const)(
+  it.effect("delegateTask: skips stale FT fallbacks before scheduling retries", () =>
+    Effect.gen(function* () {
+      const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+        profileName: "ft-reviewer",
+        profile: { ...ftProfile, fallbacks: [bedrockTerra, opusRoute] },
+        refuse: () => undefined,
+      });
+      const task = yield* service.delegateTask(scope, { ...startRequest, profile: "ft-reviewer" });
+      yield* worker.drain();
+      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+      assert.lengthOf(opened, 1);
+      assert.lengthOf(prompted, 1);
+      assert.isNull(child.runs[0]?.profileLaunch ?? null);
+    }),
+  );
+
+  it.effect.each(["stack", "bedrock", "open", "prepare", "uncertain"] as const)(
     "delegateTask: allows one FT prompt in Stack, Bedrock order (%s)",
     (stage) =>
       Effect.gen(function* () {
@@ -1451,7 +1467,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.deepEqual(opened, order.slice(0, preference + 1));
         assert.deepEqual(
           prompted.map(({ modelSelection }) => modelSelection),
-          stage === "uncertain" ? [] : order.slice(preference, preference + 1),
+          stage === "stack" || stage === "bedrock" ? order.slice(preference, preference + 1) : [],
         );
         assert.equal(child.runs[0]?.profileLaunch?.preference, preference);
         assert.isFalse(child.turnItems.some((item) => item.type === "error"));
