@@ -1,4 +1,7 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { openExternalMcpTools } from "./ExternalMcpToolProvider.ts";
@@ -13,15 +16,23 @@ const contracts = {
 const fixture = `
 const lines = require("node:readline").createInterface({ input: process.stdin });
 let calls = 0;
-lines.on("line", line => {
+lines.on("line", async line => {
   const { method, params, id } = JSON.parse(line);
   const send = result => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
   if (method === "initialize") send({ protocolVersion: params.protocolVersion, capabilities: {tools:{}}, serverInfo:{name:"test",version:"1"} });
   if (method === "tools/list") {
     const tool = name => ({ name, inputSchema: {type:"object"} });
-    send(params.cursor ? {tools:[tool("second")]} : {tools:[tool("first"),tool("hidden")], nextCursor:"2"});
+    send(params.cursor ? {tools:[tool("second")]} : {tools:[tool("first"),tool("hidden"),tool("codemode")], nextCursor:"2"});
   }
   if (method === "tools/call") {
+    if (params.name === "codemode") {
+      const code = params.arguments.code;
+      const tokens = JSON.parse(code.split("@options: ")[1]?.split("\\n")[0] ?? "{}").max_output_tokens ?? 4000;
+      const tools = { mcp__test__echo: ({key}) => key, mcp__test__read: ({key}) => ({key, text:"x".repeat(17000), image:{type:"image", mimeType:"image/png",data:"AQID"}}) };
+      const value = await require("node:vm").runInNewContext("(async () => {"+code+"})()", {tools, describeTool: name => name});
+      const text = value.includes('"type":"image"') ? "[image]" : value.slice(0, tokens * 4);
+      return send({content:[{type:"text",text}]});
+    }
     calls++;
     const key = params.arguments.key;
     if (key === "text") return send({content:[{type:"text",text:"one"},{type:"text",text:"two"}]});
@@ -41,6 +52,7 @@ it.effect("keeps the working binding on failure and swaps only to an advertised 
     const provider = yield* Effect.scoped(
       Effect.gen(function* () {
         const tools = yield* openExternalMcpTools(contracts, source);
+        const read = tools.bind("read");
         expect(yield* tools.discover).toEqual([
           {
             capability: "read",
@@ -49,20 +61,20 @@ it.effect("keeps the working binding on failure and swaps only to an advertised 
           },
         ]);
         const extra = { key: "ok", forbidden: true };
-        expect((yield* Effect.flip(tools.call("read", extra))).stage).toBe("input");
+        expect((yield* Effect.flip(read(extra))).stage).toBe("input");
         const missing = yield* Effect.flip(
           tools.replace({ ...source, tools: { read: "missing" } }),
         );
         expect(missing.stage).toBe("binding");
-        expect((yield* tools.call("read", { key: "ok" })).value).toBe("first:1");
+        expect((yield* read({ key: "ok" })).value).toBe("first:1");
         yield* tools.replace({ ...source, tools: { read: "second" } });
-        expect((yield* tools.call("read", { key: "ok" })).value).toBe("second:1");
-        expect((yield* Effect.flip(tools.call("read", { key: "error" }))).stage).toBe("tool");
-        expect((yield* Effect.flip(tools.call("read", { key: "invalid" }))).stage).toBe("output");
+        expect((yield* read({ key: "ok" })).value).toBe("second:1");
+        expect((yield* Effect.flip(read({ key: "error" }))).stage).toBe("tool");
+        expect((yield* Effect.flip(read({ key: "invalid" }))).stage).toBe("output");
         return tools;
       }),
     );
-    expect((yield* Effect.flip(provider.call("read", { key: "ok" }))).stage).toBe("call");
+    expect((yield* Effect.flip(provider.bind("read")({ key: "ok" }))).stage).toBe("closed");
     expect(
       (yield* Effect.flip(provider.replace({ ...source, command: "/missing-mcp" }))).stage,
     ).toBe("closed");
@@ -75,6 +87,95 @@ it.effect("returns the same plain text as a nested Codemode tool", () =>
       { read: { input: contracts.read.input, output: Schema.String } },
       source,
     );
-    expect(yield* provider.call("read", { key: "text" })).toBe("one\ntwo");
+    expect(yield* provider.bind("read")({ key: "text" })).toBe("one\ntwo");
+  }),
+);
+
+it.effect("keeps large results and nested images intact through Codemode rendering", () =>
+  Effect.gen(function* () {
+    const connect = Client.prototype.connect;
+    const spy = vi.spyOn(Client.prototype, "connect").mockImplementationOnce(function (
+      this: Client,
+      _,
+      options,
+    ) {
+      return connect.call(
+        this,
+        new StdioClientTransport({ command: source.command, args: [...source.args] }),
+        options,
+      );
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+    const provider = yield* openExternalMcpTools(
+      {
+        read: { input: contracts.read.input, output: Schema.Json },
+        echo: { input: contracts.read.input, output: Schema.String },
+      },
+      { kind: "codemode", tools: { read: "mcp__test__read", echo: "mcp__test__echo" } },
+    );
+    const echo = provider.bind("echo");
+    expect(yield* echo({ key: "hello" })).toBe("hello");
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(yield* provider.bind("read")({ key: '"\\\n' })).toEqual({
+      key: '"\\\n',
+      text: "x".repeat(17000),
+      image: { type: "image", mimeType: "image/png", data: "AQID" },
+    });
+  }),
+);
+
+it.effect("keeps serving calls during replacement startup and shutdown", () =>
+  Effect.gen(function* () {
+    const provider = yield* openExternalMcpTools(contracts, source);
+    const starting = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const closing = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const connect = Client.prototype.connect;
+    const close = Client.prototype.close;
+    const opening = vi.spyOn(Client.prototype, "connect").mockImplementationOnce(async function (
+      this: Client,
+      transport,
+      options,
+    ) {
+      starting.resolve();
+      await ready.promise;
+      return connect.call(this, transport, options);
+    });
+    const ending = vi.spyOn(Client.prototype, "close").mockImplementationOnce(async function (
+      this: Client,
+    ) {
+      closing.resolve();
+      await closed.promise;
+      return close.call(this);
+    });
+    const calls = vi.spyOn(Client.prototype, "callTool");
+    try {
+      const swap = yield* Effect.forkChild(
+        provider.replace({ ...source, tools: { read: "second" } }),
+      );
+      yield* Effect.promise(() => starting.promise);
+      const before = yield* Effect.forkChild(provider.bind("read")({ key: "ok" }), {
+        startImmediately: true,
+      });
+      const duringStartup = calls.mock.calls.length;
+      ready.resolve();
+      yield* Effect.promise(() => closing.promise);
+      const after = yield* Effect.forkChild(provider.bind("read")({ key: "ok" }), {
+        startImmediately: true,
+      });
+      const duringShutdown = calls.mock.calls.length;
+      closed.resolve();
+      yield* Fiber.join(swap);
+      expect([duringStartup, duringShutdown]).toEqual([1, 2]);
+      expect(yield* Fiber.join(before)).toEqual({ value: "first:1" });
+      expect(yield* Fiber.join(after)).toEqual({ value: "second:1" });
+    } finally {
+      ready.resolve();
+      closed.resolve();
+      opening.mockRestore();
+      ending.mockRestore();
+      calls.mockRestore();
+    }
   }),
 );
