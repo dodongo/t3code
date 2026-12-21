@@ -3240,6 +3240,15 @@ it.effect.each([
 
         if (scenario !== "idle") {
           assert.strictEqual(yield* open, runtime);
+          const blocked = yield* manager
+            .open({
+              threadId,
+              providerSessionId,
+              modelSelection,
+              runtimePolicy: { ...runtimePolicy, mainOrchestrator: true },
+            })
+            .pipe(Effect.flip);
+          assert.equal(blocked._tag, "ProviderSessionOpenError");
           assert.equal((yield* Ref.get(state)).closeCount, 0);
         }
         if (scenario === "non-resumable") return;
@@ -3324,11 +3333,22 @@ it.effect.each([
           runtimePolicy: { ...runtimePolicy, instructions: "Coordinate", mainOrchestrator: true },
         });
         yield* Ref.set(pendingWork, true);
-        assert.strictEqual(yield* promote, coordinator);
+        const deferred = yield* Effect.flip(promote);
+        assert.equal(deferred._tag, "ProviderSessionOpenError");
+        assert.include(String(deferred.cause), "coordinator");
+        assert.strictEqual(yield* designated, coordinator);
         yield* Ref.set(pendingWork, false);
         const promoted = yield* promote;
         assert.notStrictEqual(promoted, coordinator);
         assert.strictEqual(yield* promote, promoted);
+        const resumed = yield* promoted.resumeThread({
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, instructions: "Coordinate", mainOrchestrator: true },
+        });
+        assert.equal(resumed.status, "idle");
+        assert.deepEqual(resumed.nativeThreadRef, providerThread.nativeThreadRef);
         assert.notStrictEqual(yield* designated, promoted);
         assert.equal((yield* Ref.get(state)).openCount, 6);
       }).pipe(

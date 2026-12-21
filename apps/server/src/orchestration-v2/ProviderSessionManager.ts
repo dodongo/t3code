@@ -4038,6 +4038,18 @@ export const layerWithOptions = (
               }
               if (existing !== undefined) {
                 yield* checkDriver(target, existing.runtime.driver);
+                if (
+                  !existing.supportsMultipleProviderThreads &&
+                  existing.openedWithConfiguration.mainOrchestrator !==
+                    input.runtimePolicy.mainOrchestrator
+                ) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause:
+                      "This session needs to reload its coordinator settings. Retry when background work finishes.",
+                  });
+                }
                 if (existing.deniedSkillsKey !== deniedSkillsKey) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,

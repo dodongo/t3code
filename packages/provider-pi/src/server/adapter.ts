@@ -530,10 +530,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const verifySessionPolicy = (
         policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
         target: string,
+        providerThreadId?: OrchestrationV2ProviderThread["id"],
       ) => {
         if (ProviderAdapter.terraOrchestratorWindow(policy) !== terraWindow) {
-          return protocolError(
-            "Pi needs to reload its coordinator settings. Retry when background work finishes",
+          const detail =
+            "Pi needs to reload its coordinator settings. Retry when background work finishes.";
+          if (providerThreadId === undefined) return protocolError(detail);
+          return Effect.fail(
+            new ProviderAdapter.ProviderAdapterThreadInUseError({
+              driver: PI_PROVIDER,
+              providerThreadId,
+              detail,
+              cause: "Coordinator designation changed while the native thread is still loaded.",
+            }),
           );
         }
         const names = new Set(policy.deniedSkills);
@@ -4266,7 +4275,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 
       const registerThread = Effect.fnUntraced(
         function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
-          yield* verifySessionPolicy(threadInput.runtimePolicy, "thread");
+          yield* verifySessionPolicy(
+            threadInput.runtimePolicy,
+            "thread",
+            threadInput.existingProviderThread?.id,
+          );
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -4745,14 +4758,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
             existingProviderThread: threadInput.providerThread,
           }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterResumeThreadError({
-                  driver: PI_PROVIDER,
-                  providerSessionId: input.providerSessionId,
-                  providerThreadId: threadInput.providerThread.id,
-                  cause,
-                }),
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderAdapterThreadInUseError"
+                ? cause
+                : new ProviderAdapter.ProviderAdapterResumeThreadError({
+                    driver: PI_PROVIDER,
+                    providerSessionId: input.providerSessionId,
+                    providerThreadId: threadInput.providerThread.id,
+                    cause,
+                  }),
             ),
           ),
         compactThread: (turnInput) =>

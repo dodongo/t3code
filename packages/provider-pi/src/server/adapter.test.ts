@@ -2025,7 +2025,10 @@ describe("PiAdapter", () => {
     (initialNativeThreadId) =>
       Effect.gen(function* () {
         const designated = { ...runtimePolicy, mainOrchestrator: true as const };
-        for (const policy of [designated, { ...designated, delegationProfile: "reviewer" }]) {
+        for (const [policy, expectedWindow] of [
+          [designated, "272000"],
+          [{ ...designated, delegationProfile: "reviewer" }, ""],
+        ] as const) {
           const fake = yield* makeFakePi;
           const adapter = yield* makeAdapter(fake);
           const runtime = yield* adapter.openSession({
@@ -2035,11 +2038,8 @@ describe("PiAdapter", () => {
             runtimePolicy: policy,
             ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
           });
-          assert.equal(
-            fake.lastSpawn().env.T3_PI_TERRA_WINDOW,
-            policy === designated ? "272000" : "",
-          );
-          if (policy === designated) {
+          assert.equal(fake.lastSpawn().env.T3_PI_TERRA_WINDOW, expectedWindow);
+          if (expectedWindow === "272000") {
             const error = yield* runtime
               .ensureThread({
                 threadId: THREAD_ID,
@@ -2049,6 +2049,18 @@ describe("PiAdapter", () => {
               .pipe(Effect.flip);
             assert.instanceOf(error.cause, ProviderAdapter.ProviderAdapterProtocolError);
             assert.include(String(error.cause), "coordinator");
+            const providerThread = yield* runtime.ensureThread({
+              threadId: THREAD_ID,
+              modelSelection: modelSelection("default"),
+              runtimePolicy: policy,
+            });
+            const blocked = yield* runtime
+              .resumeThread({ providerThread, runtimePolicy })
+              .pipe(Effect.flip);
+            assert.equal(blocked._tag, "ProviderAdapterThreadInUseError");
+            const resumed = yield* runtime.resumeThread({ providerThread, runtimePolicy: policy });
+            assert.deepEqual(resumed.nativeThreadRef, providerThread.nativeThreadRef);
+            assert.isFalse(fake.allRequests().some((request) => request.type === "switch_session"));
           }
         }
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
