@@ -184,17 +184,16 @@ export function makeProfileRoutes(
       last.model === "anthropic:claude-opus-5-5" && last.options?.thinking === "high";
     const useMain = !evidence && !endsWithOpus;
     const bedrock = profile.fallbacks?.[0];
-    const terraBackups =
+    const terraBackup =
       !pinned &&
       input.inherited === undefined &&
       profile.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
       profile.model === `openai:openai-codex/${terra}` &&
-      profile.options?.thinking === "max" &&
-      profile.fallbacks?.length === 2 &&
+      profile.options?.thinking === "high" &&
+      profile.fallbacks?.length === 1 &&
       bedrock?.model === `openai:${bedrockTerra}` &&
       (bedrock.providerInstanceId ?? settings.delegation.providerByVendor.openai) === "pi" &&
-      bedrock.options?.thinking === "max" &&
-      endsWithOpus;
+      bedrock.options?.thinking === "high";
     const attempts = [primary];
     if (!pinned) {
       for (const candidate of profile.fallbacks ?? []) {
@@ -246,11 +245,11 @@ export function makeProfileRoutes(
           const { slug } = candidate;
           if (
             evidence &&
-            ((index > 0 && !terraBackups) || !isEvidenceModel(candidate.modelSelection, index))
+            ((index > 0 && !terraBackup) || !isEvidenceModel(candidate.modelSelection, index))
           ) {
             return yield* failure(
               "model_unavailable",
-              "Functional review requires GPT-6.1 Terra Max on Codex Stack, then Bedrock, then Opus 5.5 High.",
+              "Functional review requires GPT-6.1 Terra High on Codex Stack, then Bedrock.",
             );
           }
           if (

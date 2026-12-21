@@ -20,22 +20,14 @@ export const isEvidenceModel = (
       (preference == null || preference === 0) &&
       model === terra &&
       effort?.id === "reasoningEffort" &&
-      effort.value === "max"
-    );
-  }
-  if (instanceId === "pi") {
-    return (
-      preference === 1 &&
-      model === bedrockTerra &&
-      effort?.id === "thinking" &&
-      effort.value === "max"
+      effort.value === "high"
     );
   }
   return (
-    instanceId === "claudeAgent" &&
-    preference === 2 &&
-    model === "claude-opus-5-5" &&
-    effort?.id === "effort" &&
+    instanceId === "pi" &&
+    preference === 1 &&
+    model === bedrockTerra &&
+    effort?.id === "thinking" &&
     effort.value === "high"
   );
 };
