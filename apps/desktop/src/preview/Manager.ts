@@ -2716,6 +2716,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         browserHost.attach(afterAttach.serverTab, {
           webContents: wc,
           debugger: control.debugger,
+          hostWindow: () => {
+            const embedder = wc.hostWebContents;
+            if (!embedder || embedder.isDestroyed()) return null;
+            const win = BrowserWindow.fromWebContents(embedder);
+            return win && !win.isDestroyed() && win.webContents === embedder
+              ? { win, windows: BrowserWindow.getAllWindows().length }
+              : null;
+          },
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
           flattenScreenshot: flattenScreenshotOntoWhite,

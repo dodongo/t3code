@@ -61,6 +61,7 @@ export interface DesktopBrowserTabKey {
 export interface DesktopBrowserTabDebugger {
   readonly webContents: Electron.WebContents;
   readonly debugger: Electron.Debugger;
+  readonly hostWindow?: () => { win: Electron.BrowserWindow; windows: number } | null;
   /** Runs after the server clears the tab's cookies, so state kept beside them goes too. */
   readonly cookiesCleared?: () => Promise<void>;
   /** Whether the person at this window is annotating the page, whose overlay is theirs alone. */
@@ -609,6 +610,45 @@ export const make = Effect.gen(function* () {
       received?: () => void,
       owner?: string,
     ) => {
+      if (method === "T3.getHostWindow") {
+        const live = () =>
+          tab.relay === relay &&
+          tabs.get(keyOf(tab.key)) === tab &&
+          !webContents.isDestroyed() &&
+          debuggee.isAttached() &&
+          (owner === undefined || !detachedOwners.has(owner));
+        const initial = sessionId === undefined && live() && tab.debuggee.hostWindow?.();
+        if (!initial) throw new Error("No live containing window for this preview session.");
+        const { targetInfo } = await debuggee.sendCommand("Target.getTargetInfo");
+        const targetId: unknown = targetInfo?.targetId;
+        const current = live() && tab.debuggee.hostWindow?.();
+        const { win } = initial;
+        if (!current || current.win !== win || win.isDestroyed()) {
+          throw new Error("The preview containing window changed during lookup.");
+        }
+        const window = Number(win.getMediaSourceId().split(":")[1]);
+        const creationTime = process.getCreationTime();
+        if (
+          !Number.isSafeInteger(window) ||
+          window <= 0 ||
+          typeof targetId !== "string" ||
+          !targetId.trim() ||
+          typeof creationTime !== "number" ||
+          !Number.isFinite(creationTime)
+        ) {
+          throw new Error("Invalid native window or preview target identity.");
+        }
+        return {
+          pid: process.pid,
+          exe: process.execPath,
+          started: Math.round(creationTime * 1000),
+          windows: current.windows,
+          window,
+          title: win.getTitle(),
+          bounds: win.getBounds(),
+          targetId,
+        };
+      }
       const navigation = tab.navigation;
       // A press can wait for host composition while the document or the requesting session
       // changes. Its release still belongs to the delivered press, so only presses check the page.
