@@ -681,6 +681,72 @@ it.effect("releases a slot at the per-thread limit after completion", () =>
   }).pipe(Effect.scoped, Effect.provide(stores)),
 );
 
+it.effect("keeps a running script when a queued message starts in the same session", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, messages, pending, post, provider, request, sink, update } =
+      yield* setup();
+    const response = yield* request(running);
+    if (response.body._tag !== "Stream") return yield* Effect.die("missing task lease");
+    const lease = yield* Stream.runDrain(response.body.stream.pipe(Stream.orDie)).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* sink.write({
+      events: [
+        {
+          ...update,
+          id: EventId.make("queued-start"),
+          payload: { ...provider, status: "not_loaded" },
+        },
+      ],
+    });
+    yield* TestClock.adjust(1);
+    expect(lease.pollUnsafe()).toBeUndefined();
+    expect(codemodeTasks.pendingForSession(ProviderSessionId.make("session-test"))).toBe(true);
+    expect(yield* pending).toMatchObject([{ taskId, runId, awaited: true }]);
+    expect(yield* post(success)).toBe(204);
+    expect(messages).toMatchObject([
+      { text: `Codemode ${taskId} completed:\nhello`, notification: { outcome: "completed" } },
+    ]);
+    yield* Fiber.join(lease);
+    expect(codemodeTasks.pending(threadId)).toBe(false);
+    expect(yield* pending).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect("releases a running script when a queued message starts in a new session", () =>
+  Effect.gen(function* () {
+    const { codemodeTasks, post, provider, sink, update } = yield* setup();
+    expect(yield* post(running)).toBe(200);
+    yield* sink.write({
+      events: [
+        {
+          ...update,
+          id: EventId.make("replaced"),
+          payload: {
+            ...provider,
+            providerSessionId: ProviderSessionId.make("replacement"),
+            status: "not_loaded",
+          },
+        },
+      ],
+    });
+    expect(codemodeTasks.pending(threadId)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
+it.effect.each(["archived", "error"] as const)(
+  "releases a running script when its provider thread is %s",
+  (status) =>
+    Effect.gen(function* () {
+      const { codemodeTasks, post, provider, sink, update } = yield* setup();
+      expect(yield* post(running)).toBe(200);
+      yield* sink.write({
+        events: [{ ...update, id: EventId.make(status), payload: { ...provider, status } }],
+      });
+      expect(codemodeTasks.pending(threadId)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(stores)),
+);
+
 it.effect("releases the session when the provider closes", () =>
   Effect.gen(function* () {
     const { codemodeTasks, post, provider, sink, update } = yield* setup();

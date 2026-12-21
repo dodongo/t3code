@@ -136,6 +136,8 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     acceptsCodemode(thread.providerInstanceId)
       ? (thread.pendingBackgroundTasks?.some(isProviderTask) ?? false)
       : (thread.pendingBackgroundTasks?.length ?? 0) > 0;
+  const canHoldTasks = ({ status }: OrchestrationV2ProviderThread) =>
+    status === "active" || status === "idle" || status === "not_loaded";
   const owns = (task: Task, thread: OrchestrationV2ProviderThread) =>
     task.caller.threadId === thread.appThreadId &&
     task.provider === thread.id &&
@@ -143,7 +145,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
   const overlay = (thread: OrchestrationV2ProviderThread): OrchestrationV2ProviderThread => {
     if (!acceptsCodemode(thread.providerInstanceId)) return thread;
     const others = (thread.pendingBackgroundTasks ?? []).filter(isProviderTask);
-    if (thread.status === "active" || thread.status === "idle") {
+    if (canHoldTasks(thread)) {
       for (const task of active.values()) {
         if (owns(task, thread)) {
           others.push({
@@ -179,8 +181,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
       if (
         provider &&
         (task.provider !== provider.id ||
-          (provider.providerSessionId === task.session &&
-            (provider.status === "active" || provider.status === "idle")))
+          (provider.providerSessionId === task.session && canHoldTasks(provider)))
       )
         continue;
       active.delete(task.id);
@@ -243,7 +244,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
             thread.archivedAt !== null ||
             thread.deletedAt !== null ||
             !expected ||
-            (expected.status !== "active" && expected.status !== "idle")
+            !canHoldTasks(expected)
           )
             return false;
           const before = expected.pendingBackgroundTasks ?? [];
@@ -304,7 +305,7 @@ export const makeCodemodeTasks = Effect.gen(function* () {
                 p.id === task.provider &&
                 p.providerSessionId === task.session &&
                 p.providerInstanceId === providerInstanceId &&
-                (p.status === "idle" || p.status === "active"),
+                canHoldTasks(p),
             );
           if (current && active.get(task.id) === task) {
             const outcome = failed ? "failed" : "completed";

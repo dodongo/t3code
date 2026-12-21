@@ -38,10 +38,11 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
-import { HttpServer } from "effect/http";
+import { HttpServer, HttpServerRequest } from "effect/http";
 
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
+import { scope as mcpScope } from "../mcp/toolkits/core.test-support.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -771,7 +772,9 @@ function layerTest(input: {
               ? layerReleaseRecordedEventSink(input.releaseRecorded)
               : input.pauseReleaseStatusWrite !== undefined
                 ? layerPausingReleaseStatusEventSink(input.pauseReleaseStatusWrite)
-                : layerTestEventSink;
+                : input.forkHooksLayer !== undefined
+                  ? layerTestEventSink.pipe(Layer.provide(input.forkHooksLayer))
+                  : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
       failEventStream: input.failEventStream ?? false,
@@ -1589,6 +1592,143 @@ it.effect.each([
               pendingForSession: (id) => lease === id,
             },
           }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("reopens for a settings change only after a script outlives a queued start", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(ServerSettings.layerTest()),
+    );
+    const codemodeTasks = yield* makeCodemodeTasks;
+    const forkHooks = {
+      ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+      codemodeTasks,
+    };
+    const instanceId = ProviderInstanceId.make("pi");
+    const selection = { ...modelSelection, instanceId };
+    const threadId = ThreadId.make("codemode-queued-start");
+    const taskId = "codemode-00000000-0000-0000-0000-000000000000";
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: instanceId,
+      });
+      const providerThread = {
+        ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+        providerInstanceId: instanceId,
+        nativeMetadata: null,
+      };
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const run = {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection: selection,
+        providerThreadId: providerThread.id,
+        userMessageId: MessageId.make("message:codemode-queued-start"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "running" as const,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const writeProviderThread = (status: OrchestrationV2ProviderThread["status"]) =>
+        Effect.gen(function* () {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "provider-thread.updated",
+                threadId,
+                driver: CODEX_DRIVER,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: { ...providerThread, status },
+              },
+            ],
+          });
+        });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: run,
+          },
+        ],
+      });
+      const open = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection: selection,
+        runtimePolicy,
+      });
+      const runtime = yield* open;
+      yield* writeProviderThread("active");
+      const handle = codemodeTasks.bind({
+        ids: idAllocator,
+        sink: eventSink,
+        projections: yield* ProjectionStore.ProjectionStoreV2,
+        threads: { dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }) },
+      });
+      const post = (body: unknown) =>
+        handle(
+          HttpServerRequest.fromWeb(
+            new Request("http://localhost/mcp", { method: "POST", body: JSON.stringify(body) }),
+          ),
+          {
+            ...mcpScope,
+            thread: { threadId, providerSessionId: "owner", providerInstanceId: instanceId },
+          },
+          Effect.succeed(true),
+        ).pipe(Effect.map((response) => response.status));
+      assert.equal(yield* post({ taskId, status: "running", timeoutMs: 1000 }), 200);
+
+      yield* settings.updateSettings({ agentConfigRevision: "deploy" });
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* writeProviderThread("not_loaded");
+      assert.strictEqual(yield* open, runtime);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      assert.equal(yield* post({ taskId, status: "succeeded", text: "done" }), 204);
+      assert.notStrictEqual(yield* open, runtime);
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTest({
+          state,
+          instanceId,
+          capabilities: ExclusiveCapabilities,
+          serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          forkHooksLayer: Layer.succeed(ForkHooks, forkHooks),
         }),
       ),
     );
