@@ -1,3 +1,4 @@
+import { isMainThread } from "../fork/mcp/delegationAccess.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import {
   isRuntimeModeAbove,
@@ -272,6 +273,9 @@ export const layerFromProjectStore: Layer.Layer<
               );
         const policy = {
           ...instructions,
+          ...(Option.isSome(hooks) && isMainThread(input.thread)
+            ? { mainProfile: true as const }
+            : {}),
           ...(profileEnvironment === undefined || Object.keys(profileEnvironment).length === 0
             ? {}
             : { profileEnvironment }),

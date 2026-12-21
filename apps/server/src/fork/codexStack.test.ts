@@ -137,6 +137,48 @@ describe("codexStack", () => {
         expect(accepts?.({ ...config, ...patch })).toBe(false);
     }),
   );
+  it.effect("applies catalog main windows only to main sessions at every effort", () =>
+    Effect.gen(function* () {
+      const stack = (yield* makeCodexStack)(options);
+      if (!stack) throw new Error("missing profile");
+      const model = "gpt-6.3-astra";
+      const catalog = JSON.stringify({
+        models: [
+          {
+            slug: model,
+            context_window: 134_737,
+            effective_context_window_percent: 95,
+            auto_compact_token_limit: 115_713,
+            t3_main_window: { context_window: 84_211, auto_compact_token_limit: 67_713 },
+          },
+        ],
+      });
+      const window = yield* stack.readWindow(() => Effect.succeed(catalog));
+      const main = { ...runtimePolicy, mainProfile: true as const };
+      const other = { ...runtimePolicy, delegationProfile: "reviewer" };
+      expect(window?.(model, other)).toEqual({ maxTokens: 128_000, autoCompactThreshold: 115_713 });
+      expect(window?.("gpt-6.2-astra", main)).toBeUndefined();
+      const ordinary = stack.params(input, window?.(model, other));
+      expect(ordinary.config).not.toHaveProperty("model_context_window");
+      for (const policy of [main, { ...main, mainOrchestrator: true as const }]) {
+        const limits = window?.(model, policy);
+        expect(limits).toEqual({
+          overrideRaw: 84_211,
+          maxTokens: 80_000,
+          autoCompactThreshold: 67_713,
+        });
+        for (const reasoningEffort of ["medium", "high", "xhigh", "max", undefined]) {
+          const next = stack.params(
+            { ...input, modelSelection: { model }, runtimePolicy: policy, reasoningEffort },
+            limits,
+          );
+          expect(next.config.model_context_window).toBe(84_211);
+          expect(next.config.model_auto_compact_token_limit).toBe(67_713);
+          expect(stack.needsReload(next, ordinary, true)).toBe(true);
+        }
+      }
+    }),
+  );
   it.effect("keeps the coordinator Terra window across effort changes within catalog limits", () =>
     Effect.gen(function* () {
       const stack = (yield* makeCodexStack)(options);
@@ -162,7 +204,7 @@ describe("codexStack", () => {
         });
         const window = yield* stack.readWindow(() => Effect.succeed(catalog));
         const coordinatorWindow = window?.(model, policy);
-        expect(coordinatorWindow).toEqual({ extendedRaw: max, maxTokens, autoCompactThreshold });
+        expect(coordinatorWindow).toEqual({ overrideRaw: max, maxTokens, autoCompactThreshold });
         const coordinator = { ...input, modelSelection: { model }, runtimePolicy: policy };
         const params = stack.params(coordinator, coordinatorWindow);
         for (const reasoningEffort of [

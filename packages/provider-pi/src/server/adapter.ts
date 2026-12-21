@@ -520,6 +520,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: undefined } : {}),
         T3CODE_THREAD_ID: input.threadId,
+        T3_PI_MAIN_PROFILE: input.runtimePolicy.mainProfile ? "1" : "",
         T3_PI_TERRA_WINDOW: terraWindow === undefined ? "" : String(terraWindow),
       };
       const resolvedLaunchArgs = resolvePiLaunchArgs(

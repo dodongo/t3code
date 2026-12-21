@@ -822,6 +822,7 @@ describe("PiAdapter", () => {
             PI_SUBAGENT_DENIED_SKILLS: '["role:denied"]',
             T3CODE_THREAD_ID: "spoofed",
             T3_PI_TERRA_WINDOW: "272000",
+            T3_PI_MAIN_PROFILE: "1",
           },
           workspace: {
             folders: [
@@ -876,6 +877,7 @@ describe("PiAdapter", () => {
         );
         assert.equal(fake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
         assert.equal(fake.lastSpawn().env.T3_PI_TERRA_WINDOW, "");
+        assert.equal(fake.lastSpawn().env.T3_PI_MAIN_PROFILE, "");
         const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
         if (typeof framing !== "string")
           return assert.fail("expected Pi framing in the environment");
@@ -2025,10 +2027,12 @@ describe("PiAdapter", () => {
     "reserves the larger Terra window for the designated Pi session (resume: %s)",
     (initialNativeThreadId) =>
       Effect.gen(function* () {
-        const designated = { ...runtimePolicy, mainOrchestrator: true as const };
+        const main = { ...runtimePolicy, mainProfile: true as const };
+        const designated = { ...main, mainOrchestrator: true as const };
         for (const [policy, expectedWindow] of [
+          [main, ""],
           [designated, "272000"],
-          [{ ...designated, delegationProfile: "reviewer" }, ""],
+          [{ ...runtimePolicy, mainOrchestrator: true, delegationProfile: "reviewer" }, ""],
         ] as const) {
           const fake = yield* makeFakePi;
           const adapter = yield* makeAdapter(fake);
@@ -2039,6 +2043,10 @@ describe("PiAdapter", () => {
             runtimePolicy: policy,
             ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
           });
+          assert.equal(
+            fake.lastSpawn().env.T3_PI_MAIN_PROFILE,
+            policy.delegationProfile ? "" : "1",
+          );
           assert.equal(fake.lastSpawn().env.T3_PI_TERRA_WINDOW, expectedWindow);
           if (expectedWindow === "272000") {
             const error = yield* runtime

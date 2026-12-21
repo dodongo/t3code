@@ -22,6 +22,12 @@ const catalogWindows = Schema.fromJsonString(
     models: Schema.Array(
       Schema.Struct({
         slug: Schema.String,
+        t3_main_window: Schema.optionalKey(
+          Schema.Struct({
+            context_window: Schema.Int.check(Schema.isGreaterThan(0)),
+            auto_compact_token_limit: Schema.Int.check(Schema.isGreaterThan(0)),
+          }),
+        ),
         context_window: Schema.optional(Schema.NullOr(Schema.Int)),
         max_context_window: Schema.optional(Schema.NullOr(Schema.Int)),
         effective_context_window_percent: Schema.optional(Schema.NullOr(Schema.Int)),
@@ -232,7 +238,7 @@ export const makeCodexStack = Path.Path.pipe(
       Object.keys(value.model_providers ?? {}).length === 0;
     const params = (
       input: ThreadInput,
-      window?: { readonly extendedRaw?: number; readonly autoCompactThreshold: number },
+      window?: { readonly overrideRaw?: number; readonly autoCompactThreshold: number },
     ) => {
       const { threadId, runtimePolicy: policy, mcpSession: session } = input;
       const tools = session?.tools;
@@ -254,8 +260,8 @@ export const makeCodexStack = Path.Path.pipe(
           : { model_reasoning_effort: input.reasoningEffort }),
         ...(threadId === null ? {} : { "shell_environment_policy.set.T3CODE_THREAD_ID": threadId }),
       };
-      if (window?.extendedRaw !== undefined) {
-        config.model_context_window = window.extendedRaw;
+      if (window?.overrideRaw !== undefined) {
+        config.model_context_window = window.overrideRaw;
         config.model_auto_compact_token_limit = window.autoCompactThreshold;
       }
       if (
@@ -345,32 +351,31 @@ export const makeCodexStack = Path.Path.pipe(
           : read(profile.catalogPath).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(catalogWindows)),
               Effect.map(({ models }) => {
-                const target = models.find(({ slug }) => slug === terra);
-                if (
-                  !target?.context_window ||
-                  !target.effective_context_window_percent ||
-                  !target.auto_compact_token_limit
-                )
-                  return undefined;
-                const {
-                  context_window,
-                  max_context_window,
-                  effective_context_window_percent,
-                  auto_compact_token_limit,
-                } = target;
                 return (model: string, policy: ProviderAdapterRuntimePolicy | undefined) => {
-                  if (model !== terra) return undefined;
-                  const extended = terraOrchestratorWindow(policy);
-                  const raw =
+                  const target = models.find(({ slug }) => slug === model);
+                  if (
+                    !target?.context_window ||
+                    !target.effective_context_window_percent ||
+                    !target.auto_compact_token_limit
+                  )
+                    return undefined;
+                  const main = policy?.mainProfile ? target.t3_main_window : undefined;
+                  if (model !== terra && !target.t3_main_window) return undefined;
+                  const extended = model === terra ? terraOrchestratorWindow(policy) : undefined;
+                  const overrideRaw =
                     extended === undefined
-                      ? context_window
-                      : Math.min(Math.ceil(extended / 0.95), max_context_window ?? context_window);
+                      ? main?.context_window
+                      : Math.min(
+                          Math.ceil(extended / 0.95),
+                          target.max_context_window ?? target.context_window,
+                        );
+                  const raw = overrideRaw ?? target.context_window;
                   return {
-                    ...(extended ? { extendedRaw: raw } : {}),
-                    maxTokens: Math.floor((raw * effective_context_window_percent) / 100),
+                    ...(overrideRaw === undefined ? {} : { overrideRaw }),
+                    maxTokens: Math.floor((raw * target.effective_context_window_percent) / 100),
                     autoCompactThreshold: extended
                       ? Math.floor(raw * 0.9)
-                      : auto_compact_token_limit,
+                      : (main?.auto_compact_token_limit ?? target.auto_compact_token_limit),
                   };
                 };
               }),

@@ -125,6 +125,24 @@ describe("RuntimePolicyV2.resolve", () => {
       );
       expect(result.instructions).toBe("Fork runtime instructions");
       expect(result.mainOrchestrator).toBe(true);
+      expect(result.mainProfile).toBe(true);
+    }),
+  );
+
+  it.effect("marks listed main threads independently of instruction text", () =>
+    Effect.gen(function* () {
+      const hooks = Layer.mock(ForkHooks)({
+        profileEnvironment: () => Effect.undefined,
+        runtimeInstructions: () => Effect.undefined,
+      });
+      expect((yield* resolve(hooks)).mainProfile).toBe(true);
+      expect((yield* resolve(hooks, undefined, "reviewer")).mainProfile).toBeUndefined();
+      expect(
+        (yield* resolve(hooks, undefined, undefined, { linkedTask: true })).mainProfile,
+      ).toBeUndefined();
+      for (const excluded of ["sideChat", "workflowStep"] as const) {
+        expect((yield* resolve(hooks, excluded)).mainProfile).toBeUndefined();
+      }
     }),
   );
 
