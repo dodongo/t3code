@@ -21056,12 +21056,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
     );
 
-  const startAutomationSnooze = Option.getOrUndefined(forkHooks)?.startAutomationSnooze;
-  if (startAutomationSnooze) {
-    yield* startAutomationSnooze(
-      threadDispatch.withLock,
+  const automationSnooze = Option.getOrUndefined(forkHooks)?.automationSnooze;
+  if (automationSnooze) {
+    yield* automationSnooze.start(
+      streamDomainEventsFrom(terminalEventsAfterSequence),
       projectionStore,
-      dispatchWithReceiptEffect,
+      (threadId, check) =>
+        threadDispatch.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const command = yield* check;
+            if (command) yield* dispatchWithReceiptEffect(command);
+          }),
+        ),
     );
   }
 

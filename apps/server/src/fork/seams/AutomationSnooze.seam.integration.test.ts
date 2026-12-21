@@ -31,7 +31,7 @@ it.live(
     Effect.gen(function* () {
       const sql = yield* SqlClient;
       let tick: Effect.Effect<void> = Effect.die("scheduler not registered");
-      const register = yield* makeAutomationSnooze.pipe(
+      const { start: register, schedulesChanged } = yield* makeAutomationSnooze.pipe(
         Effect.provideService(
           Scheduler,
           Scheduler.of({
@@ -44,8 +44,26 @@ it.live(
         ),
       );
       let restart: ReturnType<typeof register> = Effect.die("scheduler not started");
-      const startAutomationSnooze: typeof register = (...args) => {
-        restart = Effect.suspend(() => register(...args));
+      let locks = 0;
+      let reads = 0;
+      let beforeLock = Effect.void;
+      const start: typeof register = (events, projections, dispatchChecked) => {
+        restart = Effect.suspend(() =>
+          register(
+            events,
+            {
+              ...projections,
+              getThreadShell: (id) => {
+                reads++;
+                return projections.getThreadShell(id);
+              },
+            },
+            (id, check) => {
+              locks++;
+              return Effect.andThen(beforeLock, dispatchChecked(id, check));
+            },
+          ),
+        );
         return restart;
       };
       const hooks = yield* ForkHooks;
@@ -54,7 +72,11 @@ it.live(
       const adapter = makeCapturingCodexAdapter(turns, { response: "Done", modelSelection });
       const runtime = layerWithRegistry({ name: "automation-snooze" }, layerSingle(adapter), {
         databaseLayer: Layer.succeed(SqlClient, sql),
-      }).pipe(Layer.provide(Layer.succeed(ForkHooks, { ...hooks, startAutomationSnooze })));
+      }).pipe(
+        Layer.provide(
+          Layer.succeed(ForkHooks, { ...hooks, automationSnooze: { start, schedulesChanged } }),
+        ),
+      );
       yield* Effect.gen(function* () {
         const engine = yield* OrchestratorV2;
         const threadId = ThreadId.make("thread:automation-snooze");
@@ -76,7 +98,7 @@ it.live(
         const now = yield* DateTime.now;
         const first = DateTime.formatIso(DateTime.add(now, { days: 1 }));
         const second = DateTime.formatIso(DateTime.add(now, { days: 2 }));
-        const insert = (id: string, due: string) =>
+        const insert = (id: string, due: string, mode: "continue" | "fresh_session") =>
           sql`INSERT INTO scheduled_tasks(
             task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
             workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
@@ -85,11 +107,11 @@ it.live(
           ) VALUES (
             ${id}, 'Weekly', 'Review', 1, '{}', ${projectId}, ${threadId},
             '{}', '{}', 'full-access', 'default', 'user', 'web',
-            ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, ${due}, 'succeeded', 1, 'fresh_session'
+            ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, ${due}, 'succeeded', 1, ${mode}
           )`;
-        yield* insert("later", second);
-        yield* insert("first", first);
-        const check = Effect.gen(function* () {
+        yield* insert("later", second, "fresh_session");
+        yield* insert("first", first, "continue");
+        const tickAndReadDeadline = Effect.gen(function* () {
           yield* tick;
           const { thread } = yield* engine.getThreadProjection(threadId);
           return thread.snoozedUntil ? DateTime.formatIso(thread.snoozedUntil) : null;
@@ -127,36 +149,54 @@ it.live(
           });
         });
         yield* run("initial");
-        assert.isNull(yield* check);
+        assert.isNull(yield* tickAndReadDeadline);
         yield* visit("read");
-        assert.equal(yield* check, first);
-        assert.equal(yield* check, first);
+        assert.equal(yield* tickAndReadDeadline, first);
+        locks = 0;
+        assert.equal(yield* tickAndReadDeadline, first);
+        assert.equal(locks, 0);
         const [count] = yield* sql<{
           total: number;
         }>`SELECT COUNT(*) AS total FROM orchestration_events WHERE event_type='thread.snoozed'`;
         assert.equal(count?.total, 1);
         yield* run("early");
-        assert.isNull(yield* check);
+        assert.isNull(yield* tickAndReadDeadline);
         yield* visit("read-early");
-        assert.equal(yield* check, first);
+        assert.equal(yield* tickAndReadDeadline, first);
         yield* sql`DELETE FROM scheduled_tasks WHERE task_id='first'`;
-        assert.equal(yield* check, second);
+        yield* schedulesChanged;
+        assert.equal(yield* tickAndReadDeadline, second);
         yield* sql`UPDATE scheduled_tasks SET enabled=0`;
         yield* restart;
-        assert.isNull(yield* check);
+        assert.isNull(yield* tickAndReadDeadline);
+        reads = 0;
+        yield* restart;
+        assert.isNull(yield* tickAndReadDeadline);
+        assert.equal(reads, 0);
         yield* sql`UPDATE scheduled_tasks SET enabled=1`;
-        assert.equal(yield* check, second);
+        yield* schedulesChanged;
+        beforeLock = schedulesChanged;
+        assert.isNull(yield* tickAndReadDeadline);
+        beforeLock = Effect.void;
+        assert.equal(yield* tickAndReadDeadline, second);
         yield* sql`UPDATE scheduled_tasks SET last_run_status='running'`;
-        assert.isNull(yield* check);
+        yield* schedulesChanged;
+        assert.isNull(yield* tickAndReadDeadline);
         yield* sql`UPDATE scheduled_tasks SET last_run_status='succeeded'`;
-        assert.equal(yield* check, second);
+        yield* schedulesChanged;
+        assert.equal(yield* tickAndReadDeadline, second);
         yield* engine.dispatch({
           type: "thread.unsnooze",
           reason: "user",
           threadId,
           commandId: CommandId.make("wake"),
         });
-        assert.isNull(yield* check);
+        assert.isNull(yield* tickAndReadDeadline);
+        locks = 0;
+        reads = 0;
+        assert.isNull(yield* tickAndReadDeadline);
+        assert.equal(locks, 0);
+        assert.equal(reads, 0);
         yield* engine.dispatch({
           type: "thread.snooze",
           threadId,
@@ -164,7 +204,12 @@ it.live(
           snoozedUntil: first,
         });
         yield* run("manual-sleep");
-        assert.equal(yield* check, first);
+        assert.equal(yield* tickAndReadDeadline, first);
+        reads = 0;
+        locks = 0;
+        assert.equal(yield* tickAndReadDeadline, first);
+        assert.equal(locks, 0);
+        assert.equal(reads, 0);
       }).pipe(Effect.provide(runtime));
     }).pipe(Effect.provide(Layer.merge(layerMemory, ForkHooks.noop))),
 );

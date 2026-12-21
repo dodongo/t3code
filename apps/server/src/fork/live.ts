@@ -49,7 +49,7 @@ export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 const makeLayer = (
   mainOrchestrator: Effect.Effect<ThreadId | undefined>,
   deletedThreadFiles?: ForkHooks["Service"]["deletedThreadFiles"],
-  startAutomationSnooze?: ForkHooks["Service"]["startAutomationSnooze"],
+  automationSnooze?: ForkHooks["Service"]["automationSnooze"],
 ) =>
   Layer.effect(
     ForkHooks,
@@ -60,7 +60,7 @@ const makeLayer = (
       const codemodeTasks = yield* makeCodemodeTasks;
       return {
         codemodeTasks,
-        ...(startAutomationSnooze && { startAutomationSnooze }),
+        ...(automationSnooze && { automationSnooze }),
         promptWorkflows: yield* Effect.cached(makePromptWorkflows),
         openExternalMcpTools,
         makeBrowserAutomation,

@@ -609,10 +609,12 @@ export const layer = Layer.effect(
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
+    const hooks = yield* ForkHooks;
     const dueTasks = DueHint.make();
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
     const notifyChanged = dueTasks.invalidate.pipe(
+      Effect.andThen(hooks.automationSnooze?.schedulesChanged ?? Effect.void),
       Effect.andThen(PubSub.publish(changesPubSub, undefined)),
       Effect.asVoid,
     );
@@ -1286,7 +1288,6 @@ export const layer = Layer.effect(
       );
 
     const resolveWorkspace = yield* scheduledWorkspace;
-    const hooks = yield* ForkHooks;
     const promptWorkflows = hooks.promptWorkflows && (yield* hooks.promptWorkflows);
     if (promptWorkflows) yield* promptWorkflows.recover;
     // Passed: exit 0. Skipped: any other exit. A string: the command could not finish.

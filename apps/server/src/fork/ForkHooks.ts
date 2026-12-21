@@ -57,7 +57,7 @@ export class PullRequestHooks extends Context.Service<
 }
 
 interface ForkHooksShape {
-  readonly startAutomationSnooze?: Effect.Success<
+  readonly automationSnooze?: Effect.Success<
     typeof import("./automationSnooze.ts").makeAutomationSnooze
   >;
   readonly promptWorkflows?: typeof import("./promptWorkflows.ts").makePromptWorkflows;
