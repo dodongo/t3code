@@ -1,3 +1,7 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { makeBrowserAutomation } from "./BrowserAutomation.ts";
 import { expect, it, vi } from "@effect/vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -6,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { openExternalMcpTools } from "./ExternalMcpToolProvider.ts";
 
+const decodeSnapshot = Schema.decodeUnknownEffect(Schema.Struct({ snapshotId: Schema.String }));
 const contracts = {
   read: {
     input: Schema.Struct({ key: Schema.String }),
@@ -16,6 +21,7 @@ const contracts = {
 const fixture = `
 const lines = require("node:readline").createInterface({ input: process.stdin });
 let calls = 0;
+let discovering = true;
 lines.on("line", async line => {
   const { method, params, id } = JSON.parse(line);
   const send = result => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -28,8 +34,10 @@ lines.on("line", async line => {
     if (params.name === "codemode") {
       const code = params.arguments.code;
       const tokens = JSON.parse(code.split("@options: ")[1]?.split("\\n")[0] ?? "{}").max_output_tokens ?? 4000;
-      const tools = { mcp__test__echo: ({key}) => key, mcp__test__read: ({key}) => ({key, text:"x".repeat(17000), image:{type:"image", mimeType:"image/png",data:"AQID"}}) };
-      const value = await require("node:vm").runInNewContext("(async () => {"+code+"})()", {tools, describeTool: name => name});
+      const tools = { mcp__inline__get_browser_state: () => ({status:"ok",binding_quality:"exact",mutation_allowed:true,target_id:"one",tabs:[{tab_id:"one"}],refs:[{ref:"submit"}]}), mcp__inline__browser_click:()=>({status:"ok"}),mcp__test__echo: ({key}) => key, mcp__test__read: ({key}) => ({key, text:"x".repeat(17000), image:{type:"image", mimeType:"image/png",data:"AQID"}}) };
+      const describeTool = name => discovering && name.startsWith("mcp__inline__") ? undefined : name;
+      const value = await require("node:vm").runInNewContext("(async () => {"+code+"})()", {tools, describeTool});
+      discovering = false;
       const text = value.includes('"type":"image"') ? "[image]" : value.slice(0, tokens * 4);
       return send({content:[{type:"text",text}]});
     }
@@ -204,4 +212,67 @@ it.live("switches to a ready replacement while a previous call is still running"
       running.mockRestore();
     }
   }),
+);
+
+it.live("reuses one provider per owner until configuration changes or control is revoked", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const path = (yield* Path.Path).join(dir, "browser-provider.json");
+    const connect = Client.prototype.connect;
+    const spy = vi.spyOn(Client.prototype, "connect").mockImplementation(function (
+      this: Client,
+      _,
+      options,
+    ) {
+      return connect.call(
+        this,
+        new StdioClientTransport({ command: source.command, args: [...source.args] }),
+        options,
+      );
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+    const detach = vi.fn(async () => {});
+    const automation = (yield* makeBrowserAutomation(dir))({
+      url: () => "about:blank",
+      title: async () => "shared",
+      attach: async () => ({
+        detach,
+        send: async () => ({
+          pid: 1,
+          exe: "electron",
+          started: 1,
+          windows: 1,
+          window: 2,
+          title: "shared",
+          targetId: "one",
+          bounds: { x: 0, y: 0, width: 12, height: 12 },
+        }),
+      }),
+    });
+    yield* Effect.addFinalizer(() => Effect.promise(automation.revoke));
+    const snap = (owner: string) => automation.execute(owner, { action: "snapshot" }, 5000);
+    const first = yield* Effect.promise(() => snap("a"));
+    const { snapshotId } = yield* decodeSnapshot(first);
+    const click = { action: "click", snapshotId, ref: "submit" };
+    expect(yield* Effect.promise(() => automation.execute("a", click, 5000))).toEqual({
+      status: "ok",
+    });
+    yield* Effect.promise(() => snap("a"));
+    expect(spy).toHaveBeenCalledTimes(1);
+    yield* fs.writeFileString(
+      path,
+      '{"command":"other","args":[],"tools":{"state":"get_browser_state","click":"browser_click","type":"browser_type"}}',
+    );
+    yield* Effect.promise(() => snap("a"));
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(detach).toHaveBeenCalledTimes(1);
+    yield* Effect.promise(() => snap("b"));
+    expect(spy).toHaveBeenCalledTimes(3);
+    yield* Effect.promise(automation.revoke);
+    expect(detach).toHaveBeenCalledTimes(3);
+    yield* Effect.promise(async () => {
+      await expect(automation.execute("a", click, 5000)).rejects.toThrow("Invalid browser action");
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

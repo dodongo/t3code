@@ -27,7 +27,7 @@ import * as FileSystem from "effect/FileSystem";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { makePreviewBrowserTool } from "../../../fork/mcp/previewBrowser.ts";
+import { previewBrowser } from "../../../fork/mcp/previewBrowser.ts";
 import { makePreviewScriptTool } from "../../../fork/mcp/previewScript.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -200,11 +200,13 @@ const PreviewEvaluateTool = browserTool(
   }).annotate(Tool.Title, "Evaluate JavaScript in preview"),
 );
 
-const PreviewBrowserTool = makePreviewBrowserTool(
-  browserTool,
-  PreviewEvaluateResult,
-  PreviewToolFailure,
-  dependencies,
+const PreviewBrowserTool = browserTool(
+  Tool.make("preview_browser", {
+    ...previewBrowser,
+    success: PreviewEvaluateResult,
+    failure: PreviewToolFailure,
+    dependencies,
+  }).annotate(Tool.Title, "Use external browser provider"),
 );
 const PreviewScriptTool = makePreviewScriptTool(
   browserTool,

@@ -1,5 +1,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -34,17 +36,35 @@ const decodeRefs = Schema.decodeUnknownEffect(
     refs: Schema.Array(Schema.Struct({ ref: Schema.NonEmptyString })),
   }),
 );
-const connect = Effect.fn("BrowserAutomation.connect")(function* (host: BrowserTabHost) {
+const providerConfig = Schema.Struct({
+  command: Schema.NonEmptyString,
+  args: Schema.Array(Schema.String),
+  tools: Schema.Struct({
+    state: Schema.NonEmptyString,
+    click: Schema.NonEmptyString,
+    type: Schema.NonEmptyString,
+  }),
+});
+const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(providerConfig));
+const defaults: typeof providerConfig.Type = {
+  command: "embedded-browser-mcp",
+  args: [],
+  tools: { state: "get_browser_state", click: "browser_click", type: "browser_type" },
+};
+const connect = Effect.fn("BrowserAutomation.connect")(function* (
+  host: BrowserTabHost,
+  config: typeof providerConfig.Type,
+) {
   const { socketPath, pid, windowId } = yield* openBrowserTabRelay(host);
   const provider = yield* openExternalMcpTools(
     { state: contract, click: contract, type: contract },
     {
       kind: "codemode",
-      servers: { inline: { command: "embedded-browser-mcp", args: [socketPath] } },
+      servers: { inline: { command: config.command, args: [...config.args, socketPath] } },
       tools: {
-        state: "mcp__inline__get_browser_state",
-        click: "mcp__inline__browser_click",
-        type: "mcp__inline__browser_type",
+        state: `mcp__inline__${config.tools.state}`,
+        click: `mcp__inline__${config.tools.click}`,
+        type: `mcp__inline__${config.tools.type}`,
       },
     },
   );
@@ -54,88 +74,139 @@ const connect = Effect.fn("BrowserAutomation.connect")(function* (host: BrowserT
     Effect.flatMap(decodeBinding),
   );
   const target = { session, target_id: binding.target_id, tab_id: binding.tabs[0].tab_id };
-  const snapshot = yield* state({ ...target, snapshot_format: "semantic_v2" });
-  const { refs } = yield* decodeRefs(snapshot);
-  const snapshotId = SecureRandom.uuidV4Unsafe();
   return {
-    snapshotId,
-    snapshot,
-    refs: new Set(refs.map(({ ref }) => ref)),
+    snapshot: state({ ...target, snapshot_format: "semantic_v2" }),
     act: (action: "click" | "type", ref: string, text?: string) =>
       provider.bind(action)({ ...target, ref, ...(text === undefined ? {} : { text }) }),
   };
 });
 
-export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(function* () {
+type Session = Pick<BrowserTabHost, "send"> & { readonly detach: () => Promise<void> };
+interface Connection {
+  readonly agent: string;
+  readonly source: string | undefined;
+  readonly scope: Scope.Closeable;
+  readonly session: Promise<Session>;
+  bound?: Effect.Success<ReturnType<typeof connect>>;
+  snapshot?: { id: string; refs: Set<string> };
+}
+
+export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(function* (
+  stateDir: string,
+) {
   const run = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem>());
-  return (host: Omit<BrowserTabHost, "current">) => {
-    let active = false;
-    let connection:
-      | {
-          scope: Scope.Closeable;
-          agent: string;
-          bound?: Effect.Success<ReturnType<typeof connect>>;
-        }
-      | undefined;
-    const revoke = () => {
+  const path = (yield* Path.Path).join(stateDir, "browser-provider.json");
+  const readConfig = (yield* FileSystem.FileSystem)
+    .readFileString(path)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+  return (
+    host: Pick<BrowserTabHost, "url" | "title"> & { readonly attach: () => Promise<Session> },
+  ) => {
+    let active: AbortController | undefined;
+    let connection: Connection | undefined;
+    let idle: Fiber.Fiber<void> | undefined;
+    let drain = Promise.resolve();
+    const close = () => {
       const old = connection;
       connection = undefined;
       if (old) {
-        void run(Scope.close(old.scope, Exit.void));
+        drain = run(
+          Effect.all(
+            [
+              Effect.tryPromise({
+                try: async () => (await old.session).detach(),
+                catch: () =>
+                  new BrowserProviderError({
+                    message: "Desktop provider session closed during detach.",
+                  }),
+              }).pipe(Effect.catch(Effect.logWarning)),
+              Scope.close(old.scope, Exit.void).pipe(Effect.catchCause(Effect.logError)),
+            ],
+            { concurrency: "unbounded", discard: true },
+          ),
+        );
       }
+      return drain;
+    };
+    const revoke = () => {
+      active?.abort();
+      return close();
     };
     const perform = Effect.fn("BrowserAutomation.perform")(function* (agent: string, raw: unknown) {
+      if (idle) yield* Fiber.interrupt(idle);
       const { action, snapshotId, ref, text } = yield* decodeAction(raw);
       if (action === "snapshot") {
-        revoke();
-        const scope = yield* Scope.make();
-        connection = { agent, scope };
-        const current = () => active && connection?.scope === scope;
-        const bound = yield* connect({ ...host, current }).pipe(Scope.provide(scope));
-        if (!current() || !connection)
-          return yield* new BrowserProviderError({ message: "Browser control changed." });
-        connection.bound = bound;
-        yield* Effect.sleep("2 minutes").pipe(
-          Effect.map(() => {
-            if (!active && connection?.scope === scope) revoke();
-          }),
-          Effect.forkIn(scope),
-        );
-        return { snapshotId: bound.snapshotId, snapshot: bound.snapshot };
+        const source = yield* readConfig;
+        if (!connection || connection.agent !== agent || connection.source !== source) {
+          yield* Effect.promise(close);
+          const config = source === undefined ? defaults : yield* decodeConfig(source);
+          const scope = yield* Scope.make();
+          const session = host.attach();
+          const entry: Connection = { agent, scope, source, session };
+          connection = entry;
+          const current = () =>
+            active !== undefined && !active.signal.aborted && connection === entry;
+          const { send } = yield* Effect.tryPromise({
+            try: () => session,
+            catch: () =>
+              new BrowserProviderError({ message: "Cannot attach to the desktop browser." }),
+          });
+          entry.bound = yield* connect({ ...host, send, current }, config).pipe(
+            Scope.provide(scope),
+          );
+        }
+        const entry = connection;
+        if (!entry.bound)
+          return yield* new BrowserProviderError({ message: "Browser provider not connected." });
+        const snapshot = yield* entry.bound.snapshot;
+        const { refs } = yield* decodeRefs(snapshot);
+        const id = SecureRandom.uuidV4Unsafe();
+        entry.snapshot = { id, refs: new Set(refs.map(({ ref }) => ref)) };
+        return { snapshotId: id, snapshot };
       }
       const bound = connection?.bound;
       if (
         !bound ||
         connection?.agent !== agent ||
-        snapshotId !== bound.snapshotId ||
+        !connection.snapshot ||
+        snapshotId !== connection.snapshot.id ||
         !ref ||
-        !bound.refs.has(ref) ||
+        !connection.snapshot.refs.has(ref) ||
         (action === "type") !== (text !== undefined) ||
         text?.endsWith("\n")
       )
         return yield* new BrowserProviderError({
           message: "Invalid browser action. Take a new snapshot first.",
         });
-
-      const result = yield* bound.act(action, ref, text);
-      if (connection?.bound !== bound)
-        return yield* new BrowserProviderError({ message: "Browser control changed." });
-      revoke();
-      return result;
+      delete connection.snapshot;
+      return yield* bound.act(action, ref, text);
     });
     return {
       revoke,
       execute: async (agent: string, raw: unknown, remainingMs: number) => {
-        active = true;
+        active = new AbortController();
         try {
           return await run(
             perform(agent, raw).pipe(
+              Effect.tap(() =>
+                Effect.gen(function* () {
+                  if (connection)
+                    idle = yield* Effect.sleep("2 minutes").pipe(
+                      Effect.map(() => {
+                        if (!active) void close();
+                      }),
+                      Effect.forkIn(connection.scope),
+                    );
+                }),
+              ),
               Effect.timeout(Math.max(1, remainingMs)),
-              Effect.onError(() => Effect.sync(revoke)),
+              Effect.onError(() => Effect.promise(close)),
             ),
+            { signal: active.signal },
           );
         } finally {
-          active = false;
+          active = undefined;
+          await drain;
         }
       },
     };

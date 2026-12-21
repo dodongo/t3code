@@ -1,3 +1,5 @@
+import { SessionControl } from "../../preview/SessionControl.ts";
+import { makeBrowserAutomation } from "./BrowserAutomation.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -92,4 +94,44 @@ it.live("limits the provider to one tab and drops a click revoked during pointer
       }
     });
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live("detaches the provider's own session before handing the tab back", () =>
+  Effect.gen(function* () {
+    const make = yield* makeBrowserAutomation("/unused");
+    const started = Promise.withResolvers<void>();
+    const proof = Promise.withResolvers<void>();
+    const detached = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const provider = make({
+      attach: async () => ({
+        send: async () => {
+          started.resolve();
+          return proof.promise;
+        },
+        detach: async () => {
+          order.push("detach");
+          await detached.promise;
+          order.push("detached");
+        },
+      }),
+      title: async () => "tab",
+      url: () => "about:blank",
+    });
+    const control = new SessionControl("agent", provider.revoke);
+    yield* Effect.promise(async () => {
+      const action = control.agent("agent", () =>
+        provider.execute("agent", { action: "snapshot" }, 5000),
+      );
+      const failed = expect(action).rejects.toThrow();
+      await started.promise;
+      const takeover = control.take("viewer").then(() => order.push("viewer"));
+      await Promise.resolve();
+      expect(order).toEqual(["detach"]);
+      proof.resolve();
+      detached.resolve();
+      await Promise.all([failed, takeover]);
+      expect(order).toEqual(["detach", "detached", "viewer"]);
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

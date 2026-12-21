@@ -796,7 +796,7 @@ const make = Effect.gen(function* () {
   const makeAutomation = Option.getOrUndefined(
     yield* Effect.serviceOption(ForkHooks),
   )?.makeBrowserAutomation;
-  const automation = makeAutomation ? yield* makeAutomation() : undefined;
+  const automation = makeAutomation ? yield* makeAutomation(config.stateDir) : undefined;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -965,6 +965,7 @@ const make = Effect.gen(function* () {
       if (tab.dialog === dialog) tab.dialog = null;
     } finally {
       if (tab.dialog !== dialog) {
+        void tab.automation?.revoke();
         ServerBrowserPage.invalidateRefs(tab.page);
         broadcastControl(tab);
       }
@@ -1469,13 +1470,20 @@ const make = Effect.gen(function* () {
     const connection =
       desktop && host.platform === "darwin"
         ? automation?.({
-            send: (method, params) => cdp.send(method as Parameters<CDPSession["send"]>[0], params),
+            attach: async () => {
+              const session = await context.newCDPSession(page);
+              return {
+                send: (method, params) =>
+                  session.send(method as Parameters<CDPSession["send"]>[0], params),
+                detach: () => session.detach(),
+              };
+            },
             title: () => page.title(),
             url: () => page.url(),
           })
         : undefined;
     const control = new SessionControl(snapshot.automationOwner ?? null, () => {
-      connection?.revoke();
+      void connection?.revoke();
       ServerBrowserPage.invalidateRefs(page);
     });
     let pendingFileChooserOffer = Promise.resolve();
@@ -1658,7 +1666,9 @@ const make = Effect.gen(function* () {
     cdp.on("Page.frameNavigated", ({ frame }) => {
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
+    if (connection) page.on("framedetached", () => void connection.revoke());
     page.on("framenavigated", (frame) => {
+      void connection?.revoke();
       const open = tab.fileChooser;
       if (open) {
         void isFileChooserCurrent(open.chooser).then((current) => {
@@ -3589,6 +3599,7 @@ const make = Effect.gen(function* () {
             if (request?.clear === "cookies") await tab.cdp.send("Network.clearBrowserCookies");
             if (request?.clear === "cache") await tab.cdp.send("Network.clearBrowserCache");
             if (request?.hardReload) {
+              await tab.automation?.revoke();
               tab.pendingInitialRequestUrl = null;
               await leaveBusyPage(tab, tab.cdp);
               await tab.cdp.send("Page.reload", { ignoreCache: true });
@@ -4407,10 +4418,11 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
   yield* Effect.addFinalizer(() =>
-    Effect.promise(async () => {
-      for (const tab of tabs.values()) tab.automation?.revoke();
-      await contexts.close();
-    }),
+    Effect.forEach(
+      [...tabs.values()],
+      ({ automation }) => (automation ? Effect.promise(automation.revoke) : Effect.void),
+      { concurrency: 8, discard: true },
+    ).pipe(Effect.andThen(Effect.promise(() => contexts.close()))),
   );
 
   const clearProfile = (profileId: string) =>

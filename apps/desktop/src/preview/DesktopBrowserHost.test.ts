@@ -79,6 +79,7 @@ const makeDebuggee = (
   const sendWaiters: Array<() => void> = [];
   const focusEmulation: Array<boolean> = [];
   const debuggee = Object.assign(emitter, {
+    isAttached: () => true,
     sendCommand: (
       method: string,
       params?: { id?: number; enabled?: boolean },
@@ -262,6 +263,21 @@ const watchViewerSizes = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]
   });
 
 describe("DesktopBrowserHost", () => {
+  it.effect("rejects a missing containing window without taking focus", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, { ...debuggee.tab, hostWindow: () => null });
+      const reader = yield* takeEvents(host, 2).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* command(host, 1, "T3.getHostWindow");
+      const [, reply] = yield* Fiber.join(reader);
+      if (reply?.type !== "cdp") throw new Error("Expected a CDP error reply");
+      expect(decodeCdpError(reply.message).error?.message).toContain("No live containing window");
+      expect(debuggee.focusEmulation).toEqual([]);
+    }),
+  );
+
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

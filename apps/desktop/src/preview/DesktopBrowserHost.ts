@@ -110,6 +110,7 @@ const mayWaitOnFrame = (
   method: string,
   sessionId: string | undefined,
 ) =>
+  method !== "T3.getHostWindow" &&
   !method.startsWith("Target.") &&
   (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
 
