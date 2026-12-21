@@ -6446,7 +6446,8 @@ describe("PiAdapter", () => {
       yield* fake.emit({ type: "agent_settled" });
       const prediction = yield* copy.takeRequest("prompt");
       assert.equal(prediction["message"], PROMPT_SUGGESTION_INSTRUCTION);
-      assert.deepEqual(copy.promptThinkingLevels, ["medium"]);
+      assert.deepEqual(copy.promptThinkingLevels, fake.promptThinkingLevels);
+      assert.deepEqual(copy.promptThinkingLevels, ["low"]);
       const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
       assert.include(framing ?? "", policy.instructions);
       assert.equal(copy.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV], framing);

@@ -13,7 +13,6 @@ import { toJsonSchemaObject } from "./textGenerationUtils.ts";
 const Prediction = Schema.Struct({ suggestion: Schema.NullOr(Schema.String) });
 const decodePrediction = Schema.decodeOption(Schema.fromJsonString(Prediction));
 
-export const PROMPT_SUGGESTION_EFFORT = "medium";
 export const PROMPT_SUGGESTION_INSTRUCTION = `This is an app-generated request for a suggested next user message. The user did not write this message.
 
 Your suggestion will appear in the user's empty message composer. They can accept it, edit it, or ignore it; it will not be sent automatically.

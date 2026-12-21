@@ -586,7 +586,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
-    samplePrompt: options.samplePrompt,
+    ...(options.samplePrompt === undefined ? {} : { samplePrompt: options.samplePrompt }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.continuationRequests === undefined
       ? {}

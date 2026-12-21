@@ -4,7 +4,6 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   decodePromptSuggestion,
-  PROMPT_SUGGESTION_EFFORT,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import * as Effect from "effect/Effect";
@@ -141,7 +140,6 @@ const command = Command.make(
             expectedTurnId,
             turnTrigger: "automation",
             prompt: PROMPT_SUGGESTION_INSTRUCTION,
-            effort: PROMPT_SUGGESTION_EFFORT,
             disableMcp: true,
           })
           .pipe(Effect.flatMap(decodeSample));

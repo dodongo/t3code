@@ -6245,28 +6245,41 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("uses a separate Claude Stack prediction with the completed turn's model", () =>
     Effect.gen(function* () {
-      const calls: string[][] = [];
+      const calls: unknown[] = [];
       const h = yield* makeClaudeHarness({
         promptSuggestions: true,
         settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude-agent-stack" },
       }).pipe(
         Effect.provideService(ForkHooks, {
           ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          sampleClaudePrompt: ({ prompt, model, binaryPath }) =>
+          sampleClaudePrompt: (input) =>
             Effect.sync(() => {
-              calls.push([prompt, model, binaryPath]);
+              calls.push(input);
               return "add tests for subtract";
             }),
         }),
       );
-      const turn = yield* h.startTurn("Add a subtract function.");
+      const turn = yield* h.startTurn("Add a subtract function.", {
+        modelSelection: {
+          ...CLAUDE_TEST_MODEL_SELECTION,
+          options: [{ id: "effort", value: "low" }],
+        },
+      });
       yield* h.finishTurn();
       assert.equal(h.claude.latestOptions()?.promptSuggestions, false);
       assert.deepEqual(calls, []);
       const suggestion = yield* h.runtime.samplePrompt!(turn, "Only visible messages");
-      assert.deepEqual(calls, [
-        ["Only visible messages", CLAUDE_TEST_MODEL_SELECTION.model, "claude-agent-stack"],
-      ]);
+      assert.lengthOf(calls, 1);
+      assert.include(calls[0], {
+        prompt: "Only visible messages",
+        model: CLAUDE_TEST_MODEL_SELECTION.model,
+        binaryPath: "claude-agent-stack",
+        effort: "low",
+      });
+      const next = yield* h.startTurn("Continue.");
+      yield* h.finishTurn();
+      yield* h.runtime.samplePrompt!(next, "Visible again");
+      assert.include(calls[1], { prompt: "Ultrathink:\nVisible again" });
       assert.equal(suggestion, "add tests for subtract");
     }).pipe(Effect.provide(layerAdapterTest)),
   );

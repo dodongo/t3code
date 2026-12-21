@@ -17,7 +17,6 @@ import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts"
 import {
   decodePromptSuggestion,
   offerablePromptSuggestion,
-  PROMPT_SUGGESTION_EFFORT,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
@@ -3151,7 +3150,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               expectedTurnId: nativeTurnId,
               turnTrigger: "automation",
               prompt: PROMPT_SUGGESTION_INSTRUCTION,
-              effort: PROMPT_SUGGESTION_EFFORT,
               disableMcp: true,
             });
             yield* adapterOptions.sampleUsage

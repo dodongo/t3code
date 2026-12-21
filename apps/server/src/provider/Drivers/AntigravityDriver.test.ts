@@ -1,3 +1,4 @@
+import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
 import { sampleAntigravityPrompt } from "../../fork/antigravity/promptSuggestion.ts";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
@@ -676,36 +677,57 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const h = yield* makeHarness({
           config: { binaryPath: "/bin/agy-agent-stack" },
           acquireStack: true,
+          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
         }).pipe(Effect.provideService(ForkHooks, hooks));
+        const threadId = ThreadId.make("prediction-test");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped(),
+        });
         const open = (instance: typeof h.instance) =>
           instance.orchestrationAdapter.openSession({
-            threadId: ThreadId.make("prediction-test"),
+            threadId,
             providerSessionId: ProviderSessionId.make("provider-session-prediction"),
             modelSelection: { instanceId: instance.instanceId, model: "gemini-test-low" },
-            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              cwd: null,
-            }),
+            runtimePolicy,
           });
-        const sample = (yield* open(h.instance)).samplePrompt;
+        const session = yield* open(h.instance);
+        const sample = session.samplePrompt;
         expect(sample).toBeDefined();
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const turn = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId: h.instance.instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          modelSelection: { ...modelSelection, options: [{ id: "thought_level", value: "xhigh" }] },
+        });
         const messages = [
           { role: "user", text: "Add an empty cart test" },
           { role: "assistant", text: "Added it" },
         ] as const;
         const request = `Visible conversation:\n${JSON.stringify(messages)}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`;
+        yield* sample!({ runId: turn.runId, modelSelection }, request);
         expect(
-          yield* sample!(
-            {
-              runId: RunId.make("test"),
-              modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
-            },
-            request,
-          ),
-        ).toBe("Run the tests");
-        const invocation = h.launches.at(-1);
-        expect(invocation?.args).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "medium"]);
+          h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")?.args,
+        ).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "high"]);
+        yield* session.startTurn(turn);
+        yield* session.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        expect(yield* sample!(turn, request)).toBe("Run the tests");
+        const invocation = h.launches.findLast(
+          (launch) => launch.args[0] === "--t3-prompt-suggestion",
+        );
+        expect(invocation?.args).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "xhigh"]);
         expect(invocation?.cwd).toContain("t3-agy-prediction-");
         const stdin = yield* h.fs.readFileString(h.requestLog);
         expect(stdin).toContain(JSON.stringify(messages));

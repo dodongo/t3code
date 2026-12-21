@@ -58,12 +58,12 @@ import {
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
   antigravitySessionMode,
+  antigravityThinkingConfig,
   isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 } from "../acp/AntigravityConfig.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
-import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { antigravityProfileDefaultModel } from "../../fork/orchestration/AntigravityProfileDefault.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -89,7 +89,10 @@ import {
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
+import type {
+  AntigravityAdapterOptions,
+  AntigravityAdapterRuntimeInput,
+} from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
@@ -1341,19 +1344,27 @@ export const AntigravityDriver: ProviderDriver<
     const sample = configuredStack
       ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.sampleAntigravityPrompt
       : undefined;
-    const samplePrompt: ProviderAdapterSessionRuntime["samplePrompt"] =
+    const samplePrompt: AntigravityAdapterOptions["samplePrompt"] =
       sample &&
       Effect.fn("AntigravityDriver.samplePrompt")(function* (
         { modelSelection: { model } },
         prompt,
+        config,
       ) {
-        const selected = model === ANTIGRAVITY_DEFAULT_MODEL ? yield* defaultModel : model;
+        const liveModel = config.find((option) => option.id === "model");
+        const selected =
+          liveModel?.type === "select"
+            ? liveModel.currentValue
+            : model === ANTIGRAVITY_DEFAULT_MODEL
+              ? yield* defaultModel
+              : model;
         if (!selected) return null;
         const executable = yield* acquireExecutable;
         return yield* sample({
           binaryPath: executable.executablePath,
           environment: processEnvironment,
           model: selected,
+          effort: antigravityThinkingConfig(config)?.currentValue,
           prompt,
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),

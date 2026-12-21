@@ -3125,9 +3125,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.lengthOf(sampleRequests, 1);
       const sample = sampleRequests[0]?.params;
       assert.isObject(sample);
+      assert.notProperty(sample, "effort");
       assert.deepInclude(sample, {
         prompt: PROMPT_SUGGESTION_INSTRUCTION,
-        effort: "medium",
         disableMcp: true,
         turnTrigger: "automation",
       });

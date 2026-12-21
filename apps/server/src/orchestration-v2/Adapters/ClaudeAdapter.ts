@@ -17400,9 +17400,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     isClaudeProviderContinuationTurn(context.input)
                   )
                     return null;
+                  const selection = compileClaudeModelSelection(
+                    context.input.modelSelection,
+                    context.modelCatalog,
+                  );
                   return yield* samplePrompt({
-                    prompt,
-                    model: claudeApiModelId(context.input.modelSelection, context.modelCatalog),
+                    prompt: applyClaudePromptEffortPrefix(prompt, selection.promptEffort),
+                    model: selection.apiModelId,
+                    effort: selection.effort,
+                    alwaysThinkingEnabled: selection.settings.alwaysThinkingEnabled,
                     binaryPath: adapterOptions.settings.binaryPath,
                     cwd: context.input.runtimePolicy.cwd,
                     environment: adapterOptions.environment,

@@ -55,7 +55,6 @@ import {
   makeLatestPromptSampler,
   decodePromptSuggestion,
   offerablePromptSuggestion,
-  PROMPT_SUGGESTION_EFFORT,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
@@ -3972,7 +3971,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             dir,
             snapshot: copied.snapshot,
             extensionArgs: ["--extension", guard],
-            model: { ...model, thinkingLevel: PROMPT_SUGGESTION_EFFORT },
+            model,
             liveLike: true,
             environment: {
               ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: guard } : {}),

@@ -1,7 +1,4 @@
-import {
-  decodePromptSuggestion,
-  PROMPT_SUGGESTION_EFFORT,
-} from "@t3tools/provider-core/server/promptSuggestion";
+import { decodePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -28,6 +25,8 @@ const decodeReply = Schema.decodeUnknownEffect(
 export const sampleClaudePrompt = Effect.fn("sampleClaudePrompt")(function* (input: {
   readonly prompt: string;
   readonly model: string;
+  readonly effort: string | undefined;
+  readonly alwaysThinkingEnabled: boolean | undefined;
   readonly binaryPath: string;
   readonly cwd: string | null;
   readonly environment: NodeJS.ProcessEnv;
@@ -35,6 +34,7 @@ export const sampleClaudePrompt = Effect.fn("sampleClaudePrompt")(function* (inp
 }) {
   const env = input.launchEnv;
   const transport = yield* encodeTransport({
+    alwaysThinkingEnabled: input.alwaysThinkingEnabled,
     env: {
       CLAUDE_CODE_USE_BEDROCK: env?.CLAUDE_CODE_USE_BEDROCK,
       AWS_REGION: env?.AWS_REGION,
@@ -43,7 +43,7 @@ export const sampleClaudePrompt = Effect.fn("sampleClaudePrompt")(function* (inp
   });
   const command = ChildProcess.make(
     input.binaryPath,
-    ["--t3-prompt-suggestion", input.model, PROMPT_SUGGESTION_EFFORT, transport],
+    ["--t3-prompt-suggestion", input.model, input.effort ?? "default", transport],
     {
       ...(input.cwd === null ? {} : { cwd: input.cwd }),
       env: input.environment,

@@ -1100,7 +1100,11 @@ export interface AcpAdapterOptions {
     readonly shellCommands?: boolean;
   };
   readonly nativeLogging?: (threadId: ThreadId) => AcpAdapterNativeLogging;
-  readonly samplePrompt?: ProviderAdapter.ProviderAdapterSessionRuntime["samplePrompt"];
+  readonly samplePrompt?: (
+    turn: Pick<ProviderAdapter.ProviderAdapterTurnInput, "runId" | "modelSelection">,
+    prompt: string,
+    config: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  ) => Effect.Effect<string | null, { readonly _tag: string }>;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -13904,8 +13908,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return false;
         });
+        const sample = options.samplePrompt;
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
-          ...(options.samplePrompt ? { samplePrompt: options.samplePrompt } : {}),
+          ...(sample
+            ? {
+                samplePrompt: Effect.fnUntraced(function* (turn, prompt) {
+                  if (!runtime) return null;
+                  return yield* sample(turn, prompt, yield* runtime.getConfigOptions);
+                }),
+              }
+            : {}),
           instanceId: options.instanceId,
           driver,
           providerSessionId: input.providerSessionId,
