@@ -273,6 +273,21 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   );
 });
 
+export const spawnWslPowerShell = Effect.fn("KeepAwake.spawnWslPowerShell")(function* (
+  command: ChildProcess.StandardCommand,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const mounted = yield* toHostDrivePath(windowsPowerShellPath(yield* HostProcess.Environment));
+  const fallback = spawner.spawn(command);
+  if (!mounted.startsWith("/")) return yield* fallback;
+  return yield* spawner.spawn(ChildProcess.make(mounted, command.args, command.options)).pipe(
+    Effect.catchIf(
+      ({ reason }) => reason._tag === "NotFound" || reason._tag === "PermissionDenied",
+      () => fallback,
+    ),
+  );
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -284,8 +299,7 @@ export const layer = Layer.effectDiscard(
         Effect.map((release) => release.toLowerCase().includes("microsoft")),
         Effect.orElseSucceed(() => false),
       ));
-    const env = yield* HostProcess.Environment;
-    const command = inhibitorCommand(platform, process.pid, isWsl, env);
+    const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
     if (command === undefined) return;
     const settings = yield* Settings.ServerSettingsService;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -305,18 +319,14 @@ export const layer = Layer.effectDiscard(
     );
 
     const holdSubprocess = Effect.gen(function* () {
-      const mounted = isWsl ? yield* toHostDrivePath(windowsPowerShellPath(env)) : undefined;
-      const executable =
-        mounted?.startsWith("/") && (yield* fileSystem.exists(mounted)) ? mounted : command.command;
-      const child = yield* spawner.spawn(
-        ChildProcess.make(executable, command.args, {
-          detached: false,
-          shell: false,
-          stdin: command.stdin,
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
-      );
+      const launch = ChildProcess.make(command.command, command.args, {
+        detached: false,
+        shell: false,
+        stdin: command.stdin,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const child = yield* isWsl ? spawnWslPowerShell(launch) : spawner.spawn(launch);
       const stderr = yield* child.stderr.pipe(
         Stream.decodeText(),
         Stream.mkString,
