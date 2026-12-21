@@ -20,6 +20,7 @@ describe("decodePromptSuggestion", () => {
       "Add tests",
       "{}",
       '{"suggestion":42}',
+      '{"suggestion":"Run the tests","explanation":"The build passed"}',
       '{"suggestion":"  "}',
       '{"suggestion":"One\\nTwo"}',
       '{"suggestion":"\\u001b[31mYes"}',
