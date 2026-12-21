@@ -57,7 +57,7 @@ const decodeEnvelope = Schema.decodeUnknownEffect(
   Schema.Tuple([
     Schema.Struct({
       type: Schema.Literal("text"),
-      text: Schema.fromJsonString(Schema.fromJsonString(Schema.Struct({ value: Schema.Json }))),
+      text: Schema.fromJsonString(Schema.fromJsonString(Schema.Struct({ value: Schema.Unknown }))),
     }),
   ]),
 );
@@ -141,25 +141,24 @@ export const openExternalMcpTools = Effect.fn("ExternalMcpToolProvider.open")(fu
       catch: (cause) => new ExternalMcpError({ stage: "discovery", cause }),
     });
     const names = new Map<string, string>();
+    const declarations = new Map<string, Tool | string>();
     for (const capability of Object.keys(contracts)) {
       const name = source.tools[capability];
-      if (
-        typeof name !== "string" ||
-        !name ||
-        !Object.hasOwn(source.tools, capability) ||
-        !tools.has(gateway ? "codemode" : name) ||
-        (gateway && !/^mcp__\w+__\w+$/.test(name))
-      )
+      if (typeof name !== "string" || !name || !Object.hasOwn(source.tools, capability))
+        return yield* new ExternalMcpError({ stage: "binding" });
+      const declaration = tools.get(gateway ? "codemode" : name);
+      if (!declaration || (gateway && !/^mcp__\w+__\w+$/.test(name)))
         return yield* new ExternalMcpError({ stage: "binding" });
       names.set(capability, name);
+      if (!gateway) declarations.set(name, declaration);
     }
-    const declarations = new Map<string, Tool | string>(gateway ? [] : tools);
     if (gateway) {
-      const requests = Array.from(names.values(), (name) => `describeTool("${name}")`);
+      const unique = new Set(names.values());
+      const requests = Array.from(unique, (name) => `describeTool("${name}")`);
       const descriptions = yield* codemode(client, `await Promise.all([${requests.join(",")}])`);
       if (!isDescriptions(descriptions)) return yield* new ExternalMcpError({ stage: "binding" });
       let index = 0;
-      for (const name of names.values()) {
+      for (const name of unique) {
         const description = descriptions[index++];
         if (!description) return yield* new ExternalMcpError({ stage: "binding" });
         declarations.set(name, description);
@@ -175,13 +174,21 @@ export const openExternalMcpTools = Effect.fn("ExternalMcpToolProvider.open")(fu
       Effect.interruptible,
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
-    return { ...session, scope };
+    return { ...session, scope, references: 1, calls: Semaphore.makeUnsafe(32) };
   });
   let current = yield* Effect.uninterruptible(prepare(initial));
   const replacements = yield* Semaphore.make(1);
-  const admission = yield* Semaphore.make(1);
-  const capacity = 32;
-  const calls = yield* Semaphore.make(capacity);
+  const release = (session: typeof current) =>
+    Effect.suspend(() =>
+      --session.references === 0 ? Scope.close(session.scope, Exit.void) : Effect.void,
+    );
+  const acquire = Effect.acquireRelease(
+    Effect.sync(() => {
+      current.references++;
+      return current;
+    }),
+    release,
+  );
   const bind = <K extends keyof C & string>(capability: K) => {
     const contract = Object.hasOwn(contracts, capability) ? contracts[capability] : undefined;
     const decodeInput = contract && Schema.decodeUnknownEffect(contract.input);
@@ -189,8 +196,8 @@ export const openExternalMcpTools = Effect.fn("ExternalMcpToolProvider.open")(fu
     return Effect.fn("ExternalMcpToolProvider.call")(function* (
       input: C[K]["input"]["Type"],
     ): Effect.fn.Return<C[K]["output"]["Type"], ExternalMcpError, Scope.Scope> {
-      yield* admission.withPermit(calls.takeScoped(1));
-      const { client, gateway, names, scope } = current;
+      const { client, gateway, names, scope, calls } = yield* acquire;
+      yield* calls.takeScoped(1);
       if (scope.state._tag === "Closed") return yield* new ExternalMcpError({ stage: "closed" });
       const name = names.get(capability);
       if (!name || !decodeInput || !decodeOutput)
@@ -231,17 +238,11 @@ export const openExternalMcpTools = Effect.fn("ExternalMcpToolProvider.open")(fu
   const replace = Effect.fn("ExternalMcpToolProvider.replace")(
     function* (source: Source<C>) {
       const next = yield* prepare(source);
+      if (next.scope.state._tag === "Closed")
+        return yield* new ExternalMcpError({ stage: "closed" });
       const previous = current;
-      yield* admission.withPermit(
-        calls.withPermits(capacity)(
-          Effect.gen(function* () {
-            if (next.scope.state._tag === "Closed")
-              return yield* new ExternalMcpError({ stage: "closed" });
-            current = next;
-          }),
-        ),
-      );
-      yield* Scope.close(previous.scope, Exit.void);
+      current = next;
+      yield* release(previous);
     },
     Effect.uninterruptible,
     replacements.withPermit,

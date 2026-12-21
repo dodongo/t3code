@@ -124,7 +124,7 @@ it.effect("keeps large results and nested images intact through Codemode renderi
   }),
 );
 
-it.effect("keeps serving calls during replacement startup and shutdown", () =>
+it.live("keeps serving calls during replacement startup and shutdown", () =>
   Effect.gen(function* () {
     const provider = yield* openExternalMcpTools(contracts, source);
     const starting = Promise.withResolvers<void>();
@@ -149,33 +149,59 @@ it.effect("keeps serving calls during replacement startup and shutdown", () =>
       await closed.promise;
       return close.call(this);
     });
-    const calls = vi.spyOn(Client.prototype, "callTool");
+    const read = provider.bind("read");
     try {
       const swap = yield* Effect.forkChild(
         provider.replace({ ...source, tools: { read: "second" } }),
       );
       yield* Effect.promise(() => starting.promise);
-      const before = yield* Effect.forkChild(provider.bind("read")({ key: "ok" }), {
-        startImmediately: true,
+      expect(yield* read({ key: "ok" }).pipe(Effect.timeout("2 seconds"))).toEqual({
+        value: "first:1",
       });
-      const duringStartup = calls.mock.calls.length;
       ready.resolve();
       yield* Effect.promise(() => closing.promise);
-      const after = yield* Effect.forkChild(provider.bind("read")({ key: "ok" }), {
-        startImmediately: true,
+      expect(yield* read({ key: "ok" }).pipe(Effect.timeout("2 seconds"))).toEqual({
+        value: "second:1",
       });
-      const duringShutdown = calls.mock.calls.length;
       closed.resolve();
       yield* Fiber.join(swap);
-      expect([duringStartup, duringShutdown]).toEqual([1, 2]);
-      expect(yield* Fiber.join(before)).toEqual({ value: "first:1" });
-      expect(yield* Fiber.join(after)).toEqual({ value: "second:1" });
     } finally {
       ready.resolve();
       closed.resolve();
       opening.mockRestore();
       ending.mockRestore();
-      calls.mockRestore();
+    }
+  }),
+);
+
+it.live("switches to a ready replacement while a previous call is still running", () =>
+  Effect.gen(function* () {
+    const provider = yield* openExternalMcpTools(contracts, source);
+    const read = provider.bind("read");
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const call = Client.prototype.callTool;
+    const running = vi.spyOn(Client.prototype, "callTool").mockImplementationOnce(async function (
+      this: Client,
+      ...args
+    ) {
+      started.resolve();
+      await release.promise;
+      return call.apply(this, args);
+    });
+    try {
+      const before = yield* Effect.forkChild(read({ key: "ok" }));
+      yield* Effect.promise(() => started.promise);
+      const swap = yield* Effect.forkChild(
+        provider.replace({ ...source, tools: { read: "second" } }),
+      );
+      yield* Fiber.join(swap).pipe(Effect.timeout("2 seconds"));
+      expect(yield* read({ key: "ok" })).toEqual({ value: "second:1" });
+      release.resolve();
+      expect(yield* Fiber.join(before)).toEqual({ value: "first:1" });
+    } finally {
+      release.resolve();
+      running.mockRestore();
     }
   }),
 );
