@@ -1,8 +1,11 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -17,6 +20,38 @@ import {
   NativeBinding,
   holdWindowsSleepInhibitorNative,
 } from "./windowsKeepAwake.ts";
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "uses mounted PowerShell on WSL and falls back to PATH when the mount cannot execute",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const mounted = `${dir}/mounted PowerShell.exe`;
+      const env = { PATH: dir, MOUNTED: mounted };
+      yield* fs.writeFileString(`${dir}/wslpath`, '#!/bin/sh\necho "$MOUNTED"\n');
+      yield* fs.writeFileString(mounted, "#!/bin/sh\necho mounted\n");
+      yield* fs.writeFileString(`${dir}/powershell.exe`, "#!/bin/sh\necho PATH\n");
+      for (const path of [`${dir}/wslpath`, mounted, `${dir}/powershell.exe`]) {
+        yield* fs.chmod(path, 0o755);
+      }
+      const run = KeepAwake.spawnWslPowerShell(
+        ChildProcess.make("powershell.exe", [], { env }),
+      ).pipe(
+        Effect.flatMap((child) => child.stdout.pipe(Stream.decodeText(), Stream.mkString)),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.scoped,
+      );
+      expect(yield* run).toBe("mounted\n");
+      yield* fs.chmod(mounted, 0o644);
+      expect(yield* run).toBe("PATH\n");
+      yield* fs.remove(mounted);
+      expect(yield* run).toBe("PATH\n");
+      yield* fs.remove(`${dir}/wslpath`);
+      expect(yield* run).toBe("PATH\n");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 describe("KeepAwake.holdWhileWanted", () => {
   it.effect("keeps one hold across a gap shorter than the grace and releases after it", () =>

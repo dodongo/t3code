@@ -19,6 +19,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
@@ -117,9 +118,9 @@ function inhibitorCommand(
  * Runs `hold` while `wanted` is true and for `grace` after it turns false; a true inside the
  * grace keeps the same hold. `hold` runs until interrupted.
  */
-export const holdWhileWanted = <E, R>(
+export const holdWhileWanted = <E, R, RHold>(
   wanted: Stream.Stream<boolean, E, R>,
-  hold: Effect.Effect<void>,
+  hold: Effect.Effect<void, never, RHold>,
   grace: Duration.Input = RELEASE_GRACE,
 ) =>
   wanted.pipe(
@@ -272,6 +273,21 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   );
 });
 
+export const spawnWslPowerShell = Effect.fn("KeepAwake.spawnWslPowerShell")(function* (
+  command: ChildProcess.StandardCommand,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const mounted = yield* toHostDrivePath(windowsPowerShellPath(yield* HostProcess.Environment));
+  const fallback = spawner.spawn(command);
+  if (!mounted.startsWith("/")) return yield* fallback;
+  return yield* spawner.spawn(ChildProcess.make(mounted, command.args, command.options)).pipe(
+    Effect.catchIf(
+      ({ reason }) => reason._tag === "NotFound" || reason._tag === "PermissionDenied",
+      () => fallback,
+    ),
+  );
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
@@ -303,15 +319,14 @@ export const layer = Layer.effectDiscard(
     );
 
     const holdSubprocess = Effect.gen(function* () {
-      const child = yield* spawner.spawn(
-        ChildProcess.make(command.command, command.args, {
-          detached: false,
-          shell: false,
-          stdin: command.stdin,
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
-      );
+      const launch = ChildProcess.make(command.command, command.args, {
+        detached: false,
+        shell: false,
+        stdin: command.stdin,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const child = yield* isWsl ? spawnWslPowerShell(launch) : spawner.spawn(launch);
       const stderr = yield* child.stderr.pipe(
         Stream.decodeText(),
         Stream.mkString,
