@@ -15,6 +15,8 @@ import {
 } from "./hooks.ts";
 
 const recentReviewTaskLimit = 50;
+const maxSubfeatures = 32;
+const recentEvidenceTaskLimit = maxSubfeatures * 4;
 
 export const layerReadModel = ForkReadModel.layer;
 
@@ -86,14 +88,14 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
       const attempts = yield* store.childReviewTasks(
         threadId,
         [evidenceProfile],
-        recentReviewTaskLimit,
+        recentEvidenceTaskLimit,
       );
       const matching = attempts.filter(({ prompt }) => reviewTaskHead(prompt) === evidenceHead);
       const scopeLine = matching[0]?.prompt.split(/\r?\n/, 5)[4];
       if (!scopeLine?.startsWith("SCOPE: ")) return blocked;
       const scope = scopeLine.slice(7);
       const entries = scope.split(",");
-      if (entries.length > 32) return blocked;
+      if (entries.length > maxSubfeatures) return blocked;
       const expected = new Map<string, string>();
       let previous = "";
       for (const entry of entries) {
@@ -108,15 +110,15 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         delegation.profiles[evidenceProfile]?.reviewLoop?.approveScore ??
           DEFAULT_REVIEW_APPROVE_SCORE,
       );
-      const approved = new Set<string>();
+      const candidates = new Map<string, string>();
       for (const attempt of matching) {
-        if (approved.size === expected.size) break;
+        if (candidates.size === expected.size) break;
         const [, , recordingLine, featureLine, attemptScope] = attempt.prompt.split(/\r?\n/, 5);
         if (attemptScope !== scopeLine || !featureLine?.startsWith("SUBFEATURE: ")) return blocked;
         const id = featureLine.slice(12);
         const recording = expected.get(id);
         if (recording === undefined) return blocked;
-        if (approved.has(id)) continue;
+        if (candidates.has(id)) continue;
         if (
           attempt.status !== "completed" ||
           !attempt.result ||
@@ -136,13 +138,24 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
           reportedScope !== scopeLine
         )
           return blocked;
-        const execution = yield* store.reviewExecution(attempt.id);
-        if (!isEvidenceModel(execution?.selection, execution?.preference)) return blocked;
-        approved.add(id);
+        candidates.set(id, attempt.id);
       }
-      if (approved.size !== expected.size) return blocked;
+      if (candidates.size !== expected.size) return blocked;
+      const executions = yield* Effect.forEach(
+        candidates.values(),
+        (id) => store.reviewExecution(id),
+        {
+          concurrency: 4,
+        },
+      );
+      if (
+        !executions.every((execution) =>
+          isEvidenceModel(execution?.selection, execution?.preference),
+        )
+      )
+        return blocked;
       if (entries.length === 1)
-        return { ...council, approvedRecording: scope.slice(previous.length + 1) };
+        return { ...council, approvedRecording: expected.get(previous) ?? null };
       const digest = yield* Digest.Digest;
       return {
         ...council,
