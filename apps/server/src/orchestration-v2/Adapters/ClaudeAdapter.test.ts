@@ -6243,22 +6243,31 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const makePredictionHarness = Effect.gen(function* () {
+    const calls: unknown[] = [];
+    const h = yield* makeClaudeHarness({
+      promptSuggestions: true,
+      settings: {
+        ...DEFAULT_CLAUDE_SETTINGS,
+        binaryPath: "claude-agent-stack",
+        launchArgs: `--settings '{"alwaysThinkingEnabled":false}'`,
+      },
+    }).pipe(
+      Effect.provideService(ForkHooks, {
+        ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+        sampleClaudePrompt: (input) =>
+          Effect.sync(() => {
+            calls.push(input);
+            return "add tests for subtract";
+          }),
+      }),
+    );
+    return { h, calls };
+  });
+
   it.effect("uses a separate Claude Stack prediction with the completed turn's model", () =>
     Effect.gen(function* () {
-      const calls: unknown[] = [];
-      const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
-        settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude-agent-stack" },
-      }).pipe(
-        Effect.provideService(ForkHooks, {
-          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          sampleClaudePrompt: (input) =>
-            Effect.sync(() => {
-              calls.push(input);
-              return "add tests for subtract";
-            }),
-        }),
-      );
+      const { h, calls } = yield* makePredictionHarness;
       const turn = yield* h.startTurn("Add a subtract function.", {
         modelSelection: {
           ...CLAUDE_TEST_MODEL_SELECTION,
@@ -6275,11 +6284,56 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         model: CLAUDE_TEST_MODEL_SELECTION.model,
         binaryPath: "claude-agent-stack",
         effort: "low",
+        alwaysThinkingEnabled: false,
       });
       const next = yield* h.startTurn("Continue.");
       yield* h.finishTurn();
       yield* h.runtime.samplePrompt!(next, "Visible again");
-      assert.include(calls[1], { prompt: "Ultrathink:\nVisible again" });
+      assert.include(calls[1], { prompt: "Ultrathink:\nVisible again", effort: "high" });
+      const override = yield* h.startTurn("Enable thinking.", {
+        modelSelection: {
+          ...CLAUDE_TEST_RESTART_MODEL_SELECTION,
+          options: [{ id: "thinking", value: true }],
+        },
+      });
+      yield* h.finishTurn();
+      yield* h.runtime.samplePrompt!(override, "Thinking enabled");
+      assert.include(calls[2], { alwaysThinkingEnabled: true });
+      assert.equal(suggestion, "add tests for subtract");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("uses the applied effort but not a queued model for Claude Stack prediction", () =>
+    Effect.gen(function* () {
+      const { h, calls } = yield* makePredictionHarness;
+      const turn = yield* h.startTurn("Review the function.", {
+        modelSelection: {
+          ...CLAUDE_TEST_MODEL_SELECTION,
+          options: [{ id: "effort", value: "low" }],
+        },
+      });
+      yield* h.runtime.applyModelSelection!({
+        providerThread: h.providerThread,
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      });
+      yield* h.runtime.applyModelSelection!({
+        providerThread: h.providerThread,
+        modelSelection: {
+          ...CLAUDE_TEST_MODEL_SELECTION,
+          model: "claude-opus-5-5",
+          options: [{ id: "effort", value: "low" }],
+        },
+      });
+      assert.deepEqual(h.claude.selectionWrites(), [
+        { effortLevel: "high", fastMode: null, ultracode: null },
+      ]);
+      yield* h.finishTurn();
+      const suggestion = yield* h.runtime.samplePrompt!(turn, "Review done");
+      assert.include(calls[0], {
+        model: CLAUDE_TEST_MODEL_SELECTION.model,
+        effort: "high",
+        prompt: "Ultrathink:\nReview done",
+      });
       assert.equal(suggestion, "add tests for subtract");
     }).pipe(Effect.provide(layerAdapterTest)),
   );

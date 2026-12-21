@@ -5769,6 +5769,7 @@ interface ActiveClaudeTurnContext {
   contextLimits: ClaudeContextLimits | undefined;
   // Loaded at turn start; a catalog refresh applies from the next turn.
   readonly modelCatalog: ClaudeModelCatalog;
+  selection: CompiledClaudeModelSelection;
   readonly autoCompactWindow: string;
   readonly canPrepareCompaction: Deferred.Deferred<boolean>;
   nativeThreadId: string;
@@ -15295,7 +15296,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           autoCompactThresholds.delete(live.nativeThreadId);
           // The running turn reads the new model's point on its next usage.
           const turn = yield* Ref.get(activeTurn);
-          if (turn !== null) autoCompactThresholdReads.delete(turn);
+          if (turn?.nativeThreadId === live.nativeThreadId) {
+            turn.selection = selection;
+            autoCompactThresholdReads.delete(turn);
+          }
         });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
@@ -16081,10 +16085,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pdfBudgets.get(nativeThreadId)!,
               persistAttachmentBudget(nativeThreadId),
             );
-            const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
-              compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
+            const { promptEffort } = compileClaudeModelSelection(
+              turnInput.modelSelection,
+              turnCatalog,
             );
+            const promptText = applyClaudePromptEffortPrefix(turnInput.message.text, promptEffort);
             const appContext = turnInput.appContext ?? [];
             const delivered = deliveredAppContext.get(nativeThreadId);
             let appContextSent = false;
@@ -16161,6 +16166,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     },
               contextLimits: undefined,
               modelCatalog: turnCatalog,
+              selection: { ...querySession.selection, promptEffort },
               autoCompactWindow,
               canPrepareCompaction: yield* Deferred.make<boolean>(),
               queryPolicy: querySession.queryPolicy,
@@ -16727,13 +16733,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : undefined;
             const promptText = applyClaudePromptEffortPrefix(
               turnInput.message.text,
-              (
-                liveSteerSelection ??
-                compileClaudeModelSelection(
-                  currentTurn.input.modelSelection,
-                  currentTurn.modelCatalog,
-                )
-              ).promptEffort,
+              (liveSteerSelection ?? currentTurn.selection).promptEffort,
             );
             const prompt = yield* makeClaudeUserMessageWithAttachments({
               text: promptText,
@@ -17400,15 +17400,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     isClaudeProviderContinuationTurn(context.input)
                   )
                     return null;
-                  const selection = compileClaudeModelSelection(
-                    context.input.modelSelection,
-                    context.modelCatalog,
-                  );
+                  const { selection } = context;
+                  const { settings } = live.options;
                   return yield* samplePrompt({
                     prompt: applyClaudePromptEffortPrefix(prompt, selection.promptEffort),
                     model: selection.apiModelId,
                     effort: selection.effort,
-                    alwaysThinkingEnabled: selection.settings.alwaysThinkingEnabled,
+                    alwaysThinkingEnabled:
+                      typeof settings === "object" ? settings.alwaysThinkingEnabled : undefined,
                     binaryPath: adapterOptions.settings.binaryPath,
                     cwd: context.input.runtimePolicy.cwd,
                     environment: adapterOptions.environment,
