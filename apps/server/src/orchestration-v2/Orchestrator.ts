@@ -21056,6 +21056,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
     );
 
+  const startAutomationSnooze = Option.getOrUndefined(forkHooks)?.startAutomationSnooze;
+  if (startAutomationSnooze) {
+    yield* startAutomationSnooze(
+      threadDispatch.withLock,
+      projectionStore,
+      dispatchWithReceiptEffect,
+    );
+  }
+
   return OrchestratorV2.of({
     resumeQueuedRuns,
     recoverDelegatedTasks,

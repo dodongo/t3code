@@ -1,3 +1,5 @@
+import { makeAutomationSnooze } from "./automationSnooze.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
 import { makePromptWorkflows } from "./promptWorkflows.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as BitbucketServerPullRequests from "./vcs/BitbucketServerPullRequests.ts";
@@ -47,6 +49,7 @@ export { layer as layerWorktreeCreation } from "./agentWorktrees/creation.ts";
 const makeLayer = (
   mainOrchestrator: Effect.Effect<ThreadId | undefined>,
   deletedThreadFiles?: ForkHooks["Service"]["deletedThreadFiles"],
+  startAutomationSnooze?: ForkHooks["Service"]["startAutomationSnooze"],
 ) =>
   Layer.effect(
     ForkHooks,
@@ -57,6 +60,7 @@ const makeLayer = (
       const codemodeTasks = yield* makeCodemodeTasks;
       return {
         codemodeTasks,
+        ...(startAutomationSnooze && { startAutomationSnooze }),
         promptWorkflows: yield* Effect.cached(makePromptWorkflows),
         openExternalMcpTools,
         makeBrowserAutomation,
@@ -112,6 +116,6 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig;
     const { current } = yield* makeMainOrchestrator(stateDir);
-    return makeLayer(current, yield* makeDeletedThreadFiles);
+    return makeLayer(current, yield* makeDeletedThreadFiles, yield* makeAutomationSnooze);
   }),
-).pipe(Layer.provide(Layer.merge(ForkReadModel.layer, ProjectStore.layer)));
+).pipe(Layer.provide(Layer.mergeAll(ForkReadModel.layer, ProjectStore.layer, Scheduler.layer)));
