@@ -41,7 +41,6 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
 const sessionId = "automatic-delivery-session";
 const settings = Schema.decodeSync(ClaudeSettings)({});
@@ -127,7 +126,7 @@ it.effect.each(deliveries)(
   "delivers %s without Claude cancelling the pending tool calls in its batch",
   (delivery) =>
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("claude-automatic-delivery");
+      const cwd = yield* ProviderReplayHarness.emptyWorkspace;
       const sdkMessages = yield* Queue.unbounded<SDKMessage>();
       const offers: SDKUserMessage[] = [];
       const nativeQueue: SDKUserMessage[] = [];
@@ -492,7 +491,7 @@ const wakeAssistant = (uuid: string) =>
 
 it.effect("offers a continuation for a later wake after a queued continuation is cancelled", () =>
   Effect.gen(function* () {
-    const cwd = yield* checkpointWorkspace("claude-cancelled-continuation");
+    const cwd = yield* ProviderReplayHarness.emptyWorkspace;
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
     const processed = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
     const offerAndWait = Effect.fnUntraced(function* (message: SDKMessage) {
@@ -750,7 +749,7 @@ it.effect.each([
             }),
         })
       : ForkHooks.noop;
-    const cwd = yield* checkpointWorkspace("claude-unread-steer");
+    const cwd = yield* ProviderReplayHarness.emptyWorkspace;
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
     const offers: SDKUserMessage[] = [];
     const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
@@ -1096,7 +1095,7 @@ const exitWhileIdle = (options: {
   Effect.scoped(
     Effect.gen(function* () {
       const { awaited, signal } = options;
-      const cwd = yield* checkpointWorkspace("claude-idle-exit-awaited-task");
+      const cwd = yield* ProviderReplayHarness.emptyWorkspace;
       const processes: Array<Queue.Queue<SDKMessage, Cause.Done>> = [];
       const offers: SDKUserMessage[] = [];
       const taskId = "b8sleep180";
