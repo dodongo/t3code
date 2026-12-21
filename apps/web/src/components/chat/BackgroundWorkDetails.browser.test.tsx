@@ -377,7 +377,7 @@ it("opens exactly the script that returned the running task id", async () => {
               : [
                   {
                     ...call(first.taskId, script, 1),
-                    title: `Codemode task ${id}`,
+                    title: `Codemode ${id}`,
                     output: { codemodeTaskId: first.taskId },
                     outputOmitted: true,
                     input: {
@@ -422,7 +422,7 @@ it("opens exactly the script that returned the running task id", async () => {
   const details = page.getByRole("region", { name: "Background work" });
   await preview.click();
   await expect.element(details).toBeVisible();
-  await expect.element(details.getByText(`Codemode task ${id}`, { exact: true })).toBeVisible();
+  await expect.element(details.getByText(`Codemode ${id}`, { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
   expect(readTurnItem).toHaveBeenCalledWith(
     expect.objectContaining({ input: expect.objectContaining({ threadId, itemId: "call-1" }) }),
@@ -445,7 +445,7 @@ it("opens exactly the script that returned the running task id", async () => {
   );
   expect(preview.query()).not.toBeNull();
   await preview.click();
-  await expect.element(details.getByText(`Codemode task ${id}`, { exact: true })).toBeVisible();
+  await expect.element(details.getByText(`Codemode ${id}`, { exact: true })).toBeVisible();
   await vi.waitFor(() => expect(details.element().querySelector("pre")?.textContent).toBe(script));
   await preview.click();
   await screen.rerender(view([second, first]));
@@ -504,8 +504,8 @@ it("distinguishes concurrent Codemode leases and stops the matching task", async
   await expect.element(page.getByText("Codemode script", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const details = page.getByRole("region", { name: "Background work" });
-  const firstLabel = details.getByText("Codemode task ex7a84f201", { exact: true });
-  const secondLabel = details.getByText("Codemode task exb36fe415", { exact: true });
+  const firstLabel = details.getByText("Codemode ex7a84f201", { exact: true });
+  const secondLabel = details.getByText("Codemode exb36fe415", { exact: true });
   const stop = details.getByRole("button", { name: "Stop", exact: true });
   await expect.element(firstLabel).toBeVisible();
   await expect.element(secondLabel).toBeVisible();

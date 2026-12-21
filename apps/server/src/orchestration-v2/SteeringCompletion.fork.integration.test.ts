@@ -868,7 +868,7 @@ it.effect.each([
           assert.deepEqual(yield* codemodeTasks.withResultDetail(input, stored, orchestrator), {
             item: {
               ...item,
-              summary: `Codemode task ex00000000 ${item.outcome}`,
+              summary: `Codemode ex00000000 ${item.outcome}`,
               detail: `result ${index}`,
             },
           });

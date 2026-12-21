@@ -70,7 +70,7 @@ describe("background task notification labels", () => {
   it("distinguishes completed calls from background handoffs", () => {
     const text = `Background task ${taskId}`;
     const content = [{ type: "text", text }];
-    const label = `Codemode task ${codemodeOriginId("call")}`;
+    const label = `Codemode ${codemodeOriginId("call")}`;
     for (const [toolName, output, expected] of [
       ["codemode.codemode", content, `${label} running in background`],
       [
@@ -136,7 +136,8 @@ describe("background task notification labels", () => {
     const custom = `Codemode ${taskId} ${outcome} with notes`;
     const unrelated = `Codemode codemode-11111111-1111-1111-1111-111111111111 ${outcome}`;
     for (const [summary, expected] of [
-      [`Codemode ${taskId} ${outcome}`, `Codemode task ex00000000 ${outcome}`],
+      [`Codemode ${taskId} ${outcome}`, `Codemode ex00000000 ${outcome}`],
+      [`Codemode task ex1234abcd ${outcome}`, `Codemode ex1234abcd ${outcome}`],
       [label, label],
       [batch, batch],
       [custom, custom],

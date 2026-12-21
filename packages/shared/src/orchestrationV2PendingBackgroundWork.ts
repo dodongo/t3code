@@ -262,7 +262,7 @@ export function codemodeTaskLabel(
   status?: string,
   operation?: string,
 ): string {
-  return `Codemode task ${executionId}${status ? ` ${status}` : ""}${operation ? `: ${operation}` : ""}`;
+  return `Codemode ${executionId}${status ? ` ${status}` : ""}${operation ? `: ${operation}` : ""}`;
 }
 
 export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notification" }>) {
@@ -270,25 +270,16 @@ export function codemodeResultLabel(item: Extract<TimelinePrompt, { type: "notif
   const taskId = item.id.slice(item.id.lastIndexOf("%3A") + 3);
   const fallback = codemodeExecutionId(taskId);
   if (!fallback) return undefined;
-  const executionId =
+  const summary =
     item.summary === `Codemode ${taskId} ${item.outcome}`
-      ? fallback
-      : /^Codemode task (ex[0-9a-f]{8}) /u.exec(item.summary)?.[1];
+      ? codemodeTaskLabel(fallback, item.outcome)
+      : item.summary.replace(/^Codemode task /u, "Codemode ");
+  const executionId = /^Codemode (ex[0-9a-f]{8}) /u.exec(summary)?.[1];
   if (!executionId) return undefined;
-  const summary = codemodeTaskLabel(executionId, item.outcome);
-  const hasOperation = item.summary.startsWith(`${summary}: `);
-  if (
-    item.summary !== `Codemode ${taskId} ${item.outcome}` &&
-    item.summary !== summary &&
-    !hasOperation
-  )
-    return undefined;
-  return {
-    taskId,
-    executionId,
-    hasOperation,
-    summary: hasOperation ? item.summary : summary,
-  };
+  const label = codemodeTaskLabel(executionId, item.outcome);
+  const hasOperation = summary.startsWith(`${label}: `);
+  if (summary !== label && !hasOperation) return undefined;
+  return { taskId, executionId, hasOperation, summary };
 }
 
 export function codemodeOperation(item: PendingBackgroundWorkTurnItem): string | undefined {

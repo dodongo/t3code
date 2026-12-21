@@ -85,10 +85,10 @@ describe("deriveMessagesTimelineRows", () => {
     expect.assert(notice?.kind === "work");
     expect(notice.entry.projectedItem?.item).toBe(item);
     expect.assert(callRow?.kind === "work" && syncRow?.kind === "work");
-    const label = `Codemode task ${codemodeOriginId(call.id)}`;
+    const label = `Codemode ${codemodeOriginId(call.id)}`;
     expect(workEntryDisplayLabel(callRow.entry, undefined)).toBe(`${label} running in background`);
     expect(workEntryDisplayLabel(syncRow.entry, undefined)).toBe(
-      `Codemode task ${codemodeOriginId(sync.id)} completed`,
+      `Codemode ${codemodeOriginId(sync.id)} completed`,
     );
     const links = codemodeTaskLinks([item, call, sync]);
     expect(links.get(call.id)).toEqual([{ originId: call.id, label: `${label} ${outcome}` }]);

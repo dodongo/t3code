@@ -101,14 +101,14 @@ describe("orchestration V2 wire projection", () => {
           summary: `Codemode ${taskId} ${outcome}`,
           detail: "worker output",
         } satisfies OrchestrationV2TurnItem;
-        const summary = `Codemode task ex7a84f201 ${outcome}`;
+        const summary = `Codemode ex7a84f201 ${outcome}`;
         const { detail: _detail, ...stored } = item;
         const batch = "Codemode: 3 results (1 failed)";
         for (const [notice, label] of [
           [stored, summary],
           [
             { ...stored, summary: `Codemode task exe2c09f41 ${outcome}: Read file` },
-            `Codemode task exe2c09f41 ${outcome}: Read file`,
+            `Codemode exe2c09f41 ${outcome}: Read file`,
           ],
           [{ ...stored, summary: batch }, batch],
         ] as const) {
@@ -205,7 +205,7 @@ describe("orchestration V2 wire projection", () => {
       } satisfies OrchestrationV2TurnItem;
       const projected = projectTurnItemForWire(call, { compactItemBodies: true });
       expect(projectTurnItemForWire(projected)).toEqual(projected);
-      const label = `Codemode task ${codemodeOriginId(call.id)}`;
+      const label = `Codemode ${codemodeOriginId(call.id)}`;
       expect(projected.title).toBe(`${label} running in background: Read file`);
       for (const items of [
         [call, notice],
@@ -250,7 +250,7 @@ describe("orchestration V2 wire projection", () => {
         { originId: call.id, label: `${label} ${outcome}: Read file` },
         {
           originId: second.id,
-          label: `Codemode task ${codemodeOriginId(second.id)} failed: Read file`,
+          label: `Codemode ${codemodeOriginId(second.id)} failed: Read file`,
         },
       ]);
     },
@@ -268,7 +268,7 @@ describe("orchestration V2 wire projection", () => {
       ["mcp__codemode__codemode", { content, _meta: { other: 1 } }],
     ] as const) {
       const item = { ...base, toolName, input, output };
-      const title = `Codemode task ${codemodeOriginId(item.id)} running in background`;
+      const title = `Codemode ${codemodeOriginId(item.id)} running in background`;
       const projected = projectTurnItemForWire(item, { compactItemBodies: true });
       expect(projected).toMatchObject({
         input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
@@ -296,7 +296,7 @@ describe("orchestration V2 wire projection", () => {
       },
     };
     expect(projectTurnItemForWire(proxy, { compactItemBodies: true })).toMatchObject({
-      title: "Codemode task ex7a84f201",
+      title: "Codemode ex7a84f201",
       input: { truncated: true, summary: expect.stringMatching(/^return "x+…$/u) },
     });
     for (const item of [
@@ -307,7 +307,7 @@ describe("orchestration V2 wire projection", () => {
       expect(projectTurnItemForWire(item).title).toBe(
         item.toolName === base.toolName
           ? base.title
-          : `Codemode task ${codemodeOriginId(item.id)} completed`,
+          : `Codemode ${codemodeOriginId(item.id)} completed`,
       );
       expect(projectTurnItemForWire(item, { compactItemBodies: true })).not.toHaveProperty(
         "output.codemodeTaskId",

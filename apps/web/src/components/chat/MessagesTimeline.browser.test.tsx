@@ -720,7 +720,7 @@ describe("MessagesTimeline work rows", () => {
       await screen.rerender(timeline(toEntries([...calls, reply])));
       const list = props.listRef.current!;
       await act(() => void list.scrollToEnd({ animated: false }));
-      const label = `Codemode task ${codemodeOriginId(origin.id)} ${outcome}`;
+      const label = `Codemode ${codemodeOriginId(origin.id)} ${outcome}`;
       await vi.waitFor(() => {
         expect(screen.buttons("Jump to tool call")).toHaveLength(1);
         expect(noticeToggle()?.getAttribute("aria-label")).toBe(label);

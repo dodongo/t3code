@@ -24,7 +24,7 @@ it("recognizes only validated handoffs and explicit proxy references", () => {
   } as const;
   expect(codemodeTaskId({ ...call, output: { codemodeTaskId: taskId + "-more" } })).toBeUndefined();
   expect(codemodeCallLabel({ ...call, nativeItemRef: { nativeId: taskId } })).toBe(
-    "Codemode task ex3c6f27a7 completed",
+    "Codemode ex3c6f27a7 completed",
   );
   expect(codemodeOriginId("call")).toBe("ex3c6f27a7");
   expect(codemodeOriginId("other")).not.toBe(codemodeOriginId("call"));
@@ -43,13 +43,13 @@ it("recognizes only validated handoffs and explicit proxy references", () => {
       input: { code: 'await tools.bash({ command: "private" })' },
     });
     const state = ["pending", "running", "waiting"].includes(status) ? "started" : status;
-    expect(label).toBe(`Codemode task ex3c6f27a7 ${state}: Run command`);
+    expect(label).toBe(`Codemode ex3c6f27a7 ${state}: Run command`);
     expect(codemodeTaskLabel(codemodeOriginId(call.id), state, "Run command")).toBe(label);
   }
   expect(codemodeCallLabel({ ...call, toolName: "other" })).toBeUndefined();
   expect(
     codemodeCallLabel({ ...call, nativeItemRef: { nativeId: `dotfiles-background:${taskId}` } }),
-  ).toBe("Codemode task ex1234abcd");
+  ).toBe("Codemode ex1234abcd");
 });
 
 describe("hasPendingProviderWork", () => {

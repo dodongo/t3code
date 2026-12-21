@@ -395,7 +395,7 @@ it.effect("keeps a pending script addressable when a bounded snapshot folds its 
     expect(messages).toMatchObject([
       {
         text: `Codemode ${taskId} completed:\nhello`,
-        notification: { summary: `Codemode task ${codemodeOriginId(launch)} completed` },
+        notification: { summary: `Codemode ${codemodeOriginId(launch)} completed` },
       },
     ]);
     expect(yield* pending).toEqual([]);

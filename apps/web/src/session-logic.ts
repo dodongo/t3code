@@ -700,10 +700,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
             executionId && !result.hasOperation
               ? (input.resolve ?? mSource)(
                   item.outcome === "completed"
-                    ? msg`Codemode task ${{ executionId }} completed`
-                    : msg`Codemode task ${{ executionId }} failed`,
+                    ? msg`Codemode ${{ executionId }} completed`
+                    : msg`Codemode ${{ executionId }} failed`,
                 )
-              : item.summary,
+              : (result?.summary ?? item.summary),
           tone: "info",
           itemType: item.type,
           structuredPayload: item,
