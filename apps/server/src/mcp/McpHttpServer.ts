@@ -1,6 +1,7 @@
 import * as DeviceHandlers from "../device/DeviceCaller.ts";
 import { advertiseWorkspace, registerWorktreeTools } from "../fork/agentWorktrees/visibility.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
+import { delegationAnnotations, delegationRole } from "../fork/mcp/delegationAccess.ts";
 import * as ForkToolRegistration from "../fork/mcp/toolRegistration.ts";
 import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
 import * as Cache from "effect/Cache";
@@ -493,6 +494,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      ...(yield* delegationRole(forkHooks, projections, limited.thread)),
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
@@ -1397,6 +1399,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
+              annotations: delegationAnnotations(options.tool.name, options.annotations),
               tool: advertise(withAdvertisedInputSchema(tool, options.tool)),
             },
       );

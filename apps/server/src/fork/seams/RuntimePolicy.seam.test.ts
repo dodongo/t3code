@@ -1,4 +1,4 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,6 +24,7 @@ const resolve = (
   delegationProfile = excluded === undefined ? undefined : "reviewer",
   options?: {
     readonly agentEnvironment?: Layer.Layer<AgentSourceControlEnvironment.AgentSourceControlEnvironment>;
+    readonly linkedTask?: boolean;
     readonly includeWorkspace?: boolean;
     readonly onWorkspaceLookup?: () => void;
   },
@@ -37,6 +38,15 @@ const resolve = (
         : { includeWorkspace: options.includeWorkspace }),
       thread: {
         id: threadId,
+        ...(options?.linkedTask
+          ? {
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("remote"),
+                threadId: ThreadId.make("parent"),
+                title: "Parent",
+              },
+            }
+          : {}),
         projectId: ProjectId.make("project:fork-runtime-policy"),
         title: "Runtime policy",
         createdBy: "user",
@@ -115,6 +125,17 @@ describe("RuntimePolicyV2.resolve", () => {
       );
       expect(result.instructions).toBe("Fork runtime instructions");
       expect(result.mainOrchestrator).toBe(true);
+    }),
+  );
+
+  it.effect("does not give linked tasks main-thread delegation instructions", () =>
+    Effect.gen(function* () {
+      const hooks = Layer.mock(ForkHooks)({
+        runtimeInstructions: () => Effect.succeed({ instructions: "Delegate" }),
+      });
+      expect(yield* resolve(hooks, undefined, undefined, { linkedTask: true })).not.toHaveProperty(
+        "instructions",
+      );
     }),
   );
 

@@ -246,13 +246,14 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           ));
         const { id, delegationProfile, lineage } = input.thread;
-        const instructions = Option.isSome(hooks)
-          ? yield* hooks.value.runtimeInstructions({
-              threadId: id,
-              ...(delegationProfile === undefined ? {} : { delegationProfile }),
-              lineage,
-            })
-          : undefined;
+        const instructions =
+          Option.isSome(hooks) && input.thread.delegatedFrom == null
+            ? yield* hooks.value.runtimeInstructions({
+                threadId: id,
+                ...(delegationProfile === undefined ? {} : { delegationProfile }),
+                lineage,
+              })
+            : undefined;
         const readProfileEnvironment = Option.isSome(hooks)
           ? hooks.value.profileEnvironment
           : undefined;

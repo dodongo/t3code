@@ -50,6 +50,7 @@ import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks, ProfileLaunch } from "../ForkHooks.ts";
+import { isMainThread } from "./delegationAccess.ts";
 import { makeDelegationRestriction } from "./agentToolGuards.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
@@ -313,7 +314,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       ? readSettingsSnapshot
       : readDelegationSettings;
     const { thread: callerThread } = yield* caller;
-    const restriction = yield* delegationRestriction(callerThread.id);
+    const restriction = yield* delegationRestriction(callerThread);
     if (restriction) return yield* failure("invalid_request", restriction);
     const callerProfileName = callerThread.delegationProfile;
     const callerProfile =
@@ -645,7 +646,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
       input.clientRequestId === undefined
         ? Effect.succeed(false)
         : yield* Effect.cached(threadManagement.hasReceipt(commandId));
-    if (lineage.relationshipToParent === "subagent") {
+    if (!isMainThread(target.thread)) {
       const restriction = yield* delegationRestriction(senderThreadId);
       if (restriction && !(yield* hasReceipt))
         return yield* failure("invalid_request", restriction);

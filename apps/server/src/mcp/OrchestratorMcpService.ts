@@ -2758,7 +2758,7 @@ const make = Effect.gen(function* () {
       } else {
         providers = yield* listInWorkspace(cwd);
       }
-      const restriction = yield* profiles.delegationRestriction(parent?.thread.id);
+      const restriction = yield* profiles.delegationRestriction(parent?.thread);
       const profileCapabilities = yield* profiles.listProfileCapabilities({
         restriction,
         scope,

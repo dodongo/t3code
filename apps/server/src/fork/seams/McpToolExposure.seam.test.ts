@@ -26,6 +26,9 @@ import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 
+import { ForkHooks } from "../ForkHooks.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+
 const environmentId = EnvironmentId.make("environment-mcp-test");
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
@@ -37,6 +40,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         thread: {
           threadId: ThreadId.make(`thread-${token}`),
           providerSessionId: token,
+          subagent: token === "childToken",
           providerInstanceId: ProviderInstanceId.make("copilot"),
         },
         client: undefined,
@@ -48,6 +52,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
         ["mountToken", scopeFor("mountToken")],
+        ["childToken", scopeFor("childToken")],
+        ["linkedToken", scopeFor("linkedToken")],
+        ["sideToken", scopeFor("sideToken")],
+        ["coordinatorToken", scopeFor("coordinatorToken")],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -81,6 +89,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
+        tool("create_threads", "Creates threads."),
+        tool("t3_thread_launch", "Launches a thread."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
@@ -97,6 +107,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             OptionalToolkit,
             McpToolAccess.toLayer(OptionalToolkit, {
               delegate_task: reads,
+              create_threads: reads,
+              t3_thread_launch: reads,
               preview_open: reads,
               schedule_task: reads,
               oversized_budget_tool: reads,
@@ -109,6 +121,36 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(ForkHooks)({
+            mainOrchestrator: Effect.succeed(ThreadId.make("thread-coordinatorToken")),
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProjectionStoreV2)({
+            getThread: (id) => {
+              const { thread } = McpToolAccessTestkit.idleThreadProjection(
+                McpToolAccessTestkit.liveThreadShell(id),
+              );
+              return Effect.succeed({
+                ...thread,
+                ...(id === "thread-linkedToken"
+                  ? {
+                      delegatedFrom: {
+                        environmentId,
+                        threadId: ThreadId.make("parent"),
+                        title: "Parent",
+                      },
+                    }
+                  : {}),
+                ...(id === "thread-sideToken"
+                  ? { lineage: { ...thread.lineage, sideChat: true } }
+                  : {}),
+              });
+            },
+          }),
+        ),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
           DeviceClient.layerLocal.pipe(
@@ -230,6 +272,27 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           };
         });
 
+      const child = yield* session("childToken");
+      const linked = yield* session("linkedToken");
+      const side = yield* session("sideToken");
+      const proxyChild = yield* session("childToken", "deferred-proxy");
+      const coordinator = yield* session("coordinatorToken");
+      const launches = ["create_threads", "t3_thread_launch", "schedule_task"];
+      expect(yield* coordinator.listed).toEqual(expect.arrayContaining(launches));
+      expect(yield* coordinator.listed).not.toContain("delegate_task");
+      expect((yield* coordinator.call("delegate_task", {})).error?.message).toContain("not found");
+      for (const name of ["delegate_task", ...launches]) {
+        expect(yield* child.listed).not.toContain(name);
+        expect(yield* linked.listed).not.toContain(name);
+        expect(yield* side.listed).not.toContain(name);
+        expect((yield* child.call(name, {})).error?.message).toContain("not found");
+        expect(
+          (yield* proxyChild.call("tool_search", { query: name })).result?.structuredContent,
+        ).toEqual({ tools: [] });
+        expect(
+          (yield* proxyChild.call("tool_call", { name, arguments: {} })).error?.message,
+        ).toContain("not found");
+      }
       const deferring = yield* session("deferringToken", "deferred");
       const proxying = yield* session("proxyToken", "deferred-proxy", true);
       const other = yield* session("otherToken");
@@ -237,13 +300,16 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
+        "create_threads",
         "delegate_task",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_thread_launch",
       ]);
       expect(yield* mount.listed).toEqual([
+        "create_threads",
         "delegate_task",
         "device_close",
         "device_list",
@@ -253,6 +319,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_thread_launch",
       ]);
       // Captured from the shipped build's tools/list: the mount must serve these bytes.
       expect(
@@ -355,11 +422,13 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
       expect(yield* other.listed).toEqual([
+        "create_threads",
         "delegate_task",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "t3_thread_launch",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

@@ -848,6 +848,7 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  mainOnly = true,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -941,7 +942,7 @@ const makeLaptop = (
       ),
       Layer.provide(
         Layer.succeed(ForkHooks, {
-          mainOrchestrator: Ref.get(coordinator),
+          ...(mainOnly ? { mainOrchestrator: Ref.get(coordinator) } : {}),
           agentWorkspace: ForkHooks.keepAgentWorktree,
           beforeAgentRun: ForkHooks.allowAgentRun,
           beforeQueuedDelivery: () => Effect.void,
@@ -1486,58 +1487,73 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("delegate_task sends only the user's words and task to a linked environment", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const thread = yield* makeBoxThread;
-      const [b, database] = yield* Effect.all(
-        [serveBox(thread), SqlitePersistence.layerMemory.pipe(Layer.build)],
-        { concurrency: "unbounded" },
-      );
-      const offers = yield* SubscriptionRef.make<
-        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
-      >([]);
-      const linking = yield* layerLinkingEnvironment(
-        laptop,
-        undefined,
-        Layer.succeedContext(database),
-      ).pipe(Layer.build);
-      const a = yield* makeLaptop(database, offers, linking);
-      yield* linkTo(a.links, b, "full-access");
-      yield* a.settings.updateSettings({
-        delegation: {
-          providerByVendor: {},
-          profiles: {
-            worker: {
-              model: "openai:gpt-5.4",
-              deniedSkills: [],
-              checkout: "shared",
-              inheritContext: true,
+it.effect.each([false, true])(
+  "profiled delegation to a linked environment with main-only delegation %s",
+  (mainOnly) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const [b, database] = yield* Effect.all(
+          [serveBox(thread), SqlitePersistence.layerMemory.pipe(Layer.build)],
+          { concurrency: "unbounded" },
+        );
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const linking = yield* layerLinkingEnvironment(
+          laptop,
+          undefined,
+          Layer.succeedContext(database),
+        ).pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers, linking, Effect.void, mainOnly);
+        yield* linkTo(a.links, b, "full-access");
+        yield* a.settings.updateSettings({
+          delegation: {
+            providerByVendor: {},
+            profiles: {
+              worker: {
+                model: "openai:gpt-5.4",
+                deniedSkills: [],
+                checkout: "shared",
+                inheritContext: true,
+              },
             },
           },
-        },
-      });
-      const quote =
-        "Ok now let's look into rebase our fork on top latest stable T3 and upgrading to latest supported pi, agy, Claude code. We need to be absolutely sure our fork customizations don't break.";
-      yield* seedParent(a, modelSelection, quote);
-      expect((yield* a.threads.getThreadRecords(parentThreadId, [])).thread.delegationProfile).toBe(
-        "worker",
-      );
-      const timeline = yield* a.threads.getTimelinePage(parentThreadId, {
-        view: "delegation",
-        limit: 100,
-      });
-      expect(timeline.items.map(({ item }) => item)).toMatchObject([
-        { type: "assistant_message", id: "item:unrelated-history" },
-        { type: "user_message", messageId: "message:seed-user:laptop-parent" },
-      ]);
+        });
+        const quote =
+          "Ok now let's look into rebase our fork on top latest stable T3 and upgrading to latest supported pi, agy, Claude code. We need to be absolutely sure our fork customizations don't break.";
+        yield* seedParent(a, modelSelection, quote);
+        expect(
+          (yield* a.threads.getThreadRecords(parentThreadId, [])).thread.delegationProfile,
+        ).toBe("worker");
+        const timeline = yield* a.threads.getTimelinePage(parentThreadId, {
+          view: "delegation",
+          limit: 100,
+        });
+        expect(timeline.items.map(({ item }) => item)).toMatchObject([
+          { type: "assistant_message", id: "item:unrelated-history" },
+          { type: "user_message", messageId: "message:seed-user:laptop-parent" },
+        ]);
 
-      yield* delegateToBox(a, [quote]);
-      expect(yield* Ref.get(thread.message)).toBe(
-        `User's words:\n> ${quote}\n\nTask:\nRun the full suite on the box.`,
-      );
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+        if (mainOnly) {
+          const refused = yield* a.call("delegate_task", {
+            task: "Run the full suite on the box.",
+            userWords: [quote],
+            target: { environmentId: box.environmentId },
+          });
+          expect(refused.isError).toBe(true);
+          expect(refused.content[0]).toMatchObject({
+            text: expect.stringContaining("Only main threads"),
+          });
+          expect(yield* Ref.get(thread.message)).toBeNull();
+          return;
+        }
+        yield* delegateToBox(a, [quote]);
+        expect(yield* Ref.get(thread.message)).toBe(
+          `User's words:\n> ${quote}\n\nTask:\nRun the full suite on the box.`,
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("preserves remote observation guards with no active parent run", () =>

@@ -1,3 +1,4 @@
+import { forwardedToolGuard, scheduledRunGuard } from "../mcp/agentToolGuards.ts";
 import { agentWorkspace } from "../agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -52,6 +53,58 @@ import {
   scheduledTask,
   scope,
 } from "../../mcp/toolkits/core.test-support.ts";
+
+it.effect(
+  "checks coordinator sends, launches and scheduled runs against the actual destination",
+  () => {
+    const id = ThreadId.make("thread:linked");
+    const shell = McpToolAccessTestkit.liveThreadShell(id);
+    const delegatedFrom = { environmentId: scope.environmentId, threadId: id, title: "Parent" };
+    return Effect.gen(function* () {
+      const guard = yield* forwardedToolGuard;
+      const send = (delegated: boolean) =>
+        guard("t3_thread_send", { threadId: id }, scope.thread?.threadId, scope.environmentId, () =>
+          Effect.succeed({ parentThreadId: null, ...(delegated ? { delegatedFrom } : {}) }),
+        );
+      yield* send(false);
+      expect((yield* Effect.flip(send(true))).message).toContain("main-orchestrator");
+      const launch = guard(
+        "t3_thread_launch",
+        { delegatedFrom },
+        scope.thread?.threadId,
+        scope.environmentId,
+        () => Effect.die("No existing thread"),
+      );
+      expect((yield* Effect.flip(launch)).message).toContain("main-orchestrator");
+      const run = yield* scheduledRunGuard;
+      expect(
+        (yield* Effect.flip(
+          run({
+            ...decodeScheduledTask(scheduledTask("task-full-access", "full-access")),
+            threadId: id,
+          }),
+        )).message,
+      ).toContain("main-orchestrator");
+    }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provide(
+        Layer.merge(
+          Layer.mock(ForkHooks)({
+            mainOrchestrator: Effect.succeed(scope.thread?.threadId),
+            beforeAgentRun: ForkHooks.allowAgentRun,
+            agentWorkspace: ForkHooks.keepAgentWorktree,
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadRecords: () =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection({ ...shell, delegatedFrom }),
+              ),
+          }),
+        ),
+      ),
+    );
+  },
+);
 
 const threadToolkit = (
   threads: Layer.Layer<ThreadManagement.ThreadManagementService>,

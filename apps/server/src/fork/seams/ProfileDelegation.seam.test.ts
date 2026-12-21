@@ -1788,6 +1788,16 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           clientRequestId: "followup",
         };
         const sent = yield* service.sendToThread(scope, followup);
+        const child = { ...scope, thread: { ...scope.thread, threadId: childThreadId } };
+        assert.isFalse((yield* service.capabilities(child)).features.appOwnedSubagents);
+        for (const request of [
+          task,
+          { ...task, target: { environmentId: EnvironmentId.make("remote") } },
+        ]) {
+          const refusal = yield* Effect.flip(service.delegateTask(child, request));
+          assert.equal(refusal.code, "invalid_request");
+          assert.include(refusal.message, "Only main threads");
+        }
         yield* Ref.set(current, scope.thread.threadId);
         const refused = (action: Effect.Effect<unknown, OrchestratorMcpFailure>) =>
           Effect.match(action, {

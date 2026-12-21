@@ -1,7 +1,8 @@
 import {
   ScheduledTaskError,
   OrchestratorMcpFailure,
-  type ThreadId,
+  ThreadId,
+  type OrchestratorMcpThreadDetail,
   type EnvironmentId,
   type ScheduledTask,
   type MessageId,
@@ -11,6 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import { isMainThread, type DelegationThread } from "./delegationAccess.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -19,8 +21,12 @@ import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 
 export const makeDelegationRestriction = (hooks: Option.Option<ForkHooks["Service"]>) => {
   const mainOrchestrator = Option.getOrUndefined(hooks)?.mainOrchestrator;
-  return Effect.fnUntraced(function* (caller: ThreadId | undefined) {
-    if (caller !== undefined && mainOrchestrator && (yield* mainOrchestrator) === caller) {
+  return Effect.fnUntraced(function* (caller: ThreadId | DelegationThread | undefined) {
+    if (!mainOrchestrator || caller === undefined) return undefined;
+    if (typeof caller !== "string" && !isMainThread(caller)) {
+      return "Only main threads can delegate tasks.";
+    }
+    if ((yield* mainOrchestrator) === (typeof caller === "string" ? caller : caller.id)) {
       return "The main-orchestrator cannot run subagents. Use t3_thread_send or t3_thread_launch to assign a normal main session in the appropriate project and group.";
     }
     return undefined;
@@ -29,6 +35,9 @@ export const makeDelegationRestriction = (hooks: Option.Option<ForkHooks["Servic
 
 export const scheduledRunGuard = Effect.gen(function* () {
   const hooks = yield* agentRunHooks;
+  const restriction = yield* makeDelegationRestriction(yield* Effect.serviceOption(ForkHooks))(
+    (yield* McpInvocationContext).thread?.threadId,
+  );
   const threads = yield* ThreadManagement.ThreadManagementService;
   const checkWorkspace = checkAgentWorkspace({ request: "explicit" }).pipe(Effect.asVoid);
   return Effect.fn("mcp.checkScheduledRun")(
@@ -37,8 +46,13 @@ export const scheduledRunGuard = Effect.gen(function* () {
       if (threadId === null) {
         if (active.createdBy !== "agent" && active.workspaceStrategy.type === "worktree")
           yield* checkWorkspace;
-      } else if (Option.isSome(hooks)) {
+      } else if (restriction || Option.isSome(hooks)) {
         const { thread } = yield* threads.getThreadRecords(threadId, []);
+        if (restriction && !isMainThread(thread))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: restriction,
+          });
         const { delegationProfile: profile } = thread;
         yield* beforeAgentRun(hooks, {
           kind: "scheduledRunNow",
@@ -54,9 +68,9 @@ export const scheduledRunGuard = Effect.gen(function* () {
 
 export const guardAgentThreadRun = Effect.fnUntraced(function* (
   kind: "queuePromote" | "attachmentSend",
-  thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "lineage" | "delegationProfile">,
+  thread: DelegationThread,
 ) {
-  if (thread.lineage.relationshipToParent === "subagent") {
+  if (!isMainThread(thread)) {
     const caller = (yield* McpInvocationContext).thread?.threadId;
     const restriction = yield* makeDelegationRestriction(yield* Effect.serviceOption(ForkHooks))(
       caller,
@@ -90,6 +104,12 @@ export const forwardedToolGuard = Effect.gen(function* () {
     args: Record<string, unknown>,
     caller: ThreadId | undefined,
     environmentId: EnvironmentId,
+    readTarget: (
+      id: ThreadId,
+    ) => Effect.Effect<
+      Pick<OrchestratorMcpThreadDetail, "parentThreadId" | "delegatedFrom" | "workflowStep">,
+      OrchestratorMcpFailure
+    >,
   ) => {
     if (
       caller !== undefined &&
@@ -112,23 +132,36 @@ export const forwardedToolGuard = Effect.gen(function* () {
               }),
           ),
         );
+        const refused = new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: restriction,
+        });
         if (
+          typeof args.threadId !== "string" ||
           subagents.some(
             ({ remoteChild }) =>
               remoteChild?.environmentId === environmentId &&
               remoteChild.threadId === args.threadId,
           )
         ) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: restriction,
-          });
+          return yield* refused;
         }
+        const target = yield* readTarget(ThreadId.make(args.threadId));
+        if (target.parentThreadId !== null || target.delegatedFrom != null || target.workflowStep)
+          return yield* refused;
       });
     }
     if (tool !== "t3_thread_launch" && tool !== "t3_thread_import") return Effect.void;
     const check = Effect.gen(function* () {
       if (tool === "t3_thread_import") return yield* checkImportWorkspace(args);
+      if (args.delegatedFrom !== undefined || args.workflowRun !== undefined) {
+        const restriction = yield* restrictionFor(caller);
+        if (restriction)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: restriction,
+          });
+      }
       const strategy = args.workspaceStrategy;
       if (Predicate.hasProperty(strategy, "type") && strategy.type !== "root") {
         yield* checkAgentWorkspace({ request: "explicit" });
