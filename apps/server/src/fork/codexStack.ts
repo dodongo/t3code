@@ -6,6 +6,7 @@ import type { CodexSettings, ThreadId } from "@t3tools/contracts";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
 import {
+  isMainProfilePolicy,
   terraOrchestratorWindow,
   type ProviderAdapterRuntimePolicy,
 } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -359,7 +360,7 @@ export const makeCodexStack = Path.Path.pipe(
                     !target.auto_compact_token_limit
                   )
                     return undefined;
-                  const main = policy?.mainProfile ? target.t3_main_window : undefined;
+                  const main = isMainProfilePolicy(policy) ? target.t3_main_window : undefined;
                   if (model !== terra && !target.t3_main_window) return undefined;
                   const extended = model === terra ? terraOrchestratorWindow(policy) : undefined;
                   const overrideRaw =

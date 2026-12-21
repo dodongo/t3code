@@ -286,6 +286,7 @@ interface TestProviderRuntimeState {
   readonly closeCount: number;
   readonly interruptCount: number;
   readonly resumeCount: number;
+  readonly waitedForClose?: boolean;
   readonly unloadedNativeThreadIds: ReadonlyArray<string>;
   readonly eventQueues: ReadonlyMap<
     string,
@@ -439,6 +440,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
     readonly failEventStream?: boolean;
+    readonly getPolicyContextWindow?: ProviderAdapter.ProviderAdapterSessionRuntime["getPolicyContextWindow"];
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
     readonly extensionStatuses?: OrchestrationV2ProviderSession["extensionStatuses"];
@@ -560,6 +562,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           instanceId: input.modelSelection.instanceId,
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
+          ...(options.getPolicyContextWindow === undefined
+            ? {}
+            : { getPolicyContextWindow: options.getPolicyContextWindow }),
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: options.normalizeThreadLoadModelSelection }),
@@ -636,11 +641,12 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ...current,
               interruptCount: current.interruptCount + 1,
             })).pipe(Effect.andThen(options.interruptTurn ?? Effect.void)),
-          unloadThread: ({ providerThread, archive }) =>
+          unloadThread: ({ providerThread, archive, awaitClosed }) =>
             (options.beforeUnload ?? Effect.void).pipe(
               Effect.andThen(
                 Ref.update(state, (current) => ({
                   ...current,
+                  waitedForClose: awaitClosed === true,
                   unloadedNativeThreadIds: [
                     ...current.unloadedNativeThreadIds,
                     providerThread.nativeThreadRef?.nativeId ?? "",
@@ -692,6 +698,7 @@ function layerTest(input: {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
+  readonly getPolicyContextWindow?: ProviderAdapter.ProviderAdapterSessionRuntime["getPolicyContextWindow"];
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
   readonly extensionStatuses?: OrchestrationV2ProviderSession["extensionStatuses"];
@@ -768,6 +775,9 @@ function layerTest(input: {
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
       failEventStream: input.failEventStream ?? false,
+      ...(input.getPolicyContextWindow === undefined
+        ? {}
+        : { getPolicyContextWindow: input.getPolicyContextWindow }),
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
         : { normalizeThreadLoadModelSelection: input.normalizeThreadLoadModelSelection }),
@@ -2996,6 +3006,82 @@ it.effect.each(["ensureThread", "forkThread"] as const)(
                 ),
               ),
             }),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect.each([true, false])(
+  "reloads the same native thread only when its model window override changes (main: %s)",
+  (main) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const busy = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-window-switch");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const policy = main ? { ...runtimePolicy, mainProfile: true as const } : runtimePolicy;
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: policy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        const resume = (model: string) =>
+          runtime.resumeThread({
+            threadId,
+            providerThread,
+            modelSelection: { ...modelSelection, model },
+            runtimePolicy: policy,
+          });
+        const capped = resume("gpt-6.3-astra");
+        const ordinary = resume("gpt-6.2-astra");
+        assert.strictEqual(yield* capped, providerThread);
+        yield* Ref.set(busy, true);
+        if (main) {
+          assert.equal((yield* Effect.flip(ordinary))._tag, "ProviderAdapterThreadInUseError");
+          assert.equal((yield* Ref.get(state)).resumeCount, 1);
+        }
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+        yield* Ref.set(busy, false);
+        assert.strictEqual(yield* ordinary, providerThread);
+        assert.strictEqual(yield* capped, providerThread);
+        assert.strictEqual(yield* capped, providerThread);
+        const result = yield* Ref.get(state);
+        assert.equal(result.resumeCount, 3);
+        assert.deepEqual(
+          result.unloadedNativeThreadIds,
+          main ? ["native-thread", "native-thread"] : [],
+        );
+        if (main) assert.isTrue(result.waitedForClose);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            hasPendingBackgroundWork: Ref.get(busy),
+            getPolicyContextWindow: (selection, policy) =>
+              selection.model !== "gpt-6.3-astra"
+                ? undefined
+                : policy.mainProfile
+                  ? { overrideRaw: 84211, maxTokens: 80000, autoCompactThreshold: 67713 }
+                  : { maxTokens: 128000, autoCompactThreshold: 115713 },
           }),
         ),
       );

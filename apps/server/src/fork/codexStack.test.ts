@@ -155,7 +155,7 @@ describe("codexStack", () => {
       });
       const window = yield* stack.readWindow(() => Effect.succeed(catalog));
       const main = { ...runtimePolicy, mainProfile: true as const };
-      const other = { ...runtimePolicy, delegationProfile: "reviewer" };
+      const other = { ...main, delegationProfile: "reviewer" };
       expect(window?.(model, other)).toEqual({ maxTokens: 128_000, autoCompactThreshold: 115_713 });
       expect(window?.("gpt-6.2-astra", main)).toBeUndefined();
       const ordinary = stack.params(input, window?.(model, other));

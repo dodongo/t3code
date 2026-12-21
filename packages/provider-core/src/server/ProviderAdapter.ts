@@ -96,6 +96,10 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
+export function isMainProfilePolicy(policy: ProviderAdapterRuntimePolicy | undefined): boolean {
+  return policy?.mainProfile === true && policy.delegationProfile === undefined;
+}
+
 export function terraOrchestratorWindow(
   policy: ProviderAdapterRuntimePolicy | undefined,
 ): number | undefined {
@@ -950,7 +954,13 @@ export interface ProviderAdapterSessionRuntime {
   readonly getPolicyContextWindow?: (
     modelSelection: ModelSelection,
     policy: ProviderAdapterRuntimePolicy,
-  ) => { readonly maxTokens: number; readonly autoCompactThreshold: number } | undefined;
+  ) =>
+    | {
+        readonly maxTokens: number;
+        readonly autoCompactThreshold: number;
+        readonly overrideRaw?: number;
+      }
+    | undefined;
   readonly canReuseContextUsage?: (previous: ModelSelection, next: ModelSelection) => boolean;
   /**
    * False when the native session no longer holds a cancelled turn's request. Set only by

@@ -345,6 +345,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface SessionConfiguration {
+  readonly windowOverride: string | undefined;
   readonly mainOrchestrator: true | undefined;
   readonly agentConfigRevision: string | undefined | null;
   readonly instructions: string | undefined;
@@ -355,6 +356,7 @@ function sessionConfigurationChanged(
   current: SessionConfiguration,
 ): boolean {
   return (
+    current.windowOverride !== previous.windowOverride ||
     current.mainOrchestrator !== previous.mainOrchestrator ||
     current.instructions !== previous.instructions ||
     (current.agentConfigRevision !== null &&
@@ -755,7 +757,17 @@ export const layerWithOptions = (
         },
       );
       const readSessionConfiguration = Effect.fn("ProviderSessionManager.readSessionConfiguration")(
-        function* (policy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined) {
+        function* (
+          policy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+          load?: {
+            readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
+            readonly modelSelection?: ModelSelection;
+          },
+        ) {
+          const window =
+            policy && load?.modelSelection
+              ? load.runtime.getPolicyContextWindow?.(load.modelSelection, policy)
+              : undefined;
           const agentConfigRevision = Option.isNone(serverSettings)
             ? null
             : yield* serverSettings.value.getSettings.pipe(
@@ -764,6 +776,10 @@ export const layerWithOptions = (
               );
           return {
             agentConfigRevision,
+            windowOverride:
+              window?.overrideRaw === undefined
+                ? undefined
+                : `${window.overrideRaw}:${window.autoCompactThreshold}`,
             instructions: policy?.instructions,
             mainOrchestrator: policy?.mainOrchestrator,
           };
@@ -2338,7 +2354,7 @@ export const layerWithOptions = (
         readonly modelSelection?: ModelSelection;
         readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
       }) =>
-        readSessionConfiguration(input.runtimePolicy).pipe(
+        readSessionConfiguration(input.runtimePolicy, input).pipe(
           Effect.zipWith(input.load, (configuration, providerThread) => ({
             configuration,
             providerThread,
@@ -2967,6 +2983,7 @@ export const layerWithOptions = (
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly providerThread: OrchestrationV2ProviderThread;
         readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
+        readonly modelSelection?: ModelSelection;
       }) {
         const key = sessionKey(input.providerSessionId);
         const entry = (yield* Ref.get(sessions)).get(key);
@@ -2981,17 +2998,19 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const configuration = yield* readSessionConfiguration(input.runtimePolicy);
+        const configuration = yield* readSessionConfiguration(input.runtimePolicy, input);
         if (!sessionConfigurationChanged(loadedWith, configuration)) return;
-        const designationChanged = loadedWith.mainOrchestrator !== configuration.mainOrchestrator;
-        const deferReload = designationChanged
+        const bindingChanged =
+          loadedWith.mainOrchestrator !== configuration.mainOrchestrator ||
+          loadedWith.windowOverride !== configuration.windowOverride;
+        const deferReload = bindingChanged
           ? Effect.fail(
               new ProviderAdapter.ProviderAdapterThreadInUseError({
                 driver: input.runtime.driver,
                 providerThreadId: input.providerThread.id,
                 detail:
-                  "This thread needs to reload its coordinator settings. Retry when background work finishes.",
-                cause: "Coordinator designation changed while the native thread is still loaded.",
+                  "This thread needs to reload its profile settings. Retry when background work finishes.",
+                cause: "Profile settings changed while the native thread is still loaded.",
               }),
             )
           : Effect.void;
@@ -3034,7 +3053,7 @@ export const layerWithOptions = (
         if (!unloading) return yield* deferReload;
         yield* unloadThread({
           providerThread: input.providerThread,
-          awaitClosed: designationChanged,
+          awaitClosed: bindingChanged,
         }).pipe(
           Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
           Effect.tap(() =>
@@ -3390,6 +3409,9 @@ export const layerWithOptions = (
                 threadAttachment.withLock(
                   threadAttachmentKey({ providerSessionId, threadId }),
                   unloadForConfigurationChange({
+                    ...(input.modelSelection === undefined
+                      ? {}
+                      : { modelSelection: input.modelSelection }),
                     runtimePolicy: input.runtimePolicy,
                     providerSessionId,
                     threadId,

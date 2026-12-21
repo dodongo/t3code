@@ -21,7 +21,7 @@ const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 const resolve = (
   hooks: Layer.Layer<ForkHooks>,
   excluded?: "sideChat" | "workflowStep",
-  delegationProfile = excluded === undefined ? undefined : "reviewer",
+  delegationProfile?: string,
   options?: {
     readonly agentEnvironment?: Layer.Layer<AgentSourceControlEnvironment.AgentSourceControlEnvironment>;
     readonly linkedTask?: boolean;
@@ -175,7 +175,7 @@ describe("RuntimePolicyV2.resolve", () => {
               return undefined;
             }),
         });
-        expect(yield* resolve(hooks, excluded)).not.toHaveProperty("instructions");
+        expect(yield* resolve(hooks, excluded, "reviewer")).not.toHaveProperty("instructions");
       }),
   );
 

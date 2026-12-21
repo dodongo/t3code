@@ -514,13 +514,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const managedPi = isManagedPiBinary(options.settings.binaryPath);
       const deniedNames = new Set(input.runtimePolicy.deniedSkills);
+      const mainProfile = ProviderAdapter.isMainProfilePolicy(input.runtimePolicy);
       const terraWindow = ProviderAdapter.terraOrchestratorWindow(input.runtimePolicy);
       const sessionEnvironment = {
         ...options.environment,
         ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: undefined } : {}),
         T3CODE_THREAD_ID: input.threadId,
-        T3_PI_MAIN_PROFILE: input.runtimePolicy.mainProfile ? "1" : "",
+        T3_PI_MAIN_PROFILE: mainProfile ? "1" : "",
         T3_PI_TERRA_WINDOW: terraWindow === undefined ? "" : String(terraWindow),
       };
       const resolvedLaunchArgs = resolvePiLaunchArgs(
@@ -535,16 +536,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         target: string,
         providerThreadId?: OrchestrationV2ProviderThread["id"],
       ) => {
-        if (ProviderAdapter.terraOrchestratorWindow(policy) !== terraWindow) {
+        if (
+          ProviderAdapter.terraOrchestratorWindow(policy) !== terraWindow ||
+          ProviderAdapter.isMainProfilePolicy(policy) !== mainProfile
+        ) {
           const detail =
-            "Pi needs to reload its coordinator settings. Retry when background work finishes.";
+            "Pi needs to reload its profile settings. Retry when background work finishes.";
           if (providerThreadId === undefined) return protocolError(detail);
           return Effect.fail(
             new ProviderAdapter.ProviderAdapterThreadInUseError({
               driver: PI_PROVIDER,
               providerThreadId,
               detail,
-              cause: "Coordinator designation changed while the native thread is still loaded.",
+              cause: "Profile settings changed while the native thread is still loaded.",
             }),
           );
         }

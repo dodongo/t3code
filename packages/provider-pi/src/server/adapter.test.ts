@@ -2029,10 +2029,11 @@ describe("PiAdapter", () => {
       Effect.gen(function* () {
         const main = { ...runtimePolicy, mainProfile: true as const };
         const designated = { ...main, mainOrchestrator: true as const };
-        for (const [policy, expectedWindow] of [
-          [main, ""],
-          [designated, "272000"],
-          [{ ...runtimePolicy, mainOrchestrator: true, delegationProfile: "reviewer" }, ""],
+        for (const [policy, expectedMain, expectedWindow] of [
+          [runtimePolicy, "", ""],
+          [main, "1", ""],
+          [designated, "1", "272000"],
+          [{ ...designated, delegationProfile: "reviewer" }, "", ""],
         ] as const) {
           const fake = yield* makeFakePi;
           const adapter = yield* makeAdapter(fake);
@@ -2043,12 +2044,9 @@ describe("PiAdapter", () => {
             runtimePolicy: policy,
             ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
           });
-          assert.equal(
-            fake.lastSpawn().env.T3_PI_MAIN_PROFILE,
-            policy.delegationProfile ? "" : "1",
-          );
+          assert.equal(fake.lastSpawn().env.T3_PI_MAIN_PROFILE, expectedMain);
           assert.equal(fake.lastSpawn().env.T3_PI_TERRA_WINDOW, expectedWindow);
-          if (expectedWindow === "272000") {
+          if (expectedMain === "1") {
             const error = yield* runtime
               .ensureThread({
                 threadId: THREAD_ID,
@@ -2057,7 +2055,7 @@ describe("PiAdapter", () => {
               })
               .pipe(Effect.flip);
             assert.instanceOf(error.cause, ProviderAdapter.ProviderAdapterProtocolError);
-            assert.include(String(error.cause), "coordinator");
+            assert.include(String(error.cause), "profile");
             const providerThread = yield* runtime.ensureThread({
               threadId: THREAD_ID,
               modelSelection: modelSelection("default"),
