@@ -3802,6 +3802,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const launch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
           shortLived: true,
+          skillPolicy,
           ...(copyInput.liveLike === true
             ? {
                 environment: {
@@ -3812,13 +3813,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 mcpSession,
                 extensionPath,
                 instructions,
-                ...(managedPi ? { skillPolicy } : {}),
                 // Approvals would wait on a user no one asks; the guard blocks every call instead.
                 runtimeMode: "full-access" as const,
               }
             : {
                 environment: sessionEnvironment,
-                skillPolicy,
                 mcpSession: undefined,
                 extensionPath: undefined,
                 disableExtensions: true,

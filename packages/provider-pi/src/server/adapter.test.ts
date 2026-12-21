@@ -681,10 +681,7 @@ const openRuntime = Effect.fnUntraced(function* (
   continuationRequests?: PiAdapterOptions["continuationRequests"],
   initialNativeThreadId?: string,
   session: Partial<
-    Pick<
-      ProviderAdapter.ProviderAdapterOpenSessionInput,
-      "runtimePolicy" | "backgroundCompaction" | "promptSuggestions"
-    >
+    Pick<ProviderAdapter.ProviderAdapterOpenSessionInput, "runtimePolicy" | "backgroundCompaction">
   > = {},
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
@@ -6350,30 +6347,45 @@ describe("PiAdapter", () => {
         sessionFile,
         `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir })}\n`,
       );
-      const fake = yield* makeFakePi;
+      const allowed = `${dir}/allowed/SKILL.md`;
+      const skill = { name: "skill:allowed", source: "skill", sourceInfo: { path: allowed } };
+      const probe = yield* fakePi({ commands: [skill] });
+      const fake = yield* fakePi({
+        commands: [skill, { name: PI_T3_SERVICE_TIER_COMMAND, source: "extension" }],
+      });
       fake.reloadExtensions(sessionFile);
       const copy = yield* makeFakePi;
-      const policy = { ...runtimePolicy, instructions: "Use the test workspace." };
+      const policy = {
+        ...runtimePolicy,
+        instructions: "Use the test workspace.",
+        deniedSkills: ["private"],
+      };
       const model = "openai/model-a";
-      const { runtime } = yield* openRuntime(
-        fake,
-        model,
-        THREAD_ID,
-        SESSION_ID,
-        copy,
-        undefined,
-        undefined,
-        {
-          promptSuggestions: Effect.succeed(true),
-          runtimePolicy: policy,
-        },
-      );
+      const adapter = yield* makeAdapter(fake, "", copy, undefined, probe);
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection(model),
+        promptSuggestions: Effect.succeed(true),
+        runtimePolicy: policy,
+      });
       const thread = yield* runtime.ensureThread({
         threadId: THREAD_ID,
         modelSelection: modelSelection(model),
         runtimePolicy: policy,
       });
-      yield* startTurn(runtime, thread, model);
+      yield* startTurn(
+        runtime,
+        thread,
+        model,
+        [],
+        "Hello pi",
+        undefined,
+        1,
+        THREAD_ID,
+        false,
+        policy,
+      );
       yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
       yield* fake.emit({ type: "agent_settled" });
@@ -6381,6 +6393,12 @@ describe("PiAdapter", () => {
       const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
       assert.include(framing ?? "", policy.instructions);
       assert.equal(copy.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV], framing);
+      assert.include(copy.lastSpawn().args, "--no-skills");
+      assert.include(copy.lastSpawn().args, allowed);
+      assert.equal(
+        copy.lastSpawn().env[T3_PI_SKILL_POLICY_ENV],
+        fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV],
+      );
       assert.isTrue(copy.lastSpawn().args.some((arg) => arg.endsWith("suggestion-guard.ts")));
       yield* copy.emit({ type: "agent_settled" });
     }).pipe(Effect.provide(layerTest)),
