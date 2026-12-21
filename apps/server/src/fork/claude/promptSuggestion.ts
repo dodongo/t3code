@@ -1,7 +1,6 @@
 import {
   decodePromptSuggestion,
   PROMPT_SUGGESTION_EFFORT,
-  PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
@@ -15,12 +14,19 @@ const decodeReply = Schema.decodeUnknownEffect(
     Schema.Struct({
       is_error: Schema.Literal(false),
       result: Schema.String,
+      usage: Schema.optional(
+        Schema.Struct({
+          input_tokens: Schema.Number,
+          cache_read_input_tokens: Schema.optional(Schema.Number),
+          cache_creation_input_tokens: Schema.optional(Schema.Number),
+        }),
+      ),
     }),
   ),
 );
 
 export const sampleClaudePrompt = Effect.fn("sampleClaudePrompt")(function* (input: {
-  readonly nativeThreadId: string;
+  readonly prompt: string;
   readonly model: string;
   readonly binaryPath: string;
   readonly cwd: string | null;
@@ -37,17 +43,11 @@ export const sampleClaudePrompt = Effect.fn("sampleClaudePrompt")(function* (inp
   });
   const command = ChildProcess.make(
     input.binaryPath,
-    [
-      "--t3-prompt-suggestion",
-      input.nativeThreadId,
-      input.model,
-      PROMPT_SUGGESTION_EFFORT,
-      transport,
-    ],
+    ["--t3-prompt-suggestion", input.model, PROMPT_SUGGESTION_EFFORT, transport],
     {
       ...(input.cwd === null ? {} : { cwd: input.cwd }),
       env: input.environment,
-      stdin: { stream: Stream.encodeText(Stream.make(PROMPT_SUGGESTION_INSTRUCTION)) },
+      stdin: { stream: Stream.encodeText(Stream.make(input.prompt)) },
     },
   );
   const result = yield* spawnAndCollect(input.binaryPath, command).pipe(
@@ -55,5 +55,6 @@ export const sampleClaudePrompt = Effect.fn("sampleClaudePrompt")(function* (inp
   );
   if (result.code !== 0) return yield* Effect.fail({ _tag: "ClaudePredictionFailed" } as const);
   const reply = yield* decodeReply(result.stdout);
+  if (reply.usage) yield* Effect.logDebug("claude.prompt-suggestion-usage", reply.usage);
   return decodePromptSuggestion(reply.result) ?? null;
 });

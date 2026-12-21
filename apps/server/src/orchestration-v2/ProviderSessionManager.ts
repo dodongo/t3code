@@ -1,4 +1,5 @@
 import {
+  PROMPT_SUGGESTION_INSTRUCTION,
   makeLatestPromptSampler,
   offerablePromptSuggestion,
 } from "@t3tools/provider-core/server/promptSuggestion";
@@ -141,6 +142,8 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
+
+const encodeHistory = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
@@ -3146,9 +3149,9 @@ export const layerWithOptions = (
         deniedSkillsKey: string,
         preparingCompactions: LiveSessionEntry["preparingCompactions"],
         readyCompactions: LiveSessionEntry["readyCompactions"],
-        samplePrompt: ProviderAdapter.ProviderAdapter["Service"]["samplePrompt"],
         sessionScope: Scope.Scope,
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
+        const { samplePrompt } = runtime;
         const runSampler =
           samplePrompt &&
           makeLatestPromptSampler(
@@ -3310,7 +3313,11 @@ export const layerWithOptions = (
                           return [{ role, text: content }];
                         })
                         .reverse();
-                      const suggestion = yield* samplePrompt(turn.modelSelection.model, history);
+                      const conversation = yield* encodeHistory(history);
+                      const suggestion = yield* samplePrompt(
+                        turn,
+                        `Visible conversation:\n${conversation}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`,
+                      );
                       if (!suggestion || !(yield* current)) return;
                       const text = offerablePromptSuggestion(turn, suggestion);
                       if (text) yield* publishPromptSuggestion({ threadId, runId, text });
@@ -4203,9 +4210,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: adapter.samplePrompt
-                      ? Effect.succeed(false)
-                      : promptSuggestionsEnabled,
+                    promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
                     ...(input.resumeFromSession === undefined
                       ? {}
@@ -4291,7 +4296,6 @@ export const layerWithOptions = (
                 deniedSkillsKey,
                 preparingCompactions,
                 readyCompactions,
-                adapter.samplePrompt,
                 sessionScope,
               );
               const shared =

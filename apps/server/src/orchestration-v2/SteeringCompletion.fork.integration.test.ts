@@ -36,6 +36,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
 import { beforeQueuedDelivery } from "../fork/queueBan/queueBan.ts";
@@ -66,7 +67,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     | {
         readonly name: string;
         readonly samplePrompt: NonNullable<
-          ProviderAdapter.ProviderAdapter["Service"]["samplePrompt"]
+          ProviderAdapter.ProviderAdapterSessionRuntime["samplePrompt"]
         >;
       },
   canRestart = false,
@@ -81,7 +82,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"],
   supportsSteerReceipts = false,
 ) {
-  const name = typeof scenario === "string" ? scenario : scenario.name;
+  const { name, samplePrompt } =
+    typeof scenario === "string" ? { name: scenario, samplePrompt: undefined } : scenario;
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* ProviderReplayHarness.emptyWorkspace;
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
@@ -104,7 +106,6 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    ...(typeof scenario === "string" ? {} : { samplePrompt: scenario.samplePrompt }),
     ...(needsOwnTurn === undefined ? {} : { needsOwnTurn }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -141,6 +142,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
           instanceId,
           driver,
           providerSessionId: input.providerSessionId,
+          ...(samplePrompt ? { samplePrompt } : {}),
           providerSession: {
             id: input.providerSessionId,
             driver,
@@ -225,7 +227,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       databaseLayer: freshDatabase,
       runEffectWorker: false,
       workspace: cwd,
-      settings: { promptSuggestionsEnabled: typeof scenario !== "string" },
+      settings: { promptSuggestionsEnabled: samplePrompt !== undefined },
     },
   );
   const startFirstTurn = Effect.gen(function* () {
@@ -1267,14 +1269,14 @@ it.effect.each([
   }),
 );
 
-it.effect("publishes a prediction from committed user and assistant messages", () =>
+it.effect.each([false, true])("publishes a prediction from committed messages (long: %s)", (long) =>
   Effect.gen(function* () {
     const calls: unknown[] = [];
     const { layer, startFirstTurn, events, started } = yield* nextTurnSelectionHarness({
       name: "visible-prediction",
-      samplePrompt: (model, messages) =>
+      samplePrompt: ({ modelSelection: { model } }, prompt) =>
         Effect.sync(() => {
-          calls.push({ model, messages });
+          calls.push({ model, prompt });
           return "Run the tests";
         }),
     });
@@ -1294,7 +1296,7 @@ it.effect("publishes a prediction from committed user and assistant messages", (
           createdBy: "agent",
           creationSource: "provider",
           role: "assistant",
-          text: "done",
+          text: long ? "x".repeat(160_000) + "done" : "done",
           attachments: [],
           streaming: false,
           createdAt: now,
@@ -1315,13 +1317,16 @@ it.effect("publishes a prediction from committed user and assistant messages", (
         Stream.filter((value) => value !== null),
         Stream.runHead,
       );
+      const messages = long
+        ? [{ role: "assistant", text: "x".repeat(127_996) + "done" }]
+        : [
+            { role: "user", text: "first" },
+            { role: "assistant", text: "done" },
+          ];
       assert.deepEqual(calls, [
         {
           model: runSelection.model,
-          messages: [
-            { role: "user", text: "first" },
-            { role: "assistant", text: "done" },
-          ],
+          prompt: `Visible conversation:\n${JSON.stringify(messages)}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`,
         },
       ]);
       assert.equal(suggestion._tag === "Some" && suggestion.value.text, "Run the tests");

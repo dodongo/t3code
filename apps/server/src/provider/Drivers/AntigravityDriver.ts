@@ -63,7 +63,7 @@ import {
   OPEN_MODEL_ACCESS_RELEASE,
 } from "../acp/AntigravityConfig.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
-import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { antigravityProfileDefaultModel } from "../../fork/orchestration/AntigravityProfileDefault.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -1341,9 +1341,12 @@ export const AntigravityDriver: ProviderDriver<
     const sample = configuredStack
       ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.sampleAntigravityPrompt
       : undefined;
-    const samplePrompt: ProviderAdapter["Service"]["samplePrompt"] =
+    const samplePrompt: ProviderAdapterSessionRuntime["samplePrompt"] =
       sample &&
-      Effect.fn("AntigravityDriver.samplePrompt")(function* (model, messages) {
+      Effect.fn("AntigravityDriver.samplePrompt")(function* (
+        { modelSelection: { model } },
+        prompt,
+      ) {
         const selected = model === ANTIGRAVITY_DEFAULT_MODEL ? yield* defaultModel : model;
         if (!selected) return null;
         const executable = yield* acquireExecutable;
@@ -1351,7 +1354,7 @@ export const AntigravityDriver: ProviderDriver<
           binaryPath: executable.executablePath,
           environment: processEnvironment,
           model: selected,
-          messages,
+          prompt,
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -1409,6 +1412,7 @@ export const AntigravityDriver: ProviderDriver<
               : Effect.void;
           },
           continuationRequests,
+          samplePrompt,
           nativeLogging: (threadId) =>
             makeNativeLogger({
               nativeEventLogger: loggers.native,
@@ -1472,9 +1476,7 @@ export const AntigravityDriver: ProviderDriver<
                     }),
                 ),
               ),
-      orchestrationAdapter: samplePrompt
-        ? { ...orchestrationAdapter, samplePrompt }
-        : orchestrationAdapter,
+      orchestrationAdapter,
       textGeneration,
       auth: {
         ...authFlow.controller,

@@ -898,6 +898,11 @@ export interface ProviderBackgroundWorkOptions {
 }
 
 export interface ProviderAdapterSessionRuntime {
+  /** Isolated predictions using only bounded visible conversation text. */
+  readonly samplePrompt?: (
+    turn: Pick<ProviderAdapterTurnInput, "runId" | "modelSelection">,
+    prompt: string,
+  ) => Effect.Effect<string | null, { readonly _tag: string }>;
   /** Called only after a completed root run has committed its messages. */
   readonly requestPromptSuggestion?: (
     turn: Pick<
@@ -1137,11 +1142,6 @@ export class ProviderAdapter extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
-    /** For providers that predict from visible text rather than their native session. */
-    readonly samplePrompt?: (
-      model: string,
-      messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "role" | "text">>,
-    ) => Effect.Effect<string | null, { readonly _tag: string }>;
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.

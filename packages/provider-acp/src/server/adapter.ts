@@ -1100,6 +1100,7 @@ export interface AcpAdapterOptions {
     readonly shellCommands?: boolean;
   };
   readonly nativeLogging?: (threadId: ThreadId) => AcpAdapterNativeLogging;
+  readonly samplePrompt?: ProviderAdapter.ProviderAdapterSessionRuntime["samplePrompt"];
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -3108,7 +3109,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
-        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const promptSuggestionsEnabled = options.samplePrompt
+          ? Effect.succeed(false)
+          : (input.promptSuggestions ?? Effect.succeed(false));
         // Agents read client capabilities once at initialize, so the setting reaches new sessions.
         const advertisePromptSuggestions = yield* promptSuggestionsEnabled;
         const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
@@ -13902,6 +13905,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+          ...(options.samplePrompt ? { samplePrompt: options.samplePrompt } : {}),
           instanceId: options.instanceId,
           driver,
           providerSessionId: input.providerSessionId,

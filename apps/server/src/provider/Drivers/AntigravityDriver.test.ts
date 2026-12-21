@@ -677,22 +677,43 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           config: { binaryPath: "/bin/agy-agent-stack" },
           acquireStack: true,
         }).pipe(Effect.provideService(ForkHooks, hooks));
-        const sample = h.instance.orchestrationAdapter.samplePrompt;
+        const open = (instance: typeof h.instance) =>
+          instance.orchestrationAdapter.openSession({
+            threadId: ThreadId.make("prediction-test"),
+            providerSessionId: ProviderSessionId.make("provider-session-prediction"),
+            modelSelection: { instanceId: instance.instanceId, model: "gemini-test-low" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: null,
+            }),
+          });
+        const sample = (yield* open(h.instance)).samplePrompt;
         expect(sample).toBeDefined();
         const messages = [
           { role: "user", text: "Add an empty cart test" },
           { role: "assistant", text: "Added it" },
         ] as const;
-        expect(yield* sample!("gemini-test", messages)).toBe("Run the tests");
+        const request = `Visible conversation:\n${JSON.stringify(messages)}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`;
+        expect(
+          yield* sample!(
+            {
+              runId: RunId.make("test"),
+              modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+            },
+            request,
+          ),
+        ).toBe("Run the tests");
         const invocation = h.launches.at(-1);
-        expect(invocation?.args).toEqual(["--t3-prompt-suggestion", "gemini-test", "medium"]);
+        expect(invocation?.args).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "medium"]);
         expect(invocation?.cwd).toContain("t3-agy-prediction-");
         const stdin = yield* h.fs.readFileString(h.requestLog);
         expect(stdin).toContain(JSON.stringify(messages));
         expect(stdin.endsWith(PROMPT_SUGGESTION_INSTRUCTION)).toBe(true);
-        yield* h.assertClosed;
+        expect(yield* invocation!.handle.isRunning).toBe(false);
+        expect(yield* h.fs.exists(invocation!.cwd!)).toBe(false);
         const bare = yield* makeHarness().pipe(Effect.provideService(ForkHooks, hooks));
-        expect(bare.instance.orchestrationAdapter.samplePrompt).toBeUndefined();
+        expect((yield* open(bare.instance)).samplePrompt).toBeUndefined();
       }),
   );
 

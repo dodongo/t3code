@@ -6252,9 +6252,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(
         Effect.provideService(ForkHooks, {
           ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          sampleClaudePrompt: ({ nativeThreadId, model, binaryPath }) =>
+          sampleClaudePrompt: ({ prompt, model, binaryPath }) =>
             Effect.sync(() => {
-              calls.push([nativeThreadId, model, binaryPath]);
+              calls.push([prompt, model, binaryPath]);
               return "add tests for subtract";
             }),
         }),
@@ -6262,12 +6262,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const turn = yield* h.startTurn("Add a subtract function.");
       yield* h.finishTurn();
       assert.equal(h.claude.latestOptions()?.promptSuggestions, false);
-      const suggestion = yield* h.harness.awaitEventOf("prompt_suggestion.updated");
+      assert.deepEqual(calls, []);
+      const suggestion = yield* h.runtime.samplePrompt!(turn, "Only visible messages");
       assert.deepEqual(calls, [
-        [NATIVE_SESSION, CLAUDE_TEST_MODEL_SELECTION.model, "claude-agent-stack"],
+        ["Only visible messages", CLAUDE_TEST_MODEL_SELECTION.model, "claude-agent-stack"],
       ]);
-      assert.equal(suggestion.runId, turn.runId);
-      assert.equal(suggestion.text, "add tests for subtract");
+      assert.equal(suggestion, "add tests for subtract");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
