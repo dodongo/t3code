@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,6 +18,13 @@ import { BrowserAction } from "./previewBrowser.ts";
 type Dispatch =
   | { action: "navigate"; url: string }
   | { action: "click" | "hover" | "double_click" | "right_click"; x: number; y: number };
+const navigationReply = Schema.is(
+  Schema.Struct({
+    loaderId: Schema.optional(Schema.String),
+    isDownload: Schema.optional(Schema.Boolean),
+    errorText: Schema.optional(Schema.String),
+  }),
+);
 const navigationAccepted = Schema.is(Schema.Struct({ status: Schema.Literal("ok") }));
 const pointerDispatched = Schema.is(
   Schema.Struct({
@@ -74,9 +82,8 @@ const connect = Effect.fn("BrowserAutomation.connect")(function* (
       state: contract,
       click: contract,
       type: contract,
-      ...(config.tools.navigate && config.tools.pointer
-        ? { navigate: contract, pointer: contract }
-        : {}),
+      ...(config.tools.navigate ? { navigate: contract } : {}),
+      ...(config.tools.pointer ? { pointer: contract } : {}),
     },
     {
       kind: "codemode",
@@ -85,13 +92,16 @@ const connect = Effect.fn("BrowserAutomation.connect")(function* (
         state: `mcp__inline__${config.tools.state}`,
         click: `mcp__inline__${config.tools.click}`,
         type: `mcp__inline__${config.tools.type}`,
-        navigate: `mcp__inline__${config.tools.navigate}`,
-        pointer: `mcp__inline__${config.tools.pointer}`,
+        ...(config.tools.navigate ? { navigate: `mcp__inline__${config.tools.navigate}` } : {}),
+        ...(config.tools.pointer ? { pointer: `mcp__inline__${config.tools.pointer}` } : {}),
       },
     },
   );
   const session = SecureRandom.uuidV4Unsafe();
   const state = provider.bind("state");
+  const navigate = provider.bind("navigate");
+  const pointer = provider.bind("pointer");
+  const actions = { click: provider.bind("click"), type: provider.bind("type") };
   const binding = yield* state({ session, pid, window_id: windowId }).pipe(
     Effect.flatMap(decodeBinding),
   );
@@ -99,13 +109,13 @@ const connect = Effect.fn("BrowserAutomation.connect")(function* (
   return {
     dispatch: (input: Dispatch) =>
       input.action === "navigate"
-        ? provider.bind("navigate")({ ...target, url: input.url })
+        ? navigate({ ...target, url: input.url })
         : input.action === "click"
-          ? provider.bind("click")({ ...target, x: input.x, y: input.y })
-          : provider.bind("pointer")({ ...target, ...input }),
+          ? actions.click({ ...target, x: input.x, y: input.y })
+          : pointer({ ...target, ...input }),
     snapshot: state({ ...target, snapshot_format: "semantic_v2" }),
     act: (action: "click" | "type", ref: string, text?: string) =>
-      provider.bind(action)({ ...target, ref, ...(text === undefined ? {} : { text }) }),
+      actions[action]({ ...target, ref, ...(text === undefined ? {} : { text }) }),
   };
 });
 
@@ -116,6 +126,7 @@ interface Connection {
   readonly scope: Scope.Closeable;
   readonly session: Promise<Session>;
   bound?: Effect.Success<ReturnType<typeof connect>>;
+  fallback?: Effect.Success<ReturnType<typeof connect>>;
   snapshot?: { id: string; refs: Set<string> };
 }
 
@@ -134,7 +145,11 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
     let connection: Connection | undefined;
     let idle: Fiber.Fiber<void> | undefined;
     let changed = false;
-    let navigation: string | undefined;
+    let slot: "bound" | "fallback" = "bound";
+    let semantic = false;
+    let navigation:
+      | { url?: string; error?: BrowserProviderError; committed: Deferred.Deferred<void> }
+      | undefined;
     let drain = Promise.resolve();
     const close = () => {
       const old = connection;
@@ -167,35 +182,43 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
       request: Dispatch | { raw: unknown },
     ) {
       changed = false;
+      semantic = "raw" in request;
+      slot = "bound";
       if (idle) yield* Fiber.interrupt(idle);
       const input = "raw" in request ? yield* decodeAction(request.raw) : undefined;
       if (!input || input.action === "snapshot") {
-        let source = yield* readConfig;
-        let config = source === undefined ? defaults : yield* decodeConfig(source);
-        if (!input && (!config.tools.navigate || !config.tools.pointer)) {
-          config = defaults;
-          source = undefined;
+        const source = yield* readConfig;
+        const config = source === undefined ? defaults : yield* decodeConfig(source);
+        if (!("raw" in request)) {
+          const capability = request.action === "navigate" ? "navigate" : "pointer";
+          if (!config.tools[capability]) slot = "fallback";
         }
         if (!connection || connection.agent !== agent || connection.source !== source) {
           yield* Effect.promise(close);
           const scope = yield* Scope.make();
           const session = host.attach();
-          const entry: Connection = { agent, scope, source, session };
-          connection = entry;
+          connection = { agent, scope, source, session };
+        }
+        const entry = connection;
+        const selected = slot;
+        if (!entry[selected]) {
           const current = () =>
-            active !== undefined && !active.signal.aborted && connection === entry;
+            active !== undefined &&
+            !active.signal.aborted &&
+            connection === entry &&
+            selected === slot;
           const { send } = yield* Effect.tryPromise({
-            try: () => session,
+            try: () => entry.session,
             catch: () =>
               new BrowserProviderError({ message: "Cannot attach to the desktop browser." }),
           });
-          entry.bound = yield* connect(
+          entry[selected] = yield* connect(
             {
               ...host,
               current,
               takeNavigation: (url) => {
-                if (navigation !== url || changed) return false;
-                navigation = undefined;
+                if (navigation?.url !== url || changed) return false;
+                delete navigation.url;
                 return true;
               },
               send: async (method, params) => {
@@ -206,35 +229,49 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
                   throw new BrowserProviderError({
                     message: "The page changed during the action.",
                   });
-                return send(method, params);
+                const pending = method === "Page.navigate" ? navigation : undefined;
+                const result = await send(method, params);
+                if (pending && navigationReply(result)) {
+                  const message = result.isDownload ? "Download is starting" : result.errorText;
+                  if (message) pending.error = new BrowserProviderError({ message });
+                  else if (!result.loaderId) Deferred.doneUnsafe(pending.committed, Effect.void);
+                }
+                return result;
               },
             },
-            config,
-          ).pipe(Scope.provide(scope));
+            selected === "fallback" ? defaults : config,
+          ).pipe(
+            Scope.provide(entry.scope),
+            Effect.onError(() => Effect.promise(close)),
+          );
         }
-        const entry = connection;
-        if (!entry.bound)
+        const bound = entry[selected];
+        if (!bound)
           return yield* new BrowserProviderError({ message: "Browser provider not connected." });
         if (!("raw" in request)) {
           delete entry.snapshot;
-          navigation = request.action === "navigate" ? request.url : undefined;
-          const result = yield* entry.bound
-            .dispatch(request)
-            .pipe(Effect.onError(() => Effect.promise(close)));
+          navigation =
+            request.action === "navigate"
+              ? { url: request.url, committed: Deferred.makeUnsafe<void>() }
+              : undefined;
+          const result = yield* bound.dispatch(request).pipe(
+            Effect.mapError((cause) => navigation?.error ?? cause),
+            Effect.onError(() => Effect.promise(close)),
+          );
+          if (navigation?.error) return yield* navigation.error;
           if (
             !(request.action === "navigate"
-              ? navigationAccepted(result)
+              ? navigationAccepted(result) && navigation?.url === undefined
               : pointerDispatched(result))
           )
             return yield* new BrowserProviderError({
               message:
                 "Browser provider did not confirm the action. Check the tab before retrying.",
             });
+          if (navigation) yield* Deferred.await(navigation.committed);
           return;
         }
-        const snapshot = yield* entry.bound.snapshot.pipe(
-          Effect.onError(() => Effect.promise(close)),
-        );
+        const snapshot = yield* bound.snapshot.pipe(Effect.onError(() => Effect.promise(close)));
         const { refs } = yield* decodeRefs(snapshot).pipe(
           Effect.onError(() => Effect.promise(close)),
         );
@@ -274,7 +311,7 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
         return await run(
           perform(agent, request).pipe(
             Effect.timeout(Math.max(1, remainingMs)),
-            Effect.onError(() => (connection?.bound ? Effect.void : Effect.promise(close))),
+            Effect.onError(() => (connection?.[slot] ? Effect.void : Effect.promise(close))),
             Effect.ensuring(
               Effect.gen(function* () {
                 if (connection)
@@ -297,8 +334,10 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
     };
     return {
       revoke,
-      invalidate: () => {
-        changed = true;
+      invalidate: (frame: "main" | "child" | "dialog" = "dialog") => {
+        if (frame === "main" && navigation && navigation.url === undefined)
+          Deferred.doneUnsafe(navigation.committed, Effect.void);
+        if (frame !== "child" || semantic) changed = true;
         if (connection) delete connection.snapshot;
       },
       execute: (agent: string, raw: unknown, remainingMs: number) =>

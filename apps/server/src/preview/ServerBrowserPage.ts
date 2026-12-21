@@ -947,6 +947,17 @@ const namedTargetTimeout = async (
   });
 };
 
+export const clickUntilDialog = async (page: Page, dispatch: () => Promise<unknown>) => {
+  const dialog = Promise.withResolvers<void>();
+  const opened = () => dialog.resolve();
+  page.once("dialog", opened);
+  try {
+    await Promise.race([dispatch(), dialog.promise]);
+  } finally {
+    page.off("dialog", opened);
+  }
+};
+
 const clickTarget = async (
   page: Page,
   locator: Locator | null,
@@ -957,20 +968,11 @@ const clickTarget = async (
   const point = await targetPoint(page, locator, input, timeout);
   await pointer(point, "click");
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
-  const clicked =
+  await clickUntilDialog(page, () =>
     locator === null
       ? page.mouse.click(point.x, point.y, options)
-      : locator.click({ ...options, timeout: timeout() });
-  let onDialog = constVoid;
-  const dialogOpened = new Promise<"dialog">((resolve) => {
-    onDialog = () => resolve("dialog");
-    page.once("dialog", onDialog);
-  });
-  try {
-    if ((await Promise.race([clicked, dialogOpened])) === "dialog") void clicked.catch(constVoid);
-  } finally {
-    page.off("dialog", onDialog);
-  }
+      : locator.click({ ...options, timeout: timeout() }),
+  );
   return point;
 };
 

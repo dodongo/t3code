@@ -281,7 +281,9 @@ it.effect(
       yield* Effect.addFinalizer(() => Effect.promise(automation.revoke));
       const snap = (owner: string) => automation.execute(owner, { action: "snapshot" }, 5000);
       yield* Effect.promise(async () => {
-        await automation.dispatch("a", { action: "navigate", url: "https://example.com/" }, 5000);
+        await expect(
+          automation.dispatch("a", { action: "navigate", url: "https://example.com/" }, 5000),
+        ).rejects.toThrow("did not confirm");
         await automation.dispatch("a", { action: "click", x: 4, y: 7 }, 5000);
         await automation.dispatch("a", { action: "hover", x: 4, y: 7 }, 5000);
         await expect(
@@ -344,9 +346,16 @@ it.effect(
       );
       yield* Effect.promise(() => snap("a"));
       expect(spy).toHaveBeenCalledTimes(2);
+      for (let step = 0; step < 2; step++) {
+        yield* Effect.promise(() =>
+          automation.dispatch("a", { action: "hover", x: 4, y: 7 }, 5000),
+        );
+        yield* Effect.promise(() => snap("a"));
+      }
+      expect(spy).toHaveBeenCalledTimes(3);
       expect(detach).toHaveBeenCalledTimes(1);
       yield* Effect.promise(() => snap("b"));
-      expect(spy).toHaveBeenCalledTimes(3);
+      expect(spy).toHaveBeenCalledTimes(4);
       yield* Effect.promise(automation.revoke);
       expect(detach).toHaveBeenCalledTimes(3);
       yield* Effect.promise(async () => {

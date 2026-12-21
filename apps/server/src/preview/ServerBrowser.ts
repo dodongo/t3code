@@ -1666,9 +1666,9 @@ const make = Effect.gen(function* () {
     cdp.on("Page.frameNavigated", ({ frame }) => {
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
-    if (connection) page.on("framedetached", connection.invalidate);
+    if (connection) page.on("framedetached", () => connection.invalidate("child"));
     page.on("framenavigated", (frame) => {
-      connection?.invalidate();
+      connection?.invalidate(frame === page.mainFrame() ? "main" : "child");
       const open = tab.fileChooser;
       if (open) {
         void isFileChooserCurrent(open.chooser).then((current) => {
@@ -2605,13 +2605,7 @@ const make = Effect.gen(function* () {
       if (!tab.automation) return tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" });
       const dispatched = tab.automation.dispatch(agent, { action: "navigate", url }, remaining());
       tab.control.track(dispatched);
-      return Promise.all([
-        tab.page.waitForEvent("framenavigated", {
-          predicate: (frame) => frame === tab.page.mainFrame(),
-          timeout: remaining(),
-        }),
-        dispatched,
-      ]);
+      return dispatched;
     });
     if (readiness === "none") {
       tab.control.track(navigation);
@@ -3338,23 +3332,18 @@ const make = Effect.gen(function* () {
         !tab.control.agentCanActNow(request.agentSessionId!)
       )
         throw new BrowserControlInterrupted({ message: "Browser control changed." });
-      const dispatched = tab.automation!.dispatch(
-        request.agentSessionId!,
-        { action, x, y },
-        deadlineMs - performance.now(),
-      );
-      if (action === "hover") return dispatched;
-      tab.control.track(dispatched);
-      let onDialog = constVoid;
-      const dialog = new Promise<void>((resolve) => {
-        onDialog = resolve;
-        tab.page.once("dialog", onDialog);
+      const dispatch = () =>
+        tab.automation!.dispatch(
+          request.agentSessionId!,
+          { action, x, y },
+          deadlineMs - performance.now(),
+        );
+      if (action === "hover") return dispatch();
+      await ServerBrowserPage.clickUntilDialog(tab.page, () => {
+        const dispatched = dispatch();
+        tab.control.track(dispatched);
+        return dispatched;
       });
-      try {
-        await Promise.race([dispatched, dialog]);
-      } finally {
-        tab.page.off("dialog", onDialog);
-      }
     };
     switch (request.operation) {
       case "navigate": {

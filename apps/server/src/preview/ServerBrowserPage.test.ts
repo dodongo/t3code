@@ -122,6 +122,27 @@ describe("server browser capture deadlines", () => {
   });
 });
 
+it("registers before a click can synchronously open a dialog and removes the listener", async () => {
+  let dialog: (() => void) | undefined;
+  const stub = {
+    once: (_: string, listener: () => void) => {
+      dialog = listener;
+    },
+    off: (_: string, listener: () => void) => {
+      if (dialog === listener) dialog = undefined;
+    },
+    mouse: {
+      click: () => {
+        expect(dialog).toBeDefined();
+        dialog!();
+        return new Promise<void>(() => {});
+      },
+    },
+  } as unknown as Page;
+  await expect(ServerBrowserPage.click(stub, { x: 4, y: 7 })).resolves.toEqual({ x: 4, y: 7 });
+  expect(dialog).toBeUndefined();
+});
+
 describe("server browser element refs", () => {
   let browser: Browser;
   let context: BrowserContext;
