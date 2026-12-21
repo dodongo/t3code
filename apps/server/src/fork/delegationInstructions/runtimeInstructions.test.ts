@@ -57,7 +57,7 @@ it.effect.each(
   }),
 );
 
-it.effect("keeps designation independent of supplemental text", () =>
+it.effect("keeps designation without falling back to main text", () =>
   Effect.gen(function* () {
     for (const delegation of [
       settings.delegation,
@@ -67,10 +67,7 @@ it.effect("keeps designation independent of supplemental text", () =>
         Effect.succeed({ ...settings, delegation }),
         Effect.succeed(threadId),
       );
-      expect(yield* resolve({ threadId, lineage: main })).toEqual({
-        instructions: settings.delegation.instructions,
-        mainOrchestrator: true,
-      });
+      expect(yield* resolve({ threadId, lineage: main })).toEqual({ mainOrchestrator: true });
     }
   }),
 );

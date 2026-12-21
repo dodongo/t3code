@@ -16,23 +16,23 @@ export const makeRuntimeInstructions =
       : getSettings.pipe(
           Effect.flatMap(
             Effect.fnUntraced(function* ({ delegation }) {
-              const instructions =
-                delegationProfile === undefined
-                  ? delegation.instructions
-                  : delegation.profiles[delegationProfile]?.instructions;
-              const supplement = delegation.mainOrchestratorInstructions;
               if (
                 delegationProfile === undefined &&
                 lineage.parentThreadId === null &&
                 (yield* mainOrchestrator) === threadId
               ) {
+                const { mainOrchestratorInstructions } = delegation;
                 return {
-                  ...(instructions !== undefined || supplement
-                    ? { instructions: [instructions, supplement].filter(Boolean).join("\n\n") }
+                  ...(mainOrchestratorInstructions
+                    ? { instructions: mainOrchestratorInstructions }
                     : {}),
                   mainOrchestrator: true as const,
                 };
               }
+              const instructions =
+                delegationProfile === undefined
+                  ? delegation.instructions
+                  : delegation.profiles[delegationProfile]?.instructions;
               return instructions === undefined ? undefined : { instructions };
             }),
           ),

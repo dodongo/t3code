@@ -20,7 +20,7 @@ const settings = Effect.succeed({
 });
 
 it.layer(NodeServices.layer)("main-orchestrator", (it) => {
-  it.effect("adds to main from the next lookup, only on this machine and thread", () =>
+  it.effect("replaces main from the next lookup, only on this machine and thread", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
@@ -31,7 +31,7 @@ it.layer(NodeServices.layer)("main-orchestrator", (it) => {
       expect(yield* fs.readDirectory(dir)).toEqual([]);
       yield* machine.designate(first);
       yield* machine.designate(first);
-      expect(yield* target).toEqual({ instructions: "Main\n\nCoordinate", mainOrchestrator: true });
+      expect(yield* target).toEqual({ instructions: "Coordinate", mainOrchestrator: true });
       const resumed = yield* makeMainOrchestrator(dir);
       expect(yield* resumed.current).toBe(first.threadId);
       expect(yield* Effect.flip(resumed.designate(second))).toMatchObject({
@@ -58,7 +58,7 @@ it.layer(NodeServices.layer)("main-orchestrator", (it) => {
       ).toEqual({ instructions: "Main" });
       yield* another.designate(second);
       expect(yield* another.current).toBe(second.threadId);
-      expect(yield* target).toEqual({ instructions: "Main\n\nCoordinate", mainOrchestrator: true });
+      expect(yield* target).toEqual({ instructions: "Coordinate", mainOrchestrator: true });
     }),
   );
 
