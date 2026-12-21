@@ -2597,15 +2597,20 @@ const make = Effect.gen(function* () {
     tab.pendingInitialRequestUrl = null;
     const startedAt = performance.now();
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
+    const generation = tab.control.generation;
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
+    if (generation !== tab.control.generation || !tab.control.agentCanActNow(agent))
+      throw new BrowserControlInterrupted({ message: "Browser control changed." });
     const navigation = settleOnAuth(tab, () => {
       if (!tab.automation) return tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" });
+      const dispatched = tab.automation.dispatch(agent, { action: "navigate", url }, remaining());
+      tab.control.track(dispatched);
       return Promise.all([
         tab.page.waitForEvent("framenavigated", {
           predicate: (frame) => frame === tab.page.mainFrame(),
           timeout: remaining(),
         }),
-        tab.automation.dispatch(agent, { action: "navigate", url }, remaining()),
+        dispatched,
       ]);
     });
     if (readiness === "none") {
@@ -3333,11 +3338,23 @@ const make = Effect.gen(function* () {
         !tab.control.agentCanActNow(request.agentSessionId!)
       )
         throw new BrowserControlInterrupted({ message: "Browser control changed." });
-      await tab.automation!.dispatch(
+      const dispatched = tab.automation!.dispatch(
         request.agentSessionId!,
         { action, x, y },
         deadlineMs - performance.now(),
       );
+      if (action === "hover") return dispatched;
+      tab.control.track(dispatched);
+      let onDialog = constVoid;
+      const dialog = new Promise<void>((resolve) => {
+        onDialog = resolve;
+        tab.page.once("dialog", onDialog);
+      });
+      try {
+        await Promise.race([dispatched, dialog]);
+      } finally {
+        tab.page.off("dialog", onDialog);
+      }
     };
     switch (request.operation) {
       case "navigate": {

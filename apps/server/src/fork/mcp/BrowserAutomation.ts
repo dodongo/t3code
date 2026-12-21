@@ -17,6 +17,13 @@ import { BrowserAction } from "./previewBrowser.ts";
 type Dispatch =
   | { action: "navigate"; url: string }
   | { action: "click" | "hover" | "double_click" | "right_click"; x: number; y: number };
+const navigationAccepted = Schema.is(Schema.Struct({ status: Schema.Literal("ok") }));
+const pointerDispatched = Schema.is(
+  Schema.Struct({
+    route: Schema.Literal("trusted_input"),
+    effect: Schema.Literals(["unverifiable", "confirmed"]),
+  }),
+);
 const decodeAction = Schema.decodeUnknownEffect(BrowserAction);
 const contract = { input: Schema.JsonObject, output: Schema.JsonObject };
 const decodeBinding = Schema.decodeUnknownEffect(
@@ -214,7 +221,11 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
           const result = yield* entry.bound
             .dispatch(request)
             .pipe(Effect.onError(() => Effect.promise(close)));
-          if (result.status !== "ok")
+          if (
+            !(request.action === "navigate"
+              ? navigationAccepted(result)
+              : pointerDispatched(result))
+          )
             return yield* new BrowserProviderError({
               message:
                 "Browser provider did not confirm the action. Check the tab before retrying.",
