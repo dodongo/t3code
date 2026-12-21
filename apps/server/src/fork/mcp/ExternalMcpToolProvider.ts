@@ -37,7 +37,12 @@ type Contracts = Readonly<
 type Source<C extends Contracts> = {
   readonly tools: { readonly [K in keyof C]: string };
 } & (
-  | { readonly kind: "codemode" }
+  | {
+      readonly kind: "codemode";
+      readonly servers?: Readonly<
+        Record<string, { readonly command: string; readonly args: readonly string[] }>
+      >;
+    }
   | {
       readonly kind: "stdio";
       readonly command: string;
@@ -50,6 +55,7 @@ const isTextContent = Schema.is(
   Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String })),
 );
 const isSingleImage = Schema.is(Schema.Tuple([Schema.Struct({ type: Schema.Literal("image") })]));
+const encodeMcpConfig = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeArgs = Schema.encodeEffect(
   Schema.fromJsonString(Schema.fromJsonString(Schema.JsonObject)),
 );
@@ -113,7 +119,21 @@ export const openExternalMcpTools = Effect.fn("ExternalMcpToolProvider.open")(fu
     const gateway = source.kind === "codemode";
     const transport = new StdioClientTransport({
       ...(gateway
-        ? { command: "codemode-mcp", args: ["--foreground-limit", "45"] }
+        ? {
+            command: "codemode-mcp",
+            args: [
+              "--foreground-limit",
+              "45",
+              ...(source.servers
+                ? [
+                    "--mcp-config",
+                    encodeMcpConfig({
+                      mcpServers: source.servers,
+                    }),
+                  ]
+                : []),
+            ],
+          }
         : { command: source.command, args: [...(source.args ?? [])] }),
       stderr: "ignore",
       ...(gateway ? { maxBufferSize: 64 * 1024 * 1024 } : {}),

@@ -9,6 +9,7 @@ import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.
 import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
+import { makeBrowserAutomation } from "./mcp/BrowserAutomation.ts";
 import { openExternalMcpTools } from "./mcp/ExternalMcpToolProvider.ts";
 import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import { codexHistoryRejection } from "./codexHistoryRejection.ts";
@@ -56,6 +57,7 @@ const makeLayer = (
       return {
         codemodeTasks,
         openExternalMcpTools,
+        makeBrowserAutomation,
         allowMcpTool,
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
         codexHistoryRejection,

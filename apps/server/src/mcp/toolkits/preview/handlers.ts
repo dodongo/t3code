@@ -33,6 +33,7 @@ import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { previewBrowserHandler } from "../../../fork/mcp/previewBrowser.ts";
 import { previewScriptHandler } from "../../../fork/mcp/previewScript.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
@@ -78,6 +79,7 @@ export const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   const statusTabId =
     (operation !== "evaluate" &&
     operation !== "script" &&
+    operation !== "browserAction" &&
     typeof result === "object" &&
     result !== null
       ? (result as { tabId?: PreviewTabId }).tabId
@@ -271,6 +273,7 @@ const handlers = {
     ),
   ),
   preview_script: previewScriptHandler(invoke),
+  preview_browser: previewBrowserHandler(invoke),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),

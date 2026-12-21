@@ -99,6 +99,7 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
@@ -534,6 +535,11 @@ interface ServerTab {
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
+  readonly automation:
+    | ReturnType<
+        Effect.Success<ReturnType<NonNullable<ForkHooks["Service"]["makeBrowserAutomation"]>>>
+      >
+    | undefined;
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
@@ -787,6 +793,10 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const makeAutomation = Option.getOrUndefined(
+    yield* Effect.serviceOption(ForkHooks),
+  )?.makeBrowserAutomation;
+  const automation = makeAutomation ? yield* makeAutomation() : undefined;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1456,11 +1466,21 @@ const make = Effect.gen(function* () {
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
-    );
+    const connection =
+      desktop && host.platform === "darwin"
+        ? automation?.({
+            send: (method, params) => cdp.send(method as Parameters<CDPSession["send"]>[0], params),
+            title: () => page.title(),
+            url: () => page.url(),
+          })
+        : undefined;
+    const control = new SessionControl(snapshot.automationOwner ?? null, () => {
+      connection?.revoke();
+      ServerBrowserPage.invalidateRefs(page);
+    });
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
+      automation: connection,
       threadId: ThreadId.make(snapshot.threadId),
       tabId: snapshot.tabId,
       page,
@@ -3446,6 +3466,15 @@ const make = Effect.gen(function* () {
           input as PreviewAutomationEvaluateInput,
           request.timeoutMs,
         );
+      case "browserAction": {
+        if (!tab.automation)
+          throw new Error(
+            "External browser actions require a local macOS desktop tab. Use preview_snapshot and preview_act instead.",
+          );
+        return recordAction(tab, "browserAction", () =>
+          tab.automation!.execute(request.agentSessionId!, input, deadlineMs - performance.now()),
+        );
+      }
       case "script": {
         const scriptInput = input as PreviewAutomationScriptInput;
         const scriptTimeoutMs = Math.min(
@@ -4379,6 +4408,7 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      for (const tab of tabs.values()) tab.automation?.revoke();
       await contexts.close();
     }),
   );
