@@ -53,7 +53,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   makeLatestPromptSampler,
+  decodePromptSuggestion,
   offerablePromptSuggestion,
+  PROMPT_SUGGESTION_EFFORT,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
@@ -3965,7 +3967,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             dir,
             snapshot: copied.snapshot,
             extensionArgs: ["--extension", guard],
-            model,
+            model: { ...model, thinkingLevel: PROMPT_SUGGESTION_EFFORT },
             liveLike: true,
             environment: {
               ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: guard } : {}),
@@ -3975,9 +3977,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             },
           });
           yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
-          const replyText = (yield* Deferred.await(reply)) ?? "";
-          // Stripping ANSI alone would leave any decorated extension text in the suggestion.
-          if (/\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))) return;
+          const replyText = decodePromptSuggestion((yield* Deferred.await(reply)) ?? null);
+          if (!replyText) return;
           const text = offerablePromptSuggestion(source, replyText);
           if (text === null) return;
           yield* emit({

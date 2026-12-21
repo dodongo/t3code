@@ -1,3 +1,7 @@
+import {
+  makeLatestPromptSampler,
+  offerablePromptSuggestion,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -557,6 +561,25 @@ export const layerWithOptions = (
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
+      const publishPromptSuggestion = (nativeEvent: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+        readonly text: string;
+      }) =>
+        SubscriptionRef.update(promptSuggestionStore, (current) => {
+          const next = new Map(current);
+          next.delete(nativeEvent.threadId);
+          if (nativeEvent.text === "") return next;
+          next.set(nativeEvent.threadId, {
+            runId: nativeEvent.runId,
+            text: nativeEvent.text,
+          });
+          for (const threadId of next.keys()) {
+            if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+            next.delete(threadId);
+          }
+          return next;
+        });
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
       >(new Map());
@@ -3123,7 +3146,15 @@ export const layerWithOptions = (
         deniedSkillsKey: string,
         preparingCompactions: LiveSessionEntry["preparingCompactions"],
         readyCompactions: LiveSessionEntry["readyCompactions"],
+        samplePrompt: ProviderAdapter.ProviderAdapter["Service"]["samplePrompt"],
+        sessionScope: Scope.Scope,
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
+        const runSampler =
+          samplePrompt &&
+          makeLatestPromptSampler(
+            sessionScope,
+            "orchestration-v2.visible-prompt-suggestion-failed",
+          );
         const providerSessionId = runtime.providerSessionId;
         const prepareCompaction = runtime.prepareCompaction;
         const applyPreparedCompaction = runtime.applyPreparedCompaction;
@@ -3235,6 +3266,58 @@ export const layerWithOptions = (
           get providerSession() {
             return runtime.providerSession;
           },
+          ...(samplePrompt && runSampler
+            ? {
+                requestPromptSuggestion: (turn) =>
+                  runSampler(
+                    turn.threadId,
+                    Effect.gen(function* () {
+                      const { threadId, runId } = turn;
+                      const current = Effect.gen(function* () {
+                        if (!(yield* promptSuggestionsEnabled)) return false;
+                        const shell = yield* projectionStore.getThreadShell(threadId);
+                        return shell?.latestRunId === runId && shell.activeRunId === null;
+                      });
+                      if (!(yield* current)) return;
+                      const { messages, runs } = yield* projectionStore.getThreadRecords(
+                        threadId,
+                        ["messages", "runs"],
+                        {
+                          messageRoles: ["user", "assistant"],
+                          recentMessageLimit: 256,
+                          runIds: [runId],
+                        },
+                      );
+                      if (runs[0]?.status !== "completed") return;
+                      const visible = messages.filter(
+                        (message) =>
+                          message.runId !== null &&
+                          !message.streaming &&
+                          !message.notification &&
+                          !message.delegatedCompletion &&
+                          !message.workflowScript &&
+                          message.text.trim(),
+                      );
+                      if (visible.at(-1)?.runId !== runId || visible.at(-1)?.role !== "assistant")
+                        return;
+                      let remaining = 128_000;
+                      const history = visible
+                        .toReversed()
+                        .flatMap(({ role, text }) => {
+                          if (remaining <= 0) return [];
+                          const content = text.slice(-remaining);
+                          remaining -= content.length;
+                          return [{ role, text: content }];
+                        })
+                        .reverse();
+                      const suggestion = yield* samplePrompt(turn.modelSelection.model, history);
+                      if (!suggestion || !(yield* current)) return;
+                      const text = offerablePromptSuggestion(turn, suggestion);
+                      if (text) yield* publishPromptSuggestion({ threadId, runId, text });
+                    }),
+                  ),
+              }
+            : {}),
           subscribeEvents,
           events: Stream.unwrap(
             subscribeEvents().pipe(Effect.map((subscription) => subscription.events)),
@@ -3710,20 +3793,7 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                if (nativeEvent.text === "") return next;
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              return publishPromptSuggestion(nativeEvent);
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
@@ -4133,7 +4203,9 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: promptSuggestionsEnabled,
+                    promptSuggestions: adapter.samplePrompt
+                      ? Effect.succeed(false)
+                      : promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
                     ...(input.resumeFromSession === undefined
                       ? {}
@@ -4219,6 +4291,8 @@ export const layerWithOptions = (
                 deniedSkillsKey,
                 preparingCompactions,
                 readyCompactions,
+                adapter.samplePrompt,
+                sessionScope,
               );
               const shared =
                 runtime.providerSession.capabilities.sessions

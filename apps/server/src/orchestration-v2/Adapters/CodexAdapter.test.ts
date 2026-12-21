@@ -3090,7 +3090,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 ? Effect.succeed({
                     sourceTurnId: (params as { readonly expectedTurnId: string }).expectedTurnId,
                     responseId: "resp-suggest",
-                    text: "  add tests for subtract\n",
+                    text: '{"suggestion":"  add tests for subtract  "}',
                     inputTokens: 11448,
                     cachedInputTokens: 11264,
                     outputTokens: 16,
@@ -3127,6 +3127,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.isObject(sample);
       assert.deepInclude(sample, {
         prompt: PROMPT_SUGGESTION_INSTRUCTION,
+        effort: "medium",
+        disableMcp: true,
         turnTrigger: "automation",
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -3148,7 +3150,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         },
         client: {
           onRequest: (method, _params, _ctrl, fallback) =>
-            method === "thread/sample" ? Effect.succeed({ text: "Add tests" }) : fallback(),
+            method === "thread/sample"
+              ? Effect.succeed({ text: '{"suggestion":"Add tests"}' })
+              : fallback(),
         },
       });
       yield* thread.turn("Continue the task.");

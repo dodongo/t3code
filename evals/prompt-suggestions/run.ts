@@ -2,7 +2,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  decodePromptSuggestion,
+  PROMPT_SUGGESTION_EFFORT,
+  PROMPT_SUGGESTION_INSTRUCTION,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -137,10 +141,12 @@ const command = Command.make(
             expectedTurnId,
             turnTrigger: "automation",
             prompt: PROMPT_SUGGESTION_INSTRUCTION,
-            effort: "low",
+            effort: PROMPT_SUGGESTION_EFFORT,
+            disableMcp: true,
           })
           .pipe(Effect.flatMap(decodeSample));
-        const ok = test.passes(response.text?.trim() ?? "");
+        const text = decodePromptSuggestion(response.text);
+        const ok = text !== undefined && test.passes(text ?? "");
         if (ok) passed++;
         results.push({ id: test.id, model, sample, ...response, passed: ok });
       }

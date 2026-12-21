@@ -1,3 +1,6 @@
+import { ForkHooks } from "../../fork/ForkHooks.ts";
+import { sampleAntigravityPrompt } from "../../fork/antigravity/promptSuggestion.ts";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -231,7 +234,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
-        ...(stackWrapper ? ["export GEMINI_API_KEY=fixture"] : []),
+        ...(stackWrapper
+          ? [
+              "export GEMINI_API_KEY=fixture",
+              `if [ "$1" = "--t3-prompt-suggestion" ]; then cat > ${shellQuote(requestLog)}; echo '{"suggestion":"Run the tests"}'; exit 0; fi`,
+            ]
+          : []),
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
@@ -481,6 +489,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     releases,
     launches,
     readRequests,
+    requestLog,
     assertClosed,
   };
 });
@@ -653,6 +662,37 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           version: "1.5.0",
           message: rejected.detail,
         });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "runs Agy Stack prediction in a disposable directory with the selected model",
+    () =>
+      Effect.gen(function* () {
+        const hooks = {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          sampleAntigravityPrompt,
+        };
+        const h = yield* makeHarness({
+          config: { binaryPath: "/bin/agy-agent-stack" },
+          acquireStack: true,
+        }).pipe(Effect.provideService(ForkHooks, hooks));
+        const sample = h.instance.orchestrationAdapter.samplePrompt;
+        expect(sample).toBeDefined();
+        const messages = [
+          { role: "user", text: "Add an empty cart test" },
+          { role: "assistant", text: "Added it" },
+        ] as const;
+        expect(yield* sample!("gemini-test", messages)).toBe("Run the tests");
+        const invocation = h.launches.at(-1);
+        expect(invocation?.args).toEqual(["--t3-prompt-suggestion", "gemini-test", "medium"]);
+        expect(invocation?.cwd).toContain("t3-agy-prediction-");
+        const stdin = yield* h.fs.readFileString(h.requestLog);
+        expect(stdin).toContain(JSON.stringify(messages));
+        expect(stdin.endsWith(PROMPT_SUGGESTION_INSTRUCTION)).toBe(true);
+        yield* h.assertClosed;
+        const bare = yield* makeHarness().pipe(Effect.provideService(ForkHooks, hooks));
+        expect(bare.instance.orchestrationAdapter.samplePrompt).toBeUndefined();
       }),
   );
 

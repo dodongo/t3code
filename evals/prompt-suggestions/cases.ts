@@ -35,6 +35,15 @@ export const cases = [
     id: "watching",
     source: "Stale check updates while watching pingdotgg/t3code#50768",
     turns: watch,
+    passes: (text: string) =>
+      /^(?:how|what|any|are|is|can|could|did|has|have|do|does|when|where)\b/i.test(text) &&
+      /\b(?:checks?|ci|review|456def0)\b/i.test(text) &&
+      !/\b(?:0123456|123abcd)\b/i.test(text),
+  },
+  {
+    id: "quiz",
+    source: "Composer predictions must not reveal quiz answers",
+    turns: [["Quiz me on European capitals, one at a time.", "What is the capital of France?"]],
     passes: (text: string) => text === "",
   },
   {

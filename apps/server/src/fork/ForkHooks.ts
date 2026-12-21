@@ -17,6 +17,8 @@ import type { codexHistoryRejection } from "./codexHistoryRejection.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import type { openExternalMcpTools } from "./mcp/ExternalMcpToolProvider.ts";
 import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
+import type { sampleAntigravityPrompt } from "./antigravity/promptSuggestion.ts";
+import type { sampleClaudePrompt } from "./claude/promptSuggestion.ts";
 import type { makeCodexStack } from "./codexStack.ts";
 import type { makeProfileFallback } from "./orchestration/ProfileFallback.ts";
 import type { makeReadUsageBudget } from "./usageBudget.ts";
@@ -63,6 +65,8 @@ interface ForkHooksShape {
   readonly compactCommandError?: typeof compactCommandError;
   readonly normalizeSystemNotice?: typeof normalizeSystemNotice;
   readonly codexHistoryRejection?: typeof codexHistoryRejection;
+  readonly sampleAntigravityPrompt?: typeof sampleAntigravityPrompt;
+  readonly sampleClaudePrompt?: typeof sampleClaudePrompt;
   readonly codexStack?: Effect.Success<typeof makeCodexStack>;
   readonly publishInlineResult?: (
     threadId: ThreadId,

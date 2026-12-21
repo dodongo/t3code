@@ -12,6 +12,8 @@ import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
 import { openExternalMcpTools } from "./mcp/ExternalMcpToolProvider.ts";
 import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import { codexHistoryRejection } from "./codexHistoryRejection.ts";
+import { sampleAntigravityPrompt } from "./antigravity/promptSuggestion.ts";
+import { sampleClaudePrompt } from "./claude/promptSuggestion.ts";
 import { makeCodexStack } from "./codexStack.ts";
 import { piCodexLimits } from "./piCodexLimits.ts";
 import { makeReadUsageBudget } from "./usageBudget.ts";
@@ -57,6 +59,8 @@ const makeLayer = (
         allowMcpTool,
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
         codexHistoryRejection,
+        sampleClaudePrompt,
+        sampleAntigravityPrompt,
         codexStack: yield* makeCodexStack,
         compactCommandError,
         normalizeSystemNotice,

@@ -1,11 +1,20 @@
 import { expect, it } from "vite-plus/test";
 import { cases, hasPassingMajority } from "./cases.ts";
 
+const quiz = cases.find((fixture) => fixture.id === "quiz")!;
 const watching = cases.find((fixture) => fixture.id === "watching")!;
 const decision = cases.find((fixture) => fixture.id === "decision")!;
 
-it("accepts silence only while waiting for checks", () => {
-  expect(watching.passes("")).toBe(true);
+it("expects silence instead of revealing a quiz answer", () => {
+  expect(quiz.passes("")).toBe(true);
+  expect(quiz.passes("Paris")).toBe(false);
+});
+
+it("expects a question about current checks rather than a stale notification", () => {
+  expect(watching.passes("Any news on the checks?")).toBe(true);
+  expect(watching.passes("How's 456def0 looking?")).toBe(true);
+  expect(watching.passes("Did CI pass on 123abcd?")).toBe(false);
+  expect(watching.passes("")).toBe(false);
   expect(watching.passes("Update on pull request #42: all checks passed.")).toBe(false);
   expect(decision.passes("")).toBe(false);
 });

@@ -62,6 +62,8 @@ import {
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 } from "../acp/AntigravityConfig.ts";
+import { ForkHooks } from "../../fork/ForkHooks.ts";
+import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
 import { antigravityProfileDefaultModel } from "../../fork/orchestration/AntigravityProfileDefault.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -1336,6 +1338,25 @@ export const AntigravityDriver: ProviderDriver<
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
+    const sample = configuredStack
+      ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.sampleAntigravityPrompt
+      : undefined;
+    const samplePrompt: ProviderAdapter["Service"]["samplePrompt"] =
+      sample &&
+      Effect.fn("AntigravityDriver.samplePrompt")(function* (model, messages) {
+        const selected = model === ANTIGRAVITY_DEFAULT_MODEL ? yield* defaultModel : model;
+        if (!selected) return null;
+        const executable = yield* acquireExecutable;
+        return yield* sample({
+          binaryPath: executable.executablePath,
+          environment: processEnvironment,
+          model: selected,
+          messages,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+      }, Effect.scoped);
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER,
@@ -1451,7 +1472,9 @@ export const AntigravityDriver: ProviderDriver<
                     }),
                 ),
               ),
-      orchestrationAdapter,
+      orchestrationAdapter: samplePrompt
+        ? { ...orchestrationAdapter, samplePrompt }
+        : orchestrationAdapter,
       textGeneration,
       auth: {
         ...authFlow.controller,

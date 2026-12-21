@@ -6243,6 +6243,34 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("uses a separate Claude Stack prediction with the completed turn's model", () =>
+    Effect.gen(function* () {
+      const calls: string[][] = [];
+      const h = yield* makeClaudeHarness({
+        promptSuggestions: true,
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude-agent-stack" },
+      }).pipe(
+        Effect.provideService(ForkHooks, {
+          ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
+          sampleClaudePrompt: ({ nativeThreadId, model, binaryPath }) =>
+            Effect.sync(() => {
+              calls.push([nativeThreadId, model, binaryPath]);
+              return "add tests for subtract";
+            }),
+        }),
+      );
+      const turn = yield* h.startTurn("Add a subtract function.");
+      yield* h.finishTurn();
+      assert.equal(h.claude.latestOptions()?.promptSuggestions, false);
+      const suggestion = yield* h.harness.awaitEventOf("prompt_suggestion.updated");
+      assert.deepEqual(calls, [
+        [NATIVE_SESSION, CLAUDE_TEST_MODEL_SELECTION.model, "claude-agent-stack"],
+      ]);
+      assert.equal(suggestion.runId, turn.runId);
+      assert.equal(suggestion.text, "add tests for subtract");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
     "asks Claude for prompt suggestions only on user-driven threads (%s)",
     (lineage) =>

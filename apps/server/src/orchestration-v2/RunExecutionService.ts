@@ -1520,7 +1520,24 @@ export const layer: Layer.Layer<
           // as a stored Stop request, so a racing Stop stays authoritative.
           const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
           if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
+            const committed = yield* writeTerminal(terminal);
+            if (
+              committed &&
+              terminal.status === "completed" &&
+              input.session.requestPromptSuggestion &&
+              input.resume !== true &&
+              !isDelegatedAppThread(input.appThread) &&
+              input.message.createdBy === "user" &&
+              input.message.text.trim().toLowerCase() !== "/compact"
+            ) {
+              yield* input.session.requestPromptSuggestion({
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                modelSelection: input.modelSelection,
+                appThread: input.appThread,
+                message: input.message,
+              });
+            }
           }
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());

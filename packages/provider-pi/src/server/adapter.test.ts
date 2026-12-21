@@ -49,6 +49,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -6437,7 +6438,9 @@ describe("PiAdapter", () => {
       yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
       yield* fake.emit({ type: "agent_settled" });
-      yield* copy.takeRequest("prompt");
+      const prediction = yield* copy.takeRequest("prompt");
+      assert.equal(prediction["message"], PROMPT_SUGGESTION_INSTRUCTION);
+      assert.deepEqual(copy.promptThinkingLevels, ["medium"]);
       const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
       assert.include(framing ?? "", policy.instructions);
       assert.equal(copy.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV], framing);
@@ -6448,7 +6451,23 @@ describe("PiAdapter", () => {
         fake.lastSpawn().env[T3_PI_SKILL_POLICY_ENV],
       );
       assert.isTrue(copy.lastSpawn().args.some((arg) => arg.endsWith("suggestion-guard.ts")));
+      const suggestion = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "prompt_suggestion.updated"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* copy.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          stopReason: "stop",
+          content: [{ type: "text", text: '{"suggestion":"What next?"}' }],
+        },
+      });
       yield* copy.emit({ type: "agent_settled" });
+      assert.deepInclude(yield* Fiber.join(suggestion).pipe(Effect.flatMap(Effect.fromOption)), {
+        text: "What next?",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 

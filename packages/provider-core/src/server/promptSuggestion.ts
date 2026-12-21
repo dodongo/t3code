@@ -3,13 +3,37 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
+import { toJsonSchemaObject } from "./textGenerationUtils.ts";
 
-/** Instruction for providers that predict the next prompt by sampling a throwaway turn. */
-export const PROMPT_SUGGESTION_INSTRUCTION =
-  "Predict the human user's next message in their own words, under 20 words. Never mimic automatic notifications. If there's no clear follow-up, reply with nothing. Output only the message. Do not use tools.";
+const Prediction = Schema.Struct({ suggestion: Schema.NullOr(Schema.String) });
+const decodePrediction = Schema.decodeOption(Schema.fromJsonString(Prediction));
+
+export const PROMPT_SUGGESTION_EFFORT = "medium";
+export const PROMPT_SUGGESTION_INSTRUCTION = `This is an app-generated request for a suggested next user message. The user did not write this message.
+
+Your suggestion will appear in the user's empty message composer. They can accept it, edit it, or ignore it; it will not be sent automatically.
+
+Predict the single message this user is most likely to type next from the visible conversation. Use the whole conversation to understand their current intent and the latest exchange. Choose the action and specific object that best continue that intent, rather than a generally useful follow-up. Express its core naturally in the user's voice, keeping the requirements needed to retain its meaning. Choose the strongest grounded move even if several continuations are possible; uncertainty about exact wording or incidental details is not a reason to return null. Only return null when the conversation involves personal, emotional, or interpersonal matters. Or when the user has asked the model to quiz them and a prediction would reveal an answer.
+
+Set suggestion to exactly one natural user message, one line, at most 240 characters, or null. No alternatives or explanation.
+
+Return only JSON matching this schema: ${JSON.stringify(toJsonSchemaObject(Prediction))}.`;
+
+/** Null means an explicit abstention, undefined means an invalid model response. */
+export function decodePromptSuggestion(raw: string | null): string | null | undefined {
+  const decoded = decodePrediction(raw ?? "");
+  if (Option.isNone(decoded)) return undefined;
+  const text = decoded.value.suggestion?.trim();
+  if (text === undefined) return null;
+  if (!text || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) || Array.from(text).length > 240)
+    return undefined;
+  return text;
+}
 
 const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
   0,
@@ -41,7 +65,6 @@ export function offerablePromptSuggestion(
   const text = suggestion.trim();
   // Delegated threads have no one typing. Delegated completion wakes and PR watch updates
   // arrive as user input, so a prediction can imitate one even after a human turn.
-  // Models asked to "reply with nothing" sometimes send a lone dash or ellipsis instead.
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
     isDelegatedAppThread(turn.appThread) ||

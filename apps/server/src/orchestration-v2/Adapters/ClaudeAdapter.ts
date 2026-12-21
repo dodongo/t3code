@@ -25,7 +25,10 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  makeLatestPromptSampler,
+  offerablePromptSuggestion,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   commandDescription,
@@ -6494,11 +6497,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     if (announced?.delete(name) && announced.size === 0) announcedMcpSignIns.delete(threadId);
   };
   const appRouting = yield* mcpAppRouting;
-  const codemodeTasks = Option.getOrUndefined(
-    yield* Effect.serviceOption(ForkHooks),
-  )?.codemodeTasks;
+  const forkHooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+  const codemodeTasks = forkHooks?.codemodeTasks;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const usesStack = usesClaudeAgentStack(adapterOptions.settings.binaryPath, path);
+  const samplePrompt = usesStack ? forkHooks?.sampleClaudePrompt : undefined;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -6809,6 +6812,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ? Effect.succeed(false)
           : (input.backgroundCompaction ?? Effect.succeed(false));
         const sessionScope = yield* Effect.scope;
+        const runPromptSampler = makeLatestPromptSampler(
+          sessionScope,
+          "orchestration-v2.claude-prompt-suggestion-failed",
+        );
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -11611,7 +11618,46 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           yield* reportCliGone;
           yield* clearUnansweredRequestWatch(input.context);
           if (input.status === "completed") {
-            settledTurnByNativeThread.set(input.context.nativeThreadId, input.context);
+            const context = input.context;
+            const { nativeThreadId, input: turn } = context;
+            settledTurnByNativeThread.set(nativeThreadId, context);
+            if (
+              samplePrompt &&
+              live?.nativeThreadId === nativeThreadId &&
+              !isClaudeProviderContinuationTurn(turn) &&
+              !isDelegatedAppThread(turn.appThread)
+            ) {
+              yield* runPromptSampler(
+                turn.threadId,
+                Effect.gen(function* () {
+                  if (!(yield* promptSuggestionsEnabled)) return;
+                  const suggestion = yield* samplePrompt({
+                    nativeThreadId,
+                    model: claudeApiModelId(turn.modelSelection, context.modelCatalog),
+                    binaryPath: adapterOptions.settings.binaryPath,
+                    cwd: turn.runtimePolicy.cwd,
+                    environment: adapterOptions.environment,
+                    launchEnv: live.launchArgSettings?.env,
+                  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+                  if (
+                    !suggestion ||
+                    settledTurnByNativeThread.get(nativeThreadId) !== context ||
+                    (yield* Ref.get(activeTurn)) !== null ||
+                    !(yield* promptSuggestionsEnabled)
+                  )
+                    return;
+                  const text = offerablePromptSuggestion(turn, suggestion);
+                  if (text !== null)
+                    yield* emitProviderEvent({
+                      type: "prompt_suggestion.updated",
+                      driver: CLAUDE_PROVIDER,
+                      threadId: turn.threadId,
+                      runId: turn.runId,
+                      text,
+                    });
+                }),
+              );
+            }
           } else {
             settledTurnByNativeThread.delete(input.context.nativeThreadId);
           }
@@ -12528,6 +12574,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           const message = input.message;
           if (message.type === "prompt_suggestion") {
+            if (samplePrompt) return;
             // Arrives after `result`; offer it only while the completed turn is still the latest.
             // A continuation can settle from buffered frames first, so its suggestion may be a user turn's.
             const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
@@ -15627,7 +15674,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(skillDeny === undefined ? {} : { skillDeny }),
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
-              !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+              !samplePrompt &&
+              !isDelegatedAppThread(turnInput.appThread) &&
+              (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
               adapterOptions.environment,

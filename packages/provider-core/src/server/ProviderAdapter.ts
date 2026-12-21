@@ -898,6 +898,13 @@ export interface ProviderBackgroundWorkOptions {
 }
 
 export interface ProviderAdapterSessionRuntime {
+  /** Called only after a completed root run has committed its messages. */
+  readonly requestPromptSuggestion?: (
+    turn: Pick<
+      ProviderAdapterTurnInput,
+      "threadId" | "runId" | "modelSelection" | "message" | "appThread"
+    >,
+  ) => Effect.Effect<void>;
   /** Reports steer.updated when a required message is read, never just because it was sent. */
   readonly supportsSteerReceipts?: true;
   readonly instanceId: ProviderInstanceId;
@@ -1130,6 +1137,11 @@ export class ProviderAdapter extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /** For providers that predict from visible text rather than their native session. */
+    readonly samplePrompt?: (
+      model: string,
+      messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "role" | "text">>,
+    ) => Effect.Effect<string | null, { readonly _tag: string }>;
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.

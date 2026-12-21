@@ -31,6 +31,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -60,7 +61,14 @@ const composerSelection = {
 };
 
 const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function* (
-  name: string,
+  scenario:
+    | string
+    | {
+        readonly name: string;
+        readonly samplePrompt: NonNullable<
+          ProviderAdapter.ProviderAdapter["Service"]["samplePrompt"]
+        >;
+      },
   canRestart = false,
   canSteer = true,
   interruptTurn: Effect.Effect<void> = Effect.void,
@@ -73,6 +81,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"],
   supportsSteerReceipts = false,
 ) {
+  const name = typeof scenario === "string" ? scenario : scenario.name;
   const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* ProviderReplayHarness.emptyWorkspace;
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
@@ -95,6 +104,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    ...(typeof scenario === "string" ? {} : { samplePrompt: scenario.samplePrompt }),
     ...(needsOwnTurn === undefined ? {} : { needsOwnTurn }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -211,7 +221,12 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
-    { databaseLayer: freshDatabase, runEffectWorker: false, workspace: cwd },
+    {
+      databaseLayer: freshDatabase,
+      runEffectWorker: false,
+      workspace: cwd,
+      settings: { promptSuggestionsEnabled: typeof scenario !== "string" },
+    },
   );
   const startFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1249,6 +1264,68 @@ it.effect.each([
         [[started[1]!.runId, "failed"]],
       );
     }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(hooks))));
+  }),
+);
+
+it.effect("publishes a prediction from committed user and assistant messages", () =>
+  Effect.gen(function* () {
+    const calls: unknown[] = [];
+    const { layer, startFirstTurn, events, started } = yield* nextTurnSelectionHarness({
+      name: "visible-prediction",
+      samplePrompt: (model, messages) =>
+        Effect.sync(() => {
+          calls.push({ model, messages });
+          return "Run the tests";
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManagerV2;
+      const threadId = yield* startFirstTurn;
+      const turn = started[0]!;
+      const now = yield* DateTime.now;
+      yield* Queue.offer(events, {
+        type: "message.updated",
+        driver,
+        message: {
+          id: MessageId.make("reply"),
+          threadId,
+          runId: turn.runId,
+          nodeId: turn.rootNodeId,
+          createdBy: "agent",
+          creationSource: "provider",
+          role: "assistant",
+          text: "done",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: turn.providerThread.id,
+        providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+        runOrdinal: turn.runOrdinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      });
+      const suggestion = yield* manager.subscribePromptSuggestion(threadId).pipe(
+        Stream.filter((value) => value !== null),
+        Stream.runHead,
+      );
+      assert.deepEqual(calls, [
+        {
+          model: runSelection.model,
+          messages: [
+            { role: "user", text: "first" },
+            { role: "assistant", text: "done" },
+          ],
+        },
+      ]);
+      assert.equal(suggestion._tag === "Some" && suggestion.value.text, "Run the tests");
+    }).pipe(Effect.provide(layer));
   }),
 );
 
