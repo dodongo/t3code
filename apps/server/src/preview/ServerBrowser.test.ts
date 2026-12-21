@@ -997,6 +997,19 @@ it.effect("saves the last page state when stopping a recording", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps snapshots working without a desktop provider and denies external actions", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const error = yield* broker
+        .invoke({ scope, tabId, operation: "browserAction", input: { action: "snapshot" } })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("local macOS desktop tab");
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {

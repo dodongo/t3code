@@ -297,6 +297,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "browser",
     "Snapshot the preview page",
   ),
+  preview_browser: tool(
+    ["Use", "Using", "Used", "the external browser provider"],
+    "browser",
+    "browser",
+  ),
   preview_script: tool(
     ["Run", "Running", "Ran", "a script in the preview browser"],
     "browser",
