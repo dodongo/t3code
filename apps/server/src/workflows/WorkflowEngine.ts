@@ -174,6 +174,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         Effect.provideService(SqlClient.SafeIntegers, true),
       ),
     );
+  const managed = (row: WorkflowStore.RunSummaryRow) =>
+    row.workflow === managedWorkflow && row.idempotency_key.startsWith(`${managedWorkflow}/`);
   const byTag = new Map(registered.map(([, engine]) => [engine._tag, engine] as const));
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
@@ -211,8 +213,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     detail: row.detail,
     result: row.result_json === null ? null : WorkflowStore.jsonValue(row.result_json),
     pauses: Number(row.pauses),
-    retired:
-      row.ended_at === null && row.workflow !== managedWorkflow && !byTag.has(row.engine_tag),
+    retired: row.ended_at === null && !managed(row) && !byTag.has(row.engine_tag),
     resumesAt: resumes,
     parentRunId: row.parent_run_id,
     parentStep: row.parent_wait,
@@ -1504,7 +1505,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(
     function* (runId, reason) {
       const row = yield* requireRun(runId);
-      if (row.ended_at === null && row.workflow === managedWorkflow) {
+      if (row.ended_at === null && managed(row)) {
         return yield* new WorkflowInputError({
           problem: "This delivery is managed by its automation.",
         });

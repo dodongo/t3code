@@ -21,6 +21,7 @@ import {
 
 const name = "t3/automation";
 const stepName = "Deliver prompt";
+const input = Schema.Struct({ taskId: Schema.String, trigger: Schema.String });
 const delivery = Schema.Struct({ threadId: ThreadId, queued: Schema.Boolean });
 type Delivery = Exit.Exit<typeof delivery.Type, unknown>;
 const interrupted = "Prompt delivery interrupted. Check the automation before retrying.";
@@ -47,14 +48,13 @@ export const makePromptWorkflows = Effect.gen(function* () {
       yield* store.stepEnded(runId, stepName, "failed", interrupted);
     }
     yield* store.runEnded(runId, "stopped", interrupted, null);
+    yield* store.enginePruned(runId);
   });
   const recover = Effect.gen(function* () {
-    for (const status of ["running", "paused"] as const) {
-      for (const row of yield* store.everyRun(status)) {
-        if (row.workflow !== name) continue;
-        yield* markInterrupted(row.run_id);
-      }
-    }
+    const pending = yield* sql<{ run_id: string }>`SELECT run_id FROM workflow_runs
+       WHERE workflow = ${name} AND idempotency_key GLOB ${`${name}/*`}
+         AND status IN ('running', 'paused') AND ended_at IS NULL`.pipe(Effect.orDie);
+    for (const row of pending) yield* markInterrupted(row.run_id);
   });
   const execute = Effect.fn("PromptWorkflow.execute")(function* (
     task: ScheduledTask,
@@ -66,7 +66,7 @@ export const makePromptWorkflows = Effect.gen(function* () {
       name,
       {
         version: 1,
-        payload: Schema.Struct({ taskId: Schema.String, trigger: Schema.String }),
+        payload: input,
         returns: delivery,
       },
       () =>
@@ -93,7 +93,7 @@ export const makePromptWorkflows = Effect.gen(function* () {
     const attempt = yield* Effect.exit(
       Effect.gen(function* () {
         const payload = {
-          idempotencyKey: yield* random.uuidV4(),
+          idempotencyKey: `${name}/${yield* random.uuidV4()}`,
           input: { taskId: task.id, trigger },
         };
         const runId = yield* engine.executionId(payload);
@@ -105,6 +105,7 @@ export const makePromptWorkflows = Effect.gen(function* () {
             ),
           ),
           Effect.onError(() => markInterrupted(runId)),
+          Effect.tap(() => store.enginePruned(runId)),
         );
       }),
     );

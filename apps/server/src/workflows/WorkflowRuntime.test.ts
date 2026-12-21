@@ -107,6 +107,7 @@ const setup = Effect.fn("setup")(function* (
     readonly wrap?: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem;
     readonly agents?: WorkflowAgents["Service"];
     readonly store?: typeof WorkflowStore.layer;
+    readonly managedWorkflow?: string;
   } = {},
 ) {
   const { fileSystem, path, home, directory, at } = yield* makeFolder();
@@ -126,7 +127,7 @@ const setup = Effect.fn("setup")(function* (
   );
   const made = WorkflowRuntime.make(
     Effect.succeed((definitions) =>
-      WorkflowEngine.layer(definitions, options.store).pipe(
+      WorkflowEngine.layer(definitions, options.store, options.managedWorkflow).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? makeInMemoryAgents())),
         Layer.provide(database),
         Layer.provide(NodeCrypto.layer),
@@ -134,6 +135,7 @@ const setup = Effect.fn("setup")(function* (
     ),
     directory,
     Effect.succeed(true),
+    options.managedWorkflow,
   ).pipe(
     Effect.provideService(
       FileSystem.FileSystem,
@@ -149,6 +151,7 @@ it.effect(
     Effect.gen(function* () {
       const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
       const { fileSystem, at, runtime } = yield* setup({
+        managedWorkflow: "t3/automation",
         wrap: (fileSystem) => ({
           ...fileSystem,
           watch: () => Stream.fromQueue(changed),
@@ -173,6 +176,12 @@ it.effect(
           [["greet.ts", 3]],
         );
         // Nor is one that defines what another file already does, or drops what a run needs.
+        const reserved = yield* definitions.save(
+          "automation.ts",
+          hold.replace('"hold"', '"t3/automation"'),
+        );
+        assert.isFalse(reserved.changed);
+        assert.include(reserved.problems[0]?.message ?? "", "reserved for automations");
         const twice = yield* definitions.save("again.ts", hold);
         assert.include(
           twice.problems[0]?.message ?? "",

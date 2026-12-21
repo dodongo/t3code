@@ -38,6 +38,7 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import {
   makeScheduledTaskServiceLayer,
+  runFirstSchedulerTick,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -439,13 +440,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
 
     // The server is off across the 09:00 slot and comes back at 09:30.
     yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30)));
-    const [listed] = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    );
+    const [listed] = yield* withServer(runFirstSchedulerTick);
 
     expect(listed?.id).toBe(taskId);
     expect(yield* Ref.get(launches)).toBe(1);
@@ -458,13 +453,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
 
     // Off again across the next slot, it comes back five minutes into the one after: that one runs.
     yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 3)));
-    const [later] = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    );
+    const [later] = yield* withServer(runFirstSchedulerTick);
 
     expect(yield* Ref.get(launches)).toBe(2);
     expect(later?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 4))));
@@ -473,13 +462,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     // after, that one runs too.
     yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running'`;
     yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 5)));
-    const [recovered] = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    );
+    const [recovered] = yield* withServer(runFirstSchedulerTick);
 
     expect(yield* Ref.get(launches)).toBe(3);
     expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));

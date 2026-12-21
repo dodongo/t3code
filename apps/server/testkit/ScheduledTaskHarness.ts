@@ -1,4 +1,6 @@
 import { ForkHooks } from "../src/fork/ForkHooks.ts";
+import { makePromptWorkflows } from "../src/fork/promptWorkflows.ts";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -15,7 +17,10 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -460,9 +465,22 @@ export function makeStubLaunchResult(
   return { threadId, projection, resumed };
 }
 
+export const runFirstSchedulerTick = Effect.gen(function* () {
+  const service = yield* ScheduledTaskService.ScheduledTaskService;
+  yield* TestClock.adjust("6 seconds");
+  const snapshot = yield* service.subscribeList().pipe(
+    Stream.filter(({ tasks }) => tasks.every((task) => task.lastRunStatus !== "running")),
+    Stream.runHead,
+  );
+  return Option.getOrThrow(snapshot).tasks;
+});
+
 export function makeScheduledTaskServiceLayer(
   options: ScheduledTaskDepsOptions = {},
-  hooks: Layer.Layer<ForkHooks> = ForkHooks.noop,
+  hooks: Layer.Layer<ForkHooks> = Layer.effect(
+    ForkHooks,
+    Effect.map(ForkHooks, (hooks) => ({ ...hooks, promptWorkflows: makePromptWorkflows })),
+  ).pipe(Layer.provide(ForkHooks.noop)),
 ) {
   return ScheduledTaskService.layer.pipe(
     Layer.provideMerge(makeScheduledTaskDepsLayer(options)),

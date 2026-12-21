@@ -40,6 +40,7 @@ import {
 import { makeRun, makeThread } from "../../testkit/PersistenceFixtures.ts";
 import {
   makeScheduledTaskServiceLayer,
+  runFirstSchedulerTick,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -356,22 +357,19 @@ const restartAfterInterruptedRun = (
 
     yield* TestClock.setTime(Date.parse(startedAt) + 60_000);
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* Layer.build(
-          makeScheduledTaskServiceLayer({
-            sql,
-            decorateLaunch: (real) => ({
-              ...real,
-              launch: (input) =>
-                Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
-                  Effect.as(makeStubLaunchResult(ThreadId.make("thread:once"), input)),
-                ),
-            }),
+    yield* runFirstSchedulerTick.pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: (input) =>
+              Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                Effect.as(makeStubLaunchResult(ThreadId.make("thread:once"), input)),
+              ),
           }),
-        );
-        yield* TestClock.adjust("6 seconds");
-      }),
+        }),
+      ),
     );
 
     const [row] = yield* sql<{
@@ -483,22 +481,19 @@ const restartAfterInterruptedFixedTimeRun = (options: {
         : DateTime.toEpochMillis(startedAt) + 60_000,
     );
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* Layer.build(
-          makeScheduledTaskServiceLayer({
-            sql,
-            decorateLaunch: (real) => ({
-              ...real,
-              launch: (input) =>
-                Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
-                  Effect.as(makeStubLaunchResult(ThreadId.make("thread:fixed"), input)),
-                ),
-            }),
+    yield* runFirstSchedulerTick.pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: (input) =>
+              Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                Effect.as(makeStubLaunchResult(ThreadId.make("thread:fixed"), input)),
+              ),
           }),
-        );
-        yield* TestClock.adjust("6 seconds");
-      }),
+        }),
+      ),
     );
 
     const [row] = yield* sql<{

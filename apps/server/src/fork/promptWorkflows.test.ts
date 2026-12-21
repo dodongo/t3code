@@ -1,7 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -15,7 +17,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
-import { Workflows } from "../workflows/Workflows.ts";
+import { wholeLists, Workflows } from "../workflows/Workflows.ts";
 import { ForkHooks } from "./ForkHooks.ts";
 import { makePromptWorkflows } from "./promptWorkflows.ts";
 
@@ -111,18 +113,54 @@ it.effect("Run now and the timer deliver through workflow steps without replayin
       );
       const [second] = runs;
       assert.isDefined(second);
-      yield* sql`UPDATE workflow_runs SET status = 'running', ended_at = NULL`;
+      const notPruned = sql`SELECT run_id FROM workflow_runs WHERE ended_at IS NOT NULL AND engine_pruned_at IS NULL`;
+      assert.deepEqual(yield* notPruned, []);
+      yield* sql`UPDATE workflow_runs SET status = 'running', ended_at = NULL, engine_pruned_at = NULL`;
       yield* sql`UPDATE workflow_steps SET status = 'running', ended_at = NULL
         WHERE run_id = ${second.runId}`;
       assert.equal((yield* workflows.get(first.runId)).run.retired, false);
       assert.equal((yield* Effect.flip(workflows.cancel(first.runId)))._tag, "WorkflowInputError");
       yield* workflows.sweep;
+      yield* sql`INSERT INTO workflow_runs
+        (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
+        SELECT 'legacy', workflow, version, engine_tag, 'user-key', title, 'paused', started_at, updated_at
+        FROM workflow_runs WHERE run_id = ${first.runId}`;
       yield* prompts.recover;
+      assert.deepEqual(yield* notPruned, []);
+      const legacy = yield* workflows.get("legacy");
+      assert.equal(legacy.run.status, "paused");
+      assert.equal(legacy.run.retired, true);
       assert.equal((yield* workflows.get(first.runId)).steps[0]?.status, "completed");
       const interrupted = yield* workflows.get(second.runId);
       assert.equal(interrupted.run.status, "stopped");
       assert.equal(interrupted.steps[0]?.status, "failed");
       assert.equal(attempts.length, 2);
+      const started = yield* Deferred.make<void>();
+      const watching = yield* wholeLists(workflows.watch).pipe(
+        Stream.tap(() => Deferred.succeed(started, undefined)),
+        Stream.filter(({ runs }) => runs.some((r) => r.status === "running")),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(started);
+      const delivering = yield* Deferred.make<void>();
+      const delivery = yield* prompts
+        .execute(
+          task,
+          "manual",
+          Deferred.succeed(delivering, undefined).pipe(Effect.andThen(Effect.never)),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(delivering);
+      yield* TestClock.adjust("200 millis");
+      yield* Fiber.join(watching);
+      const [active] = yield* workflows.list({ status: "running" });
+      assert.isDefined(active);
+      yield* Fiber.interrupt(delivery);
+      const stopped = yield* workflows.get(active.runId);
+      assert.equal(stopped.run.status, "stopped");
+      assert.equal(stopped.steps[0]?.status, "failed");
+      assert.deepEqual(yield* notPruned, []);
     }).pipe(Effect.provide(Layer.merge(tasks, reader)));
   }).pipe(
     Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer, ForkHooks.noop)),
