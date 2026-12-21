@@ -681,7 +681,10 @@ const openRuntime = Effect.fnUntraced(function* (
   continuationRequests?: PiAdapterOptions["continuationRequests"],
   initialNativeThreadId?: string,
   session: Partial<
-    Pick<ProviderAdapter.ProviderAdapterOpenSessionInput, "runtimePolicy" | "backgroundCompaction">
+    Pick<
+      ProviderAdapter.ProviderAdapterOpenSessionInput,
+      "runtimePolicy" | "backgroundCompaction" | "promptSuggestions"
+    >
   > = {},
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
@@ -6336,6 +6339,51 @@ describe("PiAdapter", () => {
       const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
       assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the live runtime instructions on the guarded prompt suggestion copy", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      yield* fs.writeFileString(
+        sessionFile,
+        `${JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir })}\n`,
+      );
+      const fake = yield* makeFakePi;
+      fake.reloadExtensions(sessionFile);
+      const copy = yield* makeFakePi;
+      const policy = { ...runtimePolicy, instructions: "Use the test workspace." };
+      const model = "openai/model-a";
+      const { runtime } = yield* openRuntime(
+        fake,
+        model,
+        THREAD_ID,
+        SESSION_ID,
+        copy,
+        undefined,
+        undefined,
+        {
+          promptSuggestions: Effect.succeed(true),
+          runtimePolicy: policy,
+        },
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection(model),
+        runtimePolicy: policy,
+      });
+      yield* startTurn(runtime, thread, model);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "agent_settled" });
+      yield* copy.takeRequest("prompt");
+      const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
+      assert.include(framing ?? "", policy.instructions);
+      assert.equal(copy.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV], framing);
+      assert.isTrue(copy.lastSpawn().args.some((arg) => arg.endsWith("suggestion-guard.ts")));
+      yield* copy.emit({ type: "agent_settled" });
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect(

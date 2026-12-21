@@ -667,6 +667,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         (yield* sessionHeaderNamesCwd(input.initialNativeThreadId))
           ? input.initialNativeThreadId
           : undefined;
+      const instructions = buildRuntimeInstructions({
+        harness: "Pi",
+        runtimePolicy: input.runtimePolicy,
+        instructions: input.runtimePolicy.instructions,
+      });
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
@@ -677,11 +682,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
-            instructions: buildRuntimeInstructions({
-              harness: "Pi",
-              runtimePolicy: input.runtimePolicy,
-              instructions: input.runtimePolicy.instructions,
-            }),
+            instructions,
             skillPolicy,
           });
           const scopedLaunch = yield* agentScope.wrap({
@@ -3810,6 +3811,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 },
                 mcpSession,
                 extensionPath,
+                instructions,
                 ...(managedPi ? { skillPolicy } : {}),
                 // Approvals would wait on a user no one asks; the guard blocks every call instead.
                 runtimeMode: "full-access" as const,
