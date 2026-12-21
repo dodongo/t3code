@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
 import { Tool, Toolkit } from "effect/ai";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
@@ -20,7 +21,7 @@ export const layerReadModel = ForkReadModel.layer;
 export const toolkit = Toolkit.make(
   Tool.make("t3_review_approvals", {
     description:
-      "Read code council approvals and, for evidenceHead, the independently approved recording SHA-256. Does not acknowledge child results.",
+      "Read code council approvals and recording or scope SHA-256 when all subfeatures pass for evidenceHead. Does not acknowledge results.",
     parameters: Schema.Struct({
       threadId: ThreadId,
       evidenceHead: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/))),
@@ -32,7 +33,7 @@ export const toolkit = Toolkit.make(
     }),
     failure: OrchestratorMcpFailure,
     failureMode: "return",
-    dependencies: [ForkReadModel, ServerSettingsService],
+    dependencies: [ForkReadModel, ServerSettingsService, Digest.Digest],
   })
     .annotate(Tool.Title, "Read review approvals")
     .annotate(Tool.Readonly, true)
@@ -87,30 +88,66 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         [evidenceProfile],
         recentReviewTaskLimit,
       );
-      const latest = attempts.find(({ prompt }) => reviewTaskHead(prompt) === evidenceHead);
-      if (latest?.status !== "completed" || !latest.result) return blocked;
-      const [, , recordingLine] = latest.prompt.split(/\r?\n/, 3);
-      const recording = /^RECORDING: ([a-f0-9]{64})$/.exec(recordingLine ?? "")?.[1];
-      const report = normalizeEvidenceReport(latest.result);
-      const header = reviewHeader(report);
-      const score =
+      const matching = attempts.filter(({ prompt }) => reviewTaskHead(prompt) === evidenceHead);
+      const scopeLine = matching[0]?.prompt.split(/\r?\n/, 5)[4];
+      if (!scopeLine?.startsWith("SCOPE: ")) return blocked;
+      const scope = scopeLine.slice(7);
+      const entries = scope.split(",");
+      if (entries.length > 32) return blocked;
+      const expected = new Map<string, string>();
+      let previous = "";
+      for (const entry of entries) {
+        const match = /^([a-z][a-z0-9-]{0,31})=([a-f0-9]{64})$/.exec(entry);
+        const [, id, digest] = match ?? [];
+        if (match?.[0] !== entry || !id || !digest || id <= previous) return blocked;
+        expected.set(id, digest);
+        previous = id;
+      }
+      const score = Math.max(
+        4,
         delegation.profiles[evidenceProfile]?.reviewLoop?.approveScore ??
-        DEFAULT_REVIEW_APPROVE_SCORE;
-      const execution = yield* store.reviewExecution(latest.id);
-      if (
-        !recording ||
-        header?.[1] !== "APPROVE" ||
-        Number(header[2]) < score ||
-        header[3]?.toLowerCase() !== evidenceHead ||
-        header.input !== report ||
-        !report.startsWith(
-          `RECORDING: ${recording}\nLOGS: PASS\nCLAIMS: PASS\n`,
-          header[0].length,
-        ) ||
-        !isEvidenceModel(execution?.selection, execution?.preference)
-      )
-        return blocked;
-      return { ...council, approvedRecording: recording };
+          DEFAULT_REVIEW_APPROVE_SCORE,
+      );
+      const approved = new Set<string>();
+      for (const attempt of matching) {
+        if (approved.size === expected.size) break;
+        const [, , recordingLine, featureLine, attemptScope] = attempt.prompt.split(/\r?\n/, 5);
+        if (attemptScope !== scopeLine || !featureLine?.startsWith("SUBFEATURE: ")) return blocked;
+        const id = featureLine.slice(12);
+        const recording = expected.get(id);
+        if (recording === undefined) return blocked;
+        if (approved.has(id)) continue;
+        if (
+          attempt.status !== "completed" ||
+          !attempt.result ||
+          recordingLine !== `RECORDING: ${recording}`
+        )
+          return blocked;
+        const report = normalizeEvidenceReport(attempt.result);
+        const header = reviewHeader(report);
+        const [, , , , , , reportedFeature, reportedScope] = attempt.result.split(/\r?\n/, 8);
+        if (
+          header?.[1] !== "APPROVE" ||
+          Number(header[2]) < score ||
+          header[3]?.toLowerCase() !== evidenceHead ||
+          header.input !== report ||
+          !report.startsWith(`${recordingLine}\nLOGS: PASS\nCLAIMS: PASS\n`, header[0].length) ||
+          reportedFeature !== featureLine ||
+          reportedScope !== scopeLine
+        )
+          return blocked;
+        const execution = yield* store.reviewExecution(attempt.id);
+        if (!isEvidenceModel(execution?.selection, execution?.preference)) return blocked;
+        approved.add(id);
+      }
+      if (approved.size !== expected.size) return blocked;
+      if (entries.length === 1)
+        return { ...council, approvedRecording: scope.slice(previous.length + 1) };
+      const digest = yield* Digest.Digest;
+      return {
+        ...council,
+        approvedRecording: yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(scope)),
+      };
     }).pipe(
       Effect.mapError(
         (cause) =>

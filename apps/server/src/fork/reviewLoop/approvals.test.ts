@@ -31,7 +31,7 @@ const layer = Layer.mergeAll(
       },
     },
   }),
-).pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provideMerge(layerMemory));
+).pipe(Layer.provideMerge(NodeCrypto.layerDigest), Layer.provideMerge(layerMemory));
 
 it.effect(
   "t3_review_approvals: requires every configured reviewer on the same head, without acknowledging results",
@@ -196,7 +196,8 @@ it.effect(
       yield* task("followup", "three", "running", null);
       const digest = "c".repeat(64);
       const recording = `RECORDING: ${digest}`;
-      const report = `${approve}\n${recording}\nLOGS: PASS\nCLAIMS: PASS\n00:04 Session established in log`;
+      const scope = `SUBFEATURE: video\nSCOPE: video=${digest}`;
+      const report = `${approve}\n${recording}\nLOGS: PASS\nCLAIMS: PASS\n${scope}\n00:04 Session established in log`;
       const check = () =>
         tools
           .handle("t3_review_approvals", { threadId: "main", evidenceHead: head })
@@ -210,7 +211,7 @@ it.effect(
       };
       const run = (modelSelection = selection) =>
         JSON.stringify({ modelSelection, activeAttemptId: "ft-attempt" });
-      const evidencePrompt = `# Task: Verify\nHEAD: ${head}\n${recording}`;
+      const evidencePrompt = `# Task: Verify\nHEAD: ${head}\n${recording}\n${scope}`;
       yield* sql`UPDATE orchestration_v2_projection_subagents SET completed_at=${time},payload_json=json_set(payload_json,'$.prompt',${evidencePrompt}) WHERE subagent_id='ft'`;
       yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json) VALUES ('ft-run','ft',1,'pi','completed',${time},${time},${run()})`;
       const noProof = [{ result: { approvedHeads: [head], approvedRecording: null } }];
@@ -225,7 +226,7 @@ it.effect(
       ]);
       yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${evidencePrompt}) WHERE subagent_id='ft'`;
       for (const lineBreak of ["  \n", "  \r\n"]) {
-        const markdown = report.replaceAll("\n", lineBreak);
+        const markdown = report.split("\n", 6).join(lineBreak) + lineBreak + scope;
         yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result',${markdown}) WHERE subagent_id='ft'`;
         expect(yield* check()).toMatchObject([
           { result: { approvedHeads: [head], approvedRecording: digest } },
@@ -240,6 +241,11 @@ it.effect(
         report.replace("CLAIMS: PASS", "CLAIMS: PASS  FAIL"),
         withExecutedModelNote(report, selection.model, "other"),
         report.replace(digest, "d".repeat(64)),
+        report.replace("SUBFEATURE: video", "SUBFEATURE: audio"),
+        report.replace("SUBFEATURE: video", "SUBFEATURE: video  "),
+        report.replace("SCOPE: video=", "SCOPE: audio="),
+        report.replace(scope, ""),
+        report.replace(head, other),
         report.replace("LOGS: PASS", ""),
         report.replace("CLAIMS: PASS", ""),
         report.replace("4/5", "3/5"),
@@ -252,6 +258,25 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run({ ...selection, options: [{ id: "reasoningEffort", value: "max" }] })} WHERE run_id='ft-run'`;
       expect(yield* check()).toMatchObject(noProof);
       yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${run()} WHERE run_id='ft-run'`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json, '$.prompt', ${evidencePrompt.replace(`\n${scope}`, "")}, '$.result', ${report.replace(`\n${scope}`, "")}) WHERE subagent_id='ft'`;
+      expect(yield* check()).toMatchObject(noProof);
+      for (const invalidScope of [
+        "",
+        "SCOPE: ",
+        `SCOPE: z=${digest},video=${digest}`,
+        `SCOPE: video=${digest},z=${digest}`,
+        `SCOPE: video=${digest},video=${digest}`,
+        `SCOPE: video=${digest}, z=${digest}`,
+        `SCOPE: video=${digest},Z=${digest}`,
+        `SCOPE: video=${digest},z=${digest.toUpperCase()}`,
+        `SCOPE: video=${digest},z${"a".repeat(32)}=${digest}`,
+        `SCOPE: video=${digest}${Array.from({ length: 32 }, (_, n) => `,z${n.toString().padStart(2, "0")}=${digest}`).join("")}`,
+      ]) {
+        const prompt = evidencePrompt.replace(`SCOPE: video=${digest}`, invalidScope);
+        yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${prompt},'$.result',${report.replace(`SCOPE: video=${digest}`, invalidScope)}) WHERE subagent_id='ft'`;
+        expect(yield* check()).toMatchObject(noProof);
+      }
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.prompt',${evidencePrompt},'$.result',${report}) WHERE subagent_id='ft'`;
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
       expect(yield* check()).toMatchObject(noProof);
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: selection.model })}, status='failed' WHERE provider_turn_id='turn'`;
@@ -311,9 +336,89 @@ it.effect(
       expect(yield* check()).toMatchObject(noProof);
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
       expect(yield* check()).toMatchObject(noProof);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: selection.model })} WHERE provider_turn_id='turn'`;
+      yield* fallback(selection, 0);
+      const scopeValue = `audio=${digest},video=${digest}`;
+      const multiPrompt = evidencePrompt.replace(`SCOPE: video=${digest}`, `SCOPE: ${scopeValue}`);
+      const multiReport = report.replace(`SCOPE: video=${digest}`, `SCOPE: ${scopeValue}`);
+      const audioPrompt = multiPrompt.replace("SUBFEATURE: video", "SUBFEATURE: audio");
+      const audioReport = multiReport.replace("SUBFEATURE: video", "SUBFEATURE: audio");
+      const aggregate = "c14855ebc08437b5d898901be61c53d12c0b0e92dc29e42cfcdcb8e8d0f4977c";
+      const approved = [{ result: { approvedHeads: [head], approvedRecording: aggregate } }];
+      const updateEvidence = (id: string, status: string, prompt: string, result: string | null) =>
+        sql`UPDATE orchestration_v2_projection_subagents SET status=${status}, completed_at=${time}, payload_json=json_set(payload_json,'$.prompt',${prompt},'$.result',${result}) WHERE subagent_id=${id}`;
+      yield* thread("ft-audio", "ft-reviewer");
+      yield* task("ft-audio", "ft-audio", "completed", audioReport);
+      yield* updateEvidence("ft-audio", "completed", audioPrompt, audioReport);
+      expect(yield* check()).toMatchObject(noProof);
+      yield* updateEvidence("ft", "completed", multiPrompt, multiReport);
+      expect(yield* check()).toMatchObject(noProof);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json) VALUES ('audio-run','ft-audio',1,'pi','completed',${time},${time},${run()})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id,thread_id,provider_thread_id,node_id,run_attempt_id,ordinal,status,payload_json) VALUES ('audio-turn','ft-audio','ft-audio','node','ft-attempt',1,'completed',${JSON.stringify({ model: selection.model })})`;
+      expect(yield* check()).toMatchObject(approved);
+      yield* updateEvidence(
+        "ft",
+        "completed",
+        multiPrompt.replace(recording, `RECORDING: ${"d".repeat(64)}`),
+        multiReport,
+      );
+      expect(yield* check()).toMatchObject(noProof);
+      yield* updateEvidence("ft", "completed", multiPrompt, multiReport);
+      yield* updateEvidence(
+        "ft-audio",
+        "completed",
+        audioPrompt.replace(scopeValue, `audio=${digest}`),
+        audioReport,
+      );
+      expect(yield* check()).toMatchObject(noProof);
+      yield* updateEvidence("ft-audio", "completed", audioPrompt, audioReport);
+      expect(yield* check()).toMatchObject(approved);
+      const settings = yield* ServerSettingsService;
+      const { delegation } = yield* settings.getSettings;
+      for (const approveScore of [5, 3]) {
+        yield* settings.updateSettings({
+          delegation: {
+            ...delegation,
+            profiles: {
+              ...delegation.profiles,
+              "ft-reviewer": { ...profile, reviewLoop: { ...reviewLoop, approveScore } },
+            },
+          },
+        });
+        if (approveScore === 3) {
+          expect(yield* check()).toMatchObject(approved);
+          yield* updateEvidence(
+            "ft-audio",
+            "completed",
+            audioPrompt,
+            audioReport.replace("4/5", "3/5"),
+          );
+        }
+        expect(yield* check()).toMatchObject(noProof);
+      }
+      yield* settings.updateSettings({ delegation });
+      yield* updateEvidence("ft-audio", "completed", audioPrompt, audioReport);
       yield* thread("ft-retry", "ft-reviewer");
       yield* task("ft-retry", "ft-retry", "running", null);
       expect(yield* check()).toMatchObject(noProof);
+      for (const status of [
+        "pending",
+        "running",
+        "failed",
+        "interrupted",
+        "cancelled",
+        "completed",
+      ]) {
+        yield* updateEvidence(
+          "ft-retry",
+          status,
+          audioPrompt,
+          audioReport.replace("APPROVE", "CHANGES"),
+        );
+        expect(yield* check()).toMatchObject(noProof);
+      }
+      yield* updateEvidence("ft-retry", "running", audioPrompt.replace(head, other), null);
+      expect(yield* check()).toMatchObject(approved);
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
       const before = yield* delivery;
       expect(yield* call()).toMatchObject(passed);
@@ -321,8 +426,6 @@ it.effect(
       expect(yield* call("one")).toMatchObject([{ result: { isChild: true, approvedHeads: [] } }]);
       expect(yield* call("missing")).toMatchObject([{ isFailure: true }]);
       expect(yield* delivery).toEqual(before);
-      const settings = yield* ServerSettingsService;
-      const { delegation } = yield* settings.getSettings;
       yield* settings.updateSettings({
         delegation: {
           ...delegation,
