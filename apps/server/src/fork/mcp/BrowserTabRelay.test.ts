@@ -16,8 +16,14 @@ it.live("limits the provider to one tab and drops a click revoked during pointer
     const targetId = "one";
     const commands: unknown[] = [];
     let active = true;
+    let allowed = "https://example.org/next";
     const { socketPath } = yield* openBrowserTabRelay({
       current: () => active,
+      takeNavigation: (url) => {
+        if (url !== allowed) return false;
+        allowed = "";
+        return true;
+      },
       url: () => "https://example.org/",
       title: async () => "shared",
       send: async (method, params) => {
@@ -76,12 +82,22 @@ it.live("limits the provider to one tab and drops a click revoked during pointer
             await call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter" }, session),
           ).toHaveProperty("error");
           expect(await call("Input.insertText", { text: "x" }, "other")).toHaveProperty("error");
+          const url = allowed;
+          expect(
+            await call("Page.navigate", { url: "file:///etc/passwd" }, session),
+          ).toHaveProperty("error");
+          expect(await call("Page.navigate", { url }, "other")).toHaveProperty("error");
+          expect(await call("Page.navigate", { url, frameId: "other" }, session)).toHaveProperty(
+            "result",
+          );
+          expect(await call("Page.navigate", { url }, session)).toHaveProperty("error");
           const press = (x: number) =>
             call("Input.dispatchMouseEvent", { type: "mousePressed", x, y: 3 }, session);
           expect(await press(1)).toHaveProperty("result");
           expect(await press(2)).toHaveProperty("error");
           expect(await call("Input.insertText", { text: "x" }, session)).toHaveProperty("error");
           expect(commands).toEqual([
+            ["Page.navigate", { url }],
             ["Input.dispatchMouseEvent", { type: "mouseMoved", button: "none", x: 1, y: 3 }],
             ["Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 3 }],
             ["Input.dispatchMouseEvent", { type: "mouseMoved", button: "none", x: 2, y: 3 }],

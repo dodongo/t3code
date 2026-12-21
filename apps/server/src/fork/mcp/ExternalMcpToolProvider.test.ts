@@ -35,7 +35,7 @@ lines.on("line", async line => {
     if (params.name === "codemode") {
       const code = params.arguments.code;
       const tokens = JSON.parse(code.split("@options: ")[1]?.split("\\n")[0] ?? "{}").max_output_tokens ?? 4000;
-      const tools = { mcp__inline__get_browser_state: () => ({status:"ok",binding_quality:"exact",mutation_allowed:true,target_id:"one",tabs:[{tab_id:"one"}],refs:[{ref:"submit"}]}), mcp__inline__browser_click:()=>({status:"ok"}),mcp__test__echo: ({key}) => key, mcp__test__read: ({key}) => ({key, text:"x".repeat(17000), image:{type:"image", mimeType:"image/png",data:"AQID"}}) };
+      const tools = { mcp__inline__get_browser_state: () => ({status:"ok",binding_quality:"exact",mutation_allowed:true,target_id:"one",tabs:[{tab_id:"one"}],refs:[{ref:"submit"}]}), mcp__inline__browser_click:({x,y,ref})=>({status:ref || (x===4 && y===7)?"ok":"refused"}), mcp__inline__browser_pointer:({x,y,action})=>({status:x===4 && y===7 && action==="hover"?"ok":"refused"}),mcp__inline__browser_navigate:({url})=>({status:url==="https://example.com/"?"ok":"refused"}),mcp__test__echo: ({key}) => key, mcp__test__read: ({key}) => ({key, text:"x".repeat(17000), image:{type:"image", mimeType:"image/png",data:"AQID"}}) };
       const describeTool = name => discovering && name.startsWith("mcp__inline__") ? undefined : name;
       const value = await require("node:vm").runInNewContext("(async () => {"+code+"})()", {tools, describeTool});
       if (discovering) discovering--;
@@ -280,6 +280,14 @@ it.effect(
       });
       yield* Effect.addFinalizer(() => Effect.promise(automation.revoke));
       const snap = (owner: string) => automation.execute(owner, { action: "snapshot" }, 5000);
+      yield* Effect.promise(async () => {
+        await automation.dispatch("a", { action: "navigate", url: "https://example.com/" }, 5000);
+        await automation.dispatch("a", { action: "click", x: 4, y: 7 }, 5000);
+        await automation.dispatch("a", { action: "hover", x: 4, y: 7 }, 5000);
+        await expect(
+          automation.execute("a", { action: "navigate", url: "https://example.com/" }, 5000),
+        ).rejects.toThrow();
+      });
       const first = yield* Effect.promise(() => snap("a"));
       const { snapshotId } = yield* decodeSnapshot(first);
       const click = { action: "click", snapshotId, ref: "submit" };

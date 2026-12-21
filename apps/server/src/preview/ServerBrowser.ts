@@ -2592,14 +2592,22 @@ const make = Effect.gen(function* () {
     url: string,
     readiness: "load" | "domContentLoaded" | "none",
     timeout: number,
+    agent: string,
   ) => {
     tab.pendingInitialRequestUrl = null;
     const startedAt = performance.now();
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
-    const navigation = settleOnAuth(tab, () =>
-      tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
-    );
+    const navigation = settleOnAuth(tab, () => {
+      if (!tab.automation) return tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" });
+      return Promise.all([
+        tab.page.waitForEvent("framenavigated", {
+          predicate: (frame) => frame === tab.page.mainFrame(),
+          timeout: remaining(),
+        }),
+        tab.automation.dispatch(agent, { action: "navigate", url }, remaining()),
+      ]);
+    });
     if (readiness === "none") {
       tab.control.track(navigation);
       return;
@@ -3150,7 +3158,7 @@ const make = Effect.gen(function* () {
                 reason: "dialogPending",
               });
             if (existing) {
-              if (url) await navigate(tab, url, "load", navigationTimeout);
+              if (url) await navigate(tab, url, "load", navigationTimeout, request.agentSessionId!);
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
               await Promise.resolve(tab.initialNavigation)
@@ -3313,6 +3321,24 @@ const make = Effect.gen(function* () {
     deadlineMs: number,
   ) => {
     const input = request.input;
+    const dispatchPointer = async (
+      action: "click" | "double_click" | "right_click" | "hover",
+      x: number,
+      y: number,
+    ) => {
+      const generation = tab.control.generation;
+      await pointerFor(tab)({ x, y }, action === "hover" ? "move" : "click");
+      if (
+        generation !== tab.control.generation ||
+        !tab.control.agentCanActNow(request.agentSessionId!)
+      )
+        throw new BrowserControlInterrupted({ message: "Browser control changed." });
+      await tab.automation!.dispatch(
+        request.agentSessionId!,
+        { action, x, y },
+        deadlineMs - performance.now(),
+      );
+    };
     switch (request.operation) {
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
@@ -3321,7 +3347,11 @@ const make = Effect.gen(function* () {
             tab,
             resolveNavigationUrl(navigateInput),
             navigateInput.readiness ?? "load",
-            navigateInput.timeoutMs ?? request.timeoutMs,
+            Math.min(
+              navigateInput.timeoutMs ?? request.timeoutMs,
+              Math.max(1, deadlineMs - performance.now()),
+            ),
+            request.agentSessionId!,
           ),
         );
         return statusWithTitle(tab, request.agentSessionId);
@@ -3425,15 +3455,34 @@ const make = Effect.gen(function* () {
           ...(input as PreviewAutomationClickInput),
           timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
         };
-        await recordAction(tab, "click", () =>
-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab)),
-        );
+        const { x, y, button = "left", clickCount = 1 } = clickInput;
+        const action =
+          button === "left" && clickCount === 1
+            ? "click"
+            : button === "left" && clickCount === 2
+              ? "double_click"
+              : button === "right" && clickCount === 1
+                ? "right_click"
+                : undefined;
+        await recordAction(tab, "click", async () => {
+          if (!tab.automation || x === undefined || y === undefined || !action) {
+            await ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab));
+            return;
+          }
+          await dispatchPointer(action, x, y);
+        });
         return undefined;
       }
-      case "hover":
-        return recordAction(tab, "hover", () =>
-          ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
-        );
+      case "hover": {
+        const hover = input as PreviewAutomationHoverInput;
+        return recordAction(tab, "hover", async () => {
+          if (tab.automation && hover.x !== undefined && hover.y !== undefined) {
+            await dispatchPointer("hover", hover.x, hover.y);
+            return;
+          }
+          await ServerBrowserPage.hover(tab.page, hover, pointerFor(tab));
+        });
+      }
       case "select":
         return recordAction(tab, "select", () =>
           ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),

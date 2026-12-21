@@ -52,6 +52,7 @@ const pageMethods = new Set([
 
 export interface BrowserTabHost {
   readonly current: () => boolean;
+  readonly takeNavigation?: (url: string) => boolean;
   readonly send: (method: string, params: Schema.JsonObject) => Promise<unknown>;
   readonly title: () => Promise<string>;
   readonly url: () => string;
@@ -176,7 +177,16 @@ export const openBrowserTabRelay = Effect.fn("BrowserTabRelay.open")(function* (
           });
           if (!host.current()) return denied;
           if (sessionId !== undefined) {
-            if (sessionId !== session || !pageMethods.has(method)) return denied;
+            if (sessionId !== session) return denied;
+            if (method === "Page.navigate") {
+              if (typeof params.url !== "string" || !host.takeNavigation?.(params.url))
+                return denied;
+              return yield* send(method, { url: params.url }).pipe(
+                Effect.map(reply),
+                Effect.orElseSucceed(() => denied),
+              );
+            }
+            if (!pageMethods.has(method)) return denied;
             return yield* send(method, params).pipe(
               Effect.map(reply),
               Effect.orElseSucceed(() => denied),
