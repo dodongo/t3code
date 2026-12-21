@@ -19,6 +19,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
@@ -117,9 +118,9 @@ function inhibitorCommand(
  * Runs `hold` while `wanted` is true and for `grace` after it turns false; a true inside the
  * grace keeps the same hold. `hold` runs until interrupted.
  */
-export const holdWhileWanted = <E, R>(
+export const holdWhileWanted = <E, R, RHold>(
   wanted: Stream.Stream<boolean, E, R>,
-  hold: Effect.Effect<void>,
+  hold: Effect.Effect<void, never, RHold>,
   grace: Duration.Input = RELEASE_GRACE,
 ) =>
   wanted.pipe(
@@ -283,7 +284,8 @@ export const layer = Layer.effectDiscard(
         Effect.map((release) => release.toLowerCase().includes("microsoft")),
         Effect.orElseSucceed(() => false),
       ));
-    const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
+    const env = yield* HostProcess.Environment;
+    const command = inhibitorCommand(platform, process.pid, isWsl, env);
     if (command === undefined) return;
     const settings = yield* Settings.ServerSettingsService;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -303,8 +305,11 @@ export const layer = Layer.effectDiscard(
     );
 
     const holdSubprocess = Effect.gen(function* () {
+      const mounted = isWsl ? yield* toHostDrivePath(windowsPowerShellPath(env)) : undefined;
+      const executable =
+        mounted?.startsWith("/") && (yield* fileSystem.exists(mounted)) ? mounted : command.command;
       const child = yield* spawner.spawn(
-        ChildProcess.make(command.command, command.args, {
+        ChildProcess.make(executable, command.args, {
           detached: false,
           shell: false,
           stdin: command.stdin,
