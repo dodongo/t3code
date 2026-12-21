@@ -1,0 +1,112 @@
+import { ThreadId, type ScheduledTask } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Workflow, WorkflowEngine } from "effect/workflow";
+import { layerEngineLink, layerKeyValues } from "../workflows/stepServices.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import {
+  engineWorkflow,
+  layerDefinition,
+  step,
+  stop,
+  subject,
+  title,
+  workflow,
+} from "../workflows/workflow.ts";
+
+const name = "t3/automation";
+const stepName = "Deliver prompt";
+const delivery = Schema.Struct({ threadId: ThreadId, queued: Schema.Boolean });
+type Delivery = Exit.Exit<typeof delivery.Type, unknown>;
+const interrupted = "Prompt delivery interrupted. Check the automation before retrying.";
+const unavailable = () => Effect.die("Prompt workflows cannot launch independent agent steps.");
+
+export const makePromptWorkflows = Effect.gen(function* () {
+  const store = yield* WorkflowStore.make;
+  const random = yield* SecureRandom.SecureRandom;
+  const storeLayer = Layer.succeed(WorkflowStore.WorkflowStore, store);
+  const sql = yield* SqlClient.SqlClient;
+  const services = Layer.mergeAll(
+    storeLayer,
+    layerEngineLink,
+    Layer.succeed(WorkflowAgents, {
+      start: unavailable,
+      result: unavailable,
+      interrupt: unavailable,
+    }),
+    layerKeyValues.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
+  );
+  const recover = Effect.gen(function* () {
+    for (const status of ["running", "paused"] as const) {
+      for (const row of yield* store.everyRun(status)) {
+        if (row.workflow !== name) continue;
+        yield* store.stepEnded(row.run_id, stepName, "failed", interrupted);
+        yield* store.runEnded(row.run_id, "stopped", interrupted, null);
+      }
+    }
+  });
+  const execute = Effect.fn("PromptWorkflow.execute")(function* (
+    task: ScheduledTask,
+    trigger: string,
+    dispatch: Effect.Effect<Delivery>,
+  ) {
+    let result: Delivery | undefined;
+    const definition = workflow(
+      name,
+      {
+        version: 1,
+        payload: Schema.Struct({ taskId: Schema.String, trigger: Schema.String }),
+        returns: delivery,
+      },
+      () =>
+        Effect.gen(function* () {
+          yield* title(`Deliver prompt: ${task.title}`);
+          const sent = yield* step.try(
+            stepName,
+            { returns: delivery },
+            Effect.gen(function* () {
+              result = yield* dispatch;
+              if (Exit.isFailure(result))
+                return yield* Effect.fail(
+                  "Prompt delivery failed. See the automation for details.",
+                );
+              return result.value;
+            }),
+          );
+          if (sent.outcome === "failed") return yield* stop(sent.reason);
+          yield* subject({ threadId: sent.value.threadId });
+          return sent.value;
+        }),
+    );
+    const engine = engineWorkflow(definition).annotate(Workflow.SuspendOnFailure, false);
+    const attempt = yield* Effect.exit(
+      Effect.gen(function* () {
+        const payload = {
+          idempotencyKey: yield* random.uuidV4(),
+          input: { taskId: task.id, trigger },
+        };
+        const runId = yield* engine.executionId(payload);
+        yield* engine.execute(payload).pipe(
+          Effect.provide(
+            layerDefinition(definition, engine).pipe(
+              Layer.provide(services),
+              Layer.provideMerge(WorkflowEngine.layerMemory),
+            ),
+          ),
+          Effect.onError(() => store.runEnded(runId, "stopped", interrupted, null)),
+        );
+      }),
+    );
+    if (Exit.isFailure(attempt)) {
+      yield* Effect.logError("Prompt workflow interrupted", attempt.cause);
+      return result ?? Exit.failCause(attempt.cause);
+    }
+    return result ?? Exit.die("Prompt workflow did not dispatch.");
+  });
+  return { name, storeLayer, execute, recover };
+});

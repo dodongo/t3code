@@ -1,0 +1,116 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import {
+  makeScheduledTaskServiceLayer,
+  makeStubLaunchResult,
+} from "../../testkit/ScheduledTaskHarness.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import { Workflows } from "../workflows/Workflows.ts";
+import { ForkHooks } from "./ForkHooks.ts";
+import { makePromptWorkflows } from "./promptWorkflows.ts";
+
+it.effect("Run now and the timer deliver through workflow steps without replaying the prompt", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const prompts = yield* makePromptWorkflows;
+    const noop = yield* ForkHooks;
+    const due = yield* Ref.make<Effect.Effect<void>>(Effect.die("No schedule registered"));
+    const threadId = ThreadId.make("thread:scheduled");
+    const attempts: string[] = [];
+    const tasks = makeScheduledTaskServiceLayer(
+      {
+        sql,
+        scheduler: {
+          register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+            name !== "scheduled-tasks"
+              ? Effect.void
+              : Effect.flatMap(Effect.context<R>(), (context) =>
+                  Ref.set(due, work.pipe(Effect.provideContext(context), Effect.orDie)),
+                ),
+        },
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) => {
+            attempts.push(input.commandId);
+            return attempts.length === 1
+              ? Effect.succeed(makeStubLaunchResult(threadId, input))
+              : real.launch(input);
+          },
+        }),
+      },
+      Layer.succeed(ForkHooks, { ...noop, promptWorkflows: Effect.succeed(prompts) }),
+    );
+    const unexpected = () => Effect.die("Unexpected workflow agent");
+    const reader = WorkflowEngine.layer([], prompts.storeLayer, prompts.name).pipe(
+      Layer.provide(
+        Layer.succeed(WorkflowAgents, {
+          start: unexpected,
+          result: unexpected,
+          interrupt: unexpected,
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService;
+      const workflows = yield* Workflows;
+      const { task } = yield* service.upsert({
+        title: "Triage",
+        prompt: "Private prompt",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:removed"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        threadMode: "new_thread",
+      });
+      assert.equal((yield* service.runNow({ id: task.id })).threadId, threadId);
+      const [first] = yield* workflows.list({ subject: threadId });
+      assert.isDefined(first);
+      assert.equal(first.workflow, "t3/automation");
+      assert.equal(first.status, "completed");
+      const { steps, run } = yield* workflows.get(first.runId);
+      assert.deepEqual(run.result, { threadId, queued: false });
+      assert.deepEqual(
+        steps.map((s) => [s.name, s.status, s.attempts]),
+        [["Deliver prompt", "completed", 1]],
+      );
+      yield* TestClock.adjust(60_000);
+      yield* Effect.flatten(Ref.get(due));
+      yield* service.subscribeList().pipe(
+        Stream.filter(
+          ({ tasks }) => tasks[0]?.runCount === 2 && tasks[0].lastRunStatus !== "running",
+        ),
+        Stream.runHead,
+      );
+      assert.equal((yield* service.list()).tasks[0]?.lastRunError, "Project not found.");
+      const runs = yield* workflows.list();
+      assert.deepEqual(
+        runs.map((r) => r.status),
+        ["stopped", "completed"],
+      );
+      assert.equal(attempts.length, 2);
+      assert.notEqual(attempts[0], attempts[1]);
+      const rows = yield* sql<{
+        input_json: string;
+      }>`SELECT input_json FROM workflow_runs ORDER BY started_at`;
+      assert.deepEqual(
+        rows.map((row) => JSON.parse(row.input_json)),
+        ["manual", "scheduled"].map((trigger) => ({ taskId: task.id, trigger })),
+      );
+    }).pipe(Effect.provide(Layer.merge(tasks, reader)));
+  }).pipe(
+    Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer, ForkHooks.noop)),
+  ),
+);

@@ -57,6 +57,7 @@ export class PullRequestHooks extends Context.Service<
 }
 
 interface ForkHooksShape {
+  readonly promptWorkflows?: typeof import("./promptWorkflows.ts").makePromptWorkflows;
   readonly allowMcpTool?: (name: string) => boolean;
   readonly makeBrowserAutomation?: typeof makeBrowserAutomation;
   readonly openExternalMcpTools?: typeof openExternalMcpTools;

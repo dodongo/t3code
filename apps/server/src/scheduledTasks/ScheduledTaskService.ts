@@ -36,6 +36,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import { scheduledWorkspace } from "../fork/agentWorktrees/scheduledWorkspace.ts";
 import * as Effect from "effect/Effect";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -1285,6 +1286,9 @@ export const layer = Layer.effect(
       );
 
     const resolveWorkspace = yield* scheduledWorkspace;
+    const hooks = yield* ForkHooks;
+    const promptWorkflows = hooks.promptWorkflows && (yield* hooks.promptWorkflows);
+    if (promptWorkflows) yield* promptWorkflows.recover;
     // Passed: exit 0. Skipped: any other exit. A string: the command could not finish.
     const checkGate = Effect.fn("ScheduledTaskService.checkGate")(function* (
       task: ScheduledTask,
@@ -1574,9 +1578,9 @@ export const layer = Layer.effect(
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const result =
+        const dispatch =
           boundThreadId === null
-            ? yield* Effect.exit(
+            ? Effect.exit(
                 resolveWorkspace(active).pipe(
                   Effect.flatMap((strategy) =>
                     resolveWorkspaceStrategy(active.projectId, strategy),
@@ -1608,7 +1612,7 @@ export const layer = Layer.effect(
                   Effect.map((threadId) => ({ threadId, queued: false })),
                 ),
               )
-            : yield* Effect.exit(
+            : Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
                 sendBound(boundThreadId, active.projectId, 2).pipe(
@@ -1619,6 +1623,9 @@ export const layer = Layer.effect(
                 ),
               );
 
+        const result = yield* promptWorkflows
+          ? promptWorkflows.execute(active, trigger, dispatch)
+          : dispatch;
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;

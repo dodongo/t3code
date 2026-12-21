@@ -128,6 +128,7 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
+  managedWorkflow?: string,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
@@ -210,7 +211,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     detail: row.detail,
     result: row.result_json === null ? null : WorkflowStore.jsonValue(row.result_json),
     pauses: Number(row.pauses),
-    retired: row.ended_at === null && !byTag.has(row.engine_tag),
+    retired:
+      row.ended_at === null && row.workflow !== managedWorkflow && !byTag.has(row.engine_tag),
     resumesAt: resumes,
     parentRunId: row.parent_run_id,
     parentStep: row.parent_wait,
@@ -1501,7 +1503,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(
     function* (runId, reason) {
-      yield* cancelRun(yield* requireRun(runId), reason, true);
+      const row = yield* requireRun(runId);
+      if (row.ended_at === null && row.workflow === managedWorkflow) {
+        return yield* new WorkflowInputError({
+          problem: "This delivery is managed by its automation.",
+        });
+      }
+      yield* cancelRun(row, reason, true);
     },
   );
 
@@ -1566,7 +1574,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     unfinished: Effect.map(
       Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES, endTags)]),
       ([open, ending]) => [
-        ...open,
+        ...open.filter((row) => row.workflow !== managedWorkflow),
         ...ending.map((row) => ({ workflow: row.workflow, version: Number(row.version) })),
       ],
     ),
@@ -1705,6 +1713,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,
+  managedWorkflow?: string,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1713,7 +1722,7 @@ export const layer = (
     Layer.empty,
     ...registered.map(([definition, engine]) => layerDefinition(definition, engine)),
   );
-  return Layer.effect(Workflows, make(registered)).pipe(
+  return Layer.effect(Workflows, make(registered, managedWorkflow)).pipe(
     Layer.provide(layerDefinitions),
     Layer.provide(store),
     Layer.provide(Layer.merge(layerKeyValues, layerEngineLink)),

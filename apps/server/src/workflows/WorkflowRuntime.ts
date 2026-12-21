@@ -35,6 +35,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
@@ -340,6 +341,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   >,
   where: string,
   kept: Effect.Effect<boolean>,
+  managedWorkflow?: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -489,6 +491,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     const helpers = [...imports].toSorted();
     if (definitions._tag === "Failure") {
       return { problem: loadProblem(definitions.failure, from, name), helpers } as const;
+    }
+    if (definitions.success.some((definition) => definition.name === managedWorkflow)) {
+      return {
+        problem: {
+          file: name,
+          message: `Workflow ${managedWorkflow} is reserved for automations.`,
+        },
+        helpers,
+      } as const;
     }
     // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
     const twice = definitionProblems([{ name, definitions: definitions.success }], [])[0];
@@ -1063,6 +1074,8 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
  */
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
+    const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+    const prompts = hooks?.promptWorkflows && (yield* hooks.promptWorkflows);
     const override = yield* definitionsOverride;
     const config = yield* ServerConfig.ServerConfig;
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
@@ -1076,14 +1089,17 @@ export const layer = Layer.effectContext(
           Effect.promise((): Promise<typeof WorkflowEngine> => import("./WorkflowEngine.ts")),
           (engine) => (definitions) =>
             engine
-              .layer(definitions)
+              .layer(definitions, prompts?.storeLayer, prompts?.name)
               .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
         ),
         where,
-        sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
-          Effect.map((rows) => rows.length > 0),
-          Effect.orElseSucceed(() => true),
-        ),
+        prompts
+          ? Effect.succeed(true)
+          : sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(
+              Effect.map((rows) => rows.length > 0),
+              Effect.orElseSucceed(() => true),
+            ),
+        prompts?.name,
       ),
       where,
     );

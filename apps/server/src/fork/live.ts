@@ -1,3 +1,4 @@
+import { makePromptWorkflows } from "./promptWorkflows.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as BitbucketServerPullRequests from "./vcs/BitbucketServerPullRequests.ts";
 import type { ThreadId } from "@t3tools/contracts";
@@ -56,6 +57,7 @@ const makeLayer = (
       const codemodeTasks = yield* makeCodemodeTasks;
       return {
         codemodeTasks,
+        promptWorkflows: yield* Effect.cached(makePromptWorkflows),
         openExternalMcpTools,
         makeBrowserAutomation,
         allowMcpTool,
