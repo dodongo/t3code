@@ -177,7 +177,9 @@ export const openExternalMcpTools = Effect.fn("ExternalMcpToolProvider.open")(fu
       const requests = Array.from(unique, (name) => `describeTool("${name}")`);
       const describe = codemode(client, `await Promise.all([${requests.join(",")}])`);
       let descriptions = yield* describe;
-      if (source.servers && Array.isArray(descriptions) && descriptions.includes(null)) {
+      for (const delay of [50, 100, 200, 400, 800]) {
+        if (!source.servers || !Array.isArray(descriptions) || !descriptions.includes(null)) break;
+        yield* Effect.sleep(delay);
         descriptions = yield* describe;
       }
       if (!isDescriptions(descriptions)) return yield* new ExternalMcpError({ stage: "binding" });

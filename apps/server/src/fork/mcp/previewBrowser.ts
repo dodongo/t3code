@@ -1,6 +1,12 @@
 import { PreviewTabId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { BrowserAction } from "./BrowserAutomation.ts";
+
+export const BrowserAction = Schema.Struct({
+  action: Schema.Literals(["snapshot", "click", "type"]),
+  snapshotId: Schema.optional(Schema.NonEmptyString),
+  ref: Schema.optional(Schema.NonEmptyString),
+  text: Schema.optional(Schema.String),
+});
 
 export const previewBrowser = {
   parameters: Schema.Struct({ ...BrowserAction.fields, tabId: Schema.optional(PreviewTabId) }),

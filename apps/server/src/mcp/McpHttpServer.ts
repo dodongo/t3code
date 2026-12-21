@@ -1614,6 +1614,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
+  forkTools.previewBrowser,
   forkTools.previewFill,
   layerOrchestratorToolkit,
   layerThreadToolkit,

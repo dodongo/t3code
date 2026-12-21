@@ -965,7 +965,7 @@ const make = Effect.gen(function* () {
       if (tab.dialog === dialog) tab.dialog = null;
     } finally {
       if (tab.dialog !== dialog) {
-        void tab.automation?.revoke();
+        tab.automation?.invalidate();
         ServerBrowserPage.invalidateRefs(tab.page);
         broadcastControl(tab);
       }
@@ -1666,9 +1666,9 @@ const make = Effect.gen(function* () {
     cdp.on("Page.frameNavigated", ({ frame }) => {
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
-    if (connection) page.on("framedetached", () => void connection.revoke());
+    if (connection) page.on("framedetached", connection.invalidate);
     page.on("framenavigated", (frame) => {
-      void connection?.revoke();
+      connection?.invalidate();
       const open = tab.fileChooser;
       if (open) {
         void isFileChooserCurrent(open.chooser).then((current) => {

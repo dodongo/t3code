@@ -272,11 +272,6 @@ const handlers = {
     ),
   ),
   preview_script: previewScriptHandler(invoke),
-  preview_browser: McpToolAccess.actsAsCaller(({ tabId, ...action }) =>
-    invoke<unknown>("browserAction", action, 30_000, tabId).pipe(
-      Effect.map(({ result, toolIcon }) => ({ value: result, ...(toolIcon ? { toolIcon } : {}) })),
-    ),
-  ),
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),

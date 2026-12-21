@@ -5,6 +5,7 @@ import * as CuHandlers from "../../mcp/toolkits/cu/handlers.ts";
 import { CuToolkit } from "../../mcp/toolkits/cu/tools.ts";
 import * as CuaDriver from "../../mcp/toolkits/cu/cuaDriver.ts";
 import * as ReviewApprovals from "../reviewLoop/approvals.ts";
+import * as PreviewBrowser from "./previewBrowserTool.ts";
 import { layerFill, PreviewFillToolkit } from "./previewFill.ts";
 import * as ThreadPrune from "../threadPrune/toolkit.ts";
 import * as PushedBranches from "../pushedBranches.ts";
@@ -14,6 +15,7 @@ import * as ThreadProjectMove from "./threadProjectMove.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
 export const registrations = (register: typeof toolkitRegistration) => ({
+  previewBrowser: register(PreviewBrowser.toolkit, PreviewBrowser.handlers),
   previewFill: register(PreviewFillToolkit, layerFill).pipe(
     Layer.provide(OrchestratorMcpService.layer),
   ),
