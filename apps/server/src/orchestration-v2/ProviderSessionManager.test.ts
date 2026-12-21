@@ -3317,6 +3317,20 @@ it.effect.each([
         assert.notStrictEqual(coordinator, redeployed);
         assert.strictEqual(yield* designated, coordinator);
         assert.equal((yield* Ref.get(state)).openCount, 4);
+        const promote = manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, instructions: "Coordinate", mainOrchestrator: true },
+        });
+        yield* Ref.set(pendingWork, true);
+        assert.strictEqual(yield* promote, coordinator);
+        yield* Ref.set(pendingWork, false);
+        const promoted = yield* promote;
+        assert.notStrictEqual(promoted, coordinator);
+        assert.strictEqual(yield* promote, promoted);
+        assert.notStrictEqual(yield* designated, promoted);
+        assert.equal((yield* Ref.get(state)).openCount, 6);
       }).pipe(
         Effect.provide(
           layerTest({

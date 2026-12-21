@@ -512,11 +512,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const managedPi = isManagedPiBinary(options.settings.binaryPath);
       const deniedNames = new Set(input.runtimePolicy.deniedSkills);
+      const terraWindow = ProviderAdapter.terraOrchestratorWindow(input.runtimePolicy);
       const sessionEnvironment = {
         ...options.environment,
         ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         ...(managedPi ? { T3_PI_STACK_SUGGESTION_GUARD: undefined } : {}),
         T3CODE_THREAD_ID: input.threadId,
+        T3_PI_TERRA_WINDOW: terraWindow === undefined ? "" : String(terraWindow),
       };
       const resolvedLaunchArgs = resolvePiLaunchArgs(
         options.settings.launchArgs,
@@ -525,9 +527,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
-      const hasSessionSkillPolicy = (policy: ProviderAdapter.ProviderAdapterRuntimePolicy) => {
+      const verifySessionPolicy = (
+        policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+        target: string,
+      ) => {
+        if (ProviderAdapter.terraOrchestratorWindow(policy) !== terraWindow) {
+          return protocolError(
+            "Pi needs to reload its coordinator settings. Retry when background work finishes",
+          );
+        }
         const names = new Set(policy.deniedSkills);
-        return names.size === deniedNames.size && [...names].every((name) => deniedNames.has(name));
+        if (names.size !== deniedNames.size || [...names].some((name) => !deniedNames.has(name))) {
+          return protocolError(`Pi ${target} skill deny list does not match this session`);
+        }
+        return Effect.void;
       };
       const parseSkillInventory = (data: unknown, operation: "discover" | "verify") => {
         const detail = `Could not ${operation} Pi skills for the deny list`;
@@ -4253,9 +4266,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 
       const registerThread = Effect.fnUntraced(
         function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
-          if (!hasSessionSkillPolicy(threadInput.runtimePolicy)) {
-            return yield* protocolError("Pi thread skill deny list does not match this session");
-          }
+          yield* verifySessionPolicy(threadInput.runtimePolicy, "thread");
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -4770,9 +4781,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           function* (turnInput) {
             if (turnInput.runtimePolicy.interactionMode === "plan")
               return yield* protocolError("Pi does not support dedicated Plan mode");
-            if (!hasSessionSkillPolicy(turnInput.runtimePolicy)) {
-              return yield* protocolError("Pi turn skill deny list does not match this session");
-            }
+            yield* verifySessionPolicy(turnInput.runtimePolicy, "turn");
             yield* verifySessionCwd(turnInput.runtimePolicy);
             if (registrationInProgress)
               return yield* protocolError("Cannot start a Pi turn during registration");
@@ -5657,13 +5666,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ),
         forkThread: Effect.fn("PiAdapter.forkThread")(
           function* (forkInput) {
-            if (
-              forkInput.runtimePolicy !== undefined &&
-              !hasSessionSkillPolicy(forkInput.runtimePolicy)
-            ) {
-              return yield* protocolError(
-                "Pi fork target skill deny list does not match this session",
-              );
+            if (forkInput.runtimePolicy !== undefined) {
+              yield* verifySessionPolicy(forkInput.runtimePolicy, "fork target");
             }
             if (threadState?.activeTurn != null) {
               return yield* protocolError("Cannot fork while a Pi turn is active");

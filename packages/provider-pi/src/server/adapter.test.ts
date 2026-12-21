@@ -820,6 +820,7 @@ describe("PiAdapter", () => {
             PI_SUBAGENT_PROFILE: "coworker",
             PI_SUBAGENT_DENIED_SKILLS: '["role:denied"]',
             T3CODE_THREAD_ID: "spoofed",
+            T3_PI_TERRA_WINDOW: "272000",
           },
           workspace: {
             folders: [
@@ -873,6 +874,7 @@ describe("PiAdapter", () => {
           policy.profileEnvironment.PI_SUBAGENT_DENIED_SKILLS,
         );
         assert.equal(fake.lastSpawn().env.T3CODE_THREAD_ID, THREAD_ID);
+        assert.equal(fake.lastSpawn().env.T3_PI_TERRA_WINDOW, "");
         const framing = fake.lastSpawn().env[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
         if (typeof framing !== "string")
           return assert.fail("expected Pi framing in the environment");
@@ -2016,6 +2018,40 @@ describe("PiAdapter", () => {
       assert.equal(spawn.env.T3_PI_RUNTIME_MODE, "full-access");
       assert.equal(spawn.env.T3CODE_THREAD_ID, THREAD_ID);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([undefined, FAKE_SESSION_FILE])(
+    "reserves the larger Terra window for the designated Pi session (resume: %s)",
+    (initialNativeThreadId) =>
+      Effect.gen(function* () {
+        const designated = { ...runtimePolicy, mainOrchestrator: true as const };
+        for (const policy of [designated, { ...designated, delegationProfile: "reviewer" }]) {
+          const fake = yield* makeFakePi;
+          const adapter = yield* makeAdapter(fake);
+          const runtime = yield* adapter.openSession({
+            threadId: THREAD_ID,
+            providerSessionId: SESSION_ID,
+            modelSelection: modelSelection("default"),
+            runtimePolicy: policy,
+            ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+          });
+          assert.equal(
+            fake.lastSpawn().env.T3_PI_TERRA_WINDOW,
+            policy === designated ? "272000" : "",
+          );
+          if (policy === designated) {
+            const error = yield* runtime
+              .ensureThread({
+                threadId: THREAD_ID,
+                modelSelection: modelSelection("default"),
+                runtimePolicy,
+              })
+              .pipe(Effect.flip);
+            assert.instanceOf(error.cause, ProviderAdapter.ProviderAdapterProtocolError);
+            assert.include(String(error.cause), "coordinator");
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect(

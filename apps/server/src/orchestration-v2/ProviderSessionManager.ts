@@ -729,14 +729,18 @@ export const layerWithOptions = (
         },
       );
       const readSessionConfiguration = Effect.fn("ProviderSessionManager.readSessionConfiguration")(
-        function* (instructions: string | undefined, mainOrchestrator?: true) {
+        function* (policy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined) {
           const agentConfigRevision = Option.isNone(serverSettings)
             ? null
             : yield* serverSettings.value.getSettings.pipe(
                 Effect.map((settings) => settings.agentConfigRevision),
                 Effect.orElseSucceed(() => null),
               );
-          return { agentConfigRevision, instructions, mainOrchestrator };
+          return {
+            agentConfigRevision,
+            instructions: policy?.instructions,
+            mainOrchestrator: policy?.mainOrchestrator,
+          };
         },
       );
       const layerScope = yield* Effect.scope;
@@ -2308,10 +2312,7 @@ export const layerWithOptions = (
         readonly modelSelection?: ModelSelection;
         readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
       }) =>
-        readSessionConfiguration(
-          input.runtimePolicy?.instructions,
-          input.runtimePolicy?.mainOrchestrator,
-        ).pipe(
+        readSessionConfiguration(input.runtimePolicy).pipe(
           Effect.zipWith(input.load, (configuration, providerThread) => ({
             configuration,
             providerThread,
@@ -2954,10 +2955,7 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const configuration = yield* readSessionConfiguration(
-          input.runtimePolicy?.instructions,
-          input.runtimePolicy?.mainOrchestrator,
-        );
+        const configuration = yield* readSessionConfiguration(input.runtimePolicy);
         if (!sessionConfigurationChanged(loadedWith, configuration)) return;
         const designationChanged = loadedWith.mainOrchestrator !== configuration.mainOrchestrator;
         const deferReload = designationChanged
@@ -3034,7 +3032,7 @@ export const layerWithOptions = (
 
       const releaseForConfigurationChange = Effect.fn(
         "ProviderSessionManager.releaseForConfigurationChange",
-      )(function* (entry: LiveSessionEntry, instructions: string | undefined) {
+      )(function* (entry: LiveSessionEntry, policy: ProviderAdapter.ProviderAdapterRuntimePolicy) {
         if (
           entry.supportsMultipleProviderThreads ||
           entry.runtime.canResumeAfterRestart === false ||
@@ -3042,7 +3040,7 @@ export const layerWithOptions = (
         ) {
           return;
         }
-        const configuration = yield* readSessionConfiguration(instructions);
+        const configuration = yield* readSessionConfiguration(policy);
         if (!sessionConfigurationChanged(entry.openedWithConfiguration, configuration)) return;
         const providerSessionId = entry.runtime.providerSessionId;
         const hasPendingWork = yield* probePendingWork(entry.runtime.hasPendingBackgroundWork);
@@ -4017,7 +4015,7 @@ export const layerWithOptions = (
                 existing = (yield* Ref.get(sessions)).get(key);
               }
               if (existing !== undefined) {
-                yield* releaseForConfigurationChange(existing, input.runtimePolicy.instructions);
+                yield* releaseForConfigurationChange(existing, input.runtimePolicy);
                 existing = (yield* Ref.get(sessions)).get(key);
               }
               const target = {
@@ -4075,9 +4073,7 @@ export const layerWithOptions = (
                   cause: refusal,
                 });
               }
-              const openedWithConfiguration = yield* readSessionConfiguration(
-                input.runtimePolicy.instructions,
-              );
+              const openedWithConfiguration = yield* readSessionConfiguration(input.runtimePolicy);
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,

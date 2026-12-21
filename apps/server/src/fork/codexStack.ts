@@ -5,7 +5,10 @@ import * as Effect from "effect/Effect";
 import type { CodexSettings, ThreadId } from "@t3tools/contracts";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
-import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  terraOrchestratorWindow,
+  type ProviderAdapterRuntimePolicy,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
 import type {
@@ -14,7 +17,6 @@ import type {
 } from "effect-codex-app-server/schema";
 
 const terra = "gpt-6.1-terra";
-const rawWindow = Math.ceil(272_000 / 0.95);
 const catalogWindows = Schema.fromJsonString(
   Schema.Struct({
     models: Schema.Array(
@@ -358,11 +360,11 @@ export const makeCodexStack = Path.Path.pipe(
                 } = target;
                 return (model: string, policy: ProviderAdapterRuntimePolicy | undefined) => {
                   if (model !== terra) return undefined;
-                  const extended =
-                    policy?.mainOrchestrator && policy.delegationProfile === undefined;
-                  const raw = extended
-                    ? Math.min(rawWindow, max_context_window ?? context_window)
-                    : context_window;
+                  const extended = terraOrchestratorWindow(policy);
+                  const raw =
+                    extended === undefined
+                      ? context_window
+                      : Math.min(Math.ceil(extended / 0.95), max_context_window ?? context_window);
                   return {
                     ...(extended ? { extendedRaw: raw } : {}),
                     maxTokens: Math.floor((raw * effective_context_window_percent) / 100),

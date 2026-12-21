@@ -95,6 +95,12 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
+export function terraOrchestratorWindow(
+  policy: ProviderAdapterRuntimePolicy | undefined,
+): number | undefined {
+  return policy?.mainOrchestrator && policy.delegationProfile === undefined ? 272_000 : undefined;
+}
+
 /** The policy's workspace and profile variables as plain values, for a process's environment. */
 export function runtimePolicyEnvironment(
   policy:
