@@ -15,6 +15,7 @@ import type { PullRequestProviderApi } from "@t3tools/source-control-core/server
 import type { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import type { codexHistoryRejection } from "./codexHistoryRejection.ts";
 import type { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
+import type { openExternalMcpTools } from "./mcp/ExternalMcpToolProvider.ts";
 import type { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import type { makeCodexStack } from "./codexStack.ts";
 import type { makeProfileFallback } from "./orchestration/ProfileFallback.ts";
@@ -53,6 +54,7 @@ export class PullRequestHooks extends Context.Service<
 }
 
 interface ForkHooksShape {
+  readonly openExternalMcpTools?: typeof openExternalMcpTools;
   readonly profileFallback?: typeof makeProfileFallback;
   readonly stopBackgroundTask?: ReturnType<typeof makeStopBackgroundTask>;
   readonly codemodeTasks?: Effect.Success<typeof makeCodemodeTasks>;

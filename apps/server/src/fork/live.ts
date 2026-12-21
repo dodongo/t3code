@@ -9,6 +9,7 @@ import { makeMainOrchestrator } from "./delegationInstructions/mainOrchestrator.
 import { ServerSettingsService } from "../serverSettings.ts";
 import { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import { makeCodemodeTasks } from "./mcp/codemodeTasks.ts";
+import { openExternalMcpTools } from "./mcp/ExternalMcpToolProvider.ts";
 import { makeStopBackgroundTask } from "./orchestration/stopBackgroundTask.ts";
 import { codexHistoryRejection } from "./codexHistoryRejection.ts";
 import { makeCodexStack } from "./codexStack.ts";
@@ -51,6 +52,7 @@ const makeLayer = (
       const codemodeTasks = yield* makeCodemodeTasks;
       return {
         codemodeTasks,
+        openExternalMcpTools,
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
         codexHistoryRejection,
         codexStack: yield* makeCodexStack,
