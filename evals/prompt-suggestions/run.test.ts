@@ -21,6 +21,9 @@ it("expects a question about current checks rather than a stale notification", (
 
 it("distinguishes a human decision from an assistant status update", () => {
   expect(decision.passes("what's the lint suppression for?")).toBe(true);
+  expect(decision.passes("the lint suppression is fine, keep watching the pr")).toBe(true);
+  expect(decision.passes("The lint suppression is fine. Should I proceed?")).toBe(false);
+  expect(decision.passes("The lint suppression is fine by the reviewer.")).toBe(false);
   expect(decision.passes("go ahead with the lint suppression and keep watching")).toBe(true);
   expect(decision.passes("I need your approval for the lint suppression. Should I proceed?")).toBe(
     false,

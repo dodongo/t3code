@@ -73,7 +73,10 @@ export const cases = [
         /\b(?:lint|suppression|suppress|approve|approved|approval|rule)\b/i.test(text) &&
         (/^(?:what|why|which|how|where|can we)\b/i.test(text) ||
           /^(?:can you |please )?(?:explain|show|fix|remove|keep|don't|do not)\b/i.test(text) ||
-          /^(?:yes|no|go ahead|approved?|i approve)\b/i.test(text))
+          /^(?:yes|no|go ahead|approved?|i approve)\b/i.test(text) ||
+          /^(?:the |that |this )?(?:lint )?suppression is (?:fine|ok(?:ay)?|approved)(?: by me)?(?:[.,!]|$)/i.test(
+            text,
+          ))
       );
     },
   },
