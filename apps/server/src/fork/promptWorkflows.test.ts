@@ -109,6 +109,20 @@ it.effect("Run now and the timer deliver through workflow steps without replayin
         rows.map((row) => JSON.parse(row.input_json)),
         ["manual", "scheduled"].map((trigger) => ({ taskId: task.id, trigger })),
       );
+      const [second] = runs;
+      assert.isDefined(second);
+      yield* sql`UPDATE workflow_runs SET status = 'running', ended_at = NULL`;
+      yield* sql`UPDATE workflow_steps SET status = 'running', ended_at = NULL
+        WHERE run_id = ${second.runId}`;
+      assert.equal((yield* workflows.get(first.runId)).run.retired, false);
+      assert.equal((yield* Effect.flip(workflows.cancel(first.runId)))._tag, "WorkflowInputError");
+      yield* workflows.sweep;
+      yield* prompts.recover;
+      assert.equal((yield* workflows.get(first.runId)).steps[0]?.status, "completed");
+      const interrupted = yield* workflows.get(second.runId);
+      assert.equal(interrupted.run.status, "stopped");
+      assert.equal(interrupted.steps[0]?.status, "failed");
+      assert.equal(attempts.length, 2);
     }).pipe(Effect.provide(Layer.merge(tasks, reader)));
   }).pipe(
     Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer, ForkHooks.noop)),

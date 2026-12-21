@@ -41,12 +41,18 @@ export const makePromptWorkflows = Effect.gen(function* () {
     }),
     layerKeyValues.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
   );
+  const markInterrupted = Effect.fn("PromptWorkflow.markInterrupted")(function* (runId: string) {
+    const steps = yield* store.steps(runId);
+    if (steps.some((s) => s.name === stepName && s.status === "running")) {
+      yield* store.stepEnded(runId, stepName, "failed", interrupted);
+    }
+    yield* store.runEnded(runId, "stopped", interrupted, null);
+  });
   const recover = Effect.gen(function* () {
     for (const status of ["running", "paused"] as const) {
       for (const row of yield* store.everyRun(status)) {
         if (row.workflow !== name) continue;
-        yield* store.stepEnded(row.run_id, stepName, "failed", interrupted);
-        yield* store.runEnded(row.run_id, "stopped", interrupted, null);
+        yield* markInterrupted(row.run_id);
       }
     }
   });
@@ -98,7 +104,7 @@ export const makePromptWorkflows = Effect.gen(function* () {
               Layer.provideMerge(WorkflowEngine.layerMemory),
             ),
           ),
-          Effect.onError(() => store.runEnded(runId, "stopped", interrupted, null)),
+          Effect.onError(() => markInterrupted(runId)),
         );
       }),
     );
