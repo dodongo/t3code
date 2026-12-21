@@ -47,7 +47,6 @@ const pageMethods = new Set([
   "Runtime.callFunctionOn",
   "Input.insertText",
   "Input.dispatchMouseEvent",
-  "Input.dispatchKeyEvent",
   "Emulation.setFocusEmulationEnabled",
 ]);
 

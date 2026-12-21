@@ -22,7 +22,7 @@ export const makePreviewBrowserTool = (
   wrap(
     Tool.make("preview_browser", {
       description:
-        "Use the replaceable semantic browser provider on a local macOS desktop tab. Start with action snapshot. To click or type, pass the returned snapshotId and ref, plus text for type. Take a new snapshot after each action or after two minutes. Each snapshot reconnects to the installed provider without reloading the tab. For other hosts use preview_snapshot and preview_act. Write only on user request.",
+        "Use the replaceable semantic browser provider on a local macOS desktop tab. Start with action snapshot. To click or type, pass the returned snapshotId and ref, plus text for type. Omit trailing newlines. Take a new snapshot after each action or after two minutes. Each snapshot reconnects to the installed provider without reloading the tab. For other hosts use preview_snapshot and preview_act. Write only on user request.",
       parameters: input,
       success,
       failure,

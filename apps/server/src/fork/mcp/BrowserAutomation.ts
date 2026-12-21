@@ -110,7 +110,8 @@ export const makeBrowserAutomation = Effect.fn("BrowserAutomation.make")(functio
         snapshotId !== bound.snapshotId ||
         !ref ||
         !bound.refs.has(ref) ||
-        (action === "type") !== (text !== undefined)
+        (action === "type") !== (text !== undefined) ||
+        text?.endsWith("\n")
       )
         return yield* new BrowserProviderError({
           message: "Invalid browser action. Take a new snapshot first.",

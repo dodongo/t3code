@@ -70,6 +70,9 @@ it.live("limits the provider to one tab and drops a click revoked during pointer
             result: { targetInfos: [{ targetId }] },
           });
           expect(await call("Browser.close", {}, session)).toHaveProperty("error");
+          expect(
+            await call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter" }, session),
+          ).toHaveProperty("error");
           expect(await call("Input.insertText", { text: "x" }, "other")).toHaveProperty("error");
           const press = (x: number) =>
             call("Input.dispatchMouseEvent", { type: "mousePressed", x, y: 3 }, session);

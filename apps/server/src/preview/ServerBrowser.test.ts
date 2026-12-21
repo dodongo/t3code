@@ -1002,7 +1002,7 @@ it.effect("keeps snapshots working without a desktop provider and denies externa
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const error = yield* broker
-        .invoke({ scope, tabId, operation: "browserAction", input: { action: "snapshot" } })
+        .invoke<void>({ scope, tabId, operation: "browserAction", input: { action: "snapshot" } })
         .pipe(Effect.flip);
       expect(error.message).toContain("local macOS desktop tab");
       yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
