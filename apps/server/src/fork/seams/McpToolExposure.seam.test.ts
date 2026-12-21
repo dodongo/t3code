@@ -26,10 +26,29 @@ import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 
+import { IssuesToolkit } from "../../mcp/toolkits/issues/tools.ts";
+import { PullRequestsToolkit } from "../../mcp/toolkits/pullRequests/tools.ts";
+import { allowMcpTool } from "../mcp/agentToolPolicy.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
+
+it("keeps issue, PR and CI reads and thread operations but excludes remote writes", () => {
+  const tools = [...Object.keys(IssuesToolkit.tools), ...Object.keys(PullRequestsToolkit.tools)];
+  expect(tools.filter((name) => !allowMcpTool(name)).sort()).toEqual([
+    "ci_rerun",
+    "comment_on_issue",
+    "create_issue",
+    "pull_request_create",
+    "pull_request_merge",
+    "pull_request_respond",
+    "pull_request_review",
+    "pull_request_update",
+    "set_issue_state",
+  ]);
+  expect(allowMcpTool("ci_cancel")).toBe(false);
+});
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(
@@ -96,6 +115,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("t3_thread_launch", "Launches a thread."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("create_issue", "Create an issue."),
+        tool("pull_request_merge", "Merge a pull request."),
+        tool("ci_rerun", "Re-run checks."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -114,6 +136,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               t3_thread_launch: reads,
               preview_open: reads,
               schedule_task: reads,
+              create_issue: reads,
+              pull_request_merge: reads,
+              ci_rerun: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -126,6 +151,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(ForkHooks)({
+            allowMcpTool,
             mainOrchestrator: Effect.sync(() => {
               coordinatorReads++;
               return coordinatorId;
@@ -312,6 +338,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const proxying = yield* session("proxyToken", "deferred-proxy", true);
       const other = yield* session("otherToken");
       const mount = yield* session("mountToken", undefined, true);
+      for (const name of ["create_issue", "pull_request_merge", "ci_rerun"]) {
+        expect((yield* other.call(name, {})).error?.message).toContain("not found");
+        expect(
+          (yield* proxying.call("tool_search", { query: name })).result?.structuredContent,
+        ).toEqual({ tools: [] });
+        expect(
+          (yield* proxying.call("tool_call", { name, arguments: {} })).error?.message,
+        ).toContain("not found");
+      }
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([

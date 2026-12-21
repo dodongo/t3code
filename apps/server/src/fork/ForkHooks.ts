@@ -54,6 +54,7 @@ export class PullRequestHooks extends Context.Service<
 }
 
 interface ForkHooksShape {
+  readonly allowMcpTool?: (name: string) => boolean;
   readonly openExternalMcpTools?: typeof openExternalMcpTools;
   readonly profileFallback?: typeof makeProfileFallback;
   readonly stopBackgroundTask?: ReturnType<typeof makeStopBackgroundTask>;

@@ -1391,9 +1391,11 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   const server = yield* McpServer.McpServer;
   const tools: Record<string, Tool.Any> = toolkit.tools;
   const advertise = yield* advertiseWorkspace;
+  const allow = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.allowMcpTool;
   const advertisingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      if (allow && !allow(options.tool.name)) return Effect.void;
       const tool = tools[options.tool.name];
       return server.addTool(
         tool === undefined

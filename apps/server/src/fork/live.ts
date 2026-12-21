@@ -21,6 +21,7 @@ import * as DeviceThreadActivity from "./DeviceThreadActivity.ts";
 import { DeviceClient } from "../device/DeviceClient.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ForkReadModel } from "./ReadModel.ts";
+import { allowMcpTool } from "./mcp/agentToolPolicy.ts";
 import { makeMcpAppServerAllowed } from "./mcp/mcpAppServerPolicy.ts";
 import { agentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
@@ -53,6 +54,7 @@ const makeLayer = (
       return {
         codemodeTasks,
         openExternalMcpTools,
+        allowMcpTool,
         stopBackgroundTask: makeStopBackgroundTask(codemodeTasks),
         codexHistoryRejection,
         codexStack: yield* makeCodexStack,
