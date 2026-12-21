@@ -28,6 +28,12 @@ it.effect.each(
     [
       ["profile child", { delegationProfile: "reviewer", lineage: child }, "Review carefully."],
       ["listed main", { lineage: main }, "Keep the main thread focused."],
+      ["linked task", { lineage: main, linkedTask: true }, undefined],
+      [
+        "profiled linked task",
+        { lineage: main, linkedTask: true, delegationProfile: "reviewer" },
+        "Review carefully.",
+      ],
       [
         "side chat",
         { delegationProfile: "reviewer", lineage: { ...child, sideChat: true } },

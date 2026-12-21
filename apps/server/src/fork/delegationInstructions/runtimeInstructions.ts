@@ -8,10 +8,10 @@ export const makeRuntimeInstructions =
     getSettings: ServerSettingsService["Service"]["getSettings"],
     mainOrchestrator: Effect.Effect<ThreadId | undefined> = Effect.undefined,
   ): ForkHooks["Service"]["runtimeInstructions"] =>
-  ({ threadId, delegationProfile, lineage }) =>
+  ({ threadId, delegationProfile, lineage, linkedTask }) =>
     lineage.sideChat === true ||
     lineage.workflowStep === true ||
-    (delegationProfile === undefined && !isListedThreadLineage(lineage))
+    (delegationProfile === undefined && (linkedTask || !isListedThreadLineage(lineage)))
       ? Effect.undefined
       : getSettings.pipe(
           Effect.flatMap(

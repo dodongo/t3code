@@ -51,7 +51,7 @@ import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks, ProfileLaunch } from "../ForkHooks.ts";
 import { isMainThread } from "./delegationAccess.ts";
-import { makeDelegationRestriction } from "./agentToolGuards.ts";
+import { makeCoordinatorRestriction } from "./agentToolGuards.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";
 import type { makeWorkspaceModels } from "./workspaceModels.ts";
@@ -145,7 +145,11 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
   const { getProviders: loadProviders } = yield* ProviderRegistry.ProviderRegistry;
   const forkHooks = yield* agentRunHooks;
   const hooks = yield* Effect.serviceOption(ForkHooks);
-  const delegationRestriction = makeDelegationRestriction(hooks);
+  const coordinatorRestriction = makeCoordinatorRestriction(hooks);
+  const delegationRestriction = (caller: ThreadRecord["thread"] | undefined) =>
+    caller && Option.getOrUndefined(hooks)?.mainOrchestrator && !isMainThread(caller)
+      ? Effect.succeed("Only main threads can delegate tasks.")
+      : coordinatorRestriction(caller?.id);
   const persistentDelegationLock = yield* KeyedLock.make<ThreadId>();
   const settingsSnapshot = serverSettings.getSettingsSnapshot;
   const describeSettingsFileProblem = (
@@ -647,7 +651,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
         ? Effect.succeed(false)
         : yield* Effect.cached(threadManagement.hasReceipt(commandId));
     if (!isMainThread(target.thread)) {
-      const restriction = yield* delegationRestriction(senderThreadId);
+      const restriction = yield* coordinatorRestriction(senderThreadId);
       if (restriction && !(yield* hasReceipt))
         return yield* failure("invalid_request", restriction);
     }

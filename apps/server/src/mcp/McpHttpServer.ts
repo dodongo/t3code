@@ -1,7 +1,7 @@
 import * as DeviceHandlers from "../device/DeviceCaller.ts";
 import { advertiseWorkspace, registerWorktreeTools } from "../fork/agentWorktrees/visibility.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
-import { delegationAnnotations, delegationRole } from "../fork/mcp/delegationAccess.ts";
+import { delegationAnnotations, makeDelegationRole } from "../fork/mcp/delegationAccess.ts";
 import * as ForkToolRegistration from "../fork/mcp/toolRegistration.ts";
 import { DEVICE_MOUNT_HEADER } from "../fork/deviceMount/visibility.ts";
 import * as Cache from "effect/Cache";
@@ -364,6 +364,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const delegationRole = yield* makeDelegationRole(forkHooks, projections);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -494,7 +495,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
-      ...(yield* delegationRole(forkHooks, projections, limited.thread)),
+      ...(yield* delegationRole(limited.thread)),
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]

@@ -19,14 +19,11 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 
-export const makeDelegationRestriction = (hooks: Option.Option<ForkHooks["Service"]>) => {
+export const makeCoordinatorRestriction = (hooks: Option.Option<ForkHooks["Service"]>) => {
   const mainOrchestrator = Option.getOrUndefined(hooks)?.mainOrchestrator;
-  return Effect.fnUntraced(function* (caller: ThreadId | DelegationThread | undefined) {
+  return Effect.fnUntraced(function* (caller: ThreadId | undefined) {
     if (!mainOrchestrator || caller === undefined) return undefined;
-    if (typeof caller !== "string" && !isMainThread(caller)) {
-      return "Only main threads can delegate tasks.";
-    }
-    if ((yield* mainOrchestrator) === (typeof caller === "string" ? caller : caller.id)) {
+    if ((yield* mainOrchestrator) === caller) {
       return "The main-orchestrator cannot run subagents. Use t3_thread_send or t3_thread_launch to assign a normal main session in the appropriate project and group.";
     }
     return undefined;
@@ -35,7 +32,7 @@ export const makeDelegationRestriction = (hooks: Option.Option<ForkHooks["Servic
 
 export const scheduledRunGuard = Effect.gen(function* () {
   const hooks = yield* agentRunHooks;
-  const restriction = yield* makeDelegationRestriction(yield* Effect.serviceOption(ForkHooks))(
+  const restriction = yield* makeCoordinatorRestriction(yield* Effect.serviceOption(ForkHooks))(
     (yield* McpInvocationContext).thread?.threadId,
   );
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -72,7 +69,7 @@ export const guardAgentThreadRun = Effect.fnUntraced(function* (
 ) {
   if (!isMainThread(thread)) {
     const caller = (yield* McpInvocationContext).thread?.threadId;
-    const restriction = yield* makeDelegationRestriction(yield* Effect.serviceOption(ForkHooks))(
+    const restriction = yield* makeCoordinatorRestriction(yield* Effect.serviceOption(ForkHooks))(
       caller,
     );
     if (restriction)
@@ -97,7 +94,7 @@ export const checkImportWorkspace = (input: {
 
 export const forwardedToolGuard = Effect.gen(function* () {
   const hooks = yield* Effect.serviceOption(ForkHooks);
-  const restrictionFor = makeDelegationRestriction(hooks);
+  const restrictionFor = makeCoordinatorRestriction(hooks);
   const threads = yield* ThreadManagement.ThreadManagementService;
   return (
     tool: string,

@@ -15,6 +15,7 @@ import {
   resolveProviderTarget,
   type ResolvedTarget,
 } from "../fork/mcp/providerTarget.ts";
+import { isMainThread } from "../fork/mcp/delegationAccess.ts";
 import { makeProfileDelegation } from "../fork/mcp/profileDelegation.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
@@ -2759,6 +2760,8 @@ const make = Effect.gen(function* () {
         providers = yield* listInWorkspace(cwd);
       }
       const restriction = yield* profiles.delegationRestriction(parent?.thread);
+      const canStartWork =
+        restriction === undefined || (parent !== undefined && isMainThread(parent.thread));
       const profileCapabilities = yield* profiles.listProfileCapabilities({
         restriction,
         scope,
@@ -2839,11 +2842,11 @@ const make = Effect.gen(function* () {
           appOwnedSubagents: restriction === undefined,
           asyncPolling: true,
           cancellation: true,
-          batchThreadCreation: true,
+          batchThreadCreation: canStartWork,
           threadManagement: true,
           incrementalThreadRead: true,
-          scheduledTasks: true,
-          maxBatchThreads: 20,
+          scheduledTasks: canStartWork,
+          maxBatchThreads: canStartWork ? 20 : 0,
         },
       };
     }),

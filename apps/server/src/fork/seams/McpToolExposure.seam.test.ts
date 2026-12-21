@@ -47,6 +47,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         capabilities: new Set(["orchestration", "device"]),
         issuedAt: 1,
       });
+      let coordinatorId: ThreadId | undefined;
+      let coordinatorReads = 0;
+      let projectionReads = 0;
       const scopes = new Map([
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
@@ -123,13 +126,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(ForkHooks)({
-            mainOrchestrator: Effect.succeed(ThreadId.make("thread-coordinatorToken")),
+            mainOrchestrator: Effect.sync(() => {
+              coordinatorReads++;
+              return coordinatorId;
+            }),
             agentWorkspace: ForkHooks.keepAgentWorktree,
           }),
         ),
         Layer.provide(
           Layer.mock(ProjectionStoreV2)({
             getThread: (id) => {
+              projectionReads++;
               const { thread } = McpToolAccessTestkit.idleThreadProjection(
                 McpToolAccessTestkit.liveThreadShell(id),
               );
@@ -278,13 +285,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const proxyChild = yield* session("childToken", "deferred-proxy");
       const coordinator = yield* session("coordinatorToken");
       const launches = ["create_threads", "t3_thread_launch", "schedule_task"];
-      expect(yield* coordinator.listed).toEqual(expect.arrayContaining(launches));
-      expect(yield* coordinator.listed).not.toContain("delegate_task");
+      expect(yield* coordinator.listed).toContain("delegate_task");
+      coordinatorId = ThreadId.make("thread-coordinatorToken");
+      const coordinatorTools = yield* coordinator.listed;
+      const readsAfterDesignation = { coordinatorReads, projectionReads };
+      expect(yield* coordinator.listed).toEqual(coordinatorTools);
+      expect({ coordinatorReads, projectionReads }).toEqual(readsAfterDesignation);
+      expect(coordinatorTools).toEqual(expect.arrayContaining(launches));
+      expect(coordinatorTools).not.toContain("delegate_task");
       expect((yield* coordinator.call("delegate_task", {})).error?.message).toContain("not found");
-      for (const name of ["delegate_task", ...launches]) {
-        expect(yield* child.listed).not.toContain(name);
-        expect(yield* linked.listed).not.toContain(name);
-        expect(yield* side.listed).not.toContain(name);
+      const restricted = ["delegate_task", ...launches];
+      for (const participant of [child, linked, side]) {
+        const tools = yield* participant.listed;
+        for (const name of restricted) expect(tools).not.toContain(name);
+      }
+      for (const name of restricted) {
         expect((yield* child.call(name, {})).error?.message).toContain("not found");
         expect(
           (yield* proxyChild.call("tool_search", { query: name })).result?.structuredContent,

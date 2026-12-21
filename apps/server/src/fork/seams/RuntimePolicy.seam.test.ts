@@ -128,14 +128,17 @@ describe("RuntimePolicyV2.resolve", () => {
     }),
   );
 
-  it.effect("does not give linked tasks main-thread delegation instructions", () =>
+  it.effect("passes linked task status and profile to the runtime hook", () =>
     Effect.gen(function* () {
       const hooks = Layer.mock(ForkHooks)({
-        runtimeInstructions: () => Effect.succeed({ instructions: "Delegate" }),
+        profileEnvironment: () => Effect.undefined,
+        runtimeInstructions: ({ linkedTask, delegationProfile }) =>
+          Effect.succeed({
+            instructions: linkedTask && delegationProfile === "reviewer" ? "Review" : "Delegate",
+          }),
       });
-      expect(yield* resolve(hooks, undefined, undefined, { linkedTask: true })).not.toHaveProperty(
-        "instructions",
-      );
+      const result = yield* resolve(hooks, undefined, "reviewer", { linkedTask: true });
+      expect(result.instructions).toBe("Review");
     }),
   );
 

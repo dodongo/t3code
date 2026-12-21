@@ -1789,7 +1789,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         };
         const sent = yield* service.sendToThread(scope, followup);
         const child = { ...scope, thread: { ...scope.thread, threadId: childThreadId } };
-        assert.isFalse((yield* service.capabilities(child)).features.appOwnedSubagents);
+        const childFeatures = (yield* service.capabilities(child)).features;
+        assert.isFalse(childFeatures.appOwnedSubagents);
+        assert.isFalse(childFeatures.batchThreadCreation);
+        assert.isFalse(childFeatures.scheduledTasks);
         for (const request of [
           task,
           { ...task, target: { environmentId: EnvironmentId.make("remote") } },
@@ -1836,6 +1839,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           "Provider instance is disabled.",
         );
         assert.isFalse(capabilities.features.appOwnedSubagents);
+        assert.isTrue(capabilities.features.batchThreadCreation);
+        assert.isTrue(capabilities.features.scheduledTasks);
         assert.isFalse(capabilities.profiles?.[0]?.canRunChildTask);
         assert.isTrue(
           capabilities.providers.every(

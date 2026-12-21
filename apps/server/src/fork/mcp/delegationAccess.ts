@@ -2,8 +2,12 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   type OrchestrationV2AppThread,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -22,28 +26,37 @@ export const isMainThread = (thread: DelegationThread) =>
   isListedThreadLineage(thread.lineage) &&
   !isDelegatedAppThread(thread);
 
-export const delegationRole = Effect.fnUntraced(function* (
+export const makeDelegationRole = Effect.fnUntraced(function* (
   hooks: Option.Option<ForkHooks["Service"]>,
   projections: Option.Option<ProjectionStoreV2["Service"]>,
-  caller: McpInvocationScope["thread"],
 ) {
   const coordinator = Option.getOrUndefined(hooks)?.mainOrchestrator;
-  if (!coordinator || !caller) return {};
-  const thread =
-    caller.subagent || Option.isNone(projections)
-      ? undefined
-      : yield* projections.value
-          .getThread(caller.threadId)
-          .pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Cannot verify delegation role.", error).pipe(Effect.as(undefined)),
-            ),
-          );
-  if (!thread || !isMainThread(thread)) return { delegationRole: "participant" as const };
-  return {
-    delegationRole:
-      (yield* coordinator) === thread.id ? ("coordinator" as const) : ("main" as const),
-  };
+  let designated: ThreadId | undefined;
+  const mains = yield* Cache.makeWith(
+    (id: ThreadId) =>
+      Option.isNone(projections)
+        ? Effect.succeed(false)
+        : projections.value.getThread(id).pipe(Effect.map(isMainThread)),
+    {
+      capacity: 1_000,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
+  return Effect.fnUntraced(function* (caller: McpInvocationScope["thread"]) {
+    if (!coordinator || !caller) return {};
+    const main =
+      !caller.subagent &&
+      (yield* Cache.get(mains, caller.threadId).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Cannot verify delegation role.", error).pipe(Effect.as(false)),
+        ),
+      ));
+    if (!main) return { delegationRole: "participant" as const };
+    designated ??= yield* coordinator;
+    return {
+      delegationRole: designated === caller.threadId ? ("coordinator" as const) : ("main" as const),
+    };
+  });
 });
 
 const startsWork = new Set([

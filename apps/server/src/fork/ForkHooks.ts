@@ -122,6 +122,7 @@ interface ForkHooksShape {
     readonly threadId: ThreadId;
     readonly delegationProfile?: string;
     readonly lineage: OrchestrationV2AppThreadLineage;
+    readonly linkedTask?: true;
   }) => Effect.Effect<
     { readonly instructions?: string; readonly mainOrchestrator?: true } | undefined
   >;
