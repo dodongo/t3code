@@ -884,6 +884,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "approval-required",
         ] as const) {
           const requestsBefore = (yield* h.readRequests).length;
+          const launchesBefore = h.launches.length;
           const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
           const cliPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode,
@@ -916,7 +917,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               ),
             ),
           ).not.toHaveProperty("permissions");
-          expect(h.launches.findLast((launch) => launch.agent)?.args).toEqual([
+          expect(
+            h.launches
+              .slice(launchesBefore)
+              .find((launch) => launch.agent && launch.cwd === workspace)?.args,
+          ).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
