@@ -59,10 +59,13 @@ export function preferredCodexStack(
     return;
   const reference = parseModelReference(override ?? preference.model);
   if (reference._tag === "None" || reference.value[0] !== "openai") return;
-  const slug = /^(?:openai-codex\/)?([a-zA-Z0-9][a-zA-Z0-9_.-]*)$/.exec(reference.value[2])?.[1];
-  if (!slug) return;
+  const native = reference.value[2];
+  const model: `openai:${string}` = native.includes("/")
+    ? `openai:${native}`
+    : `openai:openai-codex/${native}`;
+  if (!stackReference.test(model)) return;
   return {
-    model: `openai:openai-codex/${slug}`,
+    model,
     providerInstanceId: ProviderInstanceId.make(CODEX_STACK_PROFILE_INSTANCE),
     ...(preference.options === undefined ? {} : { options: preference.options }),
   } as const;

@@ -10,6 +10,7 @@ import {
   GitCommandError,
   MessageId,
   type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpFailure,
   type DelegationSettings,
   type ModelSelection,
@@ -1240,7 +1241,42 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           } satisfies McpInvocationScope;
         });
       const scope = yield* startParent(threadId, trial?.parentSelection);
+      const complete = ({ childThreadId, childRunId, taskId }: OrchestratorMcpDelegateTaskResult) =>
+        Effect.gen(function* () {
+          if (childThreadId === null) return yield* Effect.die("Expected a delegated child.");
+          const parentThreadId = scope.thread.threadId;
+          const parent = yield* orchestration.getThreadProjection(parentThreadId);
+          const child = yield* orchestration.getThreadProjection(childThreadId);
+          const run = child.runs.find(({ id }) => id === childRunId)!;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`${taskId}:child-completed`),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", completedAt: now },
+              },
+              {
+                id: EventId.make(`${taskId}:task-completed`),
+                type: "subagent.updated",
+                threadId: parentThreadId,
+                nodeId: taskId,
+                occurredAt: now,
+                payload: {
+                  ...parent.subagents.find(({ id }) => id === taskId)!,
+                  status: "completed",
+                  result: "Reviewed.",
+                  completedAt: now,
+                },
+              },
+            ],
+          });
+        });
       return {
+        complete,
         git,
         branches,
         fs,
@@ -1592,6 +1628,42 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.deepEqual(
           prompted.map(({ modelSelection }) => modelSelection.model),
           ["openai-codex/gpt-6.2-sol"],
+        );
+      }),
+  );
+
+  it.effect.each(["stack", "both", "after prompt"] as const)(
+    "delegateTask: keep the exact override on a launch refusal (%s)",
+    (stage) =>
+      Effect.gen(function* () {
+        const { service, scope, worker, prompted, opened } = yield* trialFixture({
+          profileName: "coworker",
+          profile: coworker,
+          refuse: ({ instanceId }) => {
+            if (stage === "after prompt") return "after-prompt";
+            if (instanceId === "codex-stack" || stage === "both") return "selection";
+          },
+        });
+        yield* service.delegateTask(scope, {
+          ...startRequest,
+          profile: "coworker",
+          target: { model: "openai:gpt-6.2-sol", thinking: "medium" },
+        });
+        yield* worker.drain();
+        const stack = {
+          instanceId: ProviderInstanceId.make("codex-stack"),
+          model: "gpt-6.2-sol",
+          options: [{ id: "reasoningEffort", value: "medium" }],
+        };
+        const pi = {
+          instanceId: ProviderInstanceId.make("pi"),
+          model: "openai-codex/gpt-6.2-sol",
+          options: [{ id: "thinking", value: "medium" }],
+        };
+        assert.deepEqual(opened, stage === "after prompt" ? [stack] : [stack, pi]);
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection),
+          stage === "both" ? [] : [stage === "stack" ? pi : stack],
         );
       }),
   );
@@ -2680,7 +2752,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
 
   it.effect("delegateTask: keeps one nonarchived persistent child per parent and profile", () =>
     Effect.gen(function* () {
-      const { orchestration, service, scope, sink, startParent } = yield* delegationFixture;
+      const { complete, orchestration, service, scope, startParent } = yield* delegationFixture;
       const task = "Review the changes.";
       const request = { task, userWords: delegationUserWords, profile: "advisor" };
       const start = (clientRequestId?: string) =>
@@ -2688,7 +2760,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       const [accepted, replayed] = yield* Effect.all([start("first"), start("first")], {
         concurrency: 2,
       });
-      const { taskId, childThreadId, childRunId } = accepted;
+      const { taskId, childThreadId } = accepted;
       if (childThreadId === null) return yield* Effect.die("No persistent child was created.");
       assert.equal(replayed.taskId, taskId);
       const reuse = (threadId: ThreadId | null) =>
@@ -2699,34 +2771,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         parent.subagents.map(({ id }) => id),
         [taskId],
       );
-      const child = yield* orchestration.getThreadProjection(childThreadId);
-      const run = child.runs.find(({ id }) => id === childRunId)!;
-      const now = yield* DateTime.now;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("persistent-child-completed"),
-            type: "run.updated",
-            threadId: childThreadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "completed", completedAt: now },
-          },
-          {
-            id: EventId.make("persistent-task-completed"),
-            type: "subagent.updated",
-            threadId: parentThreadId,
-            nodeId: taskId,
-            occurredAt: now,
-            payload: {
-              ...parent.subagents[0]!,
-              status: "completed",
-              result: "Reviewed.",
-              completedAt: now,
-            },
-          },
-        ],
-      });
+      yield* complete(accepted);
       const duplicate = yield* start().pipe(Effect.flip);
       assert.equal(duplicate.code, "invalid_request");
       assert.include(duplicate.message, reuse(childThreadId));
@@ -2771,7 +2816,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     "delegateTask: refreshes a persistent child's saved profile without starting a run",
     () =>
       Effect.gen(function* () {
-        const { advisor, orchestration, service, scope, serverSettings } = yield* delegationFixture;
+        const { advisor, complete, orchestration, service, scope, serverSettings } =
+          yield* delegationFixture;
         const request = {
           task: "Review the changes.",
           userWords: delegationUserWords,
@@ -2780,6 +2826,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const first = yield* service.delegateTask(scope, { ...request, clientRequestId: "first" });
         const { childThreadId } = first;
         if (childThreadId === null) return yield* Effect.die("Expected a persistent child.");
+        yield* complete(first);
         const before = yield* orchestration.getThreadProjection(childThreadId);
         assert.equal(before.thread.modelSelection.model, "gpt-6-sol");
         assert.deepEqual(before.thread.modelSelection.options, [
@@ -2794,6 +2841,10 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               ...delegation.profiles,
               advisor: { ...advisor, model: "openai:gpt-6-astra", options: { thinking: "medium" } },
             },
+            providerByVendor: {
+              ...delegation.providerByVendor,
+              anthropic: ProviderInstanceId.make("claudeAgent"),
+            },
           },
         });
         const replay = yield* service.delegateTask(scope, { ...request, clientRequestId: "first" });
@@ -2803,12 +2854,28 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           before.thread,
         );
 
-        const reuse = yield* service
+        const target = { model: "anthropic:claude-opus-5-5", thinking: "low" } as const;
+        const pinned = yield* service.delegateTask(scope, { ...request, target }).pipe(Effect.flip);
+        assert.equal(pinned.message, hint.message);
+        const configured = yield* orchestration.getThreadProjection(childThreadId);
+        assert.deepEqual(configured.thread.modelSelection, {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus-5-5",
+          options: [{ id: "effort", value: "low" }],
+        });
+        assert.deepEqual(configured.runs, before.runs);
+        const unsupported = yield* service
           .delegateTask(scope, {
             ...request,
-            target: { model: "openai:gpt-6-sol" },
+            target: { ...target, thinking: "ultra" },
           })
           .pipe(Effect.flip);
+        assert.equal(unsupported.code, "model_unavailable");
+        assert.deepEqual(
+          (yield* orchestration.getThreadProjection(childThreadId)).thread,
+          configured.thread,
+        );
+        const reuse = yield* service.delegateTask(scope, request).pipe(Effect.flip);
         assert.equal(reuse.code, hint.code);
         assert.equal(reuse.message, hint.message);
         const after = yield* orchestration.getThreadProjection(childThreadId);

@@ -359,13 +359,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
           "Start every reviewer task with # Task: <title> and put HEAD: <40-hex commit> on line 2.",
         );
       }
-      const thinking = input.target?.thinking;
-      profiled = {
-        profile:
-          thinking === undefined
-            ? profile
-            : { ...profile, options: { ...profile.options, thinking } },
-      };
+      profiled = { profile };
     } else if (input.target?.thinking !== undefined) {
       return yield* failure(
         "invalid_request",
@@ -462,6 +456,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
             profileName: childProfileName,
             profile,
             settings: latest,
+            target: input.target,
             parent: yield* loadThread(scope.thread.threadId),
             catalog: workspaceCatalog(yield* loadProviders, { cwd }),
             adapters: yield* loadOrchestrationCapableInstanceIds(),

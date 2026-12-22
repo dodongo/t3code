@@ -124,6 +124,7 @@ export const profileSettingsKey = ({ delegation }: Settings, name: string) =>
     sha256(
       new TextEncoder().encode(
         JSON.stringify([
+          "profile-routes-v2",
           name,
           delegation.profiles[name],
           delegation.providerByVendor,
@@ -170,7 +171,16 @@ export function makeProfileRoutes(
     readonly after?: NonNullable<OrchestrationV2Run["profileLaunch"]>;
     readonly requestedSeconds?: number | undefined;
   }) {
-    const { profileName, profile, settings, parent, catalog, adapters, target } = input;
+    const { profileName, settings, parent, catalog, adapters } = input;
+    const target: OrchestratorMcpDelegateTaskInput["target"] =
+      input.target ?? input.after?.override;
+    const profile =
+      target?.thinking === undefined
+        ? input.profile
+        : {
+            ...input.profile,
+            options: { ...input.profile.options, thinking: target.thinking },
+          };
     const evidence = profileName === evidenceProfile;
     const context = { settings, catalog, adapters, projectId: parent?.thread.projectId, evidence };
     const pinned =
@@ -222,20 +232,19 @@ export function makeProfileRoutes(
       index: number;
       attempt: Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
     }> = [];
+    const stackSelections = new Set<string>();
     for (const [index, candidate] of preferences.entries()) {
       if (index === 0 && input.inherited) {
         attempts.push({ index, attempt: input.inherited });
         continue;
       }
       const stack = preferStack ? preferredCodexStack(candidate, modelOverride) : undefined;
-      const previous = preferences[index - 1];
-      if (
-        stack &&
-        (previous?.providerInstanceId !== CODEX_STACK_PROFILE_INSTANCE ||
-          previous.model !== stack.model ||
-          previous.options?.thinking !== stack.options?.thinking)
-      ) {
+      const key = `${stack?.model ?? candidate.model}:${candidate.options?.thinking ?? ""}`;
+      if (stack && !stackSelections.has(key)) {
         attempts.push({ index, attempt: resolveProfile({ ...context, profile: stack }) });
+      }
+      if (stack || candidate.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE) {
+        stackSelections.add(key);
       }
       attempts.push({
         index,
@@ -359,10 +368,13 @@ export function makeProfileRoutes(
         return {
           ...resolved.success,
           profileLaunch:
-            !pinned && input.inherited === undefined && attempts.length > 1
+            input.inherited === undefined && attempts.length > 1
               ? {
                   ...input.after,
                   preference: position,
+                  ...(modelOverride === undefined
+                    ? {}
+                    : { override: { model: modelOverride, ...profile.options } }),
                   settingsKey: profileSettingsKey(settings, profileName),
                   refused: input.after?.refused ?? [],
                   ...(input.requestedRuntimeMode !== undefined &&

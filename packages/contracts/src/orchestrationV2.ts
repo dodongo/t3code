@@ -69,7 +69,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { DelegationProfileName, SkillName } from "./settings.ts";
+import { DelegationProfileName, DelegationThinking, SkillName } from "./settings.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
@@ -979,6 +979,12 @@ export const OrchestrationV2Run = Schema.Struct({
     Schema.Struct({
       preference: NonNegativeInt,
       settingsKey: Schema.String,
+      override: Schema.optional(
+        Schema.Struct({
+          model: TrimmedNonEmptyString,
+          thinking: Schema.optionalKey(DelegationThinking),
+        }),
+      ),
       fixedMode: Schema.optional(Schema.Literal(true)),
       requestedSeconds: Schema.optional(PositiveInt),
       refused: Schema.Array(Schema.Struct({ selection: ModelSelection, at: IsoDateTime })),
