@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, TrimmedNonEmptyString } from "@t3tools/contract
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import { hiddenWithoutCuaDriver } from "../../../fork/mcp/cuaDriverVisibility.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -51,7 +52,7 @@ export const CuRequestFillResult = Schema.Struct({
 
 const CuRequestFillTool = Tool.make("cu_request_fill", {
   description:
-    "Ask the user to type one field value (password, username, or 2FA code) in a secure T3 card; T3 pipes it straight into the targeted macOS app field via Cua Driver stdin without the agent seeing it or writing it to disk. Find the target field with the mcp__desktop tools, for example get_window_state (pid + element_token, or pid + window_id + x/y). Fill one field per call; submit afterwards.",
+    "Ask the user to type one field value (password, username, or 2FA code) in a secure T3 card; T3 pipes it straight into the targeted macOS app field via Cua Driver stdin without the agent seeing it or writing it to disk. Find the target field with Cua Driver's `get_window_state`, among your other MCP tools (pid + element_token, or pid + window_id + x/y). Fill one field per call; submit afterwards.",
   parameters: CuRequestFillInput,
   success: CuRequestFillResult,
   failure: OrchestratorMcpFailure,
@@ -62,6 +63,6 @@ const CuRequestFillTool = Tool.make("cu_request_fill", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, hiddenWithoutCuaDriver);
 
 export const CuToolkit = Toolkit.make(CuRequestFillTool);

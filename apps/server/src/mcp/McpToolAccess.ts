@@ -20,6 +20,7 @@ import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
 import { hiddenOutsideDeviceMount } from "../fork/deviceMount/visibility.ts";
+import { hiddenWithoutCuaDriver } from "../fork/mcp/cuaDriverVisibility.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -453,6 +454,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   hiddenOutsideDeviceMount,
+  hiddenWithoutCuaDriver,
 ]);
 
 /**
