@@ -769,10 +769,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(last().args).toHaveLength(3);
         expect(yield* h.fs.exists(fresh.cwd!)).toBe(false);
 
+        const original = last().cwd;
         yield* sample!({ ...turn, threadId: ThreadId.make("prediction-other") }, restarted);
         expect(last().args).toHaveLength(3);
+        expect(last().cwd).not.toBe(original);
         yield* sample!(turn, { ...restarted, history: [...restarted.history, "f"] });
         expect(last().args).toHaveLength(4);
+        expect(last().cwd).toBe(original);
 
         yield* session.startTurn({
           ...turn,

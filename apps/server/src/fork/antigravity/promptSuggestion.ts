@@ -38,7 +38,7 @@ interface Conversation {
  * Gemini can reuse its prompt cache. Conversations are deleted when the owning scope closes.
  */
 export const makeAntigravityPromptSampler = Effect.gen(function* () {
-  const owner = yield* Effect.scope;
+  const owner = yield* Scope.fork(yield* Effect.scope);
   const fs = yield* FileSystem.FileSystem;
   const idle = new Map<ThreadId, Conversation>();
 
@@ -97,7 +97,7 @@ export const makeAntigravityPromptSampler = Effect.gen(function* () {
         );
         const result = yield* spawnAndCollect(input.binaryPath, command).pipe(
           Effect.scoped,
-          Effect.timeout("30 seconds"),
+          Effect.timeout("2 minutes"),
         );
         if (result.code !== 0)
           return yield* Effect.fail({ _tag: "AntigravityPredictionFailed" } as const);
