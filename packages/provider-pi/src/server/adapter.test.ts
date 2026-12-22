@@ -682,7 +682,7 @@ const openRuntime = Effect.fnUntraced(function* (
   continuationRequests?: PiAdapterOptions["continuationRequests"],
   initialNativeThreadId?: string,
   session: Partial<
-    Pick<ProviderAdapter.ProviderAdapterOpenSessionInput, "runtimePolicy" | "backgroundCompaction">
+    Pick<ProviderAdapter.ProviderAdapterOpenSessionInput, "runtimePolicy" | "backgroundCompaction" | "promptSuggestions">
   > = {},
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);
@@ -747,8 +747,10 @@ const startTurn = Effect.fnUntraced(function* (
   threadId = THREAD_ID,
   continuation = false,
   policy = runtimePolicy,
+  lineage: Partial<OrchestrationV2AppThread["lineage"]> = {},
 ) {
-  const appThread = yield* makeAppThread(model, threadId);
+  const base = yield* makeAppThread(model, threadId);
+  const appThread = { ...base, lineage: { ...base.lineage, ...lineage } };
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
   yield* runtime.startTurn({
     appThread,
@@ -6391,6 +6393,59 @@ describe("PiAdapter", () => {
       const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
       assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("samples a prompt suggestion only on main threads", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const sampled = yield* Queue.unbounded<string>();
+      let turn = "side chat";
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        {
+          promptSuggestions: Effect.suspend(() => Queue.offer(sampled, turn)).pipe(
+            Effect.as(false),
+          ),
+        },
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const runTurn = Effect.fnUntraced(function* (
+        runOrdinal: number,
+        lineage?: Partial<OrchestrationV2AppThread["lineage"]>,
+      ) {
+        yield* startTurn(
+          runtime,
+          thread,
+          "default",
+          [],
+          "Hello pi",
+          undefined,
+          runOrdinal,
+          THREAD_ID,
+          false,
+          runtimePolicy,
+          lineage,
+        );
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => event.type === "turn.terminal");
+      });
+      yield* runTurn(1, { relationshipToParent: "fork", sideChat: true });
+      turn = "main";
+      yield* runTurn(2);
+      assert.equal(yield* Queue.take(sampled), "main");
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("keeps the live runtime instructions on the guarded prompt suggestion copy", () =>

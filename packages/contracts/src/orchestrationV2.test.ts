@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "./index.ts";
 import {
+  isMainThread,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
@@ -560,6 +561,40 @@ describe("background work kinds from older or newer servers", () => {
         pendingBackgroundTasks: [{ taskId: "", kind: "command" }],
       }),
     ).toThrow();
+  });
+});
+
+describe("isMainThread", () => {
+  const parentThreadId = ThreadId.make("parent");
+  const root = {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: ThreadId.make("main"),
+  };
+  const fork = { ...root, parentThreadId, relationshipToParent: "fork" as const };
+
+  it.each([
+    ["a top-level thread", { lineage: root }, true],
+    ["a user's fork", { lineage: fork }, true],
+    ["an MCP-launched thread", { lineage: root, delegatedFrom: null as never }, true],
+    ["a side chat", { lineage: { ...fork, sideChat: true } }, false],
+    ["a workflow step", { lineage: { ...root, workflowStep: true } }, false],
+    ["a subagent", { lineage: { ...fork, relationshipToParent: "subagent" as const } }, false],
+    ["a profile thread", { lineage: root, delegationProfile: "coworker" as never }, false],
+    [
+      "a remote delegated task",
+      {
+        lineage: root,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("remote"),
+          threadId: parentThreadId,
+          title: "Parent",
+        },
+      },
+      false,
+    ],
+  ])("classifies %s", (_, thread, expected) => {
+    expect(isMainThread(thread)).toBe(expected);
   });
 });
 

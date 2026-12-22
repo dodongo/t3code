@@ -180,7 +180,7 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
-  isDelegatedAppThread,
+  isMainThread,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -15630,10 +15630,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             attachmentsDir,
             settings: adapterOptions.settings,
             ...(skillDeny === undefined ? {} : { skillDeny }),
-            // Delegated threads have no one typing, so they never ask for suggestions.
+            // Only main threads ask for suggestions.
             promptSuggestions:
               !samplePrompt &&
-              !isDelegatedAppThread(turnInput.appThread) &&
+              isMainThread(turnInput.appThread) &&
               (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(

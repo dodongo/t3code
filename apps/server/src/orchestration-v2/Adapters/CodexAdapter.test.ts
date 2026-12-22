@@ -3077,7 +3077,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
+  it.effect("samples a next-prompt suggestion only for main threads while enabled", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
       const { harness, thread, controller, serverConfig, nativeThreadId } = yield* openCodexHarness(
@@ -3099,6 +3099,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         },
       );
+      yield* thread.turn("Explain the parser.", {
+        appThread: {
+          lineage: { ...thread.appThread.lineage, relationshipToParent: "fork", sideChat: true },
+        },
+      });
       const { turn: first } = yield* thread.turn("Add a subtract function.");
       const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
       assert.deepEqual(suggestion, {

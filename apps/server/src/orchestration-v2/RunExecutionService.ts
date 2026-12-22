@@ -2,6 +2,7 @@ import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
+  isMainThread,
   isOrchestrationV2WorkActive,
   CommandId,
   type EventId,
@@ -1526,7 +1527,7 @@ export const layer: Layer.Layer<
               terminal.status === "completed" &&
               input.session.requestPromptSuggestion &&
               input.resume !== true &&
-              !isDelegatedAppThread(input.appThread) &&
+              isMainThread(input.appThread) &&
               input.message.createdBy === "user" &&
               input.message.text.trim().toLowerCase() !== "/compact"
             ) {

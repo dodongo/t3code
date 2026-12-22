@@ -63,6 +63,7 @@ import {
   type ServerProviderCompatibilityAdvisory,
   type ServerProviderModel,
   isDelegatedAppThread,
+  isMainThread,
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -3132,7 +3133,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
-        // Delegated threads share this session but have no one typing, so they never sample.
+        // Only main threads sample, though others can share this session.
         const samplePromptSuggestion = Effect.fn("CodexAdapter.samplePromptSuggestion")(
           function* (
             context: ActiveCodexTurnContext,
@@ -3140,7 +3141,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeTurnId: string,
           ) {
             if (
-              isDelegatedAppThread(context.input.appThread) ||
+              !isMainThread(context.input.appThread) ||
               !(yield* promptSuggestionsEnabled)
             ) {
               return;

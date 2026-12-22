@@ -1,4 +1,5 @@
 import {
+  isMainThread,
   ScheduledTaskError,
   OrchestratorMcpFailure,
   ThreadId,
@@ -12,7 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import { isMainThread, type DelegationThread } from "./delegationAccess.ts";
+import type { DelegationThread } from "./delegationAccess.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";

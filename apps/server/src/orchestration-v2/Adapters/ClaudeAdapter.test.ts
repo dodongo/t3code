@@ -6346,8 +6346,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
-    "asks Claude for prompt suggestions only on user-driven threads (%s)",
+  it.effect.each(["root", "mcp", "side", "subagent", "remote"] as const)(
+    "asks Claude for prompt suggestions only on main threads (%s)",
     (lineage) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness({ promptSuggestions: true });
@@ -6357,12 +6357,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           appThread:
             lineage === "mcp"
               ? { delegatedFrom: null as unknown as undefined }
-              : lineage === "subagent"
+              : lineage === "subagent" || lineage === "side"
                 ? {
                     lineage: {
                       parentThreadId,
-                      relationshipToParent: "subagent",
+                      relationshipToParent: lineage === "side" ? "fork" : "subagent",
                       rootThreadId: parentThreadId,
+                      ...(lineage === "side" ? { sideChat: true } : {}),
                     },
                   }
                 : lineage === "remote"

@@ -1,6 +1,6 @@
-import { isMainThread } from "../fork/mcp/delegationAccess.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import {
+  isMainThread,
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
   ModelSelection,

@@ -1,4 +1,4 @@
-import { isDelegatedAppThread } from "@t3tools/contracts";
+import { isMainThread } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
@@ -123,16 +123,16 @@ export function repeatsAttachmentPrompt(
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(
   turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength"> & {
-    readonly appThread: Parameters<typeof isDelegatedAppThread>[0];
+    readonly appThread: Parameters<typeof isMainThread>[0];
   },
   suggestion: string,
 ): string | null {
   const text = suggestion.trim();
-  // Delegated threads have no one typing. Delegated completion wakes and PR watch updates
+  // Only main threads get suggestions. Delegated completion wakes and PR watch updates
   // arrive as user input, so a prediction can imitate one even after a human turn.
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
-    isDelegatedAppThread(turn.appThread) ||
+    !isMainThread(turn.appThread) ||
     text.startsWith("Delegated task") ||
     /^Update on pull request #\d+(?: \(|[,:])/i.test(text) ||
     repeatsAttachmentPrompt(turn, text)

@@ -1,9 +1,4 @@
-import {
-  isDelegatedAppThread,
-  isListedThreadLineage,
-  type OrchestrationV2AppThread,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { isMainThread, type OrchestrationV2AppThread, type ThreadId } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -20,11 +15,6 @@ export type DelegationThread = Pick<
   OrchestrationV2AppThread,
   "id" | "lineage" | "delegationProfile" | "delegatedFrom"
 >;
-
-export const isMainThread = (thread: DelegationThread) =>
-  thread.delegationProfile === undefined &&
-  isListedThreadLineage(thread.lineage) &&
-  !isDelegatedAppThread(thread);
 
 export const makeDelegationRole = Effect.fnUntraced(function* (
   hooks: Option.Option<ForkHooks["Service"]>,

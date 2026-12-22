@@ -1430,6 +1430,47 @@ it.effect("extends the same prediction history after an idle session reopens", (
   }),
 );
 
+it.effect("requests predictions only while the thread is a main thread", () =>
+  Effect.gen(function* () {
+    const requests = yield* Queue.unbounded<string>();
+    const { layer, startFirstTurn, startTurn, events, started } = yield* nextTurnSelectionHarness({
+      name: "main-thread-prediction",
+      samplePrompt: (_, { history }) =>
+        Queue.offer(requests, history.at(-1) ?? "").pipe(Effect.as(null)),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = yield* startFirstTurn;
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      const setSideChat = Effect.fnUntraced(function* (sideChat: boolean) {
+        const current = yield* orchestrator.getThreadProjection(threadId);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:side-chat:${sideChat}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...current.thread, lineage: { ...thread.lineage, sideChat } },
+            },
+          ],
+        });
+      });
+      yield* completeTurn(events, started.at(-1)!, "done");
+      assert.include(yield* Queue.take(requests), "first");
+      yield* setSideChat(true);
+      yield* startTurn(threadId, "second");
+      assert.isTrue(started.at(-1)!.appThread.lineage.sideChat);
+      yield* completeTurn(events, started.at(-1)!, "done");
+      yield* setSideChat(false);
+      yield* startTurn(threadId, "third");
+      yield* completeTurn(events, started.at(-1)!, "done");
+      assert.include(yield* Queue.take(requests), "third");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("queues an MCP-attributed scheduled fire but refuses a direct MCP send", () =>
   Effect.gen(function* () {
     const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("scheduled-mcp-queue");

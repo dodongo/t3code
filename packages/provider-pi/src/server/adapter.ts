@@ -8,7 +8,7 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
-  isDelegatedAppThread,
+  isMainThread,
   ProviderDriverKind,
   ProviderSetupError,
   type ChatAttachment,
@@ -2807,7 +2807,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             !interrupted &&
             sessionFile != null &&
             !(message.createdBy === "agent" && message.creationSource === "provider") &&
-            !isDelegatedAppThread(turn.turnInput.appThread) &&
+            isMainThread(turn.turnInput.appThread) &&
             !message.text.trim().startsWith("/")
           ) {
             yield* runPromptSampler(

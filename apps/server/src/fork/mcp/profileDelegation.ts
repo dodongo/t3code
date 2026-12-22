@@ -1,5 +1,6 @@
 import {
   DelegationSettings,
+  isMainThread,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadSendInput,
   resolveProjectProviderInstanceEnabled,
@@ -50,7 +51,6 @@ import { checkAgentWorkspace } from "../agentWorktrees/check.ts";
 import { reviewTaskHead } from "../reviewLoop/hooks.ts";
 import { agentRunHooks, beforeAgentRun } from "../beforeAgentRun.ts";
 import { ForkHooks, ProfileLaunch } from "../ForkHooks.ts";
-import { isMainThread } from "./delegationAccess.ts";
 import { makeCoordinatorRestriction } from "./agentToolGuards.ts";
 import { taskTimeLimitSeconds } from "../delegatedTaskTime.ts";
 import { timeLimitNotice } from "../DelegatedTaskTimeLimitReactor.ts";

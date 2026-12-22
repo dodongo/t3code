@@ -15,7 +15,6 @@ import {
   resolveProviderTarget,
   type ResolvedTarget,
 } from "../fork/mcp/providerTarget.ts";
-import { isMainThread } from "../fork/mcp/delegationAccess.ts";
 import { makeProfileDelegation } from "../fork/mcp/profileDelegation.ts";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
@@ -23,6 +22,7 @@ import {
   CommandId,
   type RunId,
   idleCompactionOf,
+  isMainThread,
   MessageId,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
