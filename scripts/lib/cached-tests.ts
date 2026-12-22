@@ -69,6 +69,13 @@ export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary |
   }
 }
 
+// On macOS, a cached task loses the exit codes of Bash processes these tests start, and a nested
+// `vp run` cannot start its own cached tasks.
+const macosUncached = [
+  "apps/server/src/project/ProjectSetupScriptRunner.test.ts",
+  "scripts/lib/cached-tests.test.ts",
+];
+
 export function matchesTestPath(file: string, filters: Array<string>) {
   return (
     filters.length === 0 ||
@@ -81,6 +88,8 @@ export function matchesTestPath(file: string, filters: Array<string>) {
 export function cachedTestTasks(
   requestFile: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Vite loads this before any Effect runtime exists.
+  platform = process.platform,
 ): Record<string, CachedTestTask> {
   if (!requestFile) return {};
   const request: unknown = JSON.parse(NodeFS.readFileSync(requestFile, "utf8"));
@@ -99,10 +108,11 @@ export function cachedTestTasks(
   ) {
     throw new Error("Invalid cached test request");
   }
-  const uncached = "uncached" in request ? request.uncached : [];
-  if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
+  const requested = "uncached" in request ? request.uncached : [];
+  if (!Array.isArray(requested) || !requested.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
+  const uncached = platform === "darwin" ? [...requested, ...macosUncached] : requested;
   const files: Array<string> = [];
   for (const file of request.files) {
     if (

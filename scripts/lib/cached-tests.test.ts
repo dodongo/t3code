@@ -6,9 +6,34 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { readRunSummary } from "./cached-tests.ts";
+import { cachedTestTasks, readRunSummary } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
+  it.each([
+    ["darwin", "apps/server/src/project/ProjectSetupScriptRunner.test.ts", false],
+    ["darwin", "scripts/lib/cached-tests.test.ts", false],
+    ["darwin", "scripts/lib/sharded-tests.test.ts", true],
+    ["linux", "apps/server/src/project/ProjectSetupScriptRunner.test.ts", true],
+  ] as const)("on %s, caches %s: %s", async (platform, file, cached) => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-"));
+    const root = NodePath.resolve(import.meta.dirname, "../..");
+    const requestFile = NodePath.join(directory, "request.json");
+    try {
+      await NodeFSP.access(NodePath.join(root, file));
+      await NodeFSP.writeFile(
+        requestFile,
+        JSON.stringify({ run: "r", files: [file], groupSize: 1, uncached: [] }),
+      );
+      const task = Object.values(cachedTestTasks(requestFile, root, platform)).find(({ command }) =>
+        command.includes(NodePath.basename(file)),
+      );
+      expect(task).toBeDefined();
+      expect(task?.cache !== false).toBe(cached);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reuses individual results across unrelated directories, invalidates filesystem inputs, and never caches failures", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-"));
     const root = NodePath.resolve(import.meta.dirname, "../..");
