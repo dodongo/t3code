@@ -3,7 +3,7 @@ import {
   type DelegationSettings,
   type ModelSelection,
   OrchestratorMcpFailure,
-  type ProviderInstanceId,
+  ProviderInstanceId,
   type SelectProviderOptionDescriptor,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -44,6 +44,30 @@ export function antigravitySuffixedModel(provider: ServerProvider, model: string
   }
 }
 
+export function preferredCodexStack(
+  preference: Pick<
+    DelegationSettings["profiles"][string],
+    "model" | "providerInstanceId" | "options"
+  >,
+  override?: string,
+) {
+  if (override === undefined && preference.providerInstanceId !== undefined) return;
+  if (
+    preference.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
+    !stackReference.test(preference.model)
+  )
+    return;
+  const reference = parseModelReference(override ?? preference.model);
+  if (reference._tag === "None" || reference.value[0] !== "openai") return;
+  const slug = /^(?:openai-codex\/)?([a-zA-Z0-9][a-zA-Z0-9_.-]*)$/.exec(reference.value[2])?.[1];
+  if (!slug) return;
+  return {
+    model: `openai:openai-codex/${slug}`,
+    providerInstanceId: ProviderInstanceId.make(CODEX_STACK_PROFILE_INSTANCE),
+    ...(preference.options === undefined ? {} : { options: preference.options }),
+  } as const;
+}
+
 export function resolveDelegationRoute(
   providerByVendor: DelegationSettings["providerByVendor"],
   model: string,
@@ -60,22 +84,22 @@ export function resolveDelegationRoute(
 > {
   if (providerInstanceId === CODEX_STACK_PROFILE_INSTANCE) {
     const authored = stackReference.exec(model)?.[1];
-    const selected = override === undefined ? authored : stackReference.exec(override)?.[1];
-    if (authored === undefined || selected === undefined) {
+    if (authored === undefined) {
       return Effect.fail(
         new OrchestratorMcpFailure({
           code: "invalid_request",
-          message:
-            "A codex-stack preference and its override must use openai:openai-codex/<native-slug>.",
+          message: "A codex-stack preference must use openai:openai-codex/<native-slug>.",
         }),
       );
     }
-    return Effect.succeed({
-      vendor: "openai" as const,
-      model: selected,
-      driver: "codex" as const,
-      instanceId: providerInstanceId,
-    });
+    if (override === undefined) {
+      return Effect.succeed({
+        vendor: "openai" as const,
+        model: authored,
+        driver: "codex" as const,
+        instanceId: providerInstanceId,
+      });
+    }
   }
   const effectiveModel = override ?? model;
   const reference = parseModelReference(effectiveModel);
@@ -90,7 +114,11 @@ export function resolveDelegationRoute(
   const [vendor, , nativeModel] = reference.value;
   const authored = override === undefined ? reference : parseModelReference(model);
   const pinned =
-    authored._tag === "Some" && authored.value[0] === vendor ? providerInstanceId : undefined;
+    providerInstanceId !== CODEX_STACK_PROFILE_INSTANCE &&
+    authored._tag === "Some" &&
+    authored.value[0] === vendor
+      ? providerInstanceId
+      : undefined;
   return Effect.succeed({
     vendor,
     model: nativeModel,
@@ -123,11 +151,15 @@ export const resolveDelegationModel = Effect.fn("resolveDelegationModel")(functi
     return { instanceId, model, options: [{ id, value: desired }] };
   }
   const legacy = antigravitySuffixedModel(provider, input.model);
-  const model = legacy?.model ?? input.model;
-  const advertised =
+  let model = legacy?.model ?? input.model;
+  let advertised =
     provider.instanceId === CODEX_STACK_PROFILE_INSTANCE
       ? provider.models.find((candidate) => candidate.slug === model)
       : advertisedModel(provider, model);
+  if (!advertised && provider.driver === "pi" && !model.includes("/")) {
+    model = `openai-codex/${model}`;
+    advertised = advertisedModel(provider, model);
+  }
   if (advertised === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "model_unavailable",

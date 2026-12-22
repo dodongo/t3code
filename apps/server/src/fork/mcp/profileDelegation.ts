@@ -281,7 +281,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                             canRunChildTask: true,
                             constraints: [],
                             ...(fallbackNotice === undefined
-                              ? {}
+                              ? { providerInstanceId: modelSelection.instanceId }
                               : { selectedFallback: modelSelection }),
                           }),
                         }),

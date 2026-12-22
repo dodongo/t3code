@@ -22,6 +22,7 @@ import { resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import {
   advertisedModel,
   CODEX_STACK_PROFILE_INSTANCE,
+  preferredCodexStack,
   resolveDelegationModel,
   resolveDelegationRoute,
 } from "../../mcp/delegationProfiles.ts";
@@ -172,13 +173,6 @@ export function makeProfileRoutes(
     const { profileName, profile, settings, parent, catalog, adapters, target } = input;
     const evidence = profileName === evidenceProfile;
     const context = { settings, catalog, adapters, projectId: parent?.thread.projectId, evidence };
-    const primary =
-      input.inherited ??
-      resolveProfile({
-        ...context,
-        profile,
-        modelOverride: target?.model,
-      });
     const pinned =
       target?.model !== undefined ||
       target?.thinking !== undefined ||
@@ -205,42 +199,78 @@ export function makeProfileRoutes(
           (backup.providerInstanceId ?? settings.delegation.providerByVendor.openai) === "pi" &&
           backup.options?.thinking === "high",
       );
-    const attempts = [primary];
     const evidenceRequirement =
       "Functional review requires GPT-6.1 Terra High on Codex Stack, with Bedrock Terra High and/or Opus 5.6 High as fallbacks, in that order.";
-    if (!pinned && (!evidence || evidenceBackups)) {
-      for (const candidate of backups) {
-        attempts.push(resolveProfile({ ...context, profile: candidate }));
+    if (evidence && target?.model !== undefined && target.model !== profile.model) {
+      return yield* failure("invalid_request", evidenceRequirement);
+    }
+    const allowFallbacks = !pinned && (!evidence || evidenceBackups);
+    const preferences = [profile, ...(allowFallbacks ? backups : [])];
+    const stackRole = codexStackRoleEnvironment(
+      profileName,
+      profile.environment,
+      profile.deniedSkills,
+    );
+    const preferStack =
+      !evidence &&
+      stackRole &&
+      (input.requestedRuntimeMode === undefined ||
+        input.requestedRuntimeMode === "inherit" ||
+        input.requestedRuntimeMode === "full-access");
+    const modelOverride = pinned && !evidence ? (target?.model ?? profile.model) : undefined;
+    const attempts: Array<{
+      index: number;
+      attempt: Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
+    }> = [];
+    for (const [index, candidate] of preferences.entries()) {
+      if (index === 0 && input.inherited) {
+        attempts.push({ index, attempt: input.inherited });
+        continue;
       }
-      if (parent !== undefined && useMain) {
-        attempts.push(
-          Effect.gen(function* () {
-            const { instanceId, model, options } = yield* input.main ?? currentMain(parent);
-            if (
-              !resolveProjectProviderInstanceEnabled(settings, parent.thread.projectId, instanceId)
-            ) {
-              return yield* failure(
-                "provider_unavailable",
-                `Provider instance ${instanceId} is disabled for this project.`,
-              );
-            }
-            return yield* catalog.resolve(instanceId, (providers) =>
-              resolveProviderTarget({
-                adapters,
-                instanceId,
-                parent,
-                providers,
-                target: { providerInstanceId: instanceId, model, options: options ?? [] },
-              }),
+      const stack = preferStack ? preferredCodexStack(candidate, modelOverride) : undefined;
+      const previous = preferences[index - 1];
+      if (
+        stack &&
+        (previous?.providerInstanceId !== CODEX_STACK_PROFILE_INSTANCE ||
+          previous.model !== stack.model ||
+          previous.options?.thinking !== stack.options?.thinking)
+      ) {
+        attempts.push({ index, attempt: resolveProfile({ ...context, profile: stack }) });
+      }
+      attempts.push({
+        index,
+        attempt: resolveProfile({ ...context, profile: candidate, modelOverride }),
+      });
+    }
+    if (allowFallbacks && parent !== undefined && useMain) {
+      attempts.push({
+        index: preferences.length,
+        attempt: Effect.gen(function* () {
+          const { instanceId, model, options } = yield* input.main ?? currentMain(parent);
+          if (
+            !resolveProjectProviderInstanceEnabled(settings, parent.thread.projectId, instanceId)
+          ) {
+            return yield* failure(
+              "provider_unavailable",
+              `Provider instance ${instanceId} is disabled for this project.`,
             );
-          }),
-        );
-      }
+          }
+          return yield* catalog.resolve(instanceId, (providers) =>
+            resolveProviderTarget({
+              adapters,
+              instanceId,
+              parent,
+              providers,
+              target: { providerInstanceId: instanceId, model, options: options ?? [] },
+            }),
+          );
+        }),
+      });
     }
     const reasons: string[] = [];
     let first: OrchestratorMcpFailure | undefined;
-    for (const [index, attempt] of attempts.entries()) {
-      if (input.after && index <= input.after.preference) continue;
+    for (const [position, { index, attempt }] of attempts.entries()) {
+      if (input.after && position <= input.after.preference) continue;
       const resolved = yield* Effect.result(
         Effect.gen(function* () {
           const candidate = yield* attempt;
@@ -264,6 +294,7 @@ export function makeProfileRoutes(
               (id) =>
                 id === model ||
                 id === slug ||
+                (slug.startsWith("openai-codex/") && id === `openai:${slug}`) ||
                 slug.endsWith(`/${id}`) ||
                 slug.endsWith(`.${id}`) ||
                 (instanceId === CODEX_STACK_PROFILE_INSTANCE &&
@@ -287,11 +318,7 @@ export function makeProfileRoutes(
               "Codex Stack delegation requires full-access runtime and default interaction mode.",
             );
           }
-          if (
-            instanceId === CODEX_STACK_PROFILE_INSTANCE &&
-            codexStackRoleEnvironment(profileName, profile.environment, profile.deniedSkills) ===
-              undefined
-          ) {
+          if (instanceId === CODEX_STACK_PROFILE_INSTANCE && !stackRole) {
             return yield* failure(
               "provider_unavailable",
               "Codex Stack delegation requires supported role and skill settings.",
@@ -328,17 +355,14 @@ export function makeProfileRoutes(
       );
       if (Result.isSuccess(resolved)) {
         const { instanceId, model } = resolved.success.modelSelection;
-        const source =
-          useMain && parent !== undefined && index === attempts.length - 1
-            ? "current Main"
-            : `fallback ${index}`;
+        const source = index === preferences.length ? "current Main" : `fallback ${index}`;
         return {
           ...resolved.success,
           profileLaunch:
             !pinned && input.inherited === undefined && attempts.length > 1
               ? {
                   ...input.after,
-                  preference: index,
+                  preference: position,
                   settingsKey: profileSettingsKey(settings, profileName),
                   refused: input.after?.refused ?? [],
                   ...(input.requestedRuntimeMode !== undefined &&

@@ -749,8 +749,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const pinnedStack = yield* start({ target: { model: "openai:openai-codex/gpt-5.4" } }).pipe(
           Effect.flip,
         );
-        assert.equal(pinnedStack.code, "provider_unavailable");
-        assert.include(pinnedStack.message, "codex-stack is not registered");
+        assert.equal(pinnedStack.code, "model_unavailable");
+        assert.include(pinnedStack.message, "openai-codex/gpt-5.4 is not advertised");
         yield* settings.updateSettings({
           delegation: {
             ...delegation,
@@ -838,7 +838,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     allowWorkspacePreparation: boolean,
     trial?: {
       readonly profile: DelegationSettings["profiles"][string];
-      readonly profileName?: "ft-reviewer";
+      readonly profileName?: "ft-reviewer" | "coworker";
       readonly parentSelection?: ModelSelection;
       readonly checkingBackup?: (
         settings: ServerSettings.ServerSettingsService["Service"],
@@ -993,6 +993,74 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       },
     } satisfies Parameters<typeof ServerSettings.layerTest>[0];
     const savedSettings = ServerSettings.layerTest(initialSettings);
+    const providerSnapshot = Effect.succeed(
+      [
+        { instanceId, driver },
+        ...(trial?.profileName ? [stack] : []),
+        { instanceId: pi, driver: piDriver },
+        { instanceId: otherPi, driver: piDriver },
+        antigravity,
+        claude,
+      ].map((provider): ServerProvider => ({
+        ...provider,
+        ...(provider === stack ? { supportedRuntimeModes: ["full-access"] as const } : {}),
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-09-13T00:00:00.000Z",
+        models: [
+          modelSelection.model,
+          "gpt-6-sol",
+          "gpt-6-astra",
+          "gemini-4-neon",
+          "gemini-4-pro",
+          "openai-codex/gpt-6.2-sol",
+          ...(provider === stack ? ["gpt-6.2-sol"] : []),
+          "amazon-bedrock/gpt-6.1-sol",
+          ...(trial?.profileName
+            ? ["amazon-bedrock/us.openai.gpt-6.1-terra", "gpt-6.1-terra"]
+            : []),
+          "claude-opus-5-6",
+          "claude-opus-5-5",
+        ].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                type: "select",
+                id:
+                  provider === antigravity
+                    ? "thought_level"
+                    : provider === claude
+                      ? "effort"
+                      : provider === stack
+                        ? "reasoningEffort"
+                        : "thinking",
+                label: "Thinking",
+                role: "reasoning",
+                options: [
+                  { id: "medium", label: "Medium" },
+                  ...(provider === claude ||
+                  (provider.instanceId === pi && slug.startsWith("openai-codex/"))
+                    ? [{ id: "low", label: "Low" }]
+                    : []),
+                  ...(slug.endsWith("-terra") ? [{ id: "high", label: "High" }] : []),
+                  provider === antigravity || provider === claude
+                    ? { id: "high", label: "High" }
+                    : { id: "xhigh", label: "Extra High" },
+                ],
+              },
+            ],
+          },
+        })),
+        slashCommands: [],
+        skills: [],
+      })),
+    );
     const adapters = ProviderAdapterRegistry.layerFromAdapters([
       instrument({ instanceId, driver }),
       ...(trial?.profileName ? [instrument(stack)] : []),
@@ -1103,68 +1171,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 : Effect.die("A delegate in an existing folder must skip setup"),
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
-            refreshWorkspaceSnapshot: () => Effect.succeed([]),
-            getProviders: Effect.succeed(
-              [
-                { instanceId, driver },
-                ...(trial?.profileName ? [stack] : []),
-                { instanceId: pi, driver: piDriver },
-                { instanceId: otherPi, driver: piDriver },
-                antigravity,
-                claude,
-              ].map((provider): ServerProvider => ({
-                ...provider,
-                enabled: true,
-                installed: true,
-                version: "test",
-                status: "ready",
-                auth: { status: "authenticated" },
-                checkedAt: "2026-09-13T00:00:00.000Z",
-                models: [
-                  modelSelection.model,
-                  "gpt-6-sol",
-                  "gpt-6-astra",
-                  "gemini-4-neon",
-                  "gemini-4-pro",
-                  "openai-codex/gpt-6.2-sol",
-                  "amazon-bedrock/gpt-6.1-sol",
-                  ...(trial?.profileName
-                    ? ["amazon-bedrock/us.openai.gpt-6.1-terra", "gpt-6.1-terra"]
-                    : []),
-                  "claude-opus-5-6",
-                ].map((slug) => ({
-                  slug,
-                  name: slug,
-                  isCustom: false,
-                  capabilities: {
-                    optionDescriptors: [
-                      {
-                        type: "select",
-                        id:
-                          provider === antigravity
-                            ? "thought_level"
-                            : provider === claude
-                              ? "effort"
-                              : provider === stack
-                                ? "reasoningEffort"
-                                : "thinking",
-                        label: "Thinking",
-                        role: "reasoning",
-                        options: [
-                          { id: "medium", label: "Medium" },
-                          ...(slug.endsWith("-terra") ? [{ id: "high", label: "High" }] : []),
-                          provider === antigravity || provider === claude
-                            ? { id: "high", label: "High" }
-                            : { id: "xhigh", label: "Extra High" },
-                        ],
-                      },
-                    ],
-                  },
-                })),
-                slashCommands: [],
-                skills: [],
-              })),
-            ).pipe(
+            refreshWorkspaceSnapshot: () => providerSnapshot,
+            refreshInstance: () => providerSnapshot,
+            getProviders: providerSnapshot.pipe(
               Effect.tap(() => Ref.getAndSet(beforeProviderRead, Effect.void).pipe(Effect.flatten)),
             ),
           }),
@@ -1393,6 +1402,199 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     },
     fallbacks: [bedrockTerra],
   } as const;
+
+  const coworker = {
+    ...launchProfile,
+    providerInstanceId: ProviderInstanceId.make("codex-stack"),
+    environment: { ...ftProfile.environment, PI_SUBAGENT_PROFILE: "coworker" },
+  } as const;
+
+  it.effect.each([
+    [
+      coworker,
+      { model: "anthropic:claude-opus-5-5", thinking: "low" },
+      "claudeAgent",
+      "claude-opus-5-5",
+      "effort",
+      "low",
+    ],
+    [
+      coworker,
+      { model: "google:gemini-4-neon", thinking: "high" },
+      "antigravity",
+      "gemini-4-neon",
+      "thought_level",
+      "high",
+    ],
+    [
+      coworker,
+      { model: bedrockRoute.model, thinking: "medium" },
+      "pi",
+      "amazon-bedrock/gpt-6.1-sol",
+      "thinking",
+      "medium",
+    ],
+    [
+      { ...coworker, ...opusRoute, providerInstanceId: ProviderInstanceId.make("claudeAgent") },
+      { model: codexRoute.model, thinking: "medium" },
+      "codex-stack",
+      "gpt-6.2-sol",
+      "reasoningEffort",
+      "medium",
+    ],
+    [coworker, { thinking: "medium" }, "codex-stack", "gpt-6.2-sol", "reasoningEffort", "medium"],
+    [coworker, { thinking: "low" }, "pi", "openai-codex/gpt-6.2-sol", "thinking", "low"],
+    [
+      coworker,
+      { model: "openai:gpt-6.2-sol", thinking: "low" },
+      "pi",
+      "openai-codex/gpt-6.2-sol",
+      "thinking",
+      "low",
+    ],
+    [
+      coworker,
+      { model: codexRoute.model, thinking: "low" },
+      "pi",
+      "openai-codex/gpt-6.2-sol",
+      "thinking",
+      "low",
+    ],
+    [
+      coworker,
+      { model: "openai:gpt-6.2-sol", thinking: "medium" },
+      "codex-stack",
+      "gpt-6.2-sol",
+      "reasoningEffort",
+      "medium",
+    ],
+    [
+      { ...coworker, providerInstanceId: ProviderInstanceId.make("pi") },
+      { thinking: "medium" },
+      "codex-stack",
+      "gpt-6.2-sol",
+      "reasoningEffort",
+      "medium",
+    ],
+  ] as const)(
+    "delegateTask: route a coworker override #%#",
+    ([profile, target, instanceId, model, id, value]) =>
+      Effect.gen(function* () {
+        const { service, scope, worker, prompted } = yield* trialFixture({
+          profileName: "coworker",
+          profile,
+          refuse: () => undefined,
+        });
+        yield* service.delegateTask(scope, { ...startRequest, profile: "coworker", target });
+        yield* worker.drain();
+        assert.deepEqual(
+          prompted.map((turn) => turn.modelSelection),
+          [{ instanceId: ProviderInstanceId.make(instanceId), model, options: [{ id, value }] }],
+        );
+      }),
+  );
+
+  it.effect("delegateTask: respect runtime restrictions when preferring Stack", () =>
+    Effect.gen(function* () {
+      const { service, scope, worker, prompted } = yield* trialFixture({
+        profileName: "coworker",
+        profile: coworker,
+        refuse: () => undefined,
+      });
+      yield* service.delegateTask(scope, {
+        ...startRequest,
+        profile: "coworker",
+        runtimeMode: "approval-required",
+        target: { model: codexRoute.model },
+      });
+      yield* worker.drain();
+      assert.deepEqual(
+        prompted.map(({ modelSelection }) => modelSelection.instanceId),
+        ["pi"],
+      );
+    }),
+  );
+
+  it.effect("delegateTask: never replace a denied override with a backup or weaker effort", () =>
+    Effect.gen(function* () {
+      const { service, scope, opened } = yield* trialFixture({
+        profileName: "coworker",
+        profile: { ...coworker, excludedModels: [codexRoute.model] },
+        refuse: () => undefined,
+      });
+      for (const target of [
+        { model: codexRoute.model, thinking: "medium" },
+        { model: "openai:gpt-6.2-sol", thinking: "low" },
+        { model: opusRoute.model, thinking: "ultra" },
+        { model: "google:gemini-4-neon", thinking: "low" },
+      ]) {
+        const problem = yield* service
+          .delegateTask(scope, {
+            ...startRequest,
+            profile: "coworker",
+            target,
+          })
+          .pipe(Effect.flip);
+        assert.equal(problem.code, "model_unavailable");
+        assert.include(
+          problem.message,
+          target.model.startsWith("openai:") ? "excludes" : "thinking",
+        );
+      }
+      assert.isEmpty(opened);
+    }),
+  );
+
+  it.effect("delegateTask: keep functional review pinned on overrides", () =>
+    Effect.gen(function* () {
+      const { service, scope } = yield* trialFixture({
+        profileName: "ft-reviewer",
+        profile: ftProfile,
+        refuse: () => undefined,
+      });
+      for (const target of [{ model: opusRoute.model }, { thinking: "medium" }]) {
+        const problem = yield* service
+          .delegateTask(scope, {
+            ...startRequest,
+            profile: "ft-reviewer",
+            target,
+          })
+          .pipe(Effect.flip);
+        assert.include(problem.message, "Terra High");
+      }
+    }),
+  );
+
+  it.effect.each([true, false])(
+    "delegateTask: keep the default order after a Stack launch refusal (explicit %s)",
+    (explicit) =>
+      Effect.gen(function* () {
+        const { service, scope, worker, prompted, opened } = yield* trialFixture({
+          profileName: "coworker",
+          profile: explicit
+            ? coworker
+            : {
+                ...launchProfile,
+                environment: coworker.environment,
+                fallbacks: [bedrockRoute, opusRoute],
+              },
+          refuse: ({ instanceId }) => (instanceId === "codex-stack" ? "selection" : undefined),
+        });
+        const capability = (yield* service.capabilities(scope, { profile: "coworker" }))
+          .profiles?.[0];
+        assert.equal(capability?.providerInstanceId, "codex-stack");
+        yield* service.delegateTask(scope, { ...startRequest, profile: "coworker" });
+        yield* worker.drain();
+        assert.deepEqual(
+          opened.map(({ instanceId }) => String(instanceId)),
+          ["codex-stack", "pi"],
+        );
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection.model),
+          ["openai-codex/gpt-6.2-sol"],
+        );
+      }),
+  );
 
   it.effect("delegateTask: cannot use Stack as an out-of-order FT fallback", () =>
     Effect.gen(function* () {

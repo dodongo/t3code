@@ -11,7 +11,11 @@ import {
   ANTIGRAVITY_PROFILE_THINKING_OPTION,
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
-import { resolveDelegationModel, resolveDelegationRoute } from "./delegationProfiles.ts";
+import {
+  preferredCodexStack,
+  resolveDelegationModel,
+  resolveDelegationRoute,
+} from "./delegationProfiles.ts";
 
 const antigravityId = ProviderInstanceId.make("agy-work");
 const gemini = {
@@ -79,28 +83,60 @@ describe("resolveDelegationRoute", () => {
     }),
   );
 
-  it.effect.each([
-    ["openai:openai-codex/gpt-5.4", undefined, "gpt-5.4"],
-    ["openai:openai-codex/gpt-5.4", "openai:openai-codex/gpt-5.5", "gpt-5.5"],
-    ["openai:openai-codex/gpt-5.4", "openai:amazon-bedrock/gpt-5.4", undefined],
-    ["openai:amazon-bedrock/gpt-5.4", "openai:openai-codex/gpt-5.5", undefined],
-    ["openai:openai-codex/", undefined, undefined],
-  ] as const)("resolves or rejects explicit Stack: %s / %s", ([model, override, expected]) =>
+  it.effect("keeps explicit stack defaults and releases the pin on an override", () =>
     Effect.gen(function* () {
       const stack = ProviderInstanceId.make("codex-stack");
-      const route = resolveDelegationRoute({}, model, stack, override);
-      if (expected === undefined) {
-        assert.equal((yield* Effect.flip(route)).code, "invalid_request");
-      } else {
-        assert.deepEqual(yield* route, {
+      const pi = ProviderInstanceId.make("pi");
+      const routes = { openai: pi };
+      const model = "openai:openai-codex/gpt-5.4";
+      assert.deepEqual(yield* resolveDelegationRoute(routes, model, stack), {
+        vendor: "openai",
+        driver: "codex",
+        instanceId: stack,
+        model: "gpt-5.4",
+      });
+      for (const choice of ["openai-codex/gpt-5.5", "amazon-bedrock/gpt-5.4"]) {
+        assert.deepEqual(yield* resolveDelegationRoute(routes, model, stack, `openai:${choice}`), {
           vendor: "openai",
-          driver: "codex",
-          instanceId: stack,
-          model: expected,
+          driver: "pi",
+          instanceId: pi,
+          model: choice,
         });
+      }
+      for (const invalid of ["openai:openai-codex/", "openai:amazon-bedrock/gpt-5.4"]) {
+        for (const override of [undefined, model]) {
+          assert.equal(
+            (yield* Effect.flip(resolveDelegationRoute(routes, invalid, stack, override))).code,
+            "invalid_request",
+          );
+        }
       }
     }),
   );
+
+  it("prefers only native OpenAI model references, preserving their effort", () => {
+    const options = { thinking: "medium" };
+    const model = "openai:openai-codex/gpt-5.5";
+    const preference = { model, options } as const;
+    const stack = { ...preference, providerInstanceId: ProviderInstanceId.make("codex-stack") };
+    assert.deepEqual(preferredCodexStack(preference), stack);
+    for (const providerInstanceId of [stack.providerInstanceId, ProviderInstanceId.make("pi")]) {
+      const authored = { ...preference, providerInstanceId };
+      assert.isUndefined(preferredCodexStack(authored));
+      for (const override of [model, "openai:gpt-5.5"]) {
+        assert.deepEqual(preferredCodexStack(authored, override), stack);
+      }
+      for (const excluded of [
+        "google:gemini",
+        "anthropic:opus",
+        "openai:amazon-bedrock/gpt-5.5",
+        "openai:openai-codex/",
+        "gpt-5.5",
+      ]) {
+        assert.isUndefined(preferredCodexStack(authored, excluded));
+      }
+    }
+  });
 
   it.effect(
     "does not opt into Stack through the vendor route or accept an empty Stack catalog",
