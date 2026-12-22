@@ -841,44 +841,85 @@ describe("CodexAdapter Stack lifecycle", () => {
     displayOrder: 1,
     additionalContextLimit: 65_536,
   };
+  const userPromptSubmit = {
+    ...commonHook,
+    key: "/<session-flags>/config.toml:user_prompt_submit:0:0",
+    eventName: "userPromptSubmit",
+    command: "~/.agents/core/bin/turn-guard prompt",
+    matcher: null,
+    currentHash: "sha256:10c32ff9236cf34ca02288e8a4c473d7933c687e6d6c046810c0569611f18baf",
+    displayOrder: 2,
+    additionalContextLimit: null,
+  };
+  const stop = {
+    ...commonHook,
+    key: "/<session-flags>/config.toml:stop:0:0",
+    eventName: "stop",
+    command: "~/.agents/core/bin/turn-guard stop",
+    matcher: null,
+    currentHash: "sha256:b0b77f151c611f26cfb952e484b856125c1bc479266d6e4cd9842235e68d8d06",
+    displayOrder: 3,
+    additionalContextLimit: null,
+  };
   const readyHookEntry = {
     cwd: codexHome,
-    hooks: [sessionStart, { ...preCompact, enabled: false }, preCompact],
+    hooks: [sessionStart, { ...preCompact, enabled: false }, preCompact, userPromptSubmit, stop],
     warnings: [],
     errors: [],
   };
   const readyHooks = { data: [readyHookEntry] };
   const rejectedHooks = {
-    "missing hook": { ...readyHookEntry, hooks: [preCompact] },
-    "extra hook": { ...readyHookEntry, hooks: [preCompact, sessionStart, preCompact] },
-    "duplicate event": { ...readyHookEntry, hooks: [preCompact, preCompact] },
+    "missing stop hook": { ...readyHookEntry, hooks: [preCompact, sessionStart, userPromptSubmit] },
+    "missing prompt hook": { ...readyHookEntry, hooks: [preCompact, sessionStart, stop] },
+    "wrong stop command": {
+      ...readyHookEntry,
+      hooks: [preCompact, sessionStart, userPromptSubmit, { ...stop, command: "unexpected" }],
+    },
+    "wrong prompt hash": {
+      ...readyHookEntry,
+      hooks: [preCompact, sessionStart, { ...userPromptSubmit, currentHash: "sha256:wrong" }, stop],
+    },
+    "missing hook": { ...readyHookEntry, hooks: [preCompact, userPromptSubmit, stop] },
+    "extra hook": {
+      ...readyHookEntry,
+      hooks: [preCompact, sessionStart, preCompact, userPromptSubmit, stop],
+    },
+    "duplicate event": {
+      ...readyHookEntry,
+      hooks: [preCompact, preCompact, userPromptSubmit, stop],
+    },
     "disabled hook": {
       ...readyHookEntry,
-      hooks: [preCompact, { ...sessionStart, enabled: false }],
+      hooks: [preCompact, { ...sessionStart, enabled: false }, userPromptSubmit, stop],
     },
     "untrusted hook": {
       ...readyHookEntry,
-      hooks: [{ ...preCompact, trustStatus: "untrusted" }, sessionStart],
+      hooks: [{ ...preCompact, trustStatus: "untrusted" }, sessionStart, userPromptSubmit, stop],
     },
     "wrong source": {
       ...readyHookEntry,
-      hooks: [{ ...preCompact, source: "project" }, sessionStart],
+      hooks: [{ ...preCompact, source: "project" }, sessionStart, userPromptSubmit, stop],
     },
     "wrong command": {
       ...readyHookEntry,
-      hooks: [{ ...preCompact, command: "unexpected" }, sessionStart],
+      hooks: [{ ...preCompact, command: "unexpected" }, sessionStart, userPromptSubmit, stop],
     },
     "wrong matcher": {
       ...readyHookEntry,
-      hooks: [{ ...preCompact, matcher: "auto" }, sessionStart],
+      hooks: [{ ...preCompact, matcher: "auto" }, sessionStart, userPromptSubmit, stop],
     },
     "wrong hash": {
       ...readyHookEntry,
-      hooks: [{ ...preCompact, currentHash: "sha256:wrong" }, sessionStart],
+      hooks: [{ ...preCompact, currentHash: "sha256:wrong" }, sessionStart, userPromptSubmit, stop],
     },
     "wrong limit": {
       ...readyHookEntry,
-      hooks: [preCompact, { ...sessionStart, additionalContextLimit: 1024 }],
+      hooks: [
+        preCompact,
+        { ...sessionStart, additionalContextLimit: 1024 },
+        userPromptSubmit,
+        stop,
+      ],
     },
     "hook load error": {
       ...readyHookEntry,
@@ -887,11 +928,11 @@ describe("CodexAdapter Stack lifecycle", () => {
     "wrong workspace": { ...readyHookEntry, cwd: "/other" },
     "asynchronous hook": {
       ...readyHookEntry,
-      hooks: [{ ...preCompact, async: true }, sessionStart],
+      hooks: [{ ...preCompact, async: true }, sessionStart, userPromptSubmit, stop],
     },
     "modified hook": {
       ...readyHookEntry,
-      hooks: [preCompact, { ...sessionStart, trustStatus: "modified" }],
+      hooks: [preCompact, { ...sessionStart, trustStatus: "modified" }, userPromptSubmit, stop],
     },
   };
   const layerStackTest = Layer.merge(

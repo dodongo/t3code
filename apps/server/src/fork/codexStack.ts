@@ -81,6 +81,36 @@ const isIsolated = Schema.is(
     }),
   }),
 );
+const stackHooks = [
+  {
+    eventName: "preCompact",
+    command: "~/.agents/core/bin/session-codex-compact",
+    matcher: "manual|auto",
+    additionalContextLimit: null,
+    currentHash: "sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9",
+  },
+  {
+    eventName: "sessionStart",
+    command: "~/.agents/core/bin/session-codex-compact",
+    matcher: "compact|resume",
+    additionalContextLimit: 65_536,
+    currentHash: "sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb",
+  },
+  {
+    eventName: "userPromptSubmit",
+    command: "~/.agents/core/bin/turn-guard prompt",
+    matcher: null,
+    additionalContextLimit: null,
+    currentHash: "sha256:10c32ff9236cf34ca02288e8a4c473d7933c687e6d6c046810c0569611f18baf",
+  },
+  {
+    eventName: "stop",
+    command: "~/.agents/core/bin/turn-guard stop",
+    matcher: null,
+    additionalContextLimit: null,
+    currentHash: "sha256:b0b77f151c611f26cfb952e484b856125c1bc479266d6e4cd9842235e68d8d06",
+  },
+] as const;
 const acceptsHooks = ({ data }: V2HooksListResponse, cwd: string | null | undefined) => {
   const [entry] = data;
   if (
@@ -93,29 +123,20 @@ const acceptsHooks = ({ data }: V2HooksListResponse, cwd: string | null | undefi
   }
   const enabled = entry.hooks.filter((hook) => hook.enabled);
   return (
-    enabled.length === 2 &&
-    enabled.every(
-      (hook) =>
-        hook.source === "sessionFlags" &&
-        hook.trustStatus === "trusted" &&
-        hook.handlerType === "command" &&
-        hook.command === "~/.agents/core/bin/session-codex-compact" &&
-        !hook.async,
-    ) &&
-    enabled.some(
-      (hook) =>
-        hook.eventName === "preCompact" &&
-        hook.matcher === "manual|auto" &&
-        hook.currentHash ===
-          "sha256:b23cd8f803e392218b54399ffe37378b10212b353b2a3dd7b788155364a8e7b9",
-    ) &&
-    enabled.some(
-      (hook) =>
-        hook.eventName === "sessionStart" &&
-        hook.matcher === "compact|resume" &&
-        hook.additionalContextLimit === 65_536 &&
-        hook.currentHash ===
-          "sha256:a3a18729c528691fadc9b86b2dbb4af920d4e96c10c15dce198ad2ad062aacdb",
+    enabled.length === stackHooks.length &&
+    stackHooks.every((expected) =>
+      enabled.some(
+        (hook) =>
+          hook.source === "sessionFlags" &&
+          hook.trustStatus === "trusted" &&
+          hook.handlerType === "command" &&
+          !hook.async &&
+          hook.eventName === expected.eventName &&
+          hook.command === expected.command &&
+          (hook.matcher ?? null) === expected.matcher &&
+          (hook.additionalContextLimit ?? null) === expected.additionalContextLimit &&
+          hook.currentHash === expected.currentHash,
+      ),
     )
   );
 };
