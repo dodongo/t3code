@@ -230,9 +230,36 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       settings: { promptSuggestionsEnabled: samplePrompt !== undefined },
     },
   );
-  const startFirstTurn = Effect.gen(function* () {
+  const startTurn = Effect.fn("startTurn")(function* (threadId: ThreadId, text: string) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const running = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(text),
+      threadId,
+      messageId: MessageId.make(`message:${text}`),
+      text,
+      attachments: [],
+      modelSelection: runSelection,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* worker.drain();
+    yield* Fiber.join(running);
+    // Ingestion checks turn ownership under this lock after committing the running turn.
+    yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+  });
+  const startFirstTurn = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make(`thread:${name}`);
     yield* orchestrator.dispatch({
       type: "thread.create",
@@ -248,33 +275,20 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       createdBy: "user",
       creationSource: "web",
     });
-    const running = yield* orchestrator.streamDomainEvents.pipe(
-      Stream.filter(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      ),
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.forkScoped,
-    );
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("first"),
-      threadId,
-      messageId: MessageId.make("message:first"),
-      text: "first",
-      attachments: [],
-      modelSelection: runSelection,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* worker.drain();
-    yield* Fiber.join(running);
-    // Ingestion checks turn ownership under this lock after committing the running turn.
-    yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+    yield* startTurn(threadId, "first");
     return threadId;
   });
-  return { cwd, events, started, steered, steeredSelections, interrupted, layer, startFirstTurn };
+  return {
+    cwd,
+    events,
+    started,
+    steered,
+    steeredSelections,
+    interrupted,
+    layer,
+    startFirstTurn,
+    startTurn,
+  };
 });
 
 it.effect.each(
@@ -1269,14 +1283,91 @@ it.effect.each([
   }),
 );
 
+const completeTurn = Effect.fn("completeTurn")(function* (
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
+  turn: ProviderAdapter.ProviderAdapterTurnInput,
+  text: string,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const completed = yield* orchestrator.streamDomainEvents.pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "run.updated" &&
+        event.payload.id === turn.runId &&
+        event.payload.status === "completed",
+    ),
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  const now = yield* DateTime.now;
+  const messageId = MessageId.make(`reply:${turn.runId}`);
+  const providerTurnId = ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
+  yield* Queue.offer(events, {
+    type: "message.updated",
+    driver,
+    message: {
+      id: messageId,
+      threadId: turn.threadId,
+      runId: turn.runId,
+      nodeId: turn.rootNodeId,
+      createdBy: "agent",
+      creationSource: "provider",
+      role: "assistant",
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* Queue.offer(events, {
+    type: "turn_item.updated",
+    driver,
+    turnItem: {
+      id: TurnItemId.make(`item:${messageId}`),
+      threadId: turn.threadId,
+      runId: turn.runId,
+      nodeId: turn.rootNodeId,
+      providerThreadId: turn.providerThread.id,
+      providerTurnId,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: turn.providerTurnOrdinal * 100 + 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId,
+      text,
+      streaming: false,
+    },
+  });
+  yield* Queue.offer(events, {
+    type: "turn.terminal",
+    driver,
+    providerThreadId: turn.providerThread.id,
+    providerTurnId,
+    runOrdinal: turn.runOrdinal,
+    status: "completed",
+    failure: null,
+    threadDisposition: "reusable",
+  });
+  yield* Fiber.join(completed);
+  yield* worker.drain();
+});
+
 it.effect.each([false, true])("publishes a prediction from committed messages (long: %s)", (long) =>
   Effect.gen(function* () {
     const calls: unknown[] = [];
     const { layer, startFirstTurn, events, started } = yield* nextTurnSelectionHarness({
       name: "visible-prediction",
-      samplePrompt: ({ modelSelection: { model } }, prompt) =>
+      samplePrompt: ({ modelSelection: { model } }, request) =>
         Effect.sync(() => {
-          calls.push({ model, prompt });
+          calls.push({ model, request });
           return "Run the tests";
         }),
     });
@@ -1284,35 +1375,7 @@ it.effect.each([false, true])("publishes a prediction from committed messages (l
       const manager = yield* ProviderSessionManagerV2;
       const threadId = yield* startFirstTurn;
       const turn = started[0]!;
-      const now = yield* DateTime.now;
-      yield* Queue.offer(events, {
-        type: "message.updated",
-        driver,
-        message: {
-          id: MessageId.make("reply"),
-          threadId,
-          runId: turn.runId,
-          nodeId: turn.rootNodeId,
-          createdBy: "agent",
-          creationSource: "provider",
-          role: "assistant",
-          text: long ? "x".repeat(160_000) + "done" : "done",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* Queue.offer(events, {
-        type: "turn.terminal",
-        driver,
-        providerThreadId: turn.providerThread.id,
-        providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-        runOrdinal: turn.runOrdinal,
-        status: "completed",
-        failure: null,
-        threadDisposition: "reusable",
-      });
+      yield* completeTurn(events, turn, long ? "x".repeat(160_000) + "done" : "done");
       const suggestion = yield* manager.subscribePromptSuggestion(threadId).pipe(
         Stream.filter((value) => value !== null),
         Stream.runHead,
@@ -1326,10 +1389,43 @@ it.effect.each([false, true])("publishes a prediction from committed messages (l
       assert.deepEqual(calls, [
         {
           model: runSelection.model,
-          prompt: `Visible conversation:\n${JSON.stringify(messages)}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`,
+          request: {
+            history: [
+              "Visible conversation, one JSON array of messages per run:",
+              JSON.stringify(messages),
+            ],
+            instruction: PROMPT_SUGGESTION_INSTRUCTION,
+          },
         },
       ]);
       assert.equal(suggestion._tag === "Some" && suggestion.value.text, "Run the tests");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("extends the same prediction history after an idle session reopens", () =>
+  Effect.gen(function* () {
+    const requests = yield* Queue.unbounded<ReadonlyArray<string>>();
+    const { layer, startFirstTurn, startTurn, events, started } = yield* nextTurnSelectionHarness({
+      name: "reopened-prediction",
+      samplePrompt: (_, { history }) => Queue.offer(requests, history).pipe(Effect.as(null)),
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManagerV2;
+      const threadId = yield* startFirstTurn;
+      const finishTurn = Effect.gen(function* () {
+        yield* completeTurn(events, started.at(-1)!, "x".repeat(30_000));
+        return yield* Queue.take(requests);
+      });
+      const nextTurn = (text: string) => startTurn(threadId, text).pipe(Effect.andThen(finishTurn));
+      yield* finishTurn;
+      yield* nextTurn("second");
+      const before = yield* nextTurn("third");
+      yield* manager.closeInstance(instanceId);
+      const after = yield* nextTurn("fourth");
+      assert.equal(started.length, 4);
+      assert.equal(before.length, 4);
+      assert.deepEqual(after.slice(0, -1), before);
     }).pipe(Effect.provide(layer));
   }),
 );

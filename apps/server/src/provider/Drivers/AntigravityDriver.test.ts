@@ -713,7 +713,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           { role: "user", text: "Add an empty cart test" },
           { role: "assistant", text: "Added it" },
         ] as const;
-        const request = `Visible conversation:\n${JSON.stringify(messages)}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`;
+        const request = {
+          history: ["Visible conversation", JSON.stringify(messages)],
+          instruction: PROMPT_SUGGESTION_INSTRUCTION,
+        };
         yield* sample!({ runId: turn.runId, modelSelection }, request);
         expect(
           h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")?.args,

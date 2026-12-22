@@ -6243,6 +6243,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const predictionRequest = (history: string) => ({ history: [history], instruction: "Predict" });
+
   const makePredictionHarness = Effect.gen(function* () {
     const calls: unknown[] = [];
     const h = yield* makeClaudeHarness({
@@ -6277,10 +6279,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       yield* h.finishTurn();
       assert.equal(h.claude.latestOptions()?.promptSuggestions, false);
       assert.deepEqual(calls, []);
-      const suggestion = yield* h.runtime.samplePrompt!(turn, "Only visible messages");
+      const suggestion = yield* h.runtime.samplePrompt!(
+        turn,
+        predictionRequest("Only visible messages"),
+      );
       assert.lengthOf(calls, 1);
-      assert.include(calls[0], {
-        prompt: "Only visible messages",
+      assert.deepInclude(calls[0], {
+        request: predictionRequest("Only visible messages"),
         model: CLAUDE_TEST_MODEL_SELECTION.model,
         binaryPath: "claude-agent-stack",
         effort: "low",
@@ -6288,8 +6293,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       });
       const next = yield* h.startTurn("Continue.");
       yield* h.finishTurn();
-      yield* h.runtime.samplePrompt!(next, "Visible again");
-      assert.include(calls[1], { prompt: "Ultrathink:\nVisible again", effort: "high" });
+      yield* h.runtime.samplePrompt!(next, predictionRequest("Visible again"));
+      assert.deepInclude(calls[1], {
+        request: { history: ["Visible again"], instruction: "Ultrathink:\nPredict" },
+        effort: "high",
+      });
       const override = yield* h.startTurn("Enable thinking.", {
         modelSelection: {
           ...CLAUDE_TEST_RESTART_MODEL_SELECTION,
@@ -6297,7 +6305,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         },
       });
       yield* h.finishTurn();
-      yield* h.runtime.samplePrompt!(override, "Thinking enabled");
+      yield* h.runtime.samplePrompt!(override, predictionRequest("Thinking enabled"));
       assert.include(calls[2], { alwaysThinkingEnabled: true });
       assert.equal(suggestion, "add tests for subtract");
     }).pipe(Effect.provide(layerAdapterTest)),
@@ -6328,11 +6336,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         { effortLevel: "high", fastMode: null, ultracode: null },
       ]);
       yield* h.finishTurn();
-      const suggestion = yield* h.runtime.samplePrompt!(turn, "Review done");
-      assert.include(calls[0], {
+      const suggestion = yield* h.runtime.samplePrompt!(turn, predictionRequest("Review done"));
+      assert.deepInclude(calls[0], {
         model: CLAUDE_TEST_MODEL_SELECTION.model,
         effort: "high",
-        prompt: "Ultrathink:\nReview done",
+        request: { history: ["Review done"], instruction: "Ultrathink:\nPredict" },
       });
       assert.equal(suggestion, "add tests for subtract");
     }).pipe(Effect.provide(layerAdapterTest)),

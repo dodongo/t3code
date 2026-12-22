@@ -902,11 +902,17 @@ export interface ProviderBackgroundWorkOptions {
   readonly providerEventsOnly?: boolean;
 }
 
+export interface PromptSuggestionRequest {
+  /** Blocks that stay identical between turns, so providers can cache them. */
+  readonly history: ReadonlyArray<string>;
+  readonly instruction: string;
+}
+
 export interface ProviderAdapterSessionRuntime {
   /** Isolated predictions using only bounded visible conversation text. */
   readonly samplePrompt?: (
     turn: Pick<ProviderAdapterTurnInput, "runId" | "modelSelection">,
-    prompt: string,
+    request: PromptSuggestionRequest,
   ) => Effect.Effect<string | null, { readonly _tag: string }>;
   /** Called only after a completed root run has committed its messages. */
   readonly requestPromptSuggestion?: (

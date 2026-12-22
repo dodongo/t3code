@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
-import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
+import type { PromptSuggestionRequest, ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 import { toJsonSchemaObject } from "./textGenerationUtils.ts";
 
 const Prediction = Schema.Struct({ suggestion: Schema.NullOr(Schema.String) });
@@ -33,6 +33,71 @@ export function decodePromptSuggestion(raw: string | null): string | null | unde
     return undefined;
   return text;
 }
+
+const encodeRun = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+export const PROMPT_HISTORY_MESSAGES = 256;
+const PROMPT_HISTORY_CHARS = 128_000;
+
+interface PromptHistoryMessage {
+  readonly runId: string | null;
+  readonly role: string;
+  readonly text: string;
+}
+
+/**
+ * Builds prediction requests whose history starts at the same run every turn, so providers can
+ * reuse their prompt cache. Once the history outgrows its limit, it restarts at half that size.
+ */
+export const makePromptSuggestionRequests = () => {
+  const firstRuns = new Map<string, string | null>();
+  return Effect.fnUntraced(function* (
+    threadId: string,
+    messages: ReadonlyArray<PromptHistoryMessage>,
+    { mayStartMidRun }: { readonly mayStartMidRun: boolean },
+  ) {
+    const runs: Array<Array<PromptHistoryMessage>> = [];
+    for (const message of messages) {
+      const run = runs.at(-1);
+      if (run?.[0]?.runId === message.runId) run.push(message);
+      else runs.push([message]);
+    }
+    if (mayStartMidRun && runs.length > 1) runs.shift();
+    const fits = (start: number, messageLimit: number, charLimit: number) => {
+      const kept = runs.slice(start).flat();
+      return (
+        kept.length <= messageLimit &&
+        kept.reduce((total, { text }) => total + text.length, 0) <= charLimit
+      );
+    };
+    const firstRun = firstRuns.get(threadId);
+    let start = runs.findIndex((run) => run[0]?.runId === firstRun);
+    if (start < 0 || !fits(start, PROMPT_HISTORY_MESSAGES, PROMPT_HISTORY_CHARS)) {
+      start = runs.findIndex((_, index) =>
+        fits(index, PROMPT_HISTORY_MESSAGES / 2, PROMPT_HISTORY_CHARS / 2),
+      );
+      if (start < 0) start = Math.max(0, runs.length - 1);
+      firstRuns.set(threadId, runs[start]?.[0]?.runId ?? null);
+    }
+    const history = yield* Effect.forEach(runs.slice(start), (run) => {
+      let remaining = PROMPT_HISTORY_CHARS;
+      return encodeRun(
+        run
+          .toReversed()
+          .flatMap(({ role, text }) => {
+            if (remaining <= 0) return [];
+            const content = text.slice(-remaining);
+            remaining -= content.length;
+            return [{ role, text: content }];
+          })
+          .reverse(),
+      );
+    });
+    return {
+      history: ["Visible conversation, one JSON array of messages per run:", ...history],
+      instruction: PROMPT_SUGGESTION_INSTRUCTION,
+    } satisfies PromptSuggestionRequest;
+  });
+};
 
 const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
   0,

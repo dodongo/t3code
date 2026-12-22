@@ -1,4 +1,5 @@
 import { decodePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import type { PromptSuggestionRequest } from "@t3tools/provider-core/server/ProviderAdapter";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,7 +11,7 @@ export const sampleAntigravityPrompt = Effect.fn("sampleAntigravityPrompt")(func
   readonly environment: NodeJS.ProcessEnv;
   readonly model: string;
   readonly effort: string | undefined;
-  readonly prompt: string;
+  readonly request: PromptSuggestionRequest;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-prediction-" });
@@ -21,7 +22,9 @@ export const sampleAntigravityPrompt = Effect.fn("sampleAntigravityPrompt")(func
       cwd,
       env: input.environment,
       stdin: {
-        stream: Stream.encodeText(Stream.make(input.prompt)),
+        stream: Stream.encodeText(
+          Stream.make([...input.request.history, input.request.instruction].join("\n")),
+        ),
       },
     },
   );

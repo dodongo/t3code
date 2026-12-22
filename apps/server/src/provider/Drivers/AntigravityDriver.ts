@@ -1348,7 +1348,7 @@ export const AntigravityDriver: ProviderDriver<
       sample &&
       Effect.fn("AntigravityDriver.samplePrompt")(function* (
         { modelSelection: { model } },
-        prompt,
+        request,
         config,
       ) {
         const liveModel = config.find((option) => option.id === "model");
@@ -1365,7 +1365,7 @@ export const AntigravityDriver: ProviderDriver<
           environment: processEnvironment,
           model: selected,
           effort: antigravityThinkingConfig(config)?.currentValue,
-          prompt,
+          request,
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

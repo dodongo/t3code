@@ -1102,7 +1102,7 @@ export interface AcpAdapterOptions {
   readonly nativeLogging?: (threadId: ThreadId) => AcpAdapterNativeLogging;
   readonly samplePrompt?: (
     turn: Pick<ProviderAdapter.ProviderAdapterTurnInput, "runId" | "modelSelection">,
-    prompt: string,
+    request: ProviderAdapter.PromptSuggestionRequest,
     config: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   ) => Effect.Effect<string | null, { readonly _tag: string }>;
   readonly continuationRequests?: {
@@ -13912,9 +13912,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           ...(sample
             ? {
-                samplePrompt: Effect.fnUntraced(function* (turn, prompt) {
+                samplePrompt: Effect.fnUntraced(function* (turn, request) {
                   if (!runtime) return null;
-                  return yield* sample(turn, prompt, yield* runtime.getConfigOptions);
+                  return yield* sample(turn, request, yield* runtime.getConfigOptions);
                 }),
               }
             : {}),

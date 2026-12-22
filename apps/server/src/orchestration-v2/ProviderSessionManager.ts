@@ -1,6 +1,7 @@
 import {
-  PROMPT_SUGGESTION_INSTRUCTION,
+  PROMPT_HISTORY_MESSAGES,
   makeLatestPromptSampler,
+  makePromptSuggestionRequests,
   offerablePromptSuggestion,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -142,8 +143,6 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
-
-const encodeHistory = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
@@ -803,6 +802,7 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      const promptSuggestionRequest = makePromptSuggestionRequests();
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const releaseCleanups = yield* FiberSet.make();
@@ -3306,7 +3306,7 @@ export const layerWithOptions = (
                         ["messages", "runs"],
                         {
                           messageRoles: ["user", "assistant"],
-                          recentMessageLimit: 256,
+                          recentMessageLimit: PROMPT_HISTORY_MESSAGES,
                           runIds: [runId],
                         },
                       );
@@ -3322,20 +3322,11 @@ export const layerWithOptions = (
                       );
                       if (visible.at(-1)?.runId !== runId || visible.at(-1)?.role !== "assistant")
                         return;
-                      let remaining = 128_000;
-                      const history = visible
-                        .toReversed()
-                        .flatMap(({ role, text }) => {
-                          if (remaining <= 0) return [];
-                          const content = text.slice(-remaining);
-                          remaining -= content.length;
-                          return [{ role, text: content }];
-                        })
-                        .reverse();
-                      const conversation = yield* encodeHistory(history);
                       const suggestion = yield* samplePrompt(
                         turn,
-                        `Visible conversation:\n${conversation}\n\n${PROMPT_SUGGESTION_INSTRUCTION}`,
+                        yield* promptSuggestionRequest(threadId, visible, {
+                          mayStartMidRun: messages.length === PROMPT_HISTORY_MESSAGES,
+                        }),
                       );
                       if (!suggestion || !(yield* current)) return;
                       const text = offerablePromptSuggestion(turn, suggestion);

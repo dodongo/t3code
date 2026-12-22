@@ -17390,7 +17390,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           },
           ...(samplePrompt
             ? {
-                samplePrompt: Effect.fn("ClaudeAdapter.samplePrompt")(function* (turn, prompt) {
+                samplePrompt: Effect.fn("ClaudeAdapter.samplePrompt")(function* (turn, request) {
                   const live = yield* Ref.get(queryContext);
                   if (!live) return null;
                   const context = settledTurnByNativeThread.get(live.nativeThreadId);
@@ -17403,7 +17403,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   const { selection } = context;
                   const { settings } = live.options;
                   return yield* samplePrompt({
-                    prompt: applyClaudePromptEffortPrefix(prompt, selection.promptEffort),
+                    request: {
+                      ...request,
+                      instruction: applyClaudePromptEffortPrefix(
+                        request.instruction,
+                        selection.promptEffort,
+                      ),
+                    },
                     model: selection.apiModelId,
                     effort: selection.effort,
                     alwaysThinkingEnabled:
