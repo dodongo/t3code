@@ -3122,7 +3122,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ? Effect.succeed(false)
           : (input.promptSuggestions ?? Effect.succeed(false));
         // Agents read client capabilities once at initialize, so the setting reaches new sessions.
-        const advertisePromptSuggestions = yield* promptSuggestionsEnabled;
+        const advertisePromptSuggestions =
+          ProviderAdapter.isMainProfilePolicy(input.runtimePolicy) &&
+          (yield* promptSuggestionsEnabled);
         const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Map<object, ActiveAcpTurn>();

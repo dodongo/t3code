@@ -682,7 +682,10 @@ const openRuntime = Effect.fnUntraced(function* (
   continuationRequests?: PiAdapterOptions["continuationRequests"],
   initialNativeThreadId?: string,
   session: Partial<
-    Pick<ProviderAdapter.ProviderAdapterOpenSessionInput, "runtimePolicy" | "backgroundCompaction" | "promptSuggestions">
+    Pick<
+      ProviderAdapter.ProviderAdapterOpenSessionInput,
+      "runtimePolicy" | "backgroundCompaction" | "promptSuggestions"
+    >
   > = {},
 ) {
   const adapter = yield* makeAdapter(fake, "", forkFake, continuationRequests);

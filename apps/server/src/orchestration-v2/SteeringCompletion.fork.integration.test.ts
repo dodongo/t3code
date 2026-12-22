@@ -1442,9 +1442,8 @@ it.effect("requests predictions only while the thread is a main thread", () =>
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
       const threadId = yield* startFirstTurn;
-      const { thread } = yield* orchestrator.getThreadProjection(threadId);
       const setSideChat = Effect.fnUntraced(function* (sideChat: boolean) {
-        const current = yield* orchestrator.getThreadProjection(threadId);
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
         yield* sink.write({
           events: [
             {
@@ -1452,7 +1451,7 @@ it.effect("requests predictions only while the thread is a main thread", () =>
               type: "thread.metadata-updated",
               threadId,
               occurredAt: yield* DateTime.now,
-              payload: { ...current.thread, lineage: { ...thread.lineage, sideChat } },
+              payload: { ...thread, lineage: { ...thread.lineage, sideChat } },
             },
           ],
         });

@@ -338,6 +338,7 @@ interface OpenAcpOptions {
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  readonly mainProfile?: true;
   readonly runtime?:
     | FakeAcpRuntimeOptions
     | ((index: number, input: FakeAcpRuntimeAttachment) => FakeAcpRuntimeOptions);
@@ -404,6 +405,9 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.mainProfile === undefined
+      ? {}
+      : { runtimePolicy: { mainProfile: options.mainProfile } }),
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
@@ -2293,10 +2297,20 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not advertise prompt suggestions outside main threads", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({ promptSuggestions: Effect.succeed(true) });
+      assert.isUndefined(acp.runtimeInputs[0]?.clientCapabilities?.session);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
-      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const acp = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        mainProfile: true,
+      });
       const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
         acp.controller().emitSessionUpdate({
           sessionUpdate: "prompt_suggestions_update",

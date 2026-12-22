@@ -3140,10 +3140,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeThreadId: string,
             nativeTurnId: string,
           ) {
-            if (
-              !isMainThread(context.input.appThread) ||
-              !(yield* promptSuggestionsEnabled)
-            ) {
+            if (!isMainThread(context.input.appThread) || !(yield* promptSuggestionsEnabled)) {
               return;
             }
             const response = yield* client.raw.request("thread/sample", {
