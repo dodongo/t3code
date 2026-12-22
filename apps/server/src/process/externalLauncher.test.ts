@@ -6,6 +6,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1220,6 +1221,178 @@ const withSystemBin = (path: Path.Path, systemBin: string): Path.Path => ({
       ),
     ),
 });
+
+it.effect.skipIf(windowsHost)("offers xed as Xcode only on a Mac where Xcode answers", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-xed-" });
+    const xed = path.join(bin, "xed");
+    const editor = EDITORS.find((editor) => editor.id === "xcode")!;
+    const resolveOn = (platform: NodeJS.Platform, directory = bin) =>
+      resolveEditorCommand(editor, { PATH: directory }).pipe(
+        Effect.provideService(HostProcess.Platform, platform),
+      );
+    const emptyBin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-missing-" });
+    assert.deepEqual(yield* resolveOn("darwin", emptyBin), Option.none());
+
+    yield* fs.writeFileString(xed, "#!/bin/sh\necho 'xed version 27.1'\n");
+    yield* fs.chmod(xed, 0o755);
+    assert.deepEqual(yield* resolveOn("darwin"), Option.some({ command: xed, baseArgs: [] }));
+    assert.deepEqual(yield* resolveOn("linux"), Option.none());
+
+    yield* fs.writeFileString(
+      xed,
+      "#!/bin/sh\necho \"xcode-select: error: tool 'xed' requires Xcode\" >&2\nexit 1\n",
+    );
+    assert.deepEqual(yield* resolveOn("darwin"), Option.none());
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("hides Xcode when xed does not answer in time", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-stall-" });
+    const xed = path.join(bin, "xed");
+    yield* fs.writeFileString(xed, "#!/bin/sh\n");
+    yield* fs.chmod(xed, 0o755);
+    const probes: string[] = [];
+    const discovery = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher.resolveAvailableEditors();
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { PATH: bin },
+          onSpawn: ({ command }) => probes.push(command),
+          spawnResult: ({ command }) => ({ stall: command === xed }),
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const editors = yield* Effect.raceFirst(
+      Fiber.join(discovery),
+      TestClock.adjust("2 seconds").pipe(Effect.andThen(Effect.yieldNow), Effect.forever),
+    );
+    assert.include(probes, xed);
+    assert.notInclude(editors, "xcode");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("opens the Xcode project that a folder holds", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-project-" });
+    const xed = path.join(root, "bin/xed");
+    yield* fs.makeDirectory(path.dirname(xed));
+    yield* fs.writeFileString(xed, "#!/bin/sh\n");
+    yield* fs.chmod(xed, 0o755);
+    const cases = [
+      [["App.xcodeproj/", "App.xcworkspace/", "Package.swift"], "App.xcworkspace"],
+      [["App.xcodeproj/", "Package.swift", "DFS/Other.xcworkspace/"], "App.xcodeproj"],
+      [["Package.swift", ".swiftpm/x.xcworkspace/", "Demo/Demo.xcodeproj/"], ""],
+      [["Package.swift", "App/App.xcworkspace/", "Book/Book.xcworkspace/"], "App/App.xcworkspace"],
+      [["Package.swift", "Demo.playground/playground.xcworkspace/"], ""],
+      [
+        ["AGENTS.md", "API/A.xcodeproj/", "DFS/DraftKings.xcworkspace/"],
+        "DFS/DraftKings.xcworkspace",
+      ],
+      [["AGENTS.md", "App/App.xcodeproj/project.xcworkspace/"], "App/App.xcodeproj"],
+      [["AGENTS.md", "cake.bat", "Deep/er/App.xcworkspace/"], null],
+    ] as const;
+    const launches: ChildProcess.StandardCommand["args"][] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      for (const [index, [entries, expected]] of cases.entries()) {
+        const repo = path.join(root, `repo ${index}`);
+        for (const entry of entries) {
+          const target = path.join(repo, entry);
+          yield* fs.makeDirectory(entry.endsWith("/") ? target : path.dirname(target), {
+            recursive: true,
+          });
+          if (!entry.endsWith("/")) yield* fs.writeFileString(target, "");
+        }
+        launches.length = 0;
+        const exit = yield* Effect.exit(launcher.launchEditor({ editor: "xcode", cwd: repo }));
+        if (expected === null) {
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            assert.include(String(Cause.squash(exit.cause)), `found in ${repo}`);
+          }
+          assert.deepEqual(launches, []);
+        } else {
+          assert.deepEqual(launches, [[path.join(repo, expected)]]);
+        }
+      }
+      const unreadable = path.join(root, "unreadable");
+      yield* fs.makeDirectory(unreadable, { mode: 0o311 });
+      launches.length = 0;
+      const denied = yield* Effect.flip(
+        launcher.launchEditor({ editor: "xcode", cwd: unreadable }),
+      );
+      assert.equal(denied.message, `Cannot read ${unreadable} to find its Xcode project`);
+      assert.deepEqual(launches, []);
+      const project = path.join(root, "repo 0/App.xcodeproj");
+      yield* launcher.launchEditor({ editor: "xcode", cwd: project });
+      assert.deepEqual(launches, [[project]]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { PATH: path.dirname(xed) },
+          onSpawn: ({ args }) => {
+            if (args[0] !== "--version") launches.push(args);
+          },
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("opens Xcode files and lines through xed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-launch-" });
+    const xed = path.join(bin, "xed");
+    yield* fs.writeFileString(xed, "#!/bin/sh\n");
+    yield* fs.chmod(xed, 0o755);
+    const launches: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "xcode");
+      yield* launcher.launchEditor({ editor: "xcode", cwd: "/ios app/App.swift" });
+      yield* launcher.launchEditor({ editor: "xcode", cwd: "/ios app/App.swift:12:4" });
+      yield* launcher.launchEditor({
+        editor: "xcode",
+        cwd: "/ios app/App.swift",
+        position: { line: 7, column: 2 },
+        projectRoot: "/ios app",
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { PATH: bin },
+          onSpawn: (command) => {
+            if (command.args[0] !== "--version") launches.push(command);
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(
+      launches.map(({ command, args }) => [command, ...args]),
+      [
+        [xed, "/ios app/App.swift"],
+        [xed, "--line", "12", "/ios app/App.swift"],
+        [xed, "--line", "7", "/ios app/App.swift"],
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on Linux", () =>
   Effect.gen(function* () {

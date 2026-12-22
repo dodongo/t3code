@@ -9,6 +9,7 @@ import {
   ExternalLauncherEditorSpawnError,
   ExternalLauncherNoDesktopSessionError,
   ExternalLauncherRevealTargetMissingError,
+  ExternalLauncherProjectNotFoundError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
@@ -48,6 +49,7 @@ export {
   ExternalLauncherEditorSpawnError,
   ExternalLauncherNoDesktopSessionError,
   ExternalLauncherRevealTargetMissingError,
+  ExternalLauncherProjectNotFoundError,
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
@@ -183,6 +185,11 @@ function resolveCommandEditorArgs(
       )
         return [target];
       return Option.isSome(parsedTarget) ? ["--goto", positionedTarget] : [target];
+    case "line":
+      return Option.match(parsedTarget, {
+        onNone: () => [target],
+        onSome: ({ path, line }) => ["--line", line, path],
+      });
     case "line-column":
       return Option.match(parsedTarget, {
         onNone: () => [target],
@@ -547,6 +554,48 @@ export class ExternalLauncher extends Context.Service<
   }
 >()("t3/process/externalLauncher") {}
 
+// xed opens a folder without a root project as loose files, and prefers a Swift package to a workspace.
+const resolveXcodeFolder = Effect.fn("externalLauncher.resolveXcodeFolder")(function* (
+  folder: string,
+) {
+  if (/\.(xcworkspace|xcodeproj|playground)\/?$/.test(folder)) return folder;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const list = (directory: string) =>
+    fs.readDirectory(directory).pipe(
+      Effect.map((names) =>
+        names
+          .filter((name) => !name.startsWith("."))
+          .sort()
+          .map((name) => path.join(directory, name)),
+      ),
+    );
+  const listNested = (entry: string) =>
+    entry.endsWith(".playground")
+      ? Effect.succeed([])
+      : list(entry).pipe(Effect.orElseSucceed((): string[] => []));
+  const findProject = (paths: ReadonlyArray<string>) =>
+    paths.find((entry) => entry.endsWith(".xcworkspace")) ??
+    paths.find((entry) => entry.endsWith(".xcodeproj"));
+  const entries = yield* list(folder).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ExternalLauncherProjectNotFoundError({ editor: "xcode", target: folder, cause }),
+    ),
+  );
+  const project = findProject(entries);
+  if (project !== undefined) return project;
+  const nested = findProject(
+    (yield* Effect.forEach(entries, listNested, { concurrency: 8 })).flat(),
+  );
+  if (!nested?.endsWith(".xcworkspace") && entries.includes(path.join(folder, "Package.swift"))) {
+    return folder;
+  }
+  return (
+    nested ?? (yield* new ExternalLauncherProjectNotFoundError({ editor: "xcode", target: folder }))
+  );
+});
+
 const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   input: LaunchEditorInput,
 ): Effect.fn.Return<
@@ -588,11 +637,15 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     }
     const { command, baseArgs } = resolved.value;
     const isDirectory =
-      editorDef.launchStyle === "goto" &&
+      (editorDef.launchStyle === "goto" || editorDef.id === "xcode") &&
       (yield* (yield* FileSystem.FileSystem).stat(target).pipe(
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),
       ));
+    if (isDirectory && editorDef.id === "xcode") {
+      const project = yield* resolveXcodeFolder(target);
+      return { editor: editorDef.id, target: project, command, args: [...baseArgs, project] };
+    }
     return {
       editor: editorDef.id,
       target: input.cwd,

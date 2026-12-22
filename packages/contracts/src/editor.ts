@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const EditorLaunchStyle = Schema.Literals(["direct-path", "goto", "line-column"]);
+export const EditorLaunchStyle = Schema.Literals(["direct-path", "goto", "line", "line-column"]);
 export type EditorLaunchStyle = typeof EditorLaunchStyle.Type;
 
 type EditorDefinition = {
@@ -145,6 +145,7 @@ export const EDITORS = [
     launchStyle: "line-column",
     jetbrainsProductCode: "WS",
   },
+  { id: "xcode", label: "Xcode", commands: ["xed"], launchStyle: "line" },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
@@ -320,6 +321,20 @@ export class ExternalLauncherRevealTargetMissingError extends Schema.TaggedError
   }
 }
 
+export class ExternalLauncherProjectNotFoundError extends Schema.TaggedError<ExternalLauncherProjectNotFoundError>()(
+  "ExternalLauncherProjectNotFoundError",
+  {
+    editor: EditorId,
+    target: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    if (this.cause !== undefined) return `Cannot read ${this.target} to find its Xcode project`;
+    return `No Xcode workspace, project or Swift package found in ${this.target}. If the project is generated, generate it first`;
+  }
+}
+
 export class ExternalLauncherNoDesktopSessionError extends Schema.TaggedError<ExternalLauncherNoDesktopSessionError>()(
   "ExternalLauncherNoDesktopSessionError",
   {
@@ -373,6 +388,7 @@ export const OpenInEditorError = Schema.Union([
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherUnsupportedTargetError,
   ExternalLauncherRevealTargetMissingError,
+  ExternalLauncherProjectNotFoundError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherEditorSpawnError,
 ]);

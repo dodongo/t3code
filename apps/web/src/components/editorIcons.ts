@@ -14,6 +14,7 @@ import {
   VisualStudioCode,
   VisualStudioCodeInsiders,
   VSCodium,
+  XcodeIcon,
   Zed,
 } from "./Icons";
 import {
@@ -73,6 +74,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: Zed,
       value: "zed",
+      kind: "brand",
+    },
+    {
+      Icon: XcodeIcon,
+      value: "xcode",
       kind: "brand",
     },
     {

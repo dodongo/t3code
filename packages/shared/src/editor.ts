@@ -40,7 +40,7 @@ const isVersionedBundle = (entry: string, name: string) => {
 // OpenZFS's event daemon is also named zed, and the Cursor Agent CLI installs a cursor script
 // that fails without an IDE behind it; both reject `--version` instead of starting.
 const isEditorCommand = Effect.fn("editor.isEditorCommand")(
-  function* (command: string, isZed: boolean) {
+  function* (command: string, editor: "cursor" | "xcode" | "zed") {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
       ChildProcess.make(command, ["--version"], {
@@ -53,12 +53,17 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
       [handle.stdout.pipe(Stream.decodeText(), Stream.runHead), handle.exitCode],
       { concurrency: "unbounded" },
     );
-    return exitCode === 0 && (!isZed || Option.getOrElse(stdout, () => "").startsWith("Zed"));
+    return (
+      exitCode === 0 && (editor !== "zed" || Option.getOrElse(stdout, () => "").startsWith("Zed"))
+    );
   },
   Effect.scoped,
   // A slow first start after an update must not hide a working Cursor.
-  (probe, _command, isZed) =>
-    Effect.timeoutOrElse(probe, { duration: "2 seconds", orElse: () => Effect.succeed(!isZed) }),
+  (probe, _command, editor) =>
+    Effect.timeoutOrElse(probe, {
+      duration: "2 seconds",
+      orElse: () => Effect.succeed(editor === "cursor"),
+    }),
   Effect.catchCause(() => Effect.succeed(false)),
 );
 
@@ -98,6 +103,14 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   if (editor.commands === null) return Option.none();
   const baseArgs = "baseArgs" in editor ? editor.baseArgs : [];
   const platform = yield* HostProcess.Platform;
+  if (editor.id === "xcode") {
+    // Linux Mint's text editor is also named xed, and macOS ships an xed stub that fails without Xcode.
+    if (platform !== "darwin") return Option.none();
+    const resolved = yield* resolveCommandPath(editor.commands[0], { env });
+    return resolved !== null && (yield* isEditorCommand(resolved, "xcode"))
+      ? Option.some({ command: resolved, baseArgs })
+      : Option.none();
+  }
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
@@ -279,7 +292,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       const accepted =
         !probed ||
         (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||
-        (yield* isEditorCommand(resolved, probeZed));
+        (yield* isEditorCommand(resolved, probeZed ? "zed" : "cursor"));
       if (!accepted) {
         rejected.add(resolved);
         continue;
