@@ -61,6 +61,10 @@ describe("decodePromptSuggestion", () => {
   it("unwraps one line or an explicit abstention", () => {
     assert.equal(decodePromptSuggestion('{"suggestion":"  Can we ship?  "}'), "Can we ship?");
     assert.isNull(decodePromptSuggestion('{"suggestion":null}'));
+    for (const fence of ["```json", "```"]) {
+      const fenced = `${fence}\n{"suggestion":"Can we ship?"}\n\`\`\`\n`;
+      assert.equal(decodePromptSuggestion(fenced), "Can we ship?");
+    }
     const limit = "🚢".repeat(240);
     assert.equal(decodePromptSuggestion(JSON.stringify({ suggestion: limit })), limit);
     assert.isUndefined(decodePromptSuggestion(JSON.stringify({ suggestion: limit + "a" })));
@@ -71,6 +75,7 @@ describe("decodePromptSuggestion", () => {
       null,
       "null",
       "Add tests",
+      'Sure:\n```json\n{"suggestion":"Run the tests"}\n```',
       "{}",
       '{"suggestion":42}',
       '{"suggestion":"Run the tests","explanation":"The build passed"}',

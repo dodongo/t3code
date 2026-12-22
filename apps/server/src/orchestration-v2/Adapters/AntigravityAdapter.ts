@@ -123,7 +123,7 @@ export interface AntigravityAdapterOptions {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
-  readonly samplePrompt?: Parameters<typeof makeAcpAdapter>[0]["samplePrompt"];
+  readonly makePromptSampler?: Parameters<typeof makeAcpAdapter>[0]["makePromptSampler"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -586,7 +586,9 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
-    ...(options.samplePrompt === undefined ? {} : { samplePrompt: options.samplePrompt }),
+    ...(options.makePromptSampler === undefined
+      ? {}
+      : { makePromptSampler: options.makePromptSampler }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.continuationRequests === undefined
       ? {}

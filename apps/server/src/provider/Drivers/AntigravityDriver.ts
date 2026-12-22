@@ -63,6 +63,7 @@ import {
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 } from "../acp/AntigravityConfig.ts";
+import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
 import { antigravityProfileDefaultModel } from "../../fork/orchestration/AntigravityProfileDefault.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
@@ -1341,36 +1342,42 @@ export const AntigravityDriver: ProviderDriver<
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
       ),
     );
-    const sample = configuredStack
-      ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.sampleAntigravityPrompt
+    const makeSampler = configuredStack
+      ? Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.makeAntigravityPromptSampler
       : undefined;
-    const samplePrompt: AntigravityAdapterOptions["samplePrompt"] =
-      sample &&
-      Effect.fn("AntigravityDriver.samplePrompt")(function* (
-        { modelSelection: { model } },
-        request,
-        config,
-      ) {
-        const liveModel = config.find((option) => option.id === "model");
-        const selected =
-          liveModel?.type === "select"
-            ? liveModel.currentValue
-            : model === ANTIGRAVITY_DEFAULT_MODEL
-              ? yield* defaultModel
-              : model;
-        if (!selected) return null;
-        const executable = yield* acquireExecutable;
-        return yield* sample({
-          binaryPath: executable.executablePath,
-          environment: processEnvironment,
-          model: selected,
-          effort: antigravityThinkingConfig(config)?.currentValue,
+    const makePromptSampler: AntigravityAdapterOptions["makePromptSampler"] = makeSampler?.pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.map((sample) =>
+        Effect.fn("AntigravityDriver.samplePrompt")(function* (
+          { threadId, modelSelection: { model } },
           request,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
-      }, Effect.scoped);
+          config,
+        ) {
+          const liveModel = config.find((option) => option.id === "model");
+          const selected =
+            liveModel?.type === "select"
+              ? liveModel.currentValue
+              : model === ANTIGRAVITY_DEFAULT_MODEL
+                ? yield* defaultModel
+                : model;
+          if (!selected) return null;
+          const executable = yield* acquireExecutable;
+          const thinking = antigravityThinkingConfig(config);
+          return yield* sample({
+            threadId,
+            binaryPath: executable.executablePath,
+            environment: processEnvironment,
+            model: selected,
+            effort: flattenSelectChoices(thinking?.options ?? []).some(
+              ({ value }) => value === "low",
+            )
+              ? "low"
+              : thinking?.currentValue,
+            request,
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        }, Effect.scoped),
+      ),
+    );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER,
@@ -1423,7 +1430,7 @@ export const AntigravityDriver: ProviderDriver<
               : Effect.void;
           },
           continuationRequests,
-          samplePrompt,
+          ...(makePromptSampler && { makePromptSampler }),
           nativeLogging: (threadId) =>
             makeNativeLogger({
               nativeEventLogger: loggers.native,

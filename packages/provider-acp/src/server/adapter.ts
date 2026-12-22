@@ -1100,11 +1100,16 @@ export interface AcpAdapterOptions {
     readonly shellCommands?: boolean;
   };
   readonly nativeLogging?: (threadId: ThreadId) => AcpAdapterNativeLogging;
-  readonly samplePrompt?: (
-    turn: Pick<ProviderAdapter.ProviderAdapterTurnInput, "runId" | "modelSelection">,
-    request: ProviderAdapter.PromptSuggestionRequest,
-    config: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-  ) => Effect.Effect<string | null, { readonly _tag: string }>;
+  /** Runs once per session, whose scope owns whatever the sampler keeps between turns. */
+  readonly makePromptSampler?: Effect.Effect<
+    (
+      turn: Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "modelSelection">,
+      request: ProviderAdapter.PromptSuggestionRequest,
+      config: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+    ) => Effect.Effect<string | null, { readonly _tag: string }>,
+    never,
+    Scope.Scope
+  >;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -3113,7 +3118,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
-        const promptSuggestionsEnabled = options.samplePrompt
+        const promptSuggestionsEnabled = options.makePromptSampler
           ? Effect.succeed(false)
           : (input.promptSuggestions ?? Effect.succeed(false));
         // Agents read client capabilities once at initialize, so the setting reaches new sessions.
@@ -13908,7 +13913,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return false;
         });
-        const sample = options.samplePrompt;
+        const sample = options.makePromptSampler ? yield* options.makePromptSampler : undefined;
         const sessionRuntime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           ...(sample
             ? {

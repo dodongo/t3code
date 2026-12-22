@@ -25,7 +25,8 @@ Return only JSON matching this schema: ${JSON.stringify(toJsonSchemaObject(Predi
 
 /** Null means an explicit abstention, undefined means an invalid model response. */
 export function decodePromptSuggestion(raw: string | null): string | null | undefined {
-  const decoded = decodePrediction(raw ?? "", { onExcessProperty: "error" });
+  const json = (raw ?? "").trim().replace(/^```(?:json)?\n([^]*)\n```$/, "$1");
+  const decoded = decodePrediction(json, { onExcessProperty: "error" });
   if (Option.isNone(decoded)) return undefined;
   const text = decoded.value.suggestion?.trim();
   if (text === undefined) return null;

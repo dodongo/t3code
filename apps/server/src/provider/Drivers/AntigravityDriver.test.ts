@@ -1,6 +1,6 @@
 import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import { ForkHooks } from "../../fork/ForkHooks.ts";
-import { sampleAntigravityPrompt } from "../../fork/antigravity/promptSuggestion.ts";
+import { makeAntigravityPromptSampler } from "../../fork/antigravity/promptSuggestion.ts";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -238,7 +238,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(stackWrapper
           ? [
               "export GEMINI_API_KEY=fixture",
-              `if [ "$1" = "--t3-prompt-suggestion" ]; then cat > ${shellQuote(requestLog)}; echo '{"suggestion":"Run the tests"}'; exit 0; fi`,
+              `if [ "$1" = "--t3-prompt-suggestion" ]; then cat > ${shellQuote(requestLog)}; [ ! -e fail ] || exit 1; echo '{"response":"{\\"suggestion\\":\\"Run the tests\\"}","conversation_id":"conversation-1"}'; exit 0; fi`,
             ]
           : []),
         usageStdout === undefined
@@ -667,12 +667,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "runs Agy Stack prediction in a disposable directory with the selected model",
+    "resumes one private Agy conversation per thread for low-effort predictions with the selected model",
     () =>
       Effect.gen(function* () {
         const hooks = {
           ...(yield* ForkHooks.pipe(Effect.provide(ForkHooks.noop))),
-          sampleAntigravityPrompt,
+          makeAntigravityPromptSampler,
         };
         const h = yield* makeHarness({
           config: { binaryPath: "/bin/agy-agent-stack" },
@@ -717,26 +717,75 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           history: ["Visible conversation", JSON.stringify(messages)],
           instruction: PROMPT_SUGGESTION_INSTRUCTION,
         };
-        yield* sample!({ runId: turn.runId, modelSelection }, request);
+        yield* sample!({ threadId, runId: turn.runId, modelSelection }, request);
         expect(
           h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")?.args,
-        ).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "high"]);
+        ).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "low"]);
         yield* session.startTurn(turn);
         yield* session.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runDrain,
         );
-        expect(yield* sample!(turn, request)).toBe("Run the tests");
+        const longer = (count: number) => ({
+          ...request,
+          history: [...request.history, ...Array.from({ length: count }, (_, i) => `run ${i}`)],
+        });
+        expect(yield* sample!(turn, longer(1))).toBe("Run the tests");
         const invocation = h.launches.findLast(
           (launch) => launch.args[0] === "--t3-prompt-suggestion",
         );
-        expect(invocation?.args).toEqual(["--t3-prompt-suggestion", "gemini-test-low", "xhigh"]);
+        expect(invocation?.args).toEqual([
+          "--t3-prompt-suggestion",
+          "gemini-test-low",
+          "low",
+          "conversation-1",
+        ]);
         expect(invocation?.cwd).toContain("t3-agy-prediction-");
-        const stdin = yield* h.fs.readFileString(h.requestLog);
-        expect(stdin).toContain(JSON.stringify(messages));
-        expect(stdin.endsWith(PROMPT_SUGGESTION_INSTRUCTION)).toBe(true);
+        const stdin = () => h.fs.readFileString(h.requestLog);
+        expect(yield* stdin()).toBe(`New visible runs:\nrun 0\n${PROMPT_SUGGESTION_INSTRUCTION}`);
         expect(yield* invocation!.handle.isRunning).toBe(false);
-        expect(yield* h.fs.exists(invocation!.cwd!)).toBe(false);
+        const cwd = invocation!.cwd!;
+        const last = () =>
+          h.launches.findLast((launch) => launch.args[0] === "--t3-prompt-suggestion")!;
+
+        yield* h.fs.writeFileString(`${cwd}/fail`, "");
+        expect(yield* Effect.exit(sample!(turn, longer(2)))).toMatchObject({ _tag: "Failure" });
+        expect(last().cwd).toBe(cwd);
+        expect(yield* h.fs.exists(cwd)).toBe(false);
+
+        yield* sample!(turn, longer(3));
+        const fresh = last();
+        expect(fresh.cwd).not.toBe(cwd);
+        expect(fresh.args).toHaveLength(3);
+        expect(yield* stdin()).toBe(
+          [...longer(3).history, PROMPT_SUGGESTION_INSTRUCTION].join("\n"),
+        );
+
+        const restarted = {
+          ...request,
+          history: ["Visible conversation", "a", "b", "c", "d", "e"],
+        };
+        yield* sample!(turn, restarted);
+        expect(last().args).toHaveLength(3);
+        expect(yield* h.fs.exists(fresh.cwd!)).toBe(false);
+
+        yield* sample!({ ...turn, threadId: ThreadId.make("prediction-other") }, restarted);
+        expect(last().args).toHaveLength(3);
+        yield* sample!(turn, { ...restarted, history: [...restarted.history, "f"] });
+        expect(last().args).toHaveLength(4);
+
+        yield* session.startTurn({
+          ...turn,
+          runId: RunId.make("run-prediction-high"),
+          attemptId: RunAttemptId.make("attempt-prediction-high"),
+          modelSelection: { ...modelSelection, model: "gemini-test-high" },
+        });
+        yield* session.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+        yield* sample!(turn, { ...restarted, history: [...restarted.history, "f", "g"] });
+        expect(last().args.slice(1)).toEqual(["gemini-test-high", "low"]);
         const bare = yield* makeHarness().pipe(Effect.provideService(ForkHooks, hooks));
         expect((yield* open(bare.instance)).samplePrompt).toBeUndefined();
       }),

@@ -911,7 +911,7 @@ export interface PromptSuggestionRequest {
 export interface ProviderAdapterSessionRuntime {
   /** Isolated predictions using only bounded visible conversation text. */
   readonly samplePrompt?: (
-    turn: Pick<ProviderAdapterTurnInput, "runId" | "modelSelection">,
+    turn: Pick<ProviderAdapterTurnInput, "threadId" | "runId" | "modelSelection">,
     request: PromptSuggestionRequest,
   ) => Effect.Effect<string | null, { readonly _tag: string }>;
   /** Called only after a completed root run has committed its messages. */
