@@ -8,6 +8,7 @@ export const DEFAULT_REVIEW_APPROVE_SCORE = 4;
 export const evidenceProfile = "ft-reviewer";
 export const terra = "gpt-6.1-terra";
 export const bedrockTerra = `amazon-bedrock/us.openai.${terra}`;
+export const finalOpus = "claude-opus-5-6";
 export const isEvidenceModel = (
   selection: ModelSelection | undefined,
   preference?: number | null,
@@ -20,6 +21,15 @@ export const isEvidenceModel = (
       (preference == null || preference === 0) &&
       model === terra &&
       effort?.id === "reasoningEffort" &&
+      effort.value === "high"
+    );
+  }
+  if (instanceId === "claudeAgent") {
+    return (
+      preference != null &&
+      preference > 0 &&
+      model === finalOpus &&
+      effort?.id === "effort" &&
       effort.value === "high"
     );
   }

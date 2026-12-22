@@ -83,7 +83,7 @@ import {
 } from "../../mcp/OrchestratorMcpService.test-support.ts";
 
 describe("OrchestratorMcpService delegation profiles and workspaces", () => {
-  const opusRoute = { model: "anthropic:claude-opus-5-5", options: { thinking: "high" } } as const;
+  const opusRoute = { model: "anthropic:claude-opus-5-6", options: { thinking: "high" } } as const;
   const stackTerra = {
     model: "openai:openai-codex/gpt-6.1-terra",
     providerInstanceId: ProviderInstanceId.make("codex-stack"),
@@ -178,7 +178,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             instanceId: claude,
             driver: ProviderDriverKind.make("claudeAgent"),
           }),
-          models: [...models("claude-test", "effort"), ...models("claude-opus-5-5", "effort")],
+          models: [...models("claude-test", "effort"), ...models("claude-opus-5-6", "effort")],
         },
         {
           ...providerSnapshot({ instanceId: agy, driver: ProviderDriverKind.make("antigravity") }),
@@ -797,7 +797,6 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         assert.equal(override.code, "invalid_request");
         for (const route of [
           { ...worker, ...opusRoute, fallbacks: [] },
-          { ...ft, fallbacks: [opusRoute] },
           { ...ft, fallbacks: [stackTerra, opusRoute] },
           {
             ...worker,
@@ -807,7 +806,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           },
           { ...ft, fallbacks: [{ ...bedrockTerra, options: { thinking: "max" } }] },
           { ...ft, options: { thinking: "max" } },
-          { ...ft, fallbacks: [bedrockTerra, opusRoute] },
+          { ...ft, fallbacks: [{ ...opusRoute, options: { thinking: "low" } }] },
+          { ...ft, fallbacks: [opusRoute, bedrockTerra] },
           { ...ft, fallbacks: [bedrockTerra, opusRoute, stackTerra] },
         ] as const) {
           yield* configure(route);
@@ -823,13 +823,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 ...worker,
                 model: "openai:missing",
                 fallbacks: [opusRoute],
-                excludedModels: ["claude-opus-5-5"],
+                excludedModels: ["claude-opus-5-6"],
               },
             },
           },
         });
         const exhausted = yield* start({}).pipe(Effect.flip);
-        assert.include(exhausted.message, "excludes claude-opus-5-5");
+        assert.include(exhausted.message, "excludes claude-opus-5-6");
       }).pipe(Effect.provide(serviceLayer));
     }),
   );
@@ -1131,7 +1131,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                   ...(trial?.profileName
                     ? ["amazon-bedrock/us.openai.gpt-6.1-terra", "gpt-6.1-terra"]
                     : []),
-                  "claude-opus-5-5",
+                  "claude-opus-5-6",
                 ].map((slug) => ({
                   slug,
                   name: slug,
@@ -1273,7 +1273,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     checkout: "shared",
     deniedSkills: [],
     timeLimitMinutes: 1,
-    fixedTimeLimitMinutesByModel: { "claude-opus-5-5": 3 },
+    fixedTimeLimitMinutesByModel: { "claude-opus-5-6": 3 },
     fallbacks: [codexRoute, bedrockRoute, opusRoute],
   } as const;
   const trialFixture = (trial: NonNullable<Parameters<typeof makeDelegationFixture>[1]>) =>
@@ -1319,7 +1319,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       const parent = yield* orchestration.getThreadProjection(scope.thread.threadId);
       assert.deepEqual(
         opened.map(({ model }) => model),
-        ["openai-codex/gpt-6.2-sol", "amazon-bedrock/gpt-6.1-sol", "claude-opus-5-5"],
+        ["openai-codex/gpt-6.2-sol", "amazon-bedrock/gpt-6.1-sol", "claude-opus-5-6"],
       );
       assert.deepEqual(prepared, opened);
       assert.equal(prompted[0]?.modelSelection.instanceId, "claudeAgent");
@@ -1419,7 +1419,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     Effect.gen(function* () {
       const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
         profileName: "ft-reviewer",
-        profile: { ...ftProfile, fallbacks: [bedrockTerra, opusRoute] },
+        profile: { ...ftProfile, fallbacks: [opusRoute, bedrockTerra] },
         refuse: () => undefined,
       });
       const task = yield* service.delegateTask(scope, { ...startRequest, profile: "ft-reviewer" });
@@ -1428,6 +1428,37 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       assert.lengthOf(opened, 1);
       assert.lengthOf(prompted, 1);
       assert.isNull(child.runs[0]?.profileLaunch ?? null);
+    }),
+  );
+
+  it.effect.each([
+    { fallbacks: [bedrockTerra, opusRoute], tried: ["codex-stack", "pi", "claudeAgent"] },
+    { fallbacks: [opusRoute], tried: ["codex-stack", "claudeAgent"] },
+  ] as const)("delegateTask: ends FT with Opus High after $tried", ({ fallbacks, tried }) =>
+    Effect.gen(function* () {
+      const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+        profileName: "ft-reviewer",
+        profile: { ...ftProfile, fallbacks },
+        refuse: ({ instanceId }) => (instanceId === "claudeAgent" ? undefined : "selection"),
+      });
+      const task = yield* service.delegateTask(scope, { ...startRequest, profile: "ft-reviewer" });
+      yield* worker.drain();
+      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+      assert.deepEqual(
+        opened.map(({ instanceId }) => String(instanceId)),
+        [...tried],
+      );
+      assert.deepEqual(
+        prompted.map(({ modelSelection }) => modelSelection),
+        [
+          {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-6",
+            options: [{ id: "effort", value: "high" }],
+          },
+        ],
+      );
+      assert.equal(child.runs[0]?.profileLaunch?.preference, tried.length - 1);
     }),
   );
 

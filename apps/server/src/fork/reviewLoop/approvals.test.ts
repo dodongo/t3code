@@ -331,7 +331,7 @@ it.effect(
       ]);
       const opus = {
         instanceId: "claudeAgent",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         options: [{ id: "effort", value: "high" }],
       };
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: opus.model })} WHERE provider_turn_id='turn'`;
@@ -346,8 +346,14 @@ it.effect(
         yield* fallback(invalid, 2);
         expect(yield* check()).toMatchObject(noProof);
       }
-      yield* fallback(opus, 2);
+      yield* fallback(opus, 0);
       expect(yield* check()).toMatchObject(noProof);
+      for (const preference of [1, 2]) {
+        yield* fallback(opus, preference);
+        expect(yield* check()).toMatchObject([
+          { result: { approvedHeads: [head], approvedRecording: digest } },
+        ]);
+      }
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
       expect(yield* check()).toMatchObject(noProof);
       const settings = yield* ServerSettingsService;

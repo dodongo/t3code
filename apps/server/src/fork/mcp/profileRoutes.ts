@@ -27,7 +27,13 @@ import {
 } from "../../mcp/delegationProfiles.ts";
 import type { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { requireSkillDenyListSupport } from "../../orchestration-v2/RuntimePolicy.ts";
-import { bedrockTerra, evidenceProfile, isEvidenceModel, terra } from "../reviewLoop/hooks.ts";
+import {
+  bedrockTerra,
+  evidenceProfile,
+  finalOpus,
+  isEvidenceModel,
+  terra,
+} from "../reviewLoop/hooks.ts";
 import type { ForkHooks } from "../ForkHooks.ts";
 import { codexStackRoleEnvironment } from "../codexStack.ts";
 import { providerConstraints, type makeWorkspaceModels } from "./workspaceModels.ts";
@@ -181,24 +187,29 @@ export function makeProfileRoutes(
       target?.driverKind !== undefined;
     const last = profile.fallbacks?.at(-1) ?? profile;
     const endsWithOpus =
-      last.model === "anthropic:claude-opus-5-5" && last.options?.thinking === "high";
+      last.model === `anthropic:${finalOpus}` && last.options?.thinking === "high";
     const useMain = !evidence && !endsWithOpus;
-    const bedrock = profile.fallbacks?.[0];
-    const terraBackup =
+    const backups = profile.fallbacks ?? [];
+    const terraBackups = endsWithOpus ? backups.slice(0, -1) : backups;
+    const evidenceBackups =
       !pinned &&
       input.inherited === undefined &&
       profile.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
       profile.model === `openai:openai-codex/${terra}` &&
       profile.options?.thinking === "high" &&
-      profile.fallbacks?.length === 1 &&
-      bedrock?.model === `openai:${bedrockTerra}` &&
-      (bedrock.providerInstanceId ?? settings.delegation.providerByVendor.openai) === "pi" &&
-      bedrock.options?.thinking === "high";
+      backups.length > 0 &&
+      terraBackups.length <= 1 &&
+      terraBackups.every(
+        (backup) =>
+          backup.model === `openai:${bedrockTerra}` &&
+          (backup.providerInstanceId ?? settings.delegation.providerByVendor.openai) === "pi" &&
+          backup.options?.thinking === "high",
+      );
     const attempts = [primary];
     const evidenceRequirement =
-      "Functional review requires GPT-6.1 Terra High on Codex Stack, then Bedrock.";
-    if (!pinned && (!evidence || terraBackup)) {
-      for (const candidate of profile.fallbacks ?? []) {
+      "Functional review requires GPT-6.1 Terra High on Codex Stack, with Bedrock Terra High and/or Opus 5.6 High as fallbacks, in that order.";
+    if (!pinned && (!evidence || evidenceBackups)) {
+      for (const candidate of backups) {
         attempts.push(resolveProfile({ ...context, profile: candidate }));
       }
       if (parent !== undefined && useMain) {
@@ -351,7 +362,7 @@ export function makeProfileRoutes(
       first ??= error;
       if (!reasons.includes(error.message)) reasons.push(error.message);
     }
-    if (evidence && !terraBackup && !reasons.includes(evidenceRequirement))
+    if (evidence && !evidenceBackups && !reasons.includes(evidenceRequirement))
       reasons.push(evidenceRequirement);
     return yield* failure(first?.code ?? "provider_unavailable", reasons.join(" "));
   });

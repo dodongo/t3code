@@ -26,10 +26,10 @@ it("fixes only the selected model's deadline, leaving fallback deadlines adjusta
     deniedSkills: [],
     model: "google:gemini-4-neon",
     fixedTimeLimitMinutesByModel: { "gemini-4-neon": 15 },
-    timeLimitMinutesByModel: { "claude-opus-5-5": 2 },
+    timeLimitMinutesByModel: { "claude-opus-5-6": 2 },
   } as const;
   const primary = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-4-neon" };
-  const fallback = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+  const fallback = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-6" };
   expect(taskTimeLimitSeconds(profile, primary, 30)).toBe(900);
   expect(taskTimeLimitSeconds(profile, primary)).toBe(900);
   expect(taskTimeLimitSeconds(profile, fallback, 30)).toBe(30);
