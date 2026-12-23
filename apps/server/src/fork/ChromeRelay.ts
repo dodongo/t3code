@@ -7,8 +7,8 @@ export async function openChromeRelay(
   stream: NodeNet.Socket,
   targetId: string,
   token: string,
-  onWindowOpen?: () => void,
-  onPopup?: (target: string) => void,
+  onWindowOpen: () => void,
+  onPopup: (target: string) => void,
 ): Promise<{
   endpoint: string;
   close: () => Promise<void>;
@@ -35,18 +35,24 @@ export async function openChromeRelay(
   const disconnected = Promise.withResolvers<void>();
   const close = (explicit = true) => {
     disconnected.resolve();
-    closing ??= new Promise<void>((resolve) => {
-      stream.off("data", onData);
-      stream.off("end", onLoss);
-      stream.off("close", onLoss);
-      stream.off("error", onLoss);
-      for (const { reject } of pending.values()) reject(new Error("Chrome relay closed"));
-      pending.clear();
-      client?.terminate();
-      if (explicit && !stream.destroyed) stream.write('{"close":true}\n');
-      stream.end();
-      server.close(() => resolve());
+    if (closing) return closing;
+    const finished = Promise.withResolvers<void>();
+    closing = finished.promise;
+    const drained = new Promise<void>((resolve) => {
+      if (stream.closed) return resolve();
+      stream.setTimeout(3000, () => stream.destroy());
+      stream.once("close", () => resolve());
     });
+    stream.off("data", onData);
+    stream.off("end", onLoss);
+    stream.off("close", onLoss);
+    stream.off("error", onLoss);
+    for (const { reject } of pending.values()) reject(new Error("Chrome relay closed"));
+    pending.clear();
+    client?.terminate();
+    if (explicit && !stream.destroyed) stream.write('{"close":true}\n');
+    stream.end();
+    server.close(() => finished.resolve(drained));
     return closing;
   };
   const onLoss = () => {
@@ -83,14 +89,14 @@ export async function openChromeRelay(
       if (!message || typeof message !== "object" || message.sessionId !== undefined)
         return onLoss();
       if (Array.isArray(message.popups)) {
-        for (const id of message.popups) if (typeof id === "string") onPopup?.(id);
+        for (const id of message.popups) if (typeof id === "string") onPopup(id);
       } else if (typeof message.id === "number") {
         const response = pending.get(message.id);
         pending.delete(message.id);
         if (typeof message.error === "string") response?.reject(new Error(message.error));
         else response?.resolve(message.result ?? {});
       } else if (typeof message.method === "string" && !message.method.startsWith("Target.")) {
-        if (message.method === "Page.windowOpen") onWindowOpen?.();
+        if (message.method === "Page.windowOpen") onWindowOpen();
         relay?.event(message.method, message.params, undefined);
       }
     }

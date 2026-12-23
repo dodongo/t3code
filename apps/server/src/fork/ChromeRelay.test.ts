@@ -71,8 +71,9 @@ it.each([true, false])(
       expect(events).toEqual(["window", "child"]);
       if (explicit) {
         const data = NodeEvents.EventEmitter.once(peer, "data");
-        await relay.close();
+        const closing = relay.close().then(() => stream.destroyed);
         expect(JSON.parse((await data)[0].toString())).toEqual({ close: true });
+        expect(await closing).toBe(true);
       } else {
         peer.write('{"method":"Page.loadEventFired","sessionId":"other"}\n');
       }

@@ -35,10 +35,13 @@ export const chromeHelper = Effect.gen(function* () {
     return helper;
 }).pipe(Effect.orElseSucceed(() => undefined));
 
+class StaleConnection extends Schema.TaggedError<StaleConnection>()("StaleConnection", {}) {}
+const isStaleConnection = Schema.is(StaleConnection);
+
 const attempt = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({
     try: run,
-    catch: (cause) => new ChromePreviewError({ cause }),
+    catch: (cause) => (isStaleConnection(cause) ? cause : new ChromePreviewError({ cause })),
   });
 
 export const makeChromePreview = Effect.fn("makeChromePreview")(function* (command: string) {
@@ -102,12 +105,8 @@ export const makeChromePreview = Effect.fn("makeChromePreview")(function* (comma
     );
   });
   return (target: string | undefined, onPopup: (id: string) => void) =>
-    openChromePreview(target, onPopup).pipe(
-      Effect.retry({ times: 1, while: Schema.is(StaleConnection) }),
-    );
+    openChromePreview(target, onPopup).pipe(Effect.retry({ times: 1, while: isStaleConnection }));
 });
-
-class StaleConnection extends Schema.TaggedError<StaleConnection>()("StaleConnection", {}) {}
 
 async function connect(command: string, path: string, session: string) {
   const [{ Client }, { StdioClientTransport }, { openChromeRelay }] = await Promise.all([
@@ -125,6 +124,12 @@ async function connect(command: string, path: string, session: string) {
       const refusal = data?.refusal;
       const code =
         refusal && typeof refusal === "object" && "code" in refusal ? refusal.code : undefined;
+      if (
+        name === "get_browser_state" &&
+        "refresh_target_id" in args &&
+        (code === "browser_binding_stale" || code === "browser_wrong_target_refused")
+      )
+        throw new StaleConnection();
       throw new Error(
         `Chrome preview failed: ${name}${typeof code === "string" ? ": " + code : ""}`,
       );
@@ -195,8 +200,10 @@ async function connect(command: string, path: string, session: string) {
     }
     const { target_id, tabs, binding_quality } = await call("get_browser_state", window);
     const anchor = Array.isArray(tabs) && (tabs.find((t) => t.active) ?? tabs[0]);
-    if (binding_quality !== "exact" || typeof target_id !== "string" || !anchor?.tab_id)
+    if (binding_quality !== "exact" || typeof target_id !== "string" || !anchor?.tab_id) {
+      if (window.refresh_target_id) throw new StaleConnection();
       throw new Error("Chrome window not identified");
+    }
     window.refresh_target_id = target_id;
     const listener = NodeNet.createServer();
     let stream: NodeNet.Socket | undefined;
