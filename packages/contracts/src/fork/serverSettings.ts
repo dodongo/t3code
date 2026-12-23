@@ -161,7 +161,7 @@ const UsageBudgetCommand = Schema.Array(TrimmedNonEmptyString);
 
 const ProviderPinCommand = Schema.Array(TrimmedNonEmptyString).annotate({
   description:
-    "Command that installs automatic provider updates instead of T3 Code. It receives the provider driver and the exact version as its last two arguments.",
+    "Command that installs provider updates instead of T3 Code, both automatic ones and those started from the Update button. It receives the provider driver and the exact version as its last two arguments.",
 });
 
 const AgentConfigRevision = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({

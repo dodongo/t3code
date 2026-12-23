@@ -208,7 +208,7 @@ interface CodexStackOptions {
 }
 
 export const resolveCodexStackProfile = (
-  path: Pick<Path.Path, "join" | "dirname">,
+  path: Pick<Path.Path, "join" | "dirname" | "isAbsolute">,
   { instanceId, settings, environment }: CodexStackOptions,
 ) => {
   const home = environment.HOME;
@@ -222,7 +222,7 @@ export const resolveCodexStackProfile = (
     settings.setupMode === "managed" ||
     settings.shadowHomePath.trim() ||
     settings.homePath !== stackHome ||
-    settings.binaryPath !== path.join(home, ".codex/packages/standalone/current/bin/codex")
+    !path.isAbsolute(settings.binaryPath)
   ) {
     return undefined;
   }

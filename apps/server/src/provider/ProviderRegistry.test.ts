@@ -3137,6 +3137,38 @@ it.layer(
       }),
     );
 
+    it.effect("offers a manual-only update once a pin command is set", () =>
+      Effect.gen(function* () {
+        const behind = codexUpdateSnapshot("behind_latest");
+        const snapshot = yield* Ref.make<ServerProvider>({
+          ...behind,
+          versionAdvisory: { ...behind.versionAdvisory, canUpdate: false },
+        });
+        const runtimeServices = yield* buildRegistryOverSnapshot(snapshot);
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const settings = yield* ServerSettingsModule.ServerSettingsService;
+          const refresh = Effect.map(
+            registry.refresh(ProviderDriverKind.make("codex")),
+            ([provider]) => provider?.versionAdvisory,
+          );
+          expect(yield* refresh).toMatchObject({ canUpdate: false, updateCommand: null });
+          yield* settings.updateSettings({ providerPinCommand: ["pin"] });
+          expect(yield* refresh).toMatchObject({
+            canUpdate: true,
+            updateCommand: "pin codex 2.0.0",
+          });
+        }).pipe(
+          Effect.provide(runtimeServices),
+          Effect.ensuring(
+            Effect.flatMap(ServerSettingsModule.ServerSettingsService, (settings) =>
+              settings.updateSettings({ providerPinCommand: [] }),
+            ).pipe(Effect.orDie),
+          ),
+        );
+      }),
+    );
+
     describe("update results across refreshes", () => {
       const instanceId = ProviderInstanceId.make("codex");
 

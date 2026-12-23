@@ -270,6 +270,7 @@ const makeTestRunner = (
   },
   latestVersions: Layer.Layer<ProviderLatestVersions.ProviderLatestVersions> = ProviderLatestVersions.layer,
   fileSystem: Layer.Layer<FileSystem.FileSystem> = NodeFileSystem.layer,
+  providerPinCommand: ReadonlyArray<string> = [],
 ) => {
   const readManifest = Effect.sync(() => (typeof manifest === "function" ? manifest() : manifest));
   return Layer.build(
@@ -286,6 +287,7 @@ const makeTestRunner = (
           }),
           latestVersions,
           fileSystem,
+          Settings.ServerSettingsService.layerTest({ providerPinCommand }),
           // Layers memoize by reference, so a test that provides the gate shares it.
           ProviderInstallationGate.layer,
         ),
@@ -338,6 +340,90 @@ describe("providerMaintenanceRunner", () => {
           layerMockSpawner((command, args) => {
             calls.push({ command, args });
             return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("updates through the pin command with the release it last verified", () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    let latest = "1.0.0";
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(baseProvider, {
+        installedVersionAfterUpdate: "1.0.1",
+      });
+      const updater = yield* makeTestRunner(
+        {
+          ...registry,
+          refreshInstance: () =>
+            Effect.suspend(() => {
+              latest = "1.0.1";
+              return registry.getProviders;
+            }),
+        },
+        undefined,
+        undefined,
+        undefined,
+        ["pin", "--land"],
+      );
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.deepStrictEqual(calls, [["pin", "--land", "codex", "1.0.1"]]);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() =>
+                HttpClientResponse.fromWeb(request, Response.json({ version: latest })),
+              ),
+            ),
+          ),
+          layerMockSpawner((command, args) => {
+            calls.push([command, ...args]);
+            return {};
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("never pins a release this T3 Code does not support", () => {
+    const calls: string[] = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner(
+        registry,
+        {
+          version: 1,
+          currentModels: {},
+          compatibility: [
+            {
+              driver: CODEX_DRIVER,
+              t3CodeRange: ">=0.0.0",
+              ranges: [{ range: ">=1.0.0", status: "broken" }],
+            },
+          ],
+        },
+        undefined,
+        undefined,
+        ["pin"],
+      );
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.deepStrictEqual(calls, []);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "failed");
+      assert.include(result.providers[0]?.updateState?.message ?? "", "incompatible");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command) => {
+            calls.push(command);
+            return {};
           }),
         ),
       ),

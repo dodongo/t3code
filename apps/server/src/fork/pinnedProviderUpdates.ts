@@ -21,6 +21,7 @@ import {
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
+import { PROVIDER_PIN_LOCK_KEY } from "./providerPinCommand.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_ATTEMPTS = 2;
@@ -203,8 +204,8 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       { provider: driver, location: null },
     );
     yield* Effect.scoped(
-      acquireMachineLock("provider-pin-command").pipe(
-        Effect.andThen(acquireMachineLock(providerUpdateLockKey(driver))),
+      acquireMachineLock(providerUpdateLockKey(driver)).pipe(
+        Effect.andThen(acquireMachineLock(PROVIDER_PIN_LOCK_KEY)),
         Effect.andThen(install),
       ),
     );

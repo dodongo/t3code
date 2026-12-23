@@ -49,7 +49,8 @@ const HOMEBREW_UPDATE_TIMEOUT_MS = 60_000;
 const NPM_REGISTRY_PROBE_TIMEOUT = null;
 const PROBE_MAX_BYTES = 256 * 1_024;
 const WRAPPER_SCRIPT_MAX_BYTES = 16 * 1_024;
-const PROVIDER_UPDATE_ACTION_TOAST_MESSAGE = "Install the update now or review provider settings.";
+export const PROVIDER_UPDATE_ACTION_TOAST_MESSAGE =
+  "Install the update now or review provider settings.";
 
 const MAINTENANCE_CAPABILITIES_CACHE_TTL = Duration.hours(1);
 

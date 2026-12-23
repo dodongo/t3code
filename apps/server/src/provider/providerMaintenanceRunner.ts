@@ -26,6 +26,8 @@ import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeUtil from "node:util";
 
+import { pinCommandFor, withPinCommand } from "../fork/providerPinCommand.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -388,6 +390,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const serviceScope = yield* Effect.scope;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const { getSettings } = yield* ServerSettings.ServerSettingsService;
+  const capabilitiesForInstance: ProviderRegistry.ProviderRegistry["Service"]["getProviderMaintenanceCapabilitiesForInstance"] =
+    (...args) =>
+      Effect.zipWith(
+        providerRegistry.getProviderMaintenanceCapabilitiesForInstance(...args),
+        Effect.orDie(getSettings),
+        (capabilities, settings) => withPinCommand(capabilities, settings.providerPinCommand),
+      );
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
     onProgress: (line: string) => Effect.Effect<void>,
@@ -418,11 +428,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           (options?.enabledOnly !== true || candidate.enabled),
       ),
       (candidate) =>
-        providerRegistry
-          .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, candidate.driver)
-          .pipe(
-            Effect.map((capabilities) => (matches(capabilities) ? [candidate.instanceId] : [])),
-          ),
+        capabilitiesForInstance(candidate.instanceId, candidate.driver).pipe(
+          Effect.map((capabilities) => (matches(capabilities) ? [candidate.instanceId] : [])),
+        ),
       { concurrency: "unbounded" },
     );
     return [instanceId, ...shared.flat()];
@@ -517,10 +525,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
-    const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
-      instanceId,
-      provider,
-    );
+    const capabilities = yield* capabilitiesForInstance(instanceId, provider);
     const lockKey = updateLockKey(capabilities);
     const targetKey = installationTargetKey(provider, capabilities);
     if (lockKey === null || targetKey === null) {
@@ -592,11 +597,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             yield* setRunningMessage("Checking for the latest version");
 
             // Recheck ownership after acquiring the cached lock in case the executable changed.
-            const fresh = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
-              instanceId,
-              provider,
-              { fresh: true },
-            );
+            const fresh = yield* capabilitiesForInstance(instanceId, provider, { fresh: true });
             if (updateLockKey(fresh) !== lockKey) {
               return yield* finish(
                 makeUpdateState({
@@ -652,9 +653,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
             const { candidateVersion, advisory, unverifiedLatest } = yield* resolveCandidate(fresh);
             const command =
-              targetVersion !== undefined
+              pinCommandFor(fresh, candidateVersion) ??
+              (targetVersion !== undefined
                 ? makeTargetedProviderUpdateAction(fresh, targetVersion)
-                : resolveLatestProviderUpdateAction(fresh, candidateVersion);
+                : resolveLatestProviderUpdateAction(fresh, candidateVersion));
             const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
             // An automatic command names no version itself, so an unknown one cannot be trusted.
             const mayStart = (version: string | null) =>
@@ -741,12 +743,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       sharingInstances,
                       Effect.gen(function* () {
                         // The drain can take minutes; recheck ownership before running the command.
-                        const current =
-                          yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
-                            instanceId,
-                            provider,
-                            { fresh: true },
-                          );
+                        const current = yield* capabilitiesForInstance(instanceId, provider, {
+                          fresh: true,
+                        });
                         if (
                           updateLockKey(current) !== lockKey ||
                           installationTargetKey(provider, current) !==
@@ -786,9 +785,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                           }
                         }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
-                        yield* setRunningMessage(`Running ${describeCommand(command)}`);
+                        const verifiedCommand = pinCommandFor(current, versionToInstall) ?? command;
+                        yield* setRunningMessage(`Running ${describeCommand(verifiedCommand)}`);
                         const ran = yield* runMaintenanceCommand(
-                          command,
+                          verifiedCommand,
                           setRunningMessage,
                           mayStart(versionToInstall),
                         );
@@ -866,11 +866,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             }
 
             yield* setRunningMessage("Verifying the installed version");
-            const verified = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
-              instanceId,
-              provider,
-              { fresh: true },
-            );
+            const verified = yield* capabilitiesForInstance(instanceId, provider, { fresh: true });
             yield* invalidateLatestProviderVersion(verified).pipe(
               Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
             );

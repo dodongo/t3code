@@ -24,7 +24,7 @@ const state = `${home}/.local/state`;
 const instanceId = ProviderInstanceId.make("codex-stack");
 const settings = Schema.decodeSync(CodexSettings)({
   homePath: `${state}/t3-codex`,
-  binaryPath: `${home}/.codex/packages/standalone/current/bin/codex`,
+  binaryPath: `${home}/.local/bin/codex`,
   launchArgs: `-c 'model_catalog_json="${state}/t3-codex/catalog.json"' -c 'model_instructions_file="${state}/t3-codex/instructions.md"'`,
 });
 const options = { instanceId, settings, environment: { HOME: home } };
