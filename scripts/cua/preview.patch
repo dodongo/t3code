@@ -1,6 +1,43 @@
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/browser/cdp_ws.rs
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/browser/cdp_ws.rs
-@@ -510,7 +510,7 @@
+@@ -248,7 +248,7 @@
+ /// State shared between the caller side and the reader task.
+ struct Demux {
+     pending: StdMutex<HashMap<u64, oneshot::Sender<CallOutcome>>>,
+-    subscribers: StdMutex<Vec<mpsc::UnboundedSender<CdpEvent>>>,
++    subscribers: StdMutex<Vec<(Option<String>, mpsc::UnboundedSender<CdpEvent>)>>,
+     state: BrowserState,
+     // Opaque, session-scoped tab capability -> flattened CDP session.
+     // DOM node ids and remote object handles are local to that attachment.
+@@ -346,7 +346,12 @@
+                 .subscribers
+                 .lock()
+                 .unwrap()
+-                .retain(|s| s.send(event.clone()).is_ok());
++                .retain(|(session, tx)| {
++                    if session.is_some() && *session != event.session_id {
++                        return !tx.is_closed();
++                    }
++                    tx.send(event.clone()).is_ok()
++                });
+         }
+     }
+     demux.close();
+@@ -445,8 +450,12 @@
+     /// for that command returns — callers can drain with `try_recv`
+     /// deterministically (the Target.setAutoAttach pattern).
+     pub fn subscribe(&self) -> mpsc::UnboundedReceiver<CdpEvent> {
++        self.subscribe_session(None)
++    }
++
++    pub(super) fn subscribe_session(&self, session: Option<&str>) -> mpsc::UnboundedReceiver<CdpEvent> {
+         let (tx, rx) = mpsc::unbounded_channel();
+-        self.demux.subscribers.lock().unwrap().push(tx);
++        self.demux.subscribers.lock().unwrap().push((session.map(str::to_owned), tx));
+         rx
+     }
+
+@@ -510,7 +519,7 @@
          params: Value,
          timeout: Duration,
      ) -> anyhow::Result<Value> {
@@ -9,7 +46,7 @@
          Self::reply(reply, method, timeout).await
      }
 
-@@ -523,7 +523,7 @@
+@@ -523,7 +532,7 @@
          method: &str,
          params: Value,
      ) -> Result<anyhow::Result<Value>, CdpDialogState> {
@@ -18,19 +55,17 @@
              Ok(sent) => sent,
              Err(error) => return Ok(Err(error)),
          };
-@@ -531,6 +531,11 @@
-             replied = Self::reply(reply, method, CALL_TIMEOUT) => Ok(replied),
-             opened = self.browser_state().dialog_opened(target) => Err(opened),
+@@ -533,14 +542,24 @@
          }
-+    }
-+
+     }
+
 +    pub(super) async fn preview_call(&self, session: Option<&str>, method: &str, params: Value) -> anyhow::Result<Value> {
 +        let (_pending, reply) = self.send_command(session, method, params, true).await?;
 +        Self::reply(reply, method, CALL_TIMEOUT).await
-     }
-
++    }
++
      async fn send_command(
-@@ -538,9 +543,14 @@
+         &self,
          session_id: Option<&str>,
          method: &str,
          params: Value,
@@ -46,6 +81,23 @@
              anyhow::bail!(
                  "existing-profile CDP policy refused method {method}; the reviewed personal-profile command set cannot be bypassed"
              );
+@@ -1555,6 +1574,7 @@
+         .await;
+         let conn = CdpConnection::connect(&server.ws_url()).await.unwrap();
+         let mut events = conn.subscribe();
++        let mut child = conn.subscribe_session(Some("child-sess"));
+         conn.call(None, "Emitter.go", json!({})).await.unwrap();
+
+         // The demux guarantees pre-reply events are queued: no awaiting.
+@@ -1566,6 +1586,8 @@
+         assert_eq!(second.session_id.as_deref(), Some("child-sess"));
+         assert_eq!(second.params["n"], 2);
+         assert!(events.try_recv().is_err(), "no phantom events");
++        assert_eq!(child.try_recv().unwrap().params["n"], 2);
++        assert!(child.try_recv().is_err());
+     }
+
+     #[tokio::test]
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs
 @@ -637,6 +637,9 @@

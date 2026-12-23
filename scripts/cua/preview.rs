@@ -91,10 +91,10 @@ pub(super) async fn open(
         let (read, mut write) = stream.into_split();
         let mut attached_session = None;
         let run: anyhow::Result<()> = async {
-            let mut events = conn.subscribe();
             let attached = conn.call(None, "Target.attachToTarget", json!({"targetId":target,"flatten":true})).await?;
             let sid = attached["sessionId"].as_str().context("Missing Chrome session")?;
             attached_session = Some(sid.to_owned());
+            let mut events = conn.subscribe_session(Some(sid));
             conn.preview_call(Some(sid), "Emulation.setFocusEmulationEnabled", json!({"enabled":true})).await?;
             let mut lines = BufReader::new(read).lines();
             let mut replies = FuturesUnordered::new();
@@ -149,7 +149,6 @@ pub(super) async fn open(
                     }
                     event = events.recv() => {
                         let Some(event) = event else { break };
-                        if event.session_id.as_deref() != Some(sid) { continue }
                         if event.method == "Inspector.detached" { break }
                         if event.method == "Page.windowOpen" { popup = true; }
                         Some(json!({"method":event.method,"params":event.params}))
