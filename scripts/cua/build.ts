@@ -41,6 +41,8 @@ export const buildChromeHelper = Effect.fn("buildChromeHelper")(function* (
     if (code !== 0)
       return yield* new ChromeBuildError({ message: `Chrome helper: ${name} exited with ${code}` });
   });
+  const focus = yield* path.fromFileUrl(new URL("Focus.swift", import.meta.url));
+  yield* run("swiftc", [focus, "-o", path.join(resources, "t3-chrome-focus")]);
   const patch = yield* path.fromFileUrl(new URL("preview.patch", import.meta.url));
   const module = yield* path.fromFileUrl(new URL("preview.rs", import.meta.url));
   const revision = "202c54051f97dd5f1533a4377aa9bb3860662232";
