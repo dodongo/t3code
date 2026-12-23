@@ -1,4 +1,4 @@
-// Override inherited autocrlf, signing and init-branch settings through env so every git child gets stable fixtures.
+// Ignore user and system Git config and pin fixture settings through env so every git child behaves the same.
 const entries: ReadonlyArray<readonly [key: string, value: string]> = [
   ["core.autocrlf", "false"],
   ["core.filemode", "false"],
@@ -7,6 +7,9 @@ const entries: ReadonlyArray<readonly [key: string, value: string]> = [
   ["tag.gpgsign", "false"],
   ["init.defaultBranch", "main"],
 ];
+
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
 
 const existing = Number(process.env.GIT_CONFIG_COUNT ?? "0");
 process.env.GIT_CONFIG_COUNT = String(existing + entries.length);
