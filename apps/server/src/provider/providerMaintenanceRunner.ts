@@ -753,6 +753,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         }
                         // The latest release can change while the drain runs. One lookup answers every
                         // check, so a later failed one cannot pass for the verified release.
+                        let versionToInstall = candidateVersion;
                         if (
                           canStart ||
                           (targetVersion === undefined &&
@@ -760,6 +761,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         ) {
                           yield* setRunningMessage("Checking for the latest version");
                           const rechecked = yield* resolveCandidate(current);
+                          versionToInstall = rechecked.candidateVersion;
                           if (!(yield* mayStart(rechecked.candidateVersion))) {
                             drainedOut = true;
                             return MANAGED_UPDATE_SUCCEEDED;
@@ -780,6 +782,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
+                        // Preparing takes time too, so this is asked last, as the command starts.
+                        if (!(yield* mayStart(versionToInstall))) {
+                          drainedOut = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
                       ProviderInstallationGate.installingIdentity(fresh),

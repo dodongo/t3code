@@ -373,8 +373,14 @@ describe("providerMaintenanceRunner", () => {
           },
         },
       ]);
+      const pinDuringPrepare = yield* Ref.make(false);
       const runner = yield* makeTestRunner({
         ...registry,
+        prepareUpdate: () =>
+          Effect.gen(function* () {
+            if (yield* Ref.get(pinDuringPrepare))
+              yield* settings.updateSettings({ providerPinCommand: ["pin"] }).pipe(Effect.orDie);
+          }),
         getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
           Effect.succeed({
             ...lifecycleFor(provider),
@@ -430,6 +436,14 @@ describe("providerMaintenanceRunner", () => {
       yield* sweep;
       assert.deepStrictEqual(installed, []);
       yield* Ref.set(pinAtRead, -1);
+      yield* settings.updateSettings({ providerPinCommand: [] });
+      // One set while the update prepares takes over too, and spends no attempt.
+      yield* Ref.set(pinDuringPrepare, true);
+      yield* sweep;
+      assert.deepStrictEqual(installed, []);
+      assert.deepStrictEqual((yield* settings.getSettings).providerPinCommand, ["pin"]);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState, candidate.updateState);
+      yield* Ref.set(pinDuringPrepare, false);
       yield* settings.updateSettings({ providerPinCommand: [] });
       yield* sweep;
       yield* sweep;
