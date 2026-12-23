@@ -53,7 +53,7 @@ export const CuRequestFillResult = Schema.Struct({
 
 const CuRequestFillTool = Tool.make("cu_request_fill", {
   description:
-    "Fill one macOS field (password, username or 2FA code) via a secure T3 card. The value stays out of chat and off disk. Use `cua-driver call get_window_state` with pid and window_id for an element_token or x/y. Submit separately.",
+    "Fill one macOS login or 2FA field via a secure card, off disk and out of chat. Use `cua-driver call get_window_state` with pid and window_id for element_token or x/y. Narrow by field with query when known. Submit separately.",
   parameters: CuRequestFillInput,
   success: CuRequestFillResult,
   failure: OrchestratorMcpFailure,
