@@ -25,7 +25,7 @@ export const CuRequestFillInput = Schema.Struct({
   mode: Schema.optional(
     Schema.Literals(["type_text", "set_value"]).annotate({
       description:
-        "Default 'type_text', which falls back to 'set_value' if typing fails and element_token is given. Use 'set_value' for macOS password prompts; it needs element_token and replaces the whole field.",
+        "Default: type_text. With an element_token it can retry as set_value. Use set_value for macOS password prompts. It requires a token and replaces the field.",
     }),
   ),
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
@@ -53,7 +53,7 @@ export const CuRequestFillResult = Schema.Struct({
 
 const CuRequestFillTool = Tool.make("cu_request_fill", {
   description:
-    "Ask the user to type one field value (password, username, or 2FA code) in a secure T3 card; T3 pipes it straight into the targeted macOS app field via Cua Driver stdin without the agent seeing it or writing it to disk. Find the target field with Cua Driver's `get_window_state`, among your other MCP tools (pid + element_token, or pid + window_id + x/y). Fill one field per call; submit afterwards.",
+    "Fill one macOS field (password, username or 2FA code) via a secure T3 card. The value stays out of chat and off disk. Use `cua-driver call get_window_state` with pid and window_id for an element_token or x/y. Submit separately.",
   parameters: CuRequestFillInput,
   success: CuRequestFillResult,
   failure: OrchestratorMcpFailure,
