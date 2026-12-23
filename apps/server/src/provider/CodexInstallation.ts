@@ -152,7 +152,10 @@ interface CodexInstallationService {
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
   readonly start: Effect.Effect<ProviderInstallState, CodexInstallationError>;
-  /** Starts only if `canStart` accepts the exact release this would install; fails otherwise. */
+  /**
+   * Looks up OpenAI's newest release, then starts only if `canStart` accepts the exact release
+   * this would install; fails otherwise.
+   */
   readonly startIf: (
     canStart: (version: string | null) => Effect.Effect<boolean>,
   ) => Effect.Effect<ProviderInstallState, CodexInstallationError>;
@@ -857,7 +860,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ),
     ),
   );
-  const startIf = (canStart: (version: string | null) => Effect.Effect<boolean>) =>
+  const startWhen = (canStart: (version: string | null) => Effect.Effect<boolean>) =>
     gate
       .withPermit(
         Effect.gen(function* () {
@@ -918,7 +921,27 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         }).pipe(Effect.uninterruptible),
       )
       .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
-  const start = startIf(() => Effect.succeed(true));
+  const start = startWhen(() => Effect.succeed(true));
+  // The hourly check can hold an older release than the one OpenAI publishes now.
+  const refreshUpstream = updateCheckGate.withPermit(
+    Effect.gen(function* () {
+      const latest = yield* lookupVersion.pipe(
+        Effect.flatMap(lookupAsset),
+        Effect.timeout(UPDATE_CHECK_TIMEOUT),
+        Effect.orElseSucceed(() => null),
+      );
+      if (latest === null) {
+        return yield* installationError(
+          "start",
+          "Could not verify the latest Codex release. Check the network connection and try again.",
+        );
+      }
+      upstream = latest;
+      upstreamCheckedAt = yield* Clock.currentTimeMillis;
+    }),
+  );
+  const startIf = (canStart: (version: string | null) => Effect.Effect<boolean>) =>
+    refreshUpstream.pipe(Effect.andThen(startWhen(canStart)));
 
   const cancel = Effect.fn("CodexInstallation.cancel")(function* (operationId: string) {
     return yield* gate.withPermit(

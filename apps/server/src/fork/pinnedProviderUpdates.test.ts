@@ -56,10 +56,12 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     failing: new Set<string>(),
     timingOut: new Set<string>(),
     installerReleases: new Map<string, { version: string; installable: boolean } | null>(),
+    updatable: new Map<string, string | null>(),
+    prepare: Effect.void as Effect.Effect<void>,
   };
   const registry = {
     getProviders: Effect.succeed(instances.map(provider)),
-    prepareUpdate: () => Effect.void,
+    prepareUpdate: () => Effect.suspend(() => state.prepare),
     getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
       driver: ProviderDriverKind,
@@ -92,6 +94,18 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
                   lookupLatestVersion: Effect.suspend(() => state.onLookup).pipe(
                     Effect.map(() => cached ?? state.latest),
                   ),
+                }
+              : {}),
+            ...(state.updatable.has(instanceId)
+              ? {
+                  update: {
+                    command: "codex update",
+                    executable: "codex",
+                    args: ["update"],
+                    lockKey: "codex-native",
+                  },
+                  latestVersionCacheKey: "codex-native",
+                  lookupLatestVersion: Effect.sync(() => state.updatable.get(instanceId) ?? null),
                 }
               : {}),
           } satisfies ProviderMaintenanceCapabilities);
@@ -243,12 +257,12 @@ it.effect("keeps the attempt when the command is cleared during the last work ch
     yield* sweep;
     let checks = 0;
     state.busy = Effect.suspend(() =>
-      ++checks === 2
+      ++checks === 3
         ? settings.updateSettings({ providerPinCommand: [] }).pipe(Effect.orDie, Effect.as(false))
         : Effect.succeed(false),
     );
     yield* nextDay;
-    assert.strictEqual(checks, 2);
+    assert.strictEqual(checks, 3);
     assert.deepStrictEqual(calls, []);
     yield* settings.updateSettings({ providerPinCommand: ["pin", "--land"] });
     yield* sweep;
@@ -343,6 +357,42 @@ it.effect.each([
       yield* nextDay;
       assert.deepStrictEqual(calls, [["pin", "--land", "codex", "98.0.0"]]);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  { instances: ["codex", "codex_reused"] },
+  { instances: ["codex_reused", "codex"] },
+])(
+  "follows the instance T3 Code can update over one it only reports on: $instances",
+  ({ instances }) =>
+    Effect.gen(function* () {
+      const { calls, state, sweep, nextDay } = yield* makeHarness(instances);
+      state.latest = "99.0.0";
+      state.updatable.set("codex", null);
+      yield* sweep;
+      yield* nextDay;
+      assert.deepStrictEqual(calls, []);
+      state.updatable.set("codex", "98.0.0");
+      yield* sweep;
+      yield* nextDay;
+      assert.deepStrictEqual(calls, [["pin", "--land", "codex", "98.0.0"]]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps the attempt when work starts while the provider is prepared", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    state.prepare = Effect.sync(() => {
+      state.busy = Effect.succeed(true);
+    });
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    state.prepare = Effect.void;
+    state.busy = Effect.succeed(false);
+    yield* sweep;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("starts the day again after a release the installer cannot install", () =>

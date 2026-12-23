@@ -98,8 +98,10 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     // The runtime T3 Code installed decides for its provider, whatever other instances run.
     const managed = capabilities.find(({ managedUpdate }) => managedUpdate !== undefined);
     if (managed?.managedUpdate?.latestRelease) return yield* managed.managedUpdate.latestRelease;
+    // Next comes what T3 Code can update; an instance it only reports on may name another channel.
+    const updatable = managed ? [managed] : capabilities.filter(({ update }) => update !== null);
     // A known version can be the installed one, so only the installer's lookup names the channel's.
-    for (const { latestVersion: known, ...live } of managed ? [managed] : capabilities) {
+    for (const { latestVersion: known, ...live } of updatable.length ? updatable : capabilities) {
       const channel = known === undefined ? live : { ...live, latestVersion: null };
       yield* invalidateLatestProviderVersion(channel);
       const version = (yield* resolveLatestProviderVersion(channel))?.replace(/^v/, "");
@@ -143,9 +145,12 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         const now = yield* Clock.currentTimeMillis;
         releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
         yield* save;
+        // Preparing and saving take time, so work can have started since the last check.
+        const working = yield* busy;
         // Read last, so turning the command off stops it up to the moment it starts.
         const latest = yield* getSettings;
         if (
+          working ||
           !latest.autoUpdateProviders ||
           !latest.enableProviderUpdateChecks ||
           latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0")

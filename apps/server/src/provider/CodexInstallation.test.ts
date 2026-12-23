@@ -568,7 +568,8 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
         .pipe(Effect.flip),
     ).toMatchObject({ operation: "start" });
     expect(offered).toEqual([upstreamVersion]);
-    expect(h.downloads()).toBe(downloads);
+    // Only the version and checksum lookups ran, not the archive download.
+    expect(h.downloads()).toBe(downloads + 2);
     yield* h.installation.start;
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "succeeded",
@@ -593,6 +594,47 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
       installedVersion: upstreamVersion,
     });
     expect(restarted.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("looks up OpenAI's newest release again before an automatic update", () =>
+  Effect.gen(function* () {
+    const newer = "0.164.0";
+    const responses: Record<string, () => Response> = {
+      ...upstreamResponses("f".repeat(64)),
+      [`https://github.com/openai/codex/releases/download/rust-v${newer}/codex-package_SHA256SUMS`]:
+        () => new Response(`${"e".repeat(64)}  codex-package-aarch64-apple-darwin.tar.gz\n`),
+    };
+    const h = yield* makeHarness({ responses });
+    yield* h.installation.start;
+    yield* terminalState(h.installation);
+    yield* h.installation.checkForUpdate;
+    expect((yield* h.installation.state).version).toBe(upstreamVersion);
+    const offered: Array<string | null> = [];
+    const startIfCached = h.installation
+      .startIf((version) =>
+        Effect.sync(() => {
+          offered.push(version);
+          return version === upstreamVersion;
+        }),
+      )
+      .pipe(Effect.flip);
+
+    const latest = "https://registry.npmjs.org/@openai/codex/latest";
+    responses[latest] = () => new Response(null, { status: 503 });
+    expect(yield* startIfCached).toMatchObject({
+      operation: "start",
+      detail: expect.stringContaining("Could not verify"),
+    });
+    expect(offered).toEqual([]);
+
+    responses[latest] = () => Response.json({ version: newer });
+    expect(yield* startIfCached).toMatchObject({ operation: "start" });
+    expect(offered).toEqual([newer]);
+    expect(yield* h.installation.state).toMatchObject({
+      phase: "succeeded",
+      installedVersion: "0.156.1",
+    });
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
