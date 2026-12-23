@@ -391,6 +391,33 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect("stops a pin command that never exits, so its provider can work again", () => {
+    const started = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner(registry, undefined, undefined, undefined, ["pin"]);
+      const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("30 minutes");
+      const result = yield* Fiber.join(update);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "failed");
+      assert.include(result.providers[0]?.updateState?.message ?? "", "did not finish within 30m");
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      assert.strictEqual(yield* gate.execute(CODEX_INSTANCE_ID, Effect.succeed("ran")), "ran");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          ProviderInstallationGate.layer,
+          layerMockSpawner(() => ({
+            exitCode: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+          })),
+        ),
+      ),
+    );
+  });
+
   it.effect("never pins a release this T3 Code does not support", () => {
     const calls: string[] = [];
     return Effect.gen(function* () {

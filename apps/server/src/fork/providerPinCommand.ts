@@ -9,6 +9,9 @@ import {
 /** The machine lock every run of `providerPinCommand` holds, taken after the provider's own lock. */
 export const PROVIDER_PIN_LOCK_KEY = "provider-pin-command";
 
+/** How long one run of `providerPinCommand` may keep its provider from starting work. */
+export const PROVIDER_PIN_TIMEOUT = "30 minutes";
+
 /**
  * Routes a provider's one-click update to `providerPinCommand`, when one is set. A runtime T3 Code
  * installed itself keeps its own updater, because no pin selects it.

@@ -21,7 +21,7 @@ import {
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
-import { PROVIDER_PIN_LOCK_KEY } from "./providerPinCommand.ts";
+import { PROVIDER_PIN_LOCK_KEY, PROVIDER_PIN_TIMEOUT } from "./providerPinCommand.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_ATTEMPTS = 2;
@@ -176,7 +176,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
           return yield* runner.run({
             command: program,
             args: [...args, driver, due.version],
-            timeout: "30 minutes",
+            timeout: PROVIDER_PIN_TIMEOUT,
             outputMode: "truncate",
             onSpawn: () => {
               started = true;

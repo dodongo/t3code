@@ -26,7 +26,12 @@ import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeUtil from "node:util";
 
-import { pinCommandFor, withPinCommand } from "../fork/providerPinCommand.ts";
+import {
+  pinCommandFor,
+  PROVIDER_PIN_LOCK_KEY,
+  PROVIDER_PIN_TIMEOUT,
+  withPinCommand,
+} from "../fork/providerPinCommand.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -121,6 +126,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
     readonly args: ReadonlyArray<string>;
     readonly env?: NodeJS.ProcessEnv;
     readonly homebrew: boolean;
+    readonly timeout?: Duration.Input;
     readonly mayStart: Effect.Effect<boolean>;
     readonly onProgress?: (line: string) => Effect.Effect<void>;
   }) {
@@ -164,6 +170,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
               shell: resolved.shell,
               // Nothing answers an update command, so one that reads stdin must see EOF, not wait.
               stdin: "ignore",
+              ...(input.timeout ? { forceKillAfter: "5 seconds" } : {}),
               ...env,
             }),
           )
@@ -238,10 +245,23 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
       },
     );
 
-    // No timeout: killing an installer mid-install leaves the provider half-replaced (npm has moved
+    // No default timeout: killing an installer mid-install leaves the provider half-replaced (npm has moved
     // the old package and its shims aside; `claude update` leaves a truncated binary), and an
     // installer still running must keep the update's locks until it exits.
-    return yield* collectCommandResult().pipe(Effect.scoped);
+    const run = collectCommandResult().pipe(Effect.scoped);
+    const { timeout } = input;
+    if (timeout === undefined) return yield* run;
+    return yield* run.pipe(
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () =>
+          Effect.fail(
+            new ProviderMaintenanceCommandError({
+              message: `Update command ${input.command} did not finish within ${Duration.format(Duration.fromInputUnsafe(timeout))}.`,
+            }),
+          ),
+      }),
+    );
   },
 );
 
@@ -409,6 +429,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       command: update.executable,
       args: update.args,
       homebrew: update.lockKey === HOMEBREW_UPDATE_LOCK_KEY,
+      ...(update.lockKey === PROVIDER_PIN_LOCK_KEY ? { timeout: PROVIDER_PIN_TIMEOUT } : {}),
       mayStart,
       onProgress,
       ...(update.env ? { env: update.env } : {}),
