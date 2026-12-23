@@ -34,9 +34,22 @@ const forwardCompatibleKeybindingCommands = [
 const elevenLabsOnly = ["elevenlabs"];
 const previewOpenFailure = ["preview_open_failed"];
 const optInProjectCheckStage = ["check-project"];
+const editorsOlderClientsDrop = ["xcode"];
+const editorsOlderClientsNeverRequest = ["xcode"];
+const errorsForEditorsOlderClientsNeverRequest = ["ExternalLauncherProjectNotFoundError"];
 const httpOnlyInvalidRequestReasons = ["session_key_required", "project_not_empty"];
 
 const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
+  "index.ServerConfig.availableEditors[0]": editorsOlderClientsDrop,
+  "index.ServerConfigStreamEvent[0].config.availableEditors[0]": editorsOlderClientsDrop,
+  "server.getConfig response.availableEditors[0]": editorsOlderClientsDrop,
+  "shell.openInEditor request.editor": editorsOlderClientsNeverRequest,
+  "shell.openInEditor error[1].editor": editorsOlderClientsNeverRequest,
+  "shell.openInEditor error[2].editor": editorsOlderClientsNeverRequest,
+  "shell.openInEditor error[3].editor": editorsOlderClientsNeverRequest,
+  "shell.openInEditor error[4].editor": editorsOlderClientsNeverRequest,
+  "shell.openInEditor error[6].editor": editorsOlderClientsNeverRequest,
+  "subscribeServerConfig stream item[0].config.availableEditors[0]": editorsOlderClientsDrop,
   "index.CloudSpeechProvider": elevenLabsOnly,
   "index.CloudSpeechError.provider": elevenLabsOnly,
   "index.VoiceTranscriptionDestination[1].provider": elevenLabsOnly,
@@ -107,6 +120,7 @@ const knownAddedUnionTags: Readonly<Record<string, readonly string[]>> = {
   "orchestration.subscribeShell stream item": optInShellDeltaEvents,
   "index.OrchestrationV2Command": commandsOlderClientsNeverSend,
   "orchestration.dispatchCommand request": commandsOlderClientsNeverSend,
+  "shell.openInEditor error": errorsForEditorsOlderClientsNeverRequest,
 };
 
 const conditionalTextGeneratorUpdatePaths = new Set([
