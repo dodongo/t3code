@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import { expect } from "vite-plus/test";
@@ -34,6 +36,34 @@ const layer = PreviewManager.layer.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-manager-" })),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(NodeServices.layer),
+);
+
+it.effect("routes only the opted-in default server profile through Chrome", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(`${dir}/Resources`);
+    yield* fs.makeDirectory(`${dir}/.config/agents`, { recursive: true });
+    yield* fs.writeFileString(`${dir}/Resources/t3-chrome`, "");
+    const make = PreviewManager.make.pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provideService(HostProcess.ExecutablePath, `${dir}/MacOS/T3`),
+      Effect.provideService(HostProcess.HomeDirectory, dir),
+    );
+    const threadId = freshThreadId();
+    const input = { threadId, runtime: "server", profileId: "default" } as const;
+    expect((yield* (yield* make).open(input)).headless).toBeUndefined();
+    yield* fs.writeFileString(`${dir}/.config/agents/chrome-attach`, "foreground\n");
+    const manager = yield* make;
+    expect((yield* manager.open(input)).headless).toBe(true);
+    expect((yield* manager.open({ threadId, profileId: "default" })).headless).toBeUndefined();
+    expect(
+      (yield* manager.open({ threadId, runtime: "server", automationOwner: "agent" })).headless,
+    ).toBeUndefined();
+    for (const profileId of ["incognito", "work"]) {
+      expect((yield* manager.open({ ...input, profileId })).headless).toBeUndefined();
+    }
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.layer(layer)("PreviewManager", (it) => {

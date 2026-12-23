@@ -5,7 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { buildChromeHelper } from "./cua/build.ts";
+
 interface AfterPackContext {
+  readonly arch: number;
   readonly appOutDir: string;
   readonly packager: { readonly appInfo: { readonly productFilename: string } };
 }
@@ -66,6 +69,15 @@ const pinUnpackedAssetTimes = Effect.fn("pinUnpackedAssetTimes")(function* (
 
 const afterPackEffect = Effect.fn("macosAfterPack")(function* (context: AfterPackContext) {
   yield* pinUnpackedAssetTimes(context);
+  const path = yield* Path.Path;
+  yield* buildChromeHelper(
+    path.join(
+      context.appOutDir,
+      `${context.packager.appInfo.productFilename}.app`,
+      "Contents/Resources",
+    ),
+    context.arch,
+  );
   yield* Effect.tryPromise({
     try: () => prepareServerCompileCache(context),
     catch: (cause) => new ServerCompileCacheError({ cause }),

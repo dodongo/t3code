@@ -98,6 +98,8 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
+import { openChromePreview } from "../fork/ChromePreview.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
@@ -546,6 +548,7 @@ interface ServerTab {
 
   readonly isolatedContext: boolean;
 
+  readonly closeChrome: (() => Promise<void>) | undefined;
   readonly desktop: { readonly close: () => Promise<void> } | null;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
@@ -1346,7 +1349,8 @@ const make = Effect.gen(function* () {
       (tab.desktop || reopening) && !closeSession && sessionOpen(tab) ? "reconnect" : "gone";
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
     void tab.control.close().catch(constVoid);
-    if (tab.desktop) void tab.desktop.close().catch(constVoid);
+    if (tab.closeChrome) void tab.closeChrome().catch(constVoid);
+    else if (tab.desktop) void tab.desktop.close().catch(constVoid);
     else {
       const page = tab.page;
       // `runBeforeUnload` returns before the page closes, so closing an isolated context
@@ -1437,6 +1441,13 @@ const make = Effect.gen(function* () {
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
+    const chrome =
+      !adopted && snapshot.headless && snapshot.profileId === "default" && manager.chromeHelper
+        ? await Effect.runPromiseWith(fileServices)(openChromePreview(manager.chromeHelper))
+        : undefined;
+    if (chrome) opened.push(chrome.close);
+    const attached = chrome && (await contexts.connectDesktopPage(chrome.endpoint, true));
+    if (attached) opened.push(() => attached.browser.close());
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
     if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
     // Otherwise a desktop that attaches late, or has no channel to draw it, shows its own page.
@@ -1454,6 +1465,7 @@ const make = Effect.gen(function* () {
         snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID);
     const context =
       adopted?.page.context() ??
+      attached?.page.context() ??
       desktop?.page.context() ??
       (await contexts.contextFor(
         snapshot.profileId ?? "default",
@@ -1461,9 +1473,9 @@ const make = Effect.gen(function* () {
       ));
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
-    if (!desktop) await prepareContext(context);
-    const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
-    if (!desktop) opened.push(() => page.close());
+    if (!desktop && !chrome) await prepareContext(context);
+    const page = adopted?.page ?? attached?.page ?? desktop?.page ?? (await context.newPage());
+    if (!desktop && !chrome) opened.push(() => page.close());
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
@@ -1512,8 +1524,10 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       },
       isolatedContext,
+      closeChrome: chrome?.close,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      desktopMissed:
+        adopted?.desktopMissed ?? (desktopChannel.available && desktop === null && !chrome),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -1557,15 +1571,15 @@ const make = Effect.gen(function* () {
       captureLock: Promise.resolve(),
       capturing: 0,
     };
-    if (!desktop)
+    if (!desktop && !chrome)
       cdp.on("Fetch.authRequired", (event) =>
         requestAuth(tab, event.requestId, event.authChallenge),
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    if (!chrome) await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
-    if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
+    if (!desktop && !chrome) await contextsProvider.presentAsChrome(cdp, host);
     if (!desktop) await recordCopies(cdp);
     cdp.on("Runtime.bindingCalled", ({ name, executionContextId }) => {
       if (name === TITLE_BINDING) return titleChanged(tab, executionContextId);
@@ -1767,7 +1781,8 @@ const make = Effect.gen(function* () {
       await control.close().catch(constVoid);
       throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
     }
-    page.on("close", () => dropTab(tab, true));
+    if (chrome) void chrome.disconnected.then(() => dropTab(tab, false, true));
+    else page.on("close", () => dropTab(tab, true));
     page.on("crash", () => reopenCrashedTab(tab));
     tabs.set(key, tab);
     reportLiveTabs();
@@ -1776,7 +1791,8 @@ const make = Effect.gen(function* () {
       void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
     if (
-      snapshot.navStatus._tag === "Loading" &&
+      (snapshot.navStatus._tag === "Loading" ||
+        (chrome && snapshot.navStatus._tag === "Success")) &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
     ) {
       tab.loading = true;
@@ -2329,7 +2345,9 @@ const make = Effect.gen(function* () {
     "server-browser",
     "reported-profiles.json",
   );
-  const fileServices = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const fileServices = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
+  >();
   const saveProfilesLock = yield* Semaphore.make(1);
   let savedProfiles = yield* (yield* FileSystem.FileSystem).readFileString(savedProfilesPath).pipe(
     Effect.tapError((cause) =>
@@ -3965,6 +3983,9 @@ const make = Effect.gen(function* () {
     "ServerBrowser.attachViewer",
   )(function* (input) {
     const tab = yield* findTab(input.threadId, input.tabId);
+    if (tab.closeChrome && tab.initialNavigation) {
+      yield* Effect.promise(() => tab.initialNavigation!.catch(constVoid));
+    }
     const output = yield* Queue.make<ServerBrowserViewerOutput>({
       capacity: VIEWER_OUTPUT_LIMIT,
       strategy: "dropping",
@@ -4202,6 +4223,7 @@ const make = Effect.gen(function* () {
       const ack = Effect.promise(() =>
         ackTurn().then(() => {
           framesInFlight -= 1;
+          if (tab.closing) return;
           return session
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);

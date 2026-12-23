@@ -1,3 +1,4 @@
+import { chromeHelper } from "../fork/ChromePreview.ts";
 import {
   type PreviewCloseInput,
   type PreviewEvent,
@@ -32,6 +33,7 @@ import { PreviewControlRequiredError } from "@t3tools/contracts";
 export class PreviewManager extends Context.Service<
   PreviewManager,
   {
+    readonly chromeHelper?: string;
     readonly open: (
       input: PreviewOpenInput & {
         readonly automationOwner?: string;
@@ -129,6 +131,7 @@ const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {
   const random = yield* SecureRandom.SecureRandom;
+  const helper = yield* chromeHelper;
   const serverEpoch = yield* random.uuidV4();
   const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
@@ -206,6 +209,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         viewport: input.viewport ?? FILL_PREVIEW_VIEWPORT,
         ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
         ...(runtime === undefined ? {} : { runtime }),
+        ...(runtime === "server" && helper && input.profileId === "default"
+          ? { headless: true }
+          : {}),
         ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
         ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
         ...(runtime === "server" && input.automationOwner !== undefined
@@ -499,6 +505,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   });
 
   return PreviewManager.of({
+    ...(helper ? { chromeHelper: helper } : {}),
     open,
     requestReveal,
     reportStatus,

@@ -1,0 +1,83 @@
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/browser/cdp_ws.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/browser/cdp_ws.rs
+@@ -510,7 +510,7 @@
+         params: Value,
+         timeout: Duration,
+     ) -> anyhow::Result<Value> {
+-        let (_pending, reply) = self.send_command(session_id, method, params).await?;
++        let (_pending, reply) = self.send_command(session_id, method, params, false).await?;
+         Self::reply(reply, method, timeout).await
+     }
+
+@@ -523,7 +523,7 @@
+         method: &str,
+         params: Value,
+     ) -> Result<anyhow::Result<Value>, CdpDialogState> {
+-        let (_pending, reply) = match self.send_command(Some(session), method, params).await {
++        let (_pending, reply) = match self.send_command(Some(session), method, params, false).await {
+             Ok(sent) => sent,
+             Err(error) => return Ok(Err(error)),
+         };
+@@ -531,6 +531,11 @@
+             replied = Self::reply(reply, method, CALL_TIMEOUT) => Ok(replied),
+             opened = self.browser_state().dialog_opened(target) => Err(opened),
+         }
++    }
++
++    pub(super) async fn preview_call(&self, session: Option<&str>, method: &str, params: Value) -> anyhow::Result<Value> {
++        let (_pending, reply) = self.send_command(session, method, params, true).await?;
++        Self::reply(reply, method, CALL_TIMEOUT).await
+     }
+
+     async fn send_command(
+@@ -538,9 +543,14 @@
+         session_id: Option<&str>,
+         method: &str,
+         params: Value,
++        preview: bool,
+     ) -> anyhow::Result<(PendingCall<'_>, oneshot::Receiver<CallOutcome>)> {
+         let policy = self.method_policy();
+-        if !policy.allows(method) {
++        let preview_allowed = preview && match session_id {
++            None => matches!(method, "Target.createTarget" | "Target.closeTarget"),
++            Some(_) => method == "Page.screencastFrameAck" || super::tools::preview::page_method(method),
++        };
++        if !preview_allowed && !policy.allows(method) {
+             anyhow::bail!(
+                 "existing-profile CDP policy refused method {method}; the reviewed personal-profile command set cannot be bypassed"
+             );
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/browser/tools.rs
+@@ -637,6 +637,9 @@
+         Self { def, engine }
+     }
+ }
++
++#[path = "preview.rs"]
++pub(super) mod preview;
+
+ fn validate_tab_command(method: &str, params: &Value) -> Result<(), String> {
+     if !CdpMethodPolicy::allows_tab_command(method) {
+@@ -770,7 +773,8 @@
+             Err(e) => return e,
+         };
+         let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+-        if let Err(reason) = validate_tab_command(&method, &params) {
++        let preview = method == "T3.openPreview" && params == json!({});
++        if let Err(reason) = validate_tab_command(&method, &params).or_else(|e| if preview { Ok(()) } else { Err(e) }) {
+             return ToolResult::error(reason);
+         }
+         let foreground = match parse_delivery_mode(&args) {
+@@ -837,6 +841,12 @@
+             }
+             None => &validated.cdp_session,
+         };
++        if preview {
++            return match preview::open(self.engine.clone(), session, validated).await {
++                Ok(id) => ToolResult::text("ok").with_structured(json!({"status":"ok","result":{"targetId":id}})),
++                Err(error) => ToolResult::error(error.to_string()),
++            };
++        }
+         let full_tree = method == "Accessibility.getFullAXTree" && params == json!({});
+         let result = if handling {
+             conn.call(Some(cdp_session), &method, params).await
