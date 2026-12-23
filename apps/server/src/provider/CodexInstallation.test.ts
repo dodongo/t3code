@@ -589,12 +589,25 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
     responses[
       `https://github.com/openai/codex/releases/download/rust-v${rolledBack}/codex-package_SHA256SUMS`
     ] = () => new Response(`${checksum}  codex-package-aarch64-apple-darwin.tar.gz\n`);
-    const fresh = yield* makeHarness({ responses });
-    expect(yield* fresh.installation.latestRelease).toEqual({
+    const older = yield* makeHarness({ responses });
+    yield* older.installation.start;
+    yield* terminalState(older.installation);
+    expect(yield* older.installation.latestRelease).toEqual({
       version: rolledBack,
       installable: true,
     });
     expect(yield* h.installation.latestRelease).toEqual({
+      version: rolledBack,
+      installable: false,
+    });
+    // T3 Code's own newer release wins over the rolled-back one on an older install too.
+    const behind = yield* makeHarness({
+      baseDir: older.baseDir,
+      responses,
+      options: { releaseAsset: { ...asset, version: "0.166.0", sha256: checksum } },
+    });
+    expect((yield* behind.installation.state).installedVersion).toBe("0.156.1");
+    expect(yield* behind.installation.latestRelease).toEqual({
       version: rolledBack,
       installable: false,
     });
@@ -663,11 +676,15 @@ it.effect("names OpenAI's newest release only once this host's package is publis
   Effect.gen(function* () {
     const responses = upstreamResponses("f".repeat(64));
     const published = yield* makeHarness({ responses });
+    yield* published.installation.start;
+    yield* terminalState(published.installation);
+    const { baseDir } = published;
     expect(yield* published.installation.latestRelease).toEqual({
       version: upstreamVersion,
       installable: true,
     });
     const partial = yield* makeHarness({
+      baseDir,
       responses: {
         ...responses,
         [`${upstreamReleaseUrl}/codex-package_SHA256SUMS`]: () =>
@@ -680,6 +697,7 @@ it.effect("names OpenAI's newest release only once this host's package is publis
     });
     const latest = "https://registry.npmjs.org/@openai/codex/latest";
     const unsupported = yield* makeHarness({
+      baseDir,
       responses: { ...responses, [latest]: () => Response.json({ version: "0.1.0" }) },
     });
     expect(yield* unsupported.installation.latestRelease).toEqual({
@@ -687,6 +705,7 @@ it.effect("names OpenAI's newest release only once this host's package is publis
       installable: false,
     });
     const offline = yield* makeHarness({
+      baseDir,
       responses: { ...responses, [latest]: () => new Response(null, { status: 503 }) },
     });
     expect(yield* offline.installation.latestRelease).toBeNull();

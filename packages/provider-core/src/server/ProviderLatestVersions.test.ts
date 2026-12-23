@@ -52,6 +52,29 @@ describe("ProviderLatestVersions", () => {
     }),
   );
 
+  it.effect("a waiter retries after the owner's lookup fails, and fails when its retry does", () =>
+    Effect.gen(function* () {
+      const latestVersions = yield* ProviderLatestVersions.make();
+      yield* latestVersions.cached("@example/cli", Effect.succeed("1.0.0"));
+      yield* latestVersions.invalidate("@example/cli");
+      const release = yield* Deferred.make<void>();
+      let lookups = 0;
+      const lookup = Effect.suspend(() => {
+        lookups += 1;
+        return Deferred.await(release).pipe(Effect.andThen(Effect.fail(`offline ${lookups}`)));
+      });
+
+      const callers = yield* Effect.forEach([1, 2], () =>
+        Effect.forkChild(latestVersions.cached("@example/cli", lookup).pipe(Effect.flip), {
+          startImmediately: true,
+        }),
+      );
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Effect.forEach(callers, Fiber.join)).toEqual(["offline 1", "offline 2"]);
+      expect(yield* latestVersions.cached("@example/cli", Effect.succeed("2.0.0"))).toBe("2.0.0");
+    }),
+  );
+
   it.effect("falls back to the last known version when a refreshed lookup returns null", () =>
     Effect.gen(function* () {
       const latestVersions = yield* ProviderLatestVersions.make();

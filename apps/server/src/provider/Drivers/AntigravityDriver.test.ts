@@ -168,6 +168,7 @@ const makeTestInstallation = (
     latestVersionChanges: Stream.make(null),
     checkForUpdate: Effect.void,
     fetchChannelVersion: Effect.succeed(null),
+    latestRelease: Effect.succeed(null),
     invalidateUpdateCheck: Effect.void,
     remove: () => Effect.void,
     ...overrides,
@@ -323,6 +324,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
     fetchChannelVersion: SubscriptionRef.get(manifestVersion),
+    latestRelease: Effect.succeed({ version: "1.5.7", installable: false }),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
     }),
@@ -1524,6 +1526,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           });
           const update = (yield* h.instance.snapshot.resolveMaintenance()).managedUpdate;
           if (!update) return yield* Effect.die("The managed runtime has no update action.");
+          expect(yield* update.latestRelease ?? Effect.succeed(null)).toEqual({
+            version: "1.5.7",
+            installable: false,
+          });
           const progress: Array<string> = [];
           const exit = yield* update
             .run((message) => Effect.sync(() => void progress.push(message)))

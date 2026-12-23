@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -143,6 +144,8 @@ interface AntigravityInstallationService {
   readonly checkForUpdate: Effect.Effect<void>;
   /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
   readonly fetchChannelVersion: Effect.Effect<string | null>;
+  /** The channel's newest release and whether the installer would select it; null when unreadable. */
+  readonly latestRelease: NonNullable<ProviderMaintenanceManagedAction["latestRelease"]>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
@@ -1663,6 +1666,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
   });
 
+  const selectRelease = Effect.gen(function* () {
+    const asset =
+      releaseAsset !== null && !(yield* isWithdrawn(releaseAsset.version)) ? releaseAsset : null;
+    const installed = Option.getOrNull(yield* resolveManaged().pipe(Effect.option));
+    const reuse =
+      installed !== null &&
+      (asset === null || compareSemverVersions(installed.version!, asset.version) > 0)
+        ? installed
+        : undefined;
+    return { asset, reuse };
+  });
+
   const startIf = Effect.fn("AntigravityInstallation.startIf")(
     function* (canStart?: (version: string | null) => Effect.Effect<boolean>) {
       const current = yield* SubscriptionRef.get(state);
@@ -1685,18 +1700,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "Could not verify the latest Antigravity release. Check the network connection and try again.",
             );
           }
-          const asset =
-            releaseAsset !== null && !(yield* isWithdrawn(releaseAsset.version))
-              ? releaseAsset
-              : null;
-          const installed = yield* resolveManaged().pipe(Effect.option);
+          const { asset, reuse } = yield* selectRelease;
           const latest = yield* SubscriptionRef.get(state);
-          const reuse =
-            Option.isSome(installed) &&
-            installed.value !== null &&
-            (asset === null || compareSemverVersions(installed.value.version!, asset.version) > 0)
-              ? installed.value
-              : undefined;
           if (asset === null && reuse === undefined)
             return yield* installationError(
               "start",
@@ -1965,6 +1970,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.orElseSucceed(() => null),
   );
 
+  const latestRelease = Effect.gen(function* () {
+    const { channelVersion } = yield* refreshRelease(true);
+    if (channelVersion === null) return null;
+    const { asset, reuse } = yield* selectRelease;
+    return {
+      version: channelVersion,
+      installable: (reuse?.version ?? asset?.version) === channelVersion,
+    };
+  }).pipe(Effect.orElseSucceed(() => null));
+
   return AntigravityInstallation.of({
     managedDirectory,
     supported,
@@ -1981,6 +1996,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchChannelVersion,
+    latestRelease,
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;
       localProbeCache.clear();

@@ -171,8 +171,8 @@ interface CodexInstallationService {
   readonly checkForUpdate: Effect.Effect<void>;
   /**
    * OpenAI's newest Codex release. It is installable when T3 Code supports it, it
-   * publishes a checksum for this host's package and it is not older than the managed
-   * install. Null when npm cannot be read.
+   * publishes a checksum for this host's package and it is the managed install's
+   * version or the one `start` would move it to. Null when npm cannot be read.
    */
   readonly latestRelease: Effect.Effect<{
     readonly version: string;
@@ -379,7 +379,10 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         const release = yield* lookupAsset(version);
         if (release === null) return false;
         const installed = yield* keptInstall(managedVersion(yield* SubscriptionRef.get(state)));
-        return installed === version || selectManagedRelease(installed, release, release) !== null;
+        return (
+          installed === version ||
+          selectManagedRelease(installed, asset, release)?.version === version
+        );
       }).pipe(
         Effect.timeout(UPDATE_CHECK_TIMEOUT),
         Effect.orElseSucceed(() => false),

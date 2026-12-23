@@ -670,6 +670,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("names a rolled-back channel release without offering to install it", () =>
+    Effect.gen(function* () {
+      let version = "1.5.8";
+      const options = {
+        native: true,
+        nativeManifest: (manifest: { readonly url: string }) =>
+          version === ""
+            ? {}
+            : { ...manifest, version, url: manifest.url.replace("1.5.7", version) },
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+      } as const;
+      const h = yield* makeHarness(options);
+      expect(yield* h.installation.latestRelease).toEqual({ version: "1.5.8", installable: true });
+      yield* h.installation.start;
+      expect((yield* terminalState(h.installation)).installedVersion).toBe("1.5.8");
+      expect(yield* h.installation.latestRelease).toEqual({ version: "1.5.8", installable: true });
+
+      version = "1.5.7";
+      expect(yield* h.installation.latestRelease).toEqual({ version: "1.5.7", installable: false });
+      const fresh = yield* makeHarness(options);
+      expect(yield* fresh.installation.latestRelease).toEqual({
+        version: "1.5.7",
+        installable: true,
+      });
+      version = "";
+      expect(yield* h.installation.latestRelease).toBeNull();
+    }),
+  );
+
   it.effect("installs the last known release offline only when a person asks", () =>
     Effect.gen(function* () {
       let offline = false;
