@@ -560,6 +560,15 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
 
     const sessionScope = yield* Scope.make();
     const previous = yield* h.installation.acquire().pipe(Scope.provide(sessionScope));
+    const downloads = h.downloads();
+    const offered: Array<string | null> = [];
+    expect(
+      yield* h.installation
+        .startIf((version) => Effect.sync(() => offered.push(version)).pipe(Effect.as(false)))
+        .pipe(Effect.flip),
+    ).toMatchObject({ operation: "start" });
+    expect(offered).toEqual([upstreamVersion]);
+    expect(h.downloads()).toBe(downloads);
     yield* h.installation.start;
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "succeeded",

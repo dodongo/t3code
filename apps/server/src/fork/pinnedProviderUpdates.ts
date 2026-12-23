@@ -90,9 +90,10 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
   const latestRelease = Effect.fn("latestPinnableRelease")(function* (
     driver: ProviderDriverKind,
     instances: ReadonlyArray<ServerProvider["instanceId"]>,
+    fresh: boolean,
   ) {
     const capabilities = yield* Effect.forEach(instances, (instanceId) =>
-      registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, driver),
+      registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, driver, { fresh }),
     );
     // The runtime T3 Code installed decides for its provider, whatever other instances run.
     const managed = capabilities.find(({ managedUpdate }) => managedUpdate !== undefined);
@@ -110,8 +111,8 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     const instances = providers
       .filter((provider) => provider.driver === driver)
       .map((provider) => provider.instanceId);
-    const dueRelease = Effect.gen(function* () {
-      const release = yield* latestRelease(driver, instances);
+    const dueRelease = Effect.fn("duePinnedRelease")(function* (fresh: boolean) {
+      const release = yield* latestRelease(driver, instances, fresh);
       if (release === null) return undefined;
       const { version, installable } = release;
       const now = yield* Clock.currentTimeMillis;
@@ -130,12 +131,12 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         ? undefined
         : seen;
     });
-    if (!(yield* dueRelease) || (yield* busy)) return;
+    if (!(yield* dueRelease(false)) || (yield* busy)) return;
     const install = gate.update(
       instances,
       Effect.gen(function* () {
         // Either may have changed while this waited for another server or for sessions to close.
-        const due = yield* dueRelease;
+        const due = yield* dueRelease(true);
         if (!due || (yield* busy)) return;
         yield* registry.prepareUpdate(instances);
         // Saved first: installing a pin can restart this server.

@@ -126,6 +126,10 @@ interface AntigravityInstallationService {
     environment?: NodeJS.ProcessEnv,
   ) => Effect.Effect<AntigravityExecutable | null, AntigravityInstallationError>;
   readonly start: Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
+  /** Starts only if `canStart` accepts the exact release this would install; fails otherwise. */
+  readonly startIf: (
+    canStart: (version: string | null) => Effect.Effect<boolean>,
+  ) => Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
   readonly cancel: (
     operationId: string,
   ) => Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
@@ -1656,120 +1660,131 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
   });
 
-  const start = Effect.gen(function* () {
-    const current = yield* SubscriptionRef.get(state);
-    if (isRunning(current)) return current;
-    yield* refreshRelease(true);
-    return yield* gate.withPermit(
-      Effect.gen(function* () {
-        const current = yield* SubscriptionRef.get(state);
-        if (isRunning(current)) return current;
-        if (!supported) {
-          return yield* installationError(
-            "start",
-            `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
-          );
-        }
-        const asset =
-          releaseAsset !== null && !(yield* isWithdrawn(releaseAsset.version))
-            ? releaseAsset
-            : null;
-        const installed = yield* resolveManaged().pipe(Effect.option);
-        const latest = yield* SubscriptionRef.get(state);
-        const reuse =
-          Option.isSome(installed) &&
-          installed.value !== null &&
-          (asset === null || compareSemverVersions(installed.value.version!, asset.version) > 0)
-            ? installed.value
-            : undefined;
-        if (asset === null && reuse === undefined)
-          return yield* installationError(
-            "start",
-            "Could not find a native Antigravity CLI release. Check the network connection and try again.",
-          );
-        const operationId = yield* random.uuidV4();
-        const next: ProviderInstallState = {
-          driver: DRIVER,
-          operationId,
-          phase: reuse === undefined ? "downloading" : "verifying",
-          downloadedBytes: 0,
-          totalBytes: null,
-          version: reuse?.version ?? asset?.version ?? null,
-          source: latest.source ?? null,
-          installedVersion: latest.installedVersion,
-          executablePath: latest.executablePath ?? null,
-          canRemove: latest.canRemove,
-          message:
+  const startIf = Effect.fn("AntigravityInstallation.startIf")(
+    function* (canStart: (version: string | null) => Effect.Effect<boolean>) {
+      const current = yield* SubscriptionRef.get(state);
+      if (isRunning(current)) return current;
+      yield* refreshRelease(true);
+      return yield* gate.withPermit(
+        Effect.gen(function* () {
+          const current = yield* SubscriptionRef.get(state);
+          if (isRunning(current)) return current;
+          if (!supported) {
+            return yield* installationError(
+              "start",
+              `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
+            );
+          }
+          const asset =
+            releaseAsset !== null && !(yield* isWithdrawn(releaseAsset.version))
+              ? releaseAsset
+              : null;
+          const installed = yield* resolveManaged().pipe(Effect.option);
+          const latest = yield* SubscriptionRef.get(state);
+          const reuse =
+            Option.isSome(installed) &&
+            installed.value !== null &&
+            (asset === null || compareSemverVersions(installed.value.version!, asset.version) > 0)
+              ? installed.value
+              : undefined;
+          if (asset === null && reuse === undefined)
+            return yield* installationError(
+              "start",
+              "Could not find a native Antigravity CLI release. Check the network connection and try again.",
+            );
+          if (!(yield* canStart(reuse?.version ?? asset?.version ?? null))) {
+            return yield* installationError(
+              "start",
+              "This release can no longer be installed automatically. Check for updates and try again.",
+            );
+          }
+          const operationId = yield* random.uuidV4();
+          const next: ProviderInstallState = {
+            driver: DRIVER,
+            operationId,
+            phase: reuse === undefined ? "downloading" : "verifying",
+            downloadedBytes: 0,
+            totalBytes: null,
+            version: reuse?.version ?? asset?.version ?? null,
+            source: latest.source ?? null,
+            installedVersion: latest.installedVersion,
+            executablePath: latest.executablePath ?? null,
+            canRemove: latest.canRemove,
+            message:
+              reuse === undefined
+                ? "Downloading Google's official Antigravity runtime."
+                : "Checking the installed runtime.",
+          };
+          yield* SubscriptionRef.set(state, next);
+          const work = (
             reuse === undefined
-              ? "Downloading Google's official Antigravity runtime."
-              : "Checking the installed runtime.",
-        };
-        yield* SubscriptionRef.set(state, next);
-        const work = (
-          reuse === undefined
-            ? install(asset!)
-            : validate(reuse, reuse.version!).pipe(
-                Effect.scoped,
-                withValidationTimeout,
-                Effect.andThen(ensureEligible(reuse.version!)),
-                Effect.andThen(
-                  SubscriptionRef.update(state, (value) => ({
+              ? install(asset!)
+              : validate(reuse, reuse.version!).pipe(
+                  Effect.scoped,
+                  withValidationTimeout,
+                  Effect.andThen(ensureEligible(reuse.version!)),
+                  Effect.andThen(
+                    SubscriptionRef.update(state, (value) => ({
+                      ...value,
+                      phase: "succeeded" as const,
+                      source: "managed" as const,
+                      installedVersion: reuse.version,
+                      executablePath: reuse.executablePath,
+                      message: null,
+                    })),
+                  ),
+                )
+          ).pipe(
+            Effect.mapError(
+              wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
+            ),
+            Effect.onError((cause) =>
+              SubscriptionRef.updateEffect(state, (value) =>
+                Effect.gen(function* () {
+                  if (value.operationId !== operationId || value.phase === "succeeded")
+                    return value;
+                  const error = Cause.findErrorOption(cause);
+                  const cancelled = Cause.hasInterruptsOnly(cause);
+                  // A release withdrawn mid-install cannot be retried; offer what is still eligible.
+                  const offerWithdrawn =
+                    value.version !== null && (yield* isWithdrawn(value.version));
+                  const keepInstalled =
+                    value.installedVersion !== null &&
+                    !(yield* isWithdrawn(value.installedVersion));
+                  return {
                     ...value,
-                    phase: "succeeded" as const,
-                    source: "managed" as const,
-                    installedVersion: reuse.version,
-                    executablePath: reuse.executablePath,
-                    message: null,
-                  })),
-                ),
-              )
-        ).pipe(
-          Effect.mapError(
-            wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
-          ),
-          Effect.onError((cause) =>
-            SubscriptionRef.updateEffect(state, (value) =>
-              Effect.gen(function* () {
-                if (value.operationId !== operationId || value.phase === "succeeded") return value;
-                const error = Cause.findErrorOption(cause);
-                const cancelled = Cause.hasInterruptsOnly(cause);
-                // A release withdrawn mid-install cannot be retried; offer what is still eligible.
-                const offerWithdrawn =
-                  value.version !== null && (yield* isWithdrawn(value.version));
-                const keepInstalled =
-                  value.installedVersion !== null && !(yield* isWithdrawn(value.installedVersion));
-                return {
-                  ...value,
-                  ...(offerWithdrawn
-                    ? {
-                        version:
-                          (yield* currentEligibleReleaseVersion) ??
-                          (keepInstalled ? value.installedVersion : null),
-                      }
-                    : {}),
-                  phase: cancelled ? "cancelled" : "failed",
-                  message: cancelled
-                    ? "Installation cancelled. The previous runtime is unchanged."
-                    : Option.isSome(error)
-                      ? error.value.detail
-                      : "Could not finish the Antigravity installation. Check disk space and directory access.",
-                } satisfies ProviderInstallState;
+                    ...(offerWithdrawn
+                      ? {
+                          version:
+                            (yield* currentEligibleReleaseVersion) ??
+                            (keepInstalled ? value.installedVersion : null),
+                        }
+                      : {}),
+                    phase: cancelled ? "cancelled" : "failed",
+                    message: cancelled
+                      ? "Installation cancelled. The previous runtime is unchanged."
+                      : Option.isSome(error)
+                        ? error.value.detail
+                        : "Could not finish the Antigravity installation. Check disk space and directory access.",
+                  } satisfies ProviderInstallState;
+                }),
+              ),
+            ),
+            Effect.ignoreCause,
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (running?.operationId === operationId) running = undefined;
               }),
             ),
-          ),
-          Effect.ignoreCause,
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (running?.operationId === operationId) running = undefined;
-            }),
-          ),
-        );
-        const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
-        running = { operationId, fiber };
-        return next;
-      }).pipe(Effect.uninterruptible),
-    );
-  }).pipe(Effect.mapError(wrapFailure("start", "Could not start the Antigravity installation.")));
+          );
+          const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+          running = { operationId, fiber };
+          return next;
+        }).pipe(Effect.uninterruptible),
+      );
+    },
+    Effect.mapError(wrapFailure("start", "Could not start the Antigravity installation.")),
+  );
 
   const cancel = Effect.fn("AntigravityInstallation.cancel")(function* (operationId: string) {
     return yield* gate.withPermit(
@@ -1947,7 +1962,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     acquire,
     compatibility,
     resolveCompatiblePath,
-    start,
+    start: startIf(() => Effect.succeed(true)),
+    startIf,
     cancel,
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),

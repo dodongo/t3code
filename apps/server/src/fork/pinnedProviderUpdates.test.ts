@@ -48,6 +48,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     busy: Effect.succeed(false),
     install: Effect.void as Effect.Effect<void>,
     latest: "v1.6.2" as string | null,
+    cachedChannel: undefined as string | undefined,
     managed: undefined as string | undefined,
     npmPackage: null as string | null,
     onLookup: Effect.void as Effect.Effect<void>,
@@ -62,8 +63,11 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
       driver: ProviderDriverKind,
-    ) =>
-      state.failing.has(driver)
+      options?: { readonly fresh?: boolean },
+    ) => {
+      if (options?.fresh) state.cachedChannel = undefined;
+      const cached = state.cachedChannel;
+      return state.failing.has(driver)
         ? Effect.die(new Error("lookup failed"))
         : Effect.succeed({
             ...makeManualOnlyProviderMaintenanceCapabilities({
@@ -84,13 +88,14 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
               : {}),
             ...(state.npmPackage === null
               ? {
-                  latestVersionCacheKey: driver,
+                  latestVersionCacheKey: cached === undefined ? driver : `${driver}-cached`,
                   lookupLatestVersion: Effect.suspend(() => state.onLookup).pipe(
-                    Effect.map(() => state.latest),
+                    Effect.map(() => cached ?? state.latest),
                   ),
                 }
               : {}),
-          } satisfies ProviderMaintenanceCapabilities),
+          } satisfies ProviderMaintenanceCapabilities);
+    },
   } as unknown as ProviderRegistry.ProviderRegistry["Service"];
   const runner = ProcessRunner.ProcessRunner.of({
     run: ({ command, args }) =>
@@ -374,6 +379,19 @@ it.effect("drops a due release when the channel moves while it waits", () =>
     yield* sweep;
     yield* nextDay;
     assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.3"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads the installer again before handing over, in case it was replaced", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["codex"]);
+    state.cachedChannel = "98.0.0";
+    state.latest = "97.0.0";
+    yield* sweep;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [["pin", "--land", "codex", "97.0.0"]]);
   }).pipe(Effect.provide(layer)),
 );
 

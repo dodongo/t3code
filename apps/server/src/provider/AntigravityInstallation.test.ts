@@ -633,6 +633,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("asks about the exact release its last refresh found before downloading it", () =>
+    Effect.gen(function* () {
+      let version = "1.5.7";
+      const h = yield* makeHarness({
+        native: true,
+        nativeManifest: (manifest) => ({
+          ...manifest,
+          version,
+          url: manifest.url.replace("1.5.7", version),
+        }),
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+      });
+      const downloads = () => h.requests.filter((url) => !url.includes("/manifests/"));
+      expect(yield* h.installation.fetchChannelVersion).toBe("1.5.7");
+      version = "1.5.8";
+      const asked: Array<string | null> = [];
+      const only = (accepted: string) => (offered: string | null) =>
+        Effect.sync(() => {
+          asked.push(offered);
+          return offered === accepted;
+        });
+      expect(yield* h.installation.startIf(only("1.5.7")).pipe(Effect.flip)).toMatchObject({
+        operation: "start",
+      });
+      expect(asked).toEqual(["1.5.8"]);
+      expect(downloads()).toEqual([]);
+      expect(yield* h.installation.state).toMatchObject({ operationId: null });
+      yield* h.installation.startIf(only("1.5.8"));
+      expect(yield* terminalState(h.installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: "1.5.8",
+      });
+      expect(downloads()).toHaveLength(1);
+    }),
+  );
+
   it.effect("discovers subsequent native releases from Google's CLI channel", () =>
     Effect.gen(function* () {
       const first = yield* makeHarness({

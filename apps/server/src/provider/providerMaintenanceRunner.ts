@@ -783,27 +783,24 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               : // A managed install lands beside the runtime that open sessions hold, so nothing drains.
                 setRunningMessage("Installing the latest version").pipe(
                   Effect.andThen(
-                    Effect.gen(function* () {
-                      // The refresh above can offer a newer release or outlast the reason an
-                      // automatic update was started.
-                      if (canStart) {
-                        const current =
-                          yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
-                            instanceId,
-                            provider,
-                            { fresh: true },
-                          );
-                        if (
-                          !(yield* canStart((yield* resolveCandidate(current)).candidateVersion))
-                        ) {
-                          drainedOut = true;
-                          return MANAGED_UPDATE_SUCCEEDED;
-                        }
-                      }
-                      yield* managedUpdate!.run(setRunningMessage);
-                      return MANAGED_UPDATE_SUCCEEDED;
-                    }),
+                    managedUpdate!.run(
+                      setRunningMessage,
+                      canStart &&
+                        ((version) =>
+                          canStart(version).pipe(
+                            Effect.tap((allowed) =>
+                              Effect.sync(() => {
+                                drainedOut = !allowed;
+                              }),
+                            ),
+                          )),
+                    ),
                   ),
+                  Effect.catchIf(
+                    () => drainedOut,
+                    () => Effect.void,
+                  ),
+                  Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );
             if (drainedOut) return yield* finish(previousUpdateState);
             const finishedAt = yield* nowIso;

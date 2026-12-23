@@ -704,8 +704,11 @@ describe("providerMaintenanceRunner", () => {
             latestVersion,
             managedUpdate: {
               lockKey: "codex-managed",
-              run: () =>
-                Effect.sync(() => {
+              run: (_onProgress, canStart) =>
+                Effect.gen(function* () {
+                  if (canStart && !(yield* canStart(latestVersion))) {
+                    return yield* new ManagedInstallError({ detail: "Refused." });
+                  }
                   managedRuns += 1;
                 }),
             },
@@ -725,6 +728,10 @@ describe("providerMaintenanceRunner", () => {
       assert.notInclude(
         (yield* Ref.get(updateStatesRef)).map((state) => state?.status),
         "succeeded",
+      );
+      assert.notInclude(
+        (yield* Ref.get(updateStatesRef)).map((state) => state?.status),
+        "failed",
       );
     }).pipe(
       Effect.provide(

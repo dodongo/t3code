@@ -89,8 +89,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   );
   const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
     "CodexManagedProvider.updateManagedRuntime",
-  )(function* (onProgress) {
-    const started = yield* installation.start;
+  )(function* (onProgress, canStart) {
+    const started = yield* canStart ? installation.startIf(canStart) : installation.start;
     // Download progress repeats one state many times, so each phase reports once.
     const finished = yield* installation.changes.pipe(
       Stream.takeUntil(

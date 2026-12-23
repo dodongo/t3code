@@ -39,9 +39,14 @@ export interface ProviderMaintenanceCapabilities {
 
 export interface ProviderMaintenanceManagedAction {
   readonly lockKey: string;
-  /** Completes once the new runtime is installed. `onProgress` takes each step's status line. */
+  /**
+   * Completes once the new runtime is installed. `onProgress` takes each step's status line.
+   * `canStart` is asked about the exact release right before its install starts; false fails the
+   * run with nothing installed.
+   */
   readonly run: (
     onProgress: (message: string) => Effect.Effect<void>,
+    canStart?: (version: string | null) => Effect.Effect<boolean>,
   ) => Effect.Effect<void, Error>;
   /** The channel's newest release and whether this host can install it; null when unreadable. */
   readonly latestRelease?: Effect.Effect<{

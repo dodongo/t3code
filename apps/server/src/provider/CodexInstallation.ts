@@ -152,6 +152,10 @@ interface CodexInstallationService {
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
   readonly start: Effect.Effect<ProviderInstallState, CodexInstallationError>;
+  /** Starts only if `canStart` accepts the exact release this would install; fails otherwise. */
+  readonly startIf: (
+    canStart: (version: string | null) => Effect.Effect<boolean>,
+  ) => Effect.Effect<ProviderInstallState, CodexInstallationError>;
   readonly cancel: (
     operationId: string,
   ) => Effect.Effect<ProviderInstallState, CodexInstallationError>;
@@ -853,60 +857,68 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ),
     ),
   );
-  const start = gate
-    .withPermit(
-      Effect.gen(function* () {
-        const current = yield* SubscriptionRef.get(state);
-        if (isRunning(current)) return current;
-        if (yield* reuseLocal()) return yield* SubscriptionRef.get(state);
-        const installedVersion = yield* keptInstall(managedVersion(current));
-        const release = selectManagedRelease(installedVersion, asset, upstream);
-        if (!release && installedVersion === null) {
-          return yield* installationError(
-            "start",
-            `OpenAI does not publish a Codex runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
+  const startIf = (canStart: (version: string | null) => Effect.Effect<boolean>) =>
+    gate
+      .withPermit(
+        Effect.gen(function* () {
+          const current = yield* SubscriptionRef.get(state);
+          if (isRunning(current)) return current;
+          if (yield* reuseLocal()) return yield* SubscriptionRef.get(state);
+          const installedVersion = yield* keptInstall(managedVersion(current));
+          const release = selectManagedRelease(installedVersion, asset, upstream);
+          if (!release && installedVersion === null) {
+            return yield* installationError(
+              "start",
+              `OpenAI does not publish a Codex runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
+            );
+          }
+          if (!(yield* canStart(release?.version ?? installedVersion))) {
+            return yield* installationError(
+              "start",
+              "This release can no longer be installed automatically. Check for updates and try again.",
+            );
+          }
+          const operationId = yield* random.uuidV4();
+          const next: ProviderInstallState = {
+            ...current,
+            operationId,
+            phase: release ? "downloading" : "verifying",
+            downloadedBytes: 0,
+            ...offer(installedVersion),
+            message: release ? "Downloading Codex." : "Checking Codex.",
+          };
+          yield* SubscriptionRef.set(state, next);
+          const work = (release ? install(release) : reverify()).pipe(
+            Effect.onError((cause) =>
+              SubscriptionRef.update(state, (value) => {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                return {
+                  ...value,
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Codex installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
+            Effect.ignoreCause,
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (running?.operationId === operationId) running = undefined;
+              }),
+            ),
           );
-        }
-        const operationId = yield* random.uuidV4();
-        const next: ProviderInstallState = {
-          ...current,
-          operationId,
-          phase: release ? "downloading" : "verifying",
-          downloadedBytes: 0,
-          ...offer(installedVersion),
-          message: release ? "Downloading Codex." : "Checking Codex.",
-        };
-        yield* SubscriptionRef.set(state, next);
-        const work = (release ? install(release) : reverify()).pipe(
-          Effect.onError((cause) =>
-            SubscriptionRef.update(state, (value) => {
-              if (value.operationId !== operationId || value.phase === "succeeded") return value;
-              const error = Cause.findErrorOption(cause);
-              const cancelled = Cause.hasInterruptsOnly(cause);
-              return {
-                ...value,
-                phase: cancelled ? "cancelled" : "failed",
-                message: cancelled
-                  ? "Installation cancelled. The previous runtime is unchanged."
-                  : Option.isSome(error)
-                    ? error.value.detail
-                    : "Could not finish the Codex installation. Check disk space and directory access.",
-              } satisfies ProviderInstallState;
-            }),
-          ),
-          Effect.ignoreCause,
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (running?.operationId === operationId) running = undefined;
-            }),
-          ),
-        );
-        const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
-        running = { operationId, fiber };
-        return next;
-      }).pipe(Effect.uninterruptible),
-    )
-    .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
+          const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+          running = { operationId, fiber };
+          return next;
+        }).pipe(Effect.uninterruptible),
+      )
+      .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
+  const start = startIf(() => Effect.succeed(true));
 
   const cancel = Effect.fn("CodexInstallation.cancel")(function* (operationId: string) {
     return yield* gate.withPermit(
@@ -1044,6 +1056,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     acquire,
     compatibility,
     start,
+    startIf,
     cancel,
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),

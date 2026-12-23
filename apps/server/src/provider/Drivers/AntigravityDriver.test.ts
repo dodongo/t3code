@@ -160,6 +160,7 @@ const makeTestInstallation = (
       ),
     resolveCompatiblePath: () => Effect.succeed(null),
     start: Effect.succeed(noManagedRuntime),
+    startIf: () => Effect.succeed(noManagedRuntime),
     cancel: () => Effect.succeed(noManagedRuntime),
     state: Effect.succeed(noManagedRuntime),
     changes: Stream.make(noManagedRuntime),
