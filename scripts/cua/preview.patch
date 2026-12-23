@@ -40,7 +40,7 @@
 -        if !policy.allows(method) {
 +        let preview_allowed = preview && match session_id {
 +            None => matches!(method, "Target.createTarget" | "Target.closeTarget"),
-+            Some(_) => method == "Page.screencastFrameAck" || super::tools::preview::page_method(method),
++            Some(_) => super::tools::preview::page_method(method),
 +        };
 +        if !preview_allowed && !policy.allows(method) {
              anyhow::bail!(

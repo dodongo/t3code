@@ -28,19 +28,30 @@ export const chromeHelper = Effect.gen(function* () {
     return helper;
 }).pipe(Effect.orElseSucceed(() => undefined));
 
-export const openChromePreview = Effect.fn("openChromePreview")(function* (command: string) {
+export const openChromePreview = Effect.fn("openChromePreview")(function* (
+  command: string,
+  target: string | undefined,
+  onPopup: (id: string) => void,
+) {
   const fs = yield* FileSystem.FileSystem;
   const directory = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "t3-preview-" });
   const random = yield* SecureRandom.SecureRandom;
   const session = "preview-" + (yield* random.uuidV4());
   const token = yield* random.uuidV4();
   return yield* Effect.tryPromise({
-    try: () => connect(command, directory, session, token),
+    try: () => connect(command, directory, session, token, target, onPopup),
     catch: (cause) => new ChromePreviewError({ cause }),
   });
 }, Effect.scoped);
 
-async function connect(command: string, directory: string, session: string, token: string) {
+async function connect(
+  command: string,
+  directory: string,
+  session: string,
+  token: string,
+  target: string | undefined,
+  onPopup: (id: string) => void,
+) {
   const [{ Client }, { StdioClientTransport }, { openChromeRelay }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"),
     import("@modelcontextprotocol/sdk/client/stdio.js"),
@@ -94,6 +105,7 @@ async function connect(command: string, directory: string, session: string, toke
           CUA_TELEMETRY: "0",
           T3_CHROME_SESSION: session,
           T3_CHROME_SOCKET: path,
+          T3_CHROME_TARGET: target ?? "",
         },
       }),
     );
@@ -118,6 +130,7 @@ async function connect(command: string, directory: string, session: string, toke
       }
     };
     const frame = Promise.withResolvers<void>();
+    let targetId: string;
     try {
       let window = before.find((w) => w.app_name === "Google Chrome");
       if (!window) {
@@ -163,7 +176,20 @@ async function connect(command: string, directory: string, session: string, toke
         Effect.runPromise(Effect.sleep("2 seconds")),
       ]);
       if (!socket) throw new Error("Chrome stream not connected");
-      relay = await openChromeRelay(socket, result.targetId, token, () => frame.resolve());
+      targetId = result.targetId;
+      relay = await openChromeRelay(
+        socket,
+        targetId,
+        token,
+        () => frame.resolve(),
+        (id) => {
+          onPopup(id);
+          void restore().catch(() => {
+            if (!closing)
+              Effect.runFork(Effect.logWarning("Could not restore T3 focus after Chrome popup"));
+          });
+        },
+      );
     } catch (error) {
       await restore();
       throw error;
@@ -175,7 +201,13 @@ async function connect(command: string, directory: string, session: string, toke
         if (!closing)
           Effect.runFork(Effect.logWarning("Could not restore T3 focus after Chrome attachment"));
       });
-    return { endpoint: relay.endpoint, disconnected: relay.disconnected, close };
+    return {
+      endpoint: relay.endpoint,
+      targetId,
+      resumed: targetId === target,
+      disconnected: relay.disconnected,
+      close,
+    };
   } catch (error) {
     await close();
     throw error;

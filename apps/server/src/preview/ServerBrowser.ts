@@ -824,6 +824,7 @@ const make = Effect.gen(function* () {
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
   >();
+  const chromeTargets = new Map<string, string>();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
@@ -1434,8 +1435,9 @@ const make = Effect.gen(function* () {
     opened: Array<() => Promise<void>>,
     crashedUrl: string | undefined,
   ): Promise<ServerTab> => {
-    const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
-    adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    const key = tabKey(snapshot.threadId, snapshot.tabId);
+    const adopted = adoptedPages.get(key);
+    adoptedPages.delete(key);
     const desktop =
       adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
@@ -1443,7 +1445,12 @@ const make = Effect.gen(function* () {
     if (desktop) opened.push(desktop.close);
     const chrome =
       !adopted && snapshot.headless && snapshot.profileId === "default" && manager.chromeHelper
-        ? await Effect.runPromiseWith(fileServices)(openChromePreview(manager.chromeHelper))
+        ? await Effect.runPromiseWith(fileServices)(
+            openChromePreview(manager.chromeHelper, chromeTargets.get(key), (id) => {
+              const opener = tabs.get(key);
+              if (opener) void adoptPopup(opener, id);
+            }),
+          )
         : undefined;
     if (chrome) opened.push(chrome.close);
     const attached = chrome && (await contexts.connectDesktopPage(chrome.endpoint, true));
@@ -1772,7 +1779,6 @@ const make = Effect.gen(function* () {
     updateFileChooserInterception(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
-    const key = tabKey(tab.threadId, tab.tabId);
     if (closedPendingTabs.delete(key)) {
       if (desktop) {
         tab.closing = true;
@@ -1781,16 +1787,19 @@ const make = Effect.gen(function* () {
       await control.close().catch(constVoid);
       throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
     }
-    if (chrome) void chrome.disconnected.then(() => dropTab(tab, false, true));
-    else page.on("close", () => dropTab(tab, true));
+    if (chrome) {
+      chromeTargets.set(key, chrome.targetId);
+      void chrome.disconnected.then(() => dropTab(tab, false, true));
+    } else page.on("close", () => dropTab(tab, true));
     page.on("crash", () => reopenCrashedTab(tab));
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
-    if (desktop || adopted)
+    if (desktop || adopted || chrome?.resumed)
       void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
     if (
+      !chrome?.resumed &&
       (snapshot.navStatus._tag === "Loading" ||
         (chrome && snapshot.navStatus._tag === "Success")) &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
@@ -2117,12 +2126,12 @@ const make = Effect.gen(function* () {
     return copies.flat().find((text) => text.length > 0);
   };
 
-  const adoptPopup = async (opener: ServerTab, popup: Page) => {
+  const adoptPopup = async (opener: ServerTab, popup: Page | string) => {
     if (opener.closing) {
-      await popup.close().catch(constVoid);
+      if (typeof popup !== "string") await popup.close().catch(constVoid);
       return;
     }
-    const url = popup.url();
+    const url = typeof popup === "string" ? "" : popup.url();
 
     const controller = [...opener.viewers].find(
       (viewer) => viewer.id === opener.control.controller,
@@ -2139,18 +2148,20 @@ const make = Effect.gen(function* () {
           ? {}
           : { automationOwner: opener.control.agentId, reveal: false }),
         beforePublish: (snapshot) =>
-          adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
-            page: popup,
-            openerTabId: opener.tabId,
-            desktopMissed: opener.desktopMissed,
-          }),
+          typeof popup === "string"
+            ? chromeTargets.set(tabKey(snapshot.threadId, snapshot.tabId), popup)
+            : adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
+                page: popup,
+                openerTabId: opener.tabId,
+                desktopMissed: opener.desktopMissed,
+              }),
       }),
     ).then(
       (tab) => {
         if (opener.control.agentId === null) controller?.push({ _tag: "popup", tabId: tab.tabId });
       },
       async () => {
-        await popup.close().catch(constVoid);
+        if (typeof popup !== "string") await popup.close().catch(constVoid);
       },
     );
   };
@@ -3651,6 +3662,7 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
+      if (event.type === "closed") chromeTargets.delete(key);
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       if (!tab) return;
       if (event.type === "closed") {
@@ -4010,7 +4022,7 @@ const make = Effect.gen(function* () {
     let nextAckAt = 0;
     const ackTurn = () => {
       const ackAt = Math.max(Date.now(), nextAckAt);
-      nextAckAt = ackAt + SCREENCAST_ACK_INTERVAL_MS;
+      nextAckAt = ackAt + (tab.closeChrome ? 16 : SCREENCAST_ACK_INTERVAL_MS);
       return sleepUntil(ackAt);
     };
     let mayHaveDropped = false;

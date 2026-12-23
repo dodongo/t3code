@@ -59,13 +59,23 @@ pub(super) async fn open(
     );
     let stream = UnixStream::connect(std::env::var("T3_CHROME_SOCKET")?).await?;
     let conn = validated.conn;
-    let created = conn
-        .preview_call(None, "Target.createTarget", json!({"url":"about:blank"}))
-        .await?;
-    let target = created["targetId"]
-        .as_str()
-        .context("Missing Chrome target")?
-        .to_owned();
+    let requested = std::env::var("T3_CHROME_TARGET").ok();
+    let mut known: std::collections::HashSet<_> = record
+        .tabs
+        .values()
+        .map(|tab| tab.cdp_target_id.clone())
+        .collect();
+    let target = if let Some(id) = requested.filter(|id| known.contains(id)) {
+        id
+    } else {
+        let created = conn
+            .preview_call(None, "Target.createTarget", json!({"url":"about:blank"}))
+            .await?;
+        created["targetId"]
+            .as_str()
+            .context("Missing Chrome target")?
+            .to_owned()
+    };
     let id = target.clone();
     tokio::spawn(async move {
         let target_params = json!({"targetId":target});
@@ -83,12 +93,18 @@ pub(super) async fn open(
                 ensure!(owner["windowId"].as_i64() == Some(window));
                 Ok::<_, anyhow::Error>(())
             };
+            let mut popup = false;
             loop {
                 let output = tokio::select! {
                     line = lines.next_line(), if replies.len() < 64 => {
                         let Some(line) = line? else { break };
                         ensure!(line.len() <= 8 * 1024 * 1024);
                         let cmd: Value = serde_json::from_str(&line)?;
+                        if cmd == json!({"close":true}) {
+                            check_window().await?;
+                            conn.preview_call(None, "Target.closeTarget", target_params.clone()).await?;
+                            break
+                        }
                         let id = cmd["id"].as_u64().context("Missing id")?;
                         let connection = &conn;
                         replies.push(async move {
@@ -108,12 +124,22 @@ pub(super) async fn open(
                     Some(reply) = replies.next(), if !replies.is_empty() => Some(reply?),
                     _ = check.tick() => {
                         check_window().await?;
-                        None
+                        if !popup { None }
+                        else {
+                            popup = false;
+                            let list = conn.call(None,"Target.getTargets",json!({})).await?;
+                            let children: Vec<_> = list["targetInfos"].as_array().context("Missing targets")?.iter()
+                                .filter(|info| info["type"] == "page" && info["openerId"] == target)
+                                .filter_map(|info| info["targetId"].as_str())
+                                .filter(|id| known.insert(id.to_string())).collect();
+                            Some(json!({"popups":children}))
+                        }
                     }
                     event = events.recv() => {
                         let Some(event) = event else { break };
                         if event.session_id.as_deref() != Some(sid) { continue }
                         if event.method == "Inspector.detached" { break }
+                        if event.method == "Page.windowOpen" { popup = true; }
                         Some(json!({"method":event.method,"params":event.params}))
                     }
                 };
@@ -129,13 +155,6 @@ pub(super) async fn open(
         }.await;
         if run.is_err() {
             eprintln!("Chrome preview stream ended unexpectedly");
-        }
-        if conn
-            .preview_call(None, "Target.closeTarget", target_params)
-            .await
-            .is_err()
-        {
-            eprintln!("Chrome preview target unavailable during cleanup");
         }
     });
     Ok(id)

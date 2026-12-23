@@ -8,6 +8,7 @@ export async function openChromeRelay(
   targetId: string,
   token: string,
   onFrame?: () => void,
+  onPopup?: (target: string) => void,
 ): Promise<{
   endpoint: string;
   close: () => Promise<void>;
@@ -32,7 +33,7 @@ export async function openChromeRelay(
       !claimed && req.url === path && req.headers.origin === undefined,
   });
   const disconnected = Promise.withResolvers<void>();
-  const close = () => {
+  const close = (explicit = true) => {
     disconnected.resolve();
     closing ??= new Promise<void>((resolve) => {
       stream.off("data", onData);
@@ -42,13 +43,14 @@ export async function openChromeRelay(
       for (const { reject } of pending.values()) reject(new Error("Chrome relay closed"));
       pending.clear();
       client?.terminate();
+      if (explicit && !stream.destroyed) stream.write('{"close":true}\n');
       stream.end();
       server.close(() => resolve());
     });
     return closing;
   };
   const onLoss = () => {
-    void close();
+    void close(false);
   };
   const decoder = new NodeStringDecoder.StringDecoder("utf8");
   let buffer = "";
@@ -71,6 +73,7 @@ export async function openChromeRelay(
         method?: string;
         params?: unknown;
         sessionId?: unknown;
+        popups?: unknown;
       };
       try {
         message = JSON.parse(line);
@@ -79,7 +82,9 @@ export async function openChromeRelay(
       }
       if (!message || typeof message !== "object" || message.sessionId !== undefined)
         return onLoss();
-      if (typeof message.id === "number") {
+      if (Array.isArray(message.popups)) {
+        for (const id of message.popups) if (typeof id === "string") onPopup?.(id);
+      } else if (typeof message.id === "number") {
         const response = pending.get(message.id);
         pending.delete(message.id);
         if (typeof message.error === "string") response?.reject(new Error(message.error));
