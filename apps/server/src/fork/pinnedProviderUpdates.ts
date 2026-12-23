@@ -93,59 +93,61 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       instanceId,
       driver,
     );
-    const channelVersion = Effect.gen(function* () {
-      yield* invalidateLatestProviderVersion(capabilities);
-      // A known version can be the installed one, so only a live lookup names the channel's.
-      const latest = yield* resolveLatestProviderVersion(
-        capabilities.latestVersion === undefined
-          ? capabilities
-          : { ...capabilities, latestVersion: null },
-      );
-      return latest?.replace(/^v/, "");
-    });
-    const version = yield* channelVersion;
-    if (version === undefined) return;
-    checked.add(driver);
+    // A known version can be the installed one, so only a live lookup names the channel's.
+    const { latestVersion: known, ...live } = capabilities;
+    const channel =
+      known !== undefined && capabilities.lookupLatestVersion
+        ? { ...live, latestVersion: null }
+        : live;
+    const dueRelease = Effect.gen(function* () {
+      yield* invalidateLatestProviderVersion(channel);
+      const version = (yield* resolveLatestProviderVersion(channel))?.replace(/^v/, "");
+      if (version === undefined) return undefined;
+      checked.add(driver);
 
-    if (yield* isRejected(driver, version)) {
-      if (driver in releases) {
-        delete releases[driver];
-        yield* save;
+      if (yield* isRejected(driver, version)) {
+        if (driver in releases) {
+          delete releases[driver];
+          yield* save;
+        }
+        return undefined;
       }
-      return;
-    }
-    const now = yield* Clock.currentTimeMillis;
-    const seen = releases[driver];
-    if (seen?.version !== version) {
-      releases[driver] = { version, installAt: now + DAY_MS, attempts: 0 };
-      yield* save;
-      return;
-    }
-    if (now < seen.installAt || seen.attempts >= MAX_ATTEMPTS || (yield* busy)) return;
+      const now = yield* Clock.currentTimeMillis;
+      const seen = releases[driver];
+      if (seen?.version !== version) {
+        releases[driver] = { version, installAt: now + DAY_MS, attempts: 0 };
+        yield* save;
+        return undefined;
+      }
+      return now < seen.installAt || seen.attempts >= MAX_ATTEMPTS ? undefined : seen;
+    });
+    if (!(yield* dueRelease) || (yield* busy)) return;
     const instances = providers
       .filter((provider) => provider.driver === driver)
       .map((provider) => provider.instanceId);
     const install = gate.update(
       instances,
       Effect.gen(function* () {
-        // Any of these may have changed while this waited for another server or for sessions to close.
+        // Any of these may have changed while this waited for another server or for sessions to
+        // close. The lookup is slow, so settings are read after it.
+        const due = yield* dueRelease;
         const latest = yield* getSettings;
         if (
+          !due ||
           !latest.autoUpdateProviders ||
           !latest.enableProviderUpdateChecks ||
           latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0") ||
-          (yield* isRejected(driver, version)) ||
-          (yield* channelVersion) !== version ||
           (yield* busy)
         )
           return;
         yield* registry.prepareUpdate(instances);
         // Saved first: installing a pin can restart this server.
-        releases[driver] = { version, installAt: now + DAY_MS, attempts: seen.attempts + 1 };
+        const now = yield* Clock.currentTimeMillis;
+        releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
         yield* save;
         const { code, stderr } = yield* runner.run({
           command: program,
-          args: [...args, driver, version],
+          args: [...args, driver, due.version],
           timeout: "30 minutes",
           outputMode: "truncate",
         });
@@ -154,7 +156,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
             message: `${program} exited with ${code}: ${stderr.trim().slice(-STDERR_DETAIL_LIMIT)}`,
           });
         }
-        releases[driver] = { version, installAt: now, attempts: MAX_ATTEMPTS };
+        releases[driver] = { ...due, installAt: now, attempts: MAX_ATTEMPTS };
         yield* save;
       }),
       { provider: driver, location: null },

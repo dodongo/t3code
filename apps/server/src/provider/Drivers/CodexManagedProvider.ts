@@ -55,7 +55,7 @@ const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
 ]);
 const manualMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER,
-  packageName: null,
+  packageName: "@openai/codex",
 });
 
 export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (

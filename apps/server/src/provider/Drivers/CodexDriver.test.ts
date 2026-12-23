@@ -634,6 +634,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
         canUpdate: true,
         updateCommand: null,
       });
+      expect(yield* instance.snapshot.resolveMaintenance()).toMatchObject({
+        packageName: "@openai/codex",
+        latestVersion: "0.177.3",
+      });
     }).pipe(
       Effect.provide(
         ServerSecretStore.layer.pipe(

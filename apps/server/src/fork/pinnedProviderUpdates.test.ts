@@ -14,7 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import { ServerConfig } from "../config.ts";
@@ -46,6 +46,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<s
     install: Effect.void as Effect.Effect<void>,
     latest: "v1.6.2" as string | null,
     managed: undefined as string | undefined,
+    npmPackage: null as string | null,
+    onLookup: Effect.void as Effect.Effect<void>,
     exitCode: 0,
     failing: new Set<string>(),
     timingOut: new Set<string>(),
@@ -62,11 +64,17 @@ const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<s
         : Effect.succeed({
             ...makeManualOnlyProviderMaintenanceCapabilities({
               provider: driver,
-              packageName: null,
+              packageName: state.npmPackage,
             }),
             ...(state.managed === undefined ? {} : { latestVersion: state.managed }),
-            latestVersionCacheKey: driver,
-            lookupLatestVersion: Effect.sync(() => state.latest),
+            ...(state.npmPackage === null
+              ? {
+                  latestVersionCacheKey: driver,
+                  lookupLatestVersion: Effect.suspend(() => state.onLookup).pipe(
+                    Effect.map(() => state.latest),
+                  ),
+                }
+              : {}),
           } satisfies ProviderMaintenanceCapabilities),
   } as unknown as ProviderRegistry.ProviderRegistry["Service"];
   const runner = ProcessRunner.ProcessRunner.of({
@@ -190,6 +198,55 @@ it.effect("drops a due release when the command is cleared while it waits", () =
       .pipe(Effect.orDie, Effect.as(false));
     yield* nextDay;
     assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("drops a due release when the command is cleared during the last channel lookup", () =>
+  Effect.gen(function* () {
+    const { calls, state, settings, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    let lookups = 0;
+    state.onLookup = Effect.suspend(() =>
+      ++lookups === 2
+        ? settings.updateSettings({ providerPinCommand: [] }).pipe(Effect.orDie, Effect.asVoid)
+        : Effect.void,
+    );
+    yield* nextDay;
+    assert.strictEqual(lookups, 2);
+    assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("starts the day again when the channel moves while it waits and then moves back", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    state.busy = Effect.sync(() => {
+      state.latest = "1.6.3";
+      return false;
+    });
+    yield* nextDay;
+    state.busy = Effect.succeed(false);
+    state.latest = "1.6.2";
+    yield* sweep;
+    assert.deepStrictEqual(calls, []);
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("asks npm for a managed install that names only its package", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["codex"]);
+    state.npmPackage = "@openai/codex";
+    state.managed = "98.0.0";
+    const npm = HttpClient.make((request) =>
+      Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json({ version: "99.0.0" }))),
+    );
+    yield* sweep.pipe(Effect.provideService(HttpClient.HttpClient, npm));
+    assert.deepStrictEqual(calls, []);
+    yield* nextDay.pipe(Effect.provideService(HttpClient.HttpClient, npm));
+    assert.deepStrictEqual(calls, [["pin", "--land", "codex", "99.0.0"]]);
   }).pipe(Effect.provide(layer)),
 );
 
