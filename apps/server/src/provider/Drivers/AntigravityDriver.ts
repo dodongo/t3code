@@ -577,12 +577,19 @@ export const AntigravityDriver: ProviderDriver<
       }
     });
     let activeObservation: AntigravityActiveObservation | undefined;
+    const channelLookup = {
+      latestVersionCacheKey: `${DRIVER}-channel`,
+      lookupLatestVersion: installation.fetchChannelVersion,
+    };
     const resolveMaintenance = Effect.gen(function* () {
       const initial = yield* managedRuntimeState;
-      if (initial === undefined) return manualAntigravityMaintenance;
+      if (initial === undefined) return { ...manualAntigravityMaintenance, ...channelLookup };
       // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.
       if (!settings.enabled) {
-        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);
+        return {
+          ...antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime),
+          ...channelLookup,
+        };
       }
       const resolved = yield* installation
         .resolve(settings.binaryPath, processEnvironment)

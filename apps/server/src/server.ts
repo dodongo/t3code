@@ -1081,7 +1081,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
-  ProviderAutoUpdate.layer,
+  ProviderAutoUpdate.layer.pipe(Layer.provide(ProcessRunner.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

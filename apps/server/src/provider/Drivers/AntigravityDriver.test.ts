@@ -1602,6 +1602,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect("looks up the latest agy for a disabled default instance without launching it", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const disabled = yield* AntigravityDriver.create({
+        instanceId: ProviderInstanceId.make("antigravity-disabled-default"),
+        displayName: "Disabled",
+        enabled: false,
+        config: AntigravityDriver.defaultConfig(),
+        environment: [],
+      }).pipe(
+        Effect.provideService(
+          AntigravityInstallation.AntigravityInstallation,
+          makeTestInstallation(config.stateDir, { fetchChannelVersion: Effect.succeed("1.6.2") }),
+        ),
+      );
+      const { lookupLatestVersion, update } = yield* disabled.snapshot.resolveMaintenance();
+      expect(update).toBeNull();
+      expect(yield* lookupLatestVersion!).toBe("1.6.2");
+    }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "removes runtime temp directories left by a previous server on create",
     () =>

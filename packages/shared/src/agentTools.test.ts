@@ -145,4 +145,10 @@ describe("mcpServers patches", () => {
       AuthSettingsWriteScope,
     ]);
   });
+
+  it("needs provider management to choose a command the host runs", () => {
+    for (const patch of [{ providerPinCommand: ["pin"] }, { usageBudgetCommand: ["budget"] }]) {
+      expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthProvidersManageScope]);
+    }
+  });
 });

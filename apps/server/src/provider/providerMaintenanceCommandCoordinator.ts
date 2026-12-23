@@ -39,7 +39,7 @@ const machineLockFile = (lockKey: string) => NodePath.join(lockDirectory(), hash
 
 // Other T3 servers on this machine can run the same installation's updater; one replacing its own
 // files makes the other's spawn or capability check fail. Without a usable lock directory, run anyway.
-const withMachineLock = <A, E, R>(
+export const withMachineLock = <A, E, R>(
   lockKey: string,
   run: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => {

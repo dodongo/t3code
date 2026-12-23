@@ -1,0 +1,157 @@
+import type { ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
+import {
+  invalidateLatestProviderVersion,
+  resolveLatestProviderVersion,
+} from "@t3tools/provider-core/server/maintenanceResolver";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { ServerConfig } from "../config.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import { withMachineLock } from "../provider/providerMaintenanceCommandCoordinator.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Settings from "../serverSettings.ts";
+
+const DAY_MS = 86_400_000;
+const MAX_ATTEMPTS = 2;
+const STDERR_DETAIL_LIMIT = 2_000;
+
+const Releases = Schema.fromJsonString(
+  Schema.Record(
+    Schema.String,
+    Schema.Struct({ version: Schema.String, installAt: Schema.Number, attempts: Schema.Number }),
+  ),
+);
+
+const encodeReleases = Schema.encodeEffect(Releases);
+const decodeReleases = Schema.decodeEffect(Releases);
+
+class ProviderPinError extends Schema.TaggedError<ProviderPinError>()("ProviderPinError", {
+  message: Schema.String,
+}) {}
+
+const runPinCommand = Effect.fn("runPinCommand")(function* (
+  [program, ...args]: readonly [string, ...string[]],
+  driver: ProviderDriverKind,
+  version: string,
+) {
+  const { code, stderr } = yield* (yield* ProcessRunner.ProcessRunner).run({
+    command: program,
+    args: [...args, driver, version],
+    timeout: "30 minutes",
+    outputMode: "truncate",
+  });
+  if (code !== 0) {
+    return yield* new ProviderPinError({
+      message: `${program} exited with ${code}: ${stderr.trim().slice(-STDERR_DETAIL_LIMIT)}`,
+    });
+  }
+});
+
+/**
+ * Hands each release that has stayed the latest for a day to `providerPinCommand`, and reports
+ * whether that command owns automatic updates. Covers providers that are off in T3 Code. A release
+ * that is due waits while `busy`.
+ */
+export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* <E, R>(
+  busy: Effect.Effect<boolean, E, R>,
+) {
+  const settings = yield* (yield* Settings.ServerSettingsService).getSettings;
+  const [program, ...args] = settings.providerPinCommand;
+  if (program === undefined) return false;
+  if (!settings.autoUpdateProviders || !settings.enableProviderUpdateChecks) return true;
+
+  const fileSystem = yield* FileSystem.FileSystem;
+  const filePath = (yield* Path.Path).join(
+    (yield* ServerConfig).stateDir,
+    "provider-pin-releases.json",
+  );
+  const releases = {
+    ...(yield* Effect.gen(function* () {
+      if (!(yield* fileSystem.exists(filePath))) return {};
+      return yield* decodeReleases(yield* fileSystem.readFileString(filePath));
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Provider pin releases are unreadable; starting over", {
+          filePath,
+          detail: error.message,
+        }).pipe(Effect.as({})),
+      ),
+    )),
+  };
+  const save = Effect.suspend(() =>
+    encodeReleases(releases).pipe(
+      Effect.flatMap((contents) => writeFileStringAtomically({ filePath, contents })),
+    ),
+  );
+
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const providers = yield* registry.getProviders;
+  const manifest = yield* (yield* ModelManifest.ModelManifest).current;
+  const checked = new Set<ProviderDriverKind>();
+  const check = Effect.fn("checkPinnedProvider")(function* ({
+    driver,
+    instanceId,
+  }: Pick<ServerProvider, "driver" | "instanceId">) {
+    const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
+      instanceId,
+      driver,
+    );
+    yield* invalidateLatestProviderVersion(capabilities);
+    const version = (yield* resolveLatestProviderVersion(capabilities))?.replace(/^v/, "");
+    if (version === undefined) return;
+    checked.add(driver);
+
+    const status = ModelManifest.providerCompatibility(manifest, driver, version)?.status;
+    if (status === "broken" || status === "unsupported") {
+      if (driver in releases) {
+        delete releases[driver];
+        yield* save;
+      }
+      return;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const seen = releases[driver];
+    if (seen?.version !== version) {
+      releases[driver] = { version, installAt: now + DAY_MS, attempts: 0 };
+      yield* save;
+      return;
+    }
+    if (now < seen.installAt || seen.attempts >= MAX_ATTEMPTS || (yield* busy)) return;
+    const instances = providers
+      .filter((provider) => provider.driver === driver)
+      .map((provider) => provider.instanceId);
+    const install = gate.update(
+      instances,
+      Effect.gen(function* () {
+        // Work may have started while this waited for another server or for sessions to close.
+        if (yield* busy) return;
+        yield* registry.prepareUpdate(instances);
+        // Saved first: installing a pin can restart this server.
+        releases[driver] = { version, installAt: now + DAY_MS, attempts: seen.attempts + 1 };
+        yield* save;
+        yield* runPinCommand([program, ...args], driver, version);
+        releases[driver] = { version, installAt: now, attempts: MAX_ATTEMPTS };
+        yield* save;
+      }),
+      ProviderInstallationGate.installingIdentity(capabilities),
+    );
+    yield* withMachineLock("provider-pin-command", install);
+  });
+  for (const provider of providers) {
+    if (checked.has(provider.driver)) continue;
+    yield* check(provider).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Provider pin update failed", { driver: provider.driver, cause }),
+      ),
+    );
+  }
+  return true;
+});

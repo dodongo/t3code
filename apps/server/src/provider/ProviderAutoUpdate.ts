@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../background/KeepAwake.ts";
+import { sweepPinnedProviders } from "../fork/pinnedProviderUpdates.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
@@ -111,7 +112,12 @@ export const layer = Layer.effectDiscard(
     // The first pass waits out startup's provider probes; later ones run every 30 minutes.
     yield* Effect.sleep("5 minutes").pipe(
       Effect.andThen(
-        sweep(machineHasWork(), seen).pipe(
+        sweepPinnedProviders(
+          Effect.flatMap(KeepAwake.hasProviderWork, (working) =>
+            working ? Effect.succeed(true) : machineHasWork(),
+          ),
+        ).pipe(
+          Effect.flatMap((pinned) => (pinned ? Effect.void : sweep(machineHasWork(), seen))),
           Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
           Effect.andThen(Effect.sleep("30 minutes")),
           Effect.forever,

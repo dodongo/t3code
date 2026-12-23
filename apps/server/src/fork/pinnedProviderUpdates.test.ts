@@ -1,0 +1,248 @@
+import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  makeManualOnlyProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+} from "@t3tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpClient } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
+
+import { ServerConfig } from "../config.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Settings from "../serverSettings.ts";
+import { sweepPinnedProviders } from "./pinnedProviderUpdates.ts";
+
+const provider = (driver: string): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(driver),
+  driver: ProviderDriverKind.make(driver),
+  enabled: false,
+  installed: true,
+  version: null,
+  status: "disabled",
+  auth: { status: "unknown" },
+  checkedAt: "2026-12-01T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+});
+
+const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<string>) {
+  const calls: Array<ReadonlyArray<string>> = [];
+  const state = {
+    busy: Effect.succeed(false),
+    install: Effect.void as Effect.Effect<void>,
+    latest: "v1.6.2",
+    exitCode: 0,
+    failing: new Set<string>(),
+    timingOut: new Set<string>(),
+  };
+  const registry = {
+    getProviders: Effect.succeed(drivers.map(provider)),
+    prepareUpdate: () => Effect.void,
+    getProviderMaintenanceCapabilitiesForInstance: (
+      _instanceId: ProviderInstanceId,
+      driver: ProviderDriverKind,
+    ) =>
+      state.failing.has(driver)
+        ? Effect.die(new Error("lookup failed"))
+        : Effect.succeed({
+            ...makeManualOnlyProviderMaintenanceCapabilities({
+              provider: driver,
+              packageName: null,
+            }),
+            latestVersionCacheKey: driver,
+            lookupLatestVersion: Effect.sync(() => state.latest),
+          } satisfies ProviderMaintenanceCapabilities),
+  } as unknown as ProviderRegistry.ProviderRegistry["Service"];
+  const runner = ProcessRunner.ProcessRunner.of({
+    run: ({ command, args }) =>
+      Effect.suspend(() => {
+        calls.push([command, ...args]);
+        return state.timingOut.has(args.at(-2) ?? "")
+          ? Effect.fail(
+              new ProcessRunner.ProcessTimeoutError({
+                command,
+                argumentCount: args.length,
+                timeoutMs: 1,
+              }),
+            )
+          : Effect.as(state.install, {
+              stdout: "",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(state.exitCode),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+      }),
+  });
+  const sweep = sweepPinnedProviders(Effect.suspend(() => state.busy)).pipe(
+    Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+    Effect.provideService(ProcessRunner.ProcessRunner, runner),
+  );
+  const settings = yield* Settings.ServerSettingsService;
+  yield* settings.updateSettings({
+    providerPinCommand: ["pin", "--land"],
+    autoUpdateProviders: true,
+  });
+  return {
+    calls,
+    state,
+    settings,
+    sweep,
+    nextDay: TestClock.adjust("1 day").pipe(Effect.andThen(sweep)),
+  };
+});
+
+const layer = Layer.mergeAll(
+  Settings.ServerSettingsService.layerTest(),
+  ModelManifest.layerTest,
+  ProviderInstallationGate.layer,
+  ProviderLatestVersions.layer,
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make(() => Effect.die("unexpected request")),
+  ),
+  ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-pins-" }),
+).pipe(Layer.provideMerge(NodeServices.layer));
+
+it.effect("owns updates only while a command is set, and runs only while they are on", () =>
+  Effect.gen(function* () {
+    const { calls, settings, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* settings.updateSettings({ providerPinCommand: [] });
+    assert.isFalse(yield* sweep);
+    yield* settings.updateSettings({ providerPinCommand: ["pin"], autoUpdateProviders: false });
+    assert.isTrue(yield* sweep);
+    assert.isTrue(yield* nextDay);
+    assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("hands over a release once it has been the latest for a day", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    yield* sweep;
+    assert.deepStrictEqual(calls, []);
+    state.latest = "1.6.3";
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    yield* nextDay;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.3"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("retries a failed command once, a day later", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    state.exitCode = 1;
+    yield* sweep;
+    yield* nextDay;
+    yield* sweep;
+    assert.strictEqual(calls.length, 1);
+    yield* nextDay;
+    yield* nextDay;
+    assert.strictEqual(calls.length, 2);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a due release while agents work, including work that starts at the lock", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    state.busy = Effect.succeed(true);
+    yield* nextDay;
+    let checks = 0;
+    state.busy = Effect.sync(() => ++checks > 1);
+    yield* sweep;
+    assert.strictEqual(checks, 2);
+    assert.deepStrictEqual(calls, []);
+    state.busy = Effect.succeed(false);
+    yield* sweep;
+    assert.strictEqual(calls.length, 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("holds new sessions of the provider until its install ends", () =>
+  Effect.gen(function* () {
+    const { state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const installing = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const events: string[] = [];
+    state.install = Deferred.succeed(installing, undefined).pipe(
+      Effect.andThen(Deferred.await(finish)),
+      Effect.andThen(Effect.sync(() => events.push("installed"))),
+    );
+    yield* sweep;
+    const install = yield* Effect.forkChild(nextDay);
+    yield* Deferred.await(installing);
+    const session = yield* gate
+      .execute(
+        ProviderInstanceId.make("antigravity"),
+        Effect.sync(() => events.push("session")),
+      )
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Effect.yieldNow;
+    assert.deepStrictEqual(events, []);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(install);
+    yield* Fiber.join(session);
+    assert.deepStrictEqual(events, ["installed", "session"]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("updates the other providers when one cannot be checked or its command hangs", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["codex", "cursor", "antigravity"]);
+    state.latest = "99.0.0";
+    state.failing.add("codex");
+    state.timingOut.add("cursor");
+    yield* sweep;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [
+      ["pin", "--land", "cursor", "99.0.0"],
+      ["pin", "--land", "antigravity", "99.0.0"],
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("skips a release rated incompatible", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    state.latest = "1.0.0";
+    yield* sweep;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("starts the day again when the saved releases are unreadable", () =>
+  Effect.gen(function* () {
+    const { calls, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    const filePath = (yield* Path.Path).join(
+      (yield* ServerConfig).stateDir,
+      "provider-pin-releases.json",
+    );
+    yield* (yield* FileSystem.FileSystem).writeFileString(filePath, "{");
+    yield* sweep;
+    assert.deepStrictEqual(calls, []);
+    yield* nextDay;
+    assert.strictEqual(calls.length, 1);
+  }).pipe(Effect.provide(layer)),
+);

@@ -1759,6 +1759,7 @@ export const ServerSettings = Schema.Struct({
   ),
   usageBudgetCommand: forkServerSettingsFields.usageBudgetCommand,
   threadDeleteFolders: forkServerSettingsFields.threadDeleteFolders,
+  providerPinCommand: forkServerSettingsFields.providerPinCommand,
   agentConfigRevision: forkServerSettingsFields.agentConfigRevision,
   mcpAppAllowedServers: forkServerSettingsFields.mcpAppAllowedServers,
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
@@ -2492,6 +2493,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   usageBudgetCommand: forkServerSettingsPatchFields.usageBudgetCommand,
   threadDeleteFolders: forkServerSettingsPatchFields.threadDeleteFolders,
+  providerPinCommand: forkServerSettingsPatchFields.providerPinCommand,
   agentConfigRevision: forkServerSettingsPatchFields.agentConfigRevision,
   mcpAppAllowedServers: forkServerSettingsPatchFields.mcpAppAllowedServers,
   // Merge per entry like usageLimitSources; null removes an entry.
@@ -2568,7 +2570,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
-      // A server is a command T3 runs for every agent, like a provider binary.
+      // These are commands T3 runs, like a provider binary.
+      key === "providerPinCommand" ||
+      key === "usageBudgetCommand" ||
       key === "mcpServers"
     ) {
       changesProviders = true;

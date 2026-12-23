@@ -159,6 +159,11 @@ export type DelegationSettings = typeof DelegationSettings.Type;
 
 const UsageBudgetCommand = Schema.Array(TrimmedNonEmptyString);
 
+const ProviderPinCommand = Schema.Array(TrimmedNonEmptyString).annotate({
+  description:
+    "Command that installs automatic provider updates instead of T3 Code. It receives the provider driver and the exact version as its last two arguments.",
+});
+
 const AgentConfigRevision = TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
   description:
     "Revision of the deployed agent setup. When it changes, each provider session reopens before its next turn.",
@@ -184,6 +189,7 @@ export const forkServerSettingsFields = {
   ),
   usageBudgetCommand: UsageBudgetCommand.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   threadDeleteFolders: ThreadDeleteFolders.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  providerPinCommand: ProviderPinCommand.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 };
 
 export const forkServerSettingsPatchFields = {
@@ -192,4 +198,5 @@ export const forkServerSettingsPatchFields = {
   delegation: Schema.optionalKey(DelegationSettings),
   usageBudgetCommand: Schema.optionalKey(UsageBudgetCommand),
   threadDeleteFolders: Schema.optionalKey(ThreadDeleteFolders),
+  providerPinCommand: Schema.optionalKey(ProviderPinCommand),
 };
