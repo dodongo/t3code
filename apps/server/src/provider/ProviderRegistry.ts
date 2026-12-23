@@ -1614,7 +1614,14 @@ export const layer = Layer.effect(
                 : [],
             ),
           ),
-          ([key, run]) => latestVersions.cached(key, Effect.as(run, null)),
+          ([key, run]) =>
+            latestVersions.cached(key, Effect.as(run, null)).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not refresh provider release metadata", {
+                  detail: error.message,
+                }),
+              ),
+            ),
           { concurrency: "unbounded", discard: true },
         );
       }

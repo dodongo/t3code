@@ -14,11 +14,12 @@ export interface ProviderMaintenanceCapabilities {
   readonly lookupLatestVersion?: Effect.Effect<string | null>;
   /**
    * Fetches the installer metadata `lookupLatestVersion` reads. It writes to the host, so only an
-   * explicit update check runs it, once per `key` for lookups that share an installation.
+   * explicit update check runs it, once per `key` for lookups that share an installation. It fails
+   * when that metadata may be out of date, but not when the user turned refreshes off.
    */
   readonly refreshLatestVersionSource?: {
     readonly key: string;
-    readonly run: Effect.Effect<void>;
+    readonly run: Effect.Effect<void, Error>;
   };
   /** Separates installer release channels that share an update command. */
   readonly latestVersionCacheKey?: string;

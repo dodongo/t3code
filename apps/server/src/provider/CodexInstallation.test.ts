@@ -547,7 +547,8 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
     const checksum = Hex.encode(
       yield* digest.digest(Digest.sha256, upstreamArchive).pipe(Effect.orDie),
     );
-    const h = yield* makeHarness({ responses: upstreamResponses(checksum) });
+    const responses: Record<string, () => Response> = upstreamResponses(checksum);
+    const h = yield* makeHarness({ responses });
     yield* h.installation.checkForUpdate;
     // A fresh install still gets the pinned release.
     expect((yield* h.installation.state).version).toBe("0.156.1");
@@ -577,6 +578,26 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
       version: upstreamVersion,
     });
     expect((yield* h.installation.resolve()).version).toBe(upstreamVersion);
+    expect(yield* h.installation.latestRelease).toEqual({
+      version: upstreamVersion,
+      installable: true,
+    });
+    // OpenAI rolls back to a release this host could install, had it nothing newer.
+    const rolledBack = "0.156.2";
+    responses["https://registry.npmjs.org/@openai/codex/latest"] = () =>
+      Response.json({ version: rolledBack });
+    responses[
+      `https://github.com/openai/codex/releases/download/rust-v${rolledBack}/codex-package_SHA256SUMS`
+    ] = () => new Response(`${checksum}  codex-package-aarch64-apple-darwin.tar.gz\n`);
+    const fresh = yield* makeHarness({ responses });
+    expect(yield* fresh.installation.latestRelease).toEqual({
+      version: rolledBack,
+      installable: true,
+    });
+    expect(yield* h.installation.latestRelease).toEqual({
+      version: rolledBack,
+      installable: false,
+    });
     // The running session keeps its release until the next start prunes it.
     expect(yield* h.fs.exists(previous.managedVersionDirectory!)).toBe(true);
     yield* Scope.close(sessionScope, Exit.void);

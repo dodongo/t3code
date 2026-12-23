@@ -1495,13 +1495,14 @@ it.layer(
   );
 
   it.effect.skipIf(windowsHost)(
-    "shares one Homebrew refresh between kegs and skips it when auto-update is off",
+    "shares one Homebrew refresh between kegs, skips it when auto-update is off and reports failures",
     () =>
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-homebrew-refresh-opt-out");
         writeExecutable(NodePath.join(tempDir, "bin", "brew"));
         const subcommands: Array<string | undefined> = [];
         let brewConfig = "HOMEBREW_PREFIX: /opt/homebrew\n";
+        let failing: string | undefined;
         const resolveKeg = (name: string) => {
           const kegBinary = NodePath.join(tempDir, "Caskroom", name, "1.0.0", "tool");
           writeExecutable(kegBinary);
@@ -1512,11 +1513,14 @@ it.layer(
             Effect.provideService(HostProcess.Platform, "darwin"),
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
-              stdoutSpawner((_command, args) => {
-                if (args[0] === "--prefix") return `${tempDir}\n`;
-                subcommands.push(args[0]);
-                return args[0] === "config" ? brewConfig : "";
-              }),
+              stdoutSpawner(
+                (_command, args) => {
+                  if (args[0] === "--prefix") return `${tempDir}\n`;
+                  subcommands.push(args[0]);
+                  return args[0] === "config" ? brewConfig : "";
+                },
+                (args) => (args[0] === failing ? 1 : 0),
+              ),
             ),
           );
         };
@@ -1526,6 +1530,10 @@ it.layer(
 
         yield* refresh.run;
         expect(subcommands).toEqual(["config", "update"]);
+        for (failing of ["update", "config"]) {
+          expect((yield* Effect.flip(refresh.run)).message).toContain(`brew ${failing} failed`);
+        }
+        failing = undefined;
 
         // Set in the environment or in brew.env, Homebrew's own opt-out shows up here.
         brewConfig += "HOMEBREW_NO_AUTO_UPDATE: set\n";

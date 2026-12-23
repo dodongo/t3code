@@ -789,22 +789,36 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               : // A managed install lands beside the runtime that open sessions hold, so nothing drains.
                 setRunningMessage("Installing the latest version").pipe(
                   Effect.andThen(
-                    managedUpdate!.run(
-                      setRunningMessage,
-                      canStart &&
-                        ((version) =>
-                          canStart(version).pipe(
-                            Effect.tap((allowed) =>
-                              Effect.sync(() => {
-                                drainedOut = !allowed;
-                              }),
-                            ),
-                          )),
-                    ),
+                    Effect.suspend(() => {
+                      // Nothing starts before `canStart` allows it, so an earlier failure is not
+                      // a failed install.
+                      drainedOut = canStart !== undefined;
+                      return managedUpdate!.run(
+                        setRunningMessage,
+                        canStart &&
+                          ((version) =>
+                            canStart(version).pipe(
+                              Effect.tap((allowed) =>
+                                Effect.sync(() => {
+                                  drainedOut = !allowed;
+                                }),
+                              ),
+                            )),
+                      );
+                    }),
+                  ),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      drainedOut = false;
+                    }),
                   ),
                   Effect.catchIf(
                     () => drainedOut,
-                    () => Effect.void,
+                    (error) =>
+                      Effect.logInfo("Automatic provider update did not start", {
+                        provider,
+                        detail: error.message,
+                      }),
                   ),
                   Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );

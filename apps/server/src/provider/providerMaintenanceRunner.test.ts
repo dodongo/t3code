@@ -701,6 +701,83 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect("keeps a managed update's attempts while its release lookup fails", () =>
+    Effect.gen(function* () {
+      const settings = yield* Settings.ServerSettingsService;
+      yield* settings.updateSettings({ autoUpdateProviders: true });
+      const { registry } = yield* makeRegistry({
+        ...baseProvider,
+        version: "1.0.0",
+        versionAdvisory: createProviderVersionAdvisory({
+          driver: CODEX_DRIVER,
+          currentVersion: "1.0.0",
+          latestVersion: "1.1.0",
+          maintenanceCapabilities: lifecycleFor(CODEX_DRIVER),
+        }),
+      });
+      let lookups = 0;
+      let reachable = false;
+      let installs = 0;
+      const managedRegistry = {
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (
+          _instanceId: ProviderInstanceId,
+          provider: ProviderDriverKind,
+        ) =>
+          Effect.succeed({
+            ...makeManualOnlyProviderMaintenanceCapabilities({ provider, packageName: null }),
+            latestVersion: "1.1.0",
+            managedUpdate: {
+              lockKey: "codex-managed",
+              run: (_onProgress, canStart) =>
+                Effect.gen(function* () {
+                  lookups += 1;
+                  if (!reachable) return yield* new ManagedInstallError({ detail: "Offline." });
+                  if (canStart && !(yield* canStart("1.1.0"))) {
+                    return yield* new ManagedInstallError({ detail: "Refused." });
+                  }
+                  installs += 1;
+                  return yield* new ManagedInstallError({ detail: "Download failed." });
+                }),
+            },
+          } satisfies ProviderMaintenanceCapabilities),
+      };
+      const runner = yield* makeTestRunner(managedRegistry);
+      const sweep = ProviderAutoUpdate.sweep(Effect.succeed(false), new Map()).pipe(
+        Effect.provideService(ProviderRegistry.ProviderRegistry, managedRegistry),
+        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+      );
+      yield* sweep;
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      yield* sweep;
+      yield* sweep;
+      assert.strictEqual(lookups, 3);
+      assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
+
+      // The same day, a reachable lookup still has both attempts, and an install that starts uses one.
+      reachable = true;
+      yield* sweep;
+      yield* sweep;
+      assert.strictEqual(installs, 1);
+      assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.strictEqual(installs, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Settings.ServerSettingsService.layerTest(),
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("9.9.9"),
+          layerMockSpawner(() => ({})),
+        ),
+      ),
+    ),
+  );
+
   it.effect("rechecks a managed update with the release its refresh offers", () =>
     Effect.gen(function* () {
       const { registry, updateStatesRef } = yield* makeRegistry({

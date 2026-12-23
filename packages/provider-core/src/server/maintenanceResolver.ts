@@ -1159,6 +1159,15 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   return fallback === manual ? { ...manual, unattributed: true } : fallback;
 });
 
+class HomebrewRefreshError extends Schema.TaggedError<HomebrewRefreshError>()(
+  "HomebrewRefreshError",
+  { command: Schema.String },
+) {
+  override get message() {
+    return `${this.command} failed, so Homebrew's release metadata may be out of date.`;
+  }
+}
+
 /**
  * `brew upgrade` capabilities once the keg's prefix is confirmed by a `brew`
  * that reports it as its own. Version checks defer `brew info` until needed.
@@ -1226,14 +1235,16 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
         run: Effect.gen(function* () {
           // Brew reports the opt-out itself, since brew.env can set it too.
           const config = yield* runProbe(brewPath, ["config"], context.env);
-          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
-          yield* runProbe(
+          if (config === null) return yield* new HomebrewRefreshError({ command: "brew config" });
+          if (config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
+          const updated = yield* runProbe(
             brewPath,
             ["update", "--auto-update"],
             context.env,
             [0],
             HOMEBREW_UPDATE_TIMEOUT_MS,
           );
+          if (updated === null) return yield* new HomebrewRefreshError({ command: "brew update" });
         }).pipe(Effect.provideContext(services)),
       },
     };

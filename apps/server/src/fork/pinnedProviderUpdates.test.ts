@@ -54,7 +54,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     onLookup: Effect.void as Effect.Effect<void>,
     exitCode: 0,
     spawnFails: false,
-    refreshSource: undefined as Effect.Effect<void> | undefined,
+    refreshSource: undefined as Effect.Effect<void, Error> | undefined,
     failing: new Set<string>(),
     timingOut: new Set<string>(),
     installerReleases: new Map<string, { version: string; installable: boolean } | null>(),
@@ -489,6 +489,23 @@ it.effect("refreshes the installer's source before it reads the latest release",
     assert.deepStrictEqual(calls, []);
     yield* nextDay;
     assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.3"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a due release until the installer's source can be refreshed", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    state.refreshSource = Effect.void;
+    yield* sweep;
+    // The unrefreshed source still names the release that was seen.
+    state.refreshSource = Effect.fail(
+      new ProcessRunner.ProcessTimeoutError({ command: "brew", argumentCount: 2, timeoutMs: 1 }),
+    );
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    state.refreshSource = Effect.void;
+    yield* sweep;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
   }).pipe(Effect.provide(layer)),
 );
 
