@@ -93,8 +93,17 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       instanceId,
       driver,
     );
-    yield* invalidateLatestProviderVersion(capabilities);
-    const version = (yield* resolveLatestProviderVersion(capabilities))?.replace(/^v/, "");
+    const channelVersion = Effect.gen(function* () {
+      yield* invalidateLatestProviderVersion(capabilities);
+      // A known version can be the installed one, so only a live lookup names the channel's.
+      const latest = yield* resolveLatestProviderVersion(
+        capabilities.latestVersion === undefined
+          ? capabilities
+          : { ...capabilities, latestVersion: null },
+      );
+      return latest?.replace(/^v/, "");
+    });
+    const version = yield* channelVersion;
     if (version === undefined) return;
     checked.add(driver);
 
@@ -126,6 +135,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
           !latest.enableProviderUpdateChecks ||
           latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0") ||
           (yield* isRejected(driver, version)) ||
+          (yield* channelVersion) !== version ||
           (yield* busy)
         )
           return;
@@ -147,7 +157,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         releases[driver] = { version, installAt: now, attempts: MAX_ATTEMPTS };
         yield* save;
       }),
-      ProviderInstallationGate.installingIdentity(capabilities),
+      { provider: driver, location: null },
     );
     yield* Effect.scoped(Effect.andThen(acquireMachineLock("provider-pin-command"), install));
   });

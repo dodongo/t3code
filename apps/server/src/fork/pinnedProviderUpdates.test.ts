@@ -20,6 +20,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { ServerConfig } from "../config.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import { fileInstallingMarker } from "../provider/providerMaintenanceCommandCoordinator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { sweepPinnedProviders } from "./pinnedProviderUpdates.ts";
@@ -43,7 +44,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<s
   const state = {
     busy: Effect.succeed(false),
     install: Effect.void as Effect.Effect<void>,
-    latest: "v1.6.2",
+    latest: "v1.6.2" as string | null,
+    managed: undefined as string | undefined,
     exitCode: 0,
     failing: new Set<string>(),
     timingOut: new Set<string>(),
@@ -62,6 +64,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<s
               provider: driver,
               packageName: null,
             }),
+            ...(state.managed === undefined ? {} : { latestVersion: state.managed }),
             latestVersionCacheKey: driver,
             lookupLatestVersion: Effect.sync(() => state.latest),
           } satisfies ProviderMaintenanceCapabilities),
@@ -190,6 +193,37 @@ it.effect("drops a due release when the command is cleared while it waits", () =
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("drops a due release when the channel moves while it waits", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    state.busy = Effect.sync(() => {
+      state.latest = "1.6.3";
+      return false;
+    });
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    yield* sweep;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.3"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("ignores the installed version when the channel is unavailable", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    state.latest = null;
+    state.managed = "1.6.2";
+    yield* sweep;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    state.latest = "1.6.3";
+    yield* sweep;
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.3"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps a due release while the machine lock is unavailable", () =>
   Effect.gen(function* () {
     const { calls, sweep, nextDay } = yield* makeHarness(["antigravity"]);
@@ -227,9 +261,23 @@ it.effect("holds new sessions of the provider until its install ends", () =>
       .pipe(Effect.forkChild({ startImmediately: true }));
     yield* Effect.yieldNow;
     assert.deepStrictEqual(events, []);
+    const homebrewInstall = ProviderInstallationGate.launchedInstallation({
+      ...makeManualOnlyProviderMaintenanceCapabilities({
+        provider: ProviderDriverKind.make("antigravity"),
+        packageName: null,
+      }),
+      installPath: "/opt/homebrew/bin/agy",
+    });
+    const otherServerWaits = Effect.suspend(() =>
+      homebrewInstall === null
+        ? Effect.succeed(false)
+        : fileInstallingMarker().isInstalling(homebrewInstall),
+    );
+    assert.isTrue(yield* otherServerWaits);
     yield* Deferred.succeed(finish, undefined);
     yield* Fiber.join(install);
     yield* Fiber.join(session);
+    assert.isFalse(yield* otherServerWaits);
     assert.deepStrictEqual(events, ["installed", "session"]);
   }).pipe(Effect.provide(layer)),
 );

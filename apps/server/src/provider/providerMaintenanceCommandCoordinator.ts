@@ -10,11 +10,7 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import type {
-  Installation,
-  InstallingMarker,
-  LocatedInstallation,
-} from "./ProviderInstallationGate.ts";
+import type { Installation, InstallingMarker } from "./ProviderInstallationGate.ts";
 
 export interface ProviderMaintenanceCommandCoordinatorShape<E> {
   readonly withCommandLock: <A, R>(input: {
@@ -194,8 +190,11 @@ const INSTALLING_STALE_MS = 20_000;
 /** Tells other T3 servers on this machine, through lock files, that an installation is replaced. */
 export const fileInstallingMarker = (directory = lockDirectory()): InstallingMarker => {
   const prefix = (installation: Installation) => `installing-${hash(installation.provider)}-`;
-  const file = (installation: LocatedInstallation) =>
-    NodePath.join(directory, `${prefix(installation)}${hash(installation.location)}`);
+  const file = (installation: Installation) =>
+    NodePath.join(
+      directory,
+      prefix(installation) + (installation.location === null ? "any" : hash(installation.location)),
+    );
   // A marker that cannot be read is not waited for: an unusable directory must not stop sessions.
   const isHeld = (lockedFile: string) =>
     Effect.promise(() =>
@@ -203,8 +202,12 @@ export const fileInstallingMarker = (directory = lockDirectory()): InstallingMar
     );
   return {
     isInstalling: (installation) => {
-      const { location } = installation;
-      if (location !== null) return isHeld(file({ ...installation, location }));
+      if (installation.location !== null)
+        return Effect.zipWith(
+          isHeld(file(installation)),
+          isHeld(file({ ...installation, location: null })),
+          (here, anywhere) => here || anywhere,
+        );
       return Effect.promise(() => NodeFSP.readdir(directory).catch(() => [])).pipe(
         Effect.flatMap((names) =>
           Effect.forEach(

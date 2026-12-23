@@ -584,16 +584,15 @@ export const AntigravityDriver: ProviderDriver<
       latestVersionCacheKey: `${DRIVER}-channel`,
       lookupLatestVersion: installation.fetchChannelVersion,
     };
+    const managedMaintenance = (state: ProviderInstallState | undefined) => ({
+      ...antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime),
+      ...channelLookup,
+    });
     const resolveMaintenance = Effect.gen(function* () {
       const initial = yield* managedRuntimeState;
       if (initial === undefined) return { ...manualAntigravityMaintenance, ...channelLookup };
       // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.
-      if (!settings.enabled) {
-        return {
-          ...antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime),
-          ...channelLookup,
-        };
-      }
+      if (!settings.enabled) return managedMaintenance(initial);
       const resolved = yield* installation
         .resolve(settings.binaryPath, processEnvironment)
         .pipe(Effect.option);
@@ -614,12 +613,10 @@ export const AntigravityDriver: ProviderDriver<
             path,
           });
         }
-        if (resolved.value.source === "managed") {
-          return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
-        }
+        if (resolved.value.source === "managed") return managedMaintenance(state);
         return { ...manualAntigravityMaintenance, ...channelLookup };
       }
-      return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+      return managedMaintenance(state);
     });
     const classifyModels = (draft: ServerProviderDraft) =>
       Effect.all([

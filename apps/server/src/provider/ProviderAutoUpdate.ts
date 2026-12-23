@@ -27,6 +27,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     return (
       current.autoUpdateProviders &&
       current.enableProviderUpdateChecks &&
+      current.providerPinCommand.length === 0 &&
       !(yield* KeepAwake.hasProviderWork) &&
       // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
       !(yield* machineBusy)

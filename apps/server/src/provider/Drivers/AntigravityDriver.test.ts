@@ -1189,6 +1189,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(snapshot.versionAdvisory?.status).toBe("behind_latest");
         expect(snapshot.versionAdvisory?.latestVersion).toBe("1.5.18");
         expect(snapshot.versionAdvisory?.canUpdate).toBe(true);
+        const { lookupLatestVersion } = yield* h.instance.snapshot.resolveMaintenance();
+        expect(yield* lookupLatestVersion ?? Effect.succeed(null)).toBe("1.5.18");
         // An install replaces the runtime before the next probe reads its version.
         yield* SubscriptionRef.set(h.installState, {
           ...outdatedManagedRuntime,

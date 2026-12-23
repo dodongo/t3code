@@ -32,13 +32,10 @@ export interface Installation {
   readonly location: string | null;
 }
 
-/** An installation an update replaces, which always has a location. */
-export type LocatedInstallation = Installation & { readonly location: string };
-
 /** Tells other T3 servers on this machine that an installation is being replaced. */
 export interface InstallingMarker {
   readonly isInstalling: (installation: Installation) => Effect.Effect<boolean>;
-  readonly hold: (installation: LocatedInstallation) => Effect.Effect<void, never, Scope.Scope>;
+  readonly hold: (installation: Installation) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export class ProviderInstallationGate extends Context.Service<
@@ -57,7 +54,7 @@ export class ProviderInstallationGate extends Context.Service<
     readonly update: <A, E, R>(
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
-      installation?: LocatedInstallation | null,
+      installation?: Installation | null,
     ) => Effect.Effect<A, E, R>;
     /** Names the installation an instance runs, so `execute` can wait for another server's update. */
     readonly setInstallationResolver: (
@@ -72,13 +69,13 @@ type MaintenanceIdentity = Pick<
 >;
 
 // Keyed by driver, not package: a driver whose version probe fails cannot name its package.
-const installation = <Location extends string | null>(
+const installation = (
   capabilities: MaintenanceIdentity,
-  location: Location,
-) => ({ provider: capabilities.provider, location });
+  location: string | null,
+): Installation => ({ provider: capabilities.provider, location });
 
 /** The installation a command update replaces, named as the resolver names its command. */
-export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedInstallation | null =>
+export const installingIdentity = (capabilities: MaintenanceIdentity): Installation | null =>
   capabilities.update
     ? installation(capabilities, capabilities.commandPath ?? capabilities.update.lockKey)
     : null;
@@ -90,16 +87,15 @@ export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedIn
 export const launchedInstallation = (
   capabilities: MaintenanceIdentity &
     Pick<ProviderMaintenanceCapabilities, "managedUpdate" | "installPath">,
-): Installation | null => {
-  if (capabilities.commandPath !== undefined) {
-    return installation(capabilities, capabilities.commandPath);
-  }
-  const found =
-    capabilities.update !== null ||
-    capabilities.managedUpdate !== undefined ||
-    capabilities.installPath !== undefined;
-  return found ? installingIdentity(capabilities) : installation(capabilities, null);
-};
+): Installation =>
+  installation(
+    capabilities,
+    capabilities.commandPath ??
+      capabilities.update?.lockKey ??
+      capabilities.installPath ??
+      capabilities.managedUpdate?.lockKey ??
+      null,
+  );
 
 export const make = (marker: InstallingMarker) => {
   // Instances are few and configured, so their gates are kept for the server's lifetime.
@@ -153,7 +149,7 @@ export const make = (marker: InstallingMarker) => {
   const update = Effect.fn("ProviderInstallationGate.update")(function* <A, E, R>(
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     effect: Effect.Effect<A, E, R>,
-    installation?: LocatedInstallation | null,
+    installation?: Installation | null,
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);

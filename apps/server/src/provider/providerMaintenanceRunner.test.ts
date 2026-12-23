@@ -378,11 +378,13 @@ describe("providerMaintenanceRunner", () => {
       // Counts eligibility reads, so work can start at an exact point inside a sweep.
       const eligibilityReads = yield* Ref.make(0);
       const busyFromRead = yield* Ref.make(Number.POSITIVE_INFINITY);
-      const machineBusy = Effect.all([
-        Ref.get(otherServerBusy),
-        Ref.getAndUpdate(eligibilityReads, (reads) => reads + 1),
-        Ref.get(busyFromRead),
-      ]).pipe(Effect.map(([busy, read, busyFrom]) => busy || read >= busyFrom));
+      const pinAtRead = yield* Ref.make(-1);
+      const machineBusy = Effect.gen(function* () {
+        const read = yield* Ref.getAndUpdate(eligibilityReads, (reads) => reads + 1);
+        if (read === (yield* Ref.get(pinAtRead)))
+          yield* settings.updateSettings({ providerPinCommand: ["pin"] }).pipe(Effect.orDie);
+        return (yield* Ref.get(otherServerBusy)) || read >= (yield* Ref.get(busyFromRead));
+      });
       const sweep = ProviderAutoUpdate.sweep(machineBusy, new Map()).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
@@ -405,6 +407,13 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, []);
 
       yield* Ref.set(otherServerBusy, false);
+      // A pin command set after the sweep chose this release takes over before it installs.
+      yield* Ref.set(eligibilityReads, 0);
+      yield* Ref.set(pinAtRead, 1);
+      yield* sweep;
+      assert.deepStrictEqual(installed, []);
+      yield* Ref.set(pinAtRead, -1);
+      yield* settings.updateSettings({ providerPinCommand: [] });
       yield* sweep;
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
