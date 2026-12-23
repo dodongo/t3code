@@ -119,6 +119,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
     readonly args: ReadonlyArray<string>;
     readonly env?: NodeJS.ProcessEnv;
     readonly homebrew: boolean;
+    readonly mayStart: Effect.Effect<boolean>;
     readonly onProgress?: (line: string) => Effect.Effect<void>;
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
@@ -153,6 +154,8 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
         const env = { env: environment, extendEnv: true };
         // Windows batch shims require shell dispatch through resolveSpawnCommand.
         const resolved = yield* resolveSpawnCommand(input.command, input.args, env);
+        // Preparing takes time too, so this is asked last, as the command starts.
+        if (!(yield* input.mayStart)) return null;
         const child = yield* input.spawner
           .spawn(
             ChildProcess.make(resolved.command, resolved.args, {
@@ -388,6 +391,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
     onProgress: (line: string) => Effect.Effect<void>,
+    mayStart: Effect.Effect<boolean>,
   ) =>
     runProviderMaintenanceCommandWithSpawner({
       spawner,
@@ -395,6 +399,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       command: update.executable,
       args: update.args,
       homebrew: update.lockKey === HOMEBREW_UPDATE_LOCK_KEY,
+      mayStart,
       onProgress,
       ...(update.env ? { env: update.env } : {}),
     });
@@ -782,12 +787,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
-                        // Preparing takes time too, so this is asked last, as the command starts.
-                        if (!(yield* mayStart(versionToInstall))) {
-                          drainedOut = true;
-                          return MANAGED_UPDATE_SUCCEEDED;
-                        }
-                        return yield* runMaintenanceCommand(command, setRunningMessage);
+                        const ran = yield* runMaintenanceCommand(
+                          command,
+                          setRunningMessage,
+                          mayStart(versionToInstall),
+                        );
+                        drainedOut = ran === null;
+                        return ran ?? MANAGED_UPDATE_SUCCEEDED;
                       }),
                       ProviderInstallationGate.installingIdentity(fresh),
                     ),

@@ -269,6 +269,7 @@ const makeTestRunner = (
     })),
   },
   latestVersions: Layer.Layer<ProviderLatestVersions.ProviderLatestVersions> = ProviderLatestVersions.layer,
+  fileSystem: Layer.Layer<FileSystem.FileSystem> = NodeFileSystem.layer,
 ) => {
   const readManifest = Effect.sync(() => (typeof manifest === "function" ? manifest() : manifest));
   return Layer.build(
@@ -284,7 +285,7 @@ const makeTestRunner = (
             refreshInBackground: Effect.void,
           }),
           latestVersions,
-          NodeFileSystem.layer,
+          fileSystem,
           // Layers memoize by reference, so a test that provides the gate shares it.
           ProviderInstallationGate.layer,
         ),
@@ -373,17 +374,36 @@ describe("providerMaintenanceRunner", () => {
           },
         },
       ]);
-      const pinDuringPrepare = yield* Ref.make(false);
-      const runner = yield* makeTestRunner({
-        ...registry,
-        prepareUpdate: () =>
-          Effect.gen(function* () {
-            if (yield* Ref.get(pinDuringPrepare))
-              yield* settings.updateSettings({ providerPinCommand: ["pin"] }).pipe(Effect.orDie);
+      const pinDuring = yield* Ref.make<"prepare" | "Homebrew setup" | null>(null);
+      const pinIfDuring = (step: "prepare" | "Homebrew setup") =>
+        Effect.gen(function* () {
+          if ((yield* Ref.get(pinDuring)) === step)
+            yield* settings.updateSettings({ providerPinCommand: ["pin"] }).pipe(Effect.orDie);
+        });
+      const fileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (files) =>
+          FileSystem.FileSystem.of({
+            ...files,
+            writeFileString: (...write) =>
+              files.writeFileString(...write).pipe(Effect.tap(pinIfDuring("Homebrew setup"))),
           }),
+        ),
+      ).pipe(Layer.provide(NodeFileSystem.layer));
+      const testRegistry: ProviderRegistry.ProviderRegistry["Service"] = {
+        ...registry,
+        prepareUpdate: () => pinIfDuring("prepare"),
         getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
           Effect.succeed({
-            ...lifecycleFor(provider),
+            ...(provider === NATIVE_CLI_DRIVER
+              ? makeProviderMaintenanceCapabilities({
+                  provider,
+                  packageName: null,
+                  updateExecutable: "native-agent",
+                  updateArgs: ["update"],
+                  updateLockKey: "homebrew",
+                })
+              : lifecycleFor(provider)),
             ...(provider === NATIVE_CLI_DRIVER
               ? {
                   latestVersionCacheKey: "native-agent",
@@ -396,7 +416,8 @@ describe("providerMaintenanceRunner", () => {
                 }
               : {}),
           }),
-      });
+      };
+      const runner = yield* makeTestRunner(testRegistry, undefined, undefined, fileSystem);
       const otherServerBusy = yield* Ref.make(false);
       // Counts eligibility reads, so work can start at an exact point inside a sweep.
       const eligibilityReads = yield* Ref.make(0);
@@ -437,14 +458,16 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, []);
       yield* Ref.set(pinAtRead, -1);
       yield* settings.updateSettings({ providerPinCommand: [] });
-      // One set while the update prepares takes over too, and spends no attempt.
-      yield* Ref.set(pinDuringPrepare, true);
-      yield* sweep;
-      assert.deepStrictEqual(installed, []);
-      assert.deepStrictEqual((yield* settings.getSettings).providerPinCommand, ["pin"]);
-      assert.strictEqual((yield* registry.getProviders)[0]?.updateState, candidate.updateState);
-      yield* Ref.set(pinDuringPrepare, false);
-      yield* settings.updateSettings({ providerPinCommand: [] });
+      // One set while the update or its command is prepared takes over too, and spends no attempt.
+      for (const step of ["prepare", "Homebrew setup"] as const) {
+        yield* Ref.set(pinDuring, step);
+        yield* sweep;
+        assert.deepStrictEqual(installed, []);
+        assert.deepStrictEqual((yield* settings.getSettings).providerPinCommand, ["pin"], step);
+        assert.strictEqual((yield* registry.getProviders)[0]?.updateState, candidate.updateState);
+        yield* Ref.set(pinDuring, null);
+        yield* settings.updateSettings({ providerPinCommand: [] });
+      }
       yield* sweep;
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
@@ -522,6 +545,7 @@ describe("providerMaintenanceRunner", () => {
           SqlitePersistence.layerMemory,
           Settings.ServerSettingsService.layerTest(),
           ProviderInstallationGate.layer,
+          Layer.succeed(HostProcess.Environment, {}),
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("1.0.0"),
           layerMockSpawner((command) => {
