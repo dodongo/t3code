@@ -112,7 +112,7 @@ async function connect(
     const visibleWindows = async () => {
       const { windows } = await call("list_windows", { on_screen_only: true });
       if (!Array.isArray(windows)) throw new Error("Cannot list browser windows");
-      return windows.filter((w) => w.layer === 0);
+      return windows.filter((w) => w.layer === 0 && w.kind !== "window_sharing_indicator");
     };
     const before = await visibleWindows();
     const front = before[0];
@@ -154,12 +154,12 @@ async function connect(
         pid,
         window_id,
       });
-      const active = Array.isArray(tabs) && tabs.find((t) => t.active);
-      if (binding_quality !== "exact" || !active?.tab_id)
+      const anchor = Array.isArray(tabs) && (tabs.find((t) => t.active) ?? tabs[0]);
+      if (binding_quality !== "exact" || !anchor?.tab_id)
         throw new Error("Chrome window not identified");
       const { result } = await call("browser_cdp", {
         target_id,
-        tab_id: active.tab_id,
+        tab_id: anchor.tab_id,
         delivery_mode: "background",
         method: "T3.openPreview",
         params: {},

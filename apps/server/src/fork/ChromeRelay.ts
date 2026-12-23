@@ -127,6 +127,8 @@ export async function openChromeRelay(
           if (method === "Target.setAutoAttach") return {};
           if (/^(?:Browser|Target|SystemInfo)\./.test(method))
             throw new Error("Only page commands are supported");
+          if (method === "Emulation.setDeviceMetricsOverride" && owner === undefined)
+            return send(method, { ...params, deviceScaleFactor: 0 }, received);
           if (method === "Page.startScreencast") viewers.add(owner);
           if (method === "Page.stopScreencast") viewers.delete(owner);
           return send(method, params, received);

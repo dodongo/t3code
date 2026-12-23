@@ -39,6 +39,20 @@ it.each([true, false])(
         }),
       );
       await attached;
+      if (explicit) {
+        const metrics = NodeEvents.EventEmitter.once(peer, "data");
+        socket.send(
+          JSON.stringify({
+            id: 44,
+            sessionId: "t3-preview-page",
+            method: "Emulation.setDeviceMetricsOverride",
+            params: { width: 1280, height: 800, deviceScaleFactor: 1 },
+          }),
+        );
+        const request = JSON.parse((await metrics)[0].toString());
+        expect(request.params).toEqual({ width: 1280, height: 800, deviceScaleFactor: 0 });
+        peer.write(JSON.stringify({ id: request.id, result: {} }) + "\n");
+      }
       const closed = NodeEvents.EventEmitter.once(socket, "close");
       peer.write('{"popups":["child"]}\n');
       expect(await popup.promise).toBe("child");
