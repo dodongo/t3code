@@ -222,12 +222,15 @@ const resolveAntigravityPathMaintenance = Effect.fn(
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
 }): Effect.fn.Return<ProviderMaintenanceCapabilities> {
-  const manual = (installPath?: string) =>
-    makeManualOnlyProviderMaintenanceCapabilities({
+  const manual = (installPath: string) => ({
+    ...makeManualOnlyProviderMaintenanceCapabilities({
       provider: DRIVER,
       packageName: null,
-      ...(installPath ? { installPath } : {}),
-    });
+      installPath,
+      lookupLatestVersion: input.lookupLatestVersion,
+    }),
+    latestVersionCacheKey: `${DRIVER}-channel`,
+  });
   const realCommandPath = yield* input.fileSystem
     .realPath(input.executablePath)
     .pipe(Effect.orElseSucceed(() => null));
@@ -614,7 +617,7 @@ export const AntigravityDriver: ProviderDriver<
         if (resolved.value.source === "managed") {
           return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
         }
-        return manualAntigravityMaintenance;
+        return { ...manualAntigravityMaintenance, ...channelLookup };
       }
       return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
     });

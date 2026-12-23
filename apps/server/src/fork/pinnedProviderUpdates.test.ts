@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import {
@@ -173,6 +173,33 @@ it.effect("keeps a due release while agents work, including work that starts at 
     assert.strictEqual(checks, 2);
     assert.deepStrictEqual(calls, []);
     state.busy = Effect.succeed(false);
+    yield* sweep;
+    assert.strictEqual(calls.length, 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("drops a due release when the command is cleared while it waits", () =>
+  Effect.gen(function* () {
+    const { calls, state, settings, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    state.busy = settings
+      .updateSettings({ providerPinCommand: [] })
+      .pipe(Effect.orDie, Effect.as(false));
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a due release while the machine lock is unavailable", () =>
+  Effect.gen(function* () {
+    const { calls, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => vi.stubEnv("TMPDIR", process.execPath)),
+      () => nextDay,
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
+    assert.deepStrictEqual(calls, []);
     yield* sweep;
     assert.strictEqual(calls.length, 1);
   }).pipe(Effect.provide(layer)),

@@ -1450,6 +1450,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           expect(maintenance.update).toBeNull();
           expect(maintenance.managedUpdate).toBeUndefined();
           expect(maintenance.installPath).toBe(expectedInstallPath);
+          expect(yield* maintenance.lookupLatestVersion!).toBe("1.5.18");
         }
 
         // 4. A read-only ~/.local/bin/agy native binary must stay manual-only.

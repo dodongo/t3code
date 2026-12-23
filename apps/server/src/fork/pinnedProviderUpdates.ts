@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 
 import { ServerConfig } from "../config.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
-import { withMachineLock } from "../provider/providerMaintenanceCommandCoordinator.ts";
+import { acquireMachineLock } from "../provider/providerMaintenanceCommandCoordinator.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
@@ -36,24 +36,6 @@ class ProviderPinError extends Schema.TaggedError<ProviderPinError>()("ProviderP
   message: Schema.String,
 }) {}
 
-const runPinCommand = Effect.fn("runPinCommand")(function* (
-  [program, ...args]: readonly [string, ...string[]],
-  driver: ProviderDriverKind,
-  version: string,
-) {
-  const { code, stderr } = yield* (yield* ProcessRunner.ProcessRunner).run({
-    command: program,
-    args: [...args, driver, version],
-    timeout: "30 minutes",
-    outputMode: "truncate",
-  });
-  if (code !== 0) {
-    return yield* new ProviderPinError({
-      message: `${program} exited with ${code}: ${stderr.trim().slice(-STDERR_DETAIL_LIMIT)}`,
-    });
-  }
-});
-
 /**
  * Hands each release that has stayed the latest for a day to `providerPinCommand`, and reports
  * whether that command owns automatic updates. Covers providers that are off in T3 Code. A release
@@ -62,7 +44,8 @@ const runPinCommand = Effect.fn("runPinCommand")(function* (
 export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* <E, R>(
   busy: Effect.Effect<boolean, E, R>,
 ) {
-  const settings = yield* (yield* Settings.ServerSettingsService).getSettings;
+  const { getSettings } = yield* Settings.ServerSettingsService;
+  const settings = yield* getSettings;
   const [program, ...args] = settings.providerPinCommand;
   if (program === undefined) return false;
   if (!settings.autoUpdateProviders || !settings.enableProviderUpdateChecks) return true;
@@ -94,7 +77,13 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const providers = yield* registry.getProviders;
-  const manifest = yield* (yield* ModelManifest.ModelManifest).current;
+  const manifest = yield* ModelManifest.ModelManifest;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const isRejected = (driver: ProviderDriverKind, version: string) =>
+    Effect.map(manifest.current, (current) => {
+      const status = ModelManifest.providerCompatibility(current, driver, version)?.status;
+      return status === "broken" || status === "unsupported";
+    });
   const checked = new Set<ProviderDriverKind>();
   const check = Effect.fn("checkPinnedProvider")(function* ({
     driver,
@@ -109,8 +98,7 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     if (version === undefined) return;
     checked.add(driver);
 
-    const status = ModelManifest.providerCompatibility(manifest, driver, version)?.status;
-    if (status === "broken" || status === "unsupported") {
+    if (yield* isRejected(driver, version)) {
       if (driver in releases) {
         delete releases[driver];
         yield* save;
@@ -131,19 +119,37 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     const install = gate.update(
       instances,
       Effect.gen(function* () {
-        // Work may have started while this waited for another server or for sessions to close.
-        if (yield* busy) return;
+        // Any of these may have changed while this waited for another server or for sessions to close.
+        const latest = yield* getSettings;
+        if (
+          !latest.autoUpdateProviders ||
+          !latest.enableProviderUpdateChecks ||
+          latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0") ||
+          (yield* isRejected(driver, version)) ||
+          (yield* busy)
+        )
+          return;
         yield* registry.prepareUpdate(instances);
         // Saved first: installing a pin can restart this server.
         releases[driver] = { version, installAt: now + DAY_MS, attempts: seen.attempts + 1 };
         yield* save;
-        yield* runPinCommand([program, ...args], driver, version);
+        const { code, stderr } = yield* runner.run({
+          command: program,
+          args: [...args, driver, version],
+          timeout: "30 minutes",
+          outputMode: "truncate",
+        });
+        if (code !== 0) {
+          return yield* new ProviderPinError({
+            message: `${program} exited with ${code}: ${stderr.trim().slice(-STDERR_DETAIL_LIMIT)}`,
+          });
+        }
         releases[driver] = { version, installAt: now, attempts: MAX_ATTEMPTS };
         yield* save;
       }),
       ProviderInstallationGate.installingIdentity(capabilities),
     );
-    yield* withMachineLock("provider-pin-command", install);
+    yield* Effect.scoped(Effect.andThen(acquireMachineLock("provider-pin-command"), install));
   });
   for (const provider of providers) {
     if (checked.has(provider.driver)) continue;
