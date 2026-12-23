@@ -40,7 +40,7 @@ const runTool = <Name extends "cu_request_fill">(
       tool: string,
       args: Readonly<Record<string, unknown>>,
       opts?: CuaDriver.CuaCallOptions,
-    ) => Effect.Effect<CuaDriver.CuaCallResult, OrchestratorMcpFailure>;
+    ) => Effect.Effect<CuaDriver.CuaCallResult, OrchestratorMcpFailure | CuaDriver.CuaCallTimedOut>;
     readonly secretAnswer?:
       | { readonly status: "saved"; readonly value: Redacted.Redacted<string> }
       | { readonly status: "declined" | "cancelled" | "timed_out"; readonly note: string };
@@ -160,6 +160,13 @@ it.effect(
     }),
 );
 
+const rejectWithSecret = Effect.fail(
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "failed with super-secret-value",
+  }),
+);
+
 it.effect("cu_request_fill supports set_value and never leaks the secret on fill failure", () =>
   Effect.gen(function* () {
     const { result, calls } = yield* runTool(
@@ -172,16 +179,10 @@ it.effect("cu_request_fill supports set_value and never leaks the secret on fill
         element_token: "s00000001:9",
       },
       {
-        onCall: () =>
-          Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "failed with super-secret-value",
-            }),
-          ),
+        onCall: () => rejectWithSecret,
       },
     );
-    expect(calls[0]?.tool).toBe("set_value");
+    expect(calls.map((call) => call.tool)).toEqual(["set_value"]);
     expect(calls[0]?.args).toMatchObject({ value: "super-secret-value" });
     expect(result).toMatchObject({ status: "fill_failed" });
     expect(JSON.stringify(result)).not.toContain("super-secret-value");
@@ -204,13 +205,6 @@ it.effect("cu_request_fill skips cua-driver when user declines the card", () =>
     );
     expect(result).toEqual({ status: "declined", note: "User declined." });
     expect(calls).toHaveLength(0);
-  }),
-);
-
-const rejectWithSecret = Effect.fail(
-  new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: "failed with super-secret-value",
   }),
 );
 
@@ -267,6 +261,18 @@ it.effect("cu_request_fill does not set a value without an element_token", () =>
       "cu_request_fill",
       { label: "Password", reason: "Unlock", pid: 123, window_id: 456, x: 10, y: 20 },
       { onCall: () => rejectWithSecret },
+    );
+    expect(result).toMatchObject({ status: "fill_failed" });
+    expect(calls.map((call) => call.tool)).toEqual(["type_text"]);
+  }),
+);
+
+it.effect("cu_request_fill does not set a value after typing times out", () =>
+  Effect.gen(function* () {
+    const { result, calls } = yield* runTool(
+      "cu_request_fill",
+      { label: "Password", reason: "Unlock", pid: 123, element_token: "s00000001:5" },
+      { onCall: () => Effect.fail(new CuaDriver.CuaCallTimedOut({ message: "timed out" })) },
     );
     expect(result).toMatchObject({ status: "fill_failed" });
     expect(calls.map((call) => call.tool)).toEqual(["type_text"]);

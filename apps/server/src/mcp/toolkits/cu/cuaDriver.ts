@@ -29,13 +29,18 @@ export interface CuaCallResult {
   readonly screenshotPath?: string | undefined;
 }
 
+/** The call may still finish inside the driver daemon after this error. */
+export class CuaCallTimedOut extends Schema.TaggedError<CuaCallTimedOut>()("CuaCallTimedOut", {
+  message: Schema.String,
+}) {}
+
 export interface CuaDriverShape {
   readonly platform: NodeJS.Platform;
   readonly call: (
     tool: string,
     args: Readonly<Record<string, unknown>>,
     options?: CuaCallOptions,
-  ) => Effect.Effect<CuaCallResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<CuaCallResult, OrchestratorMcpFailure | CuaCallTimedOut>;
 }
 
 export class CuaDriver extends Context.Service<CuaDriver, CuaDriverShape>()(
@@ -196,8 +201,7 @@ export const layerLive = Layer.effect(
         });
 
         if (outcome.timedOut) {
-          return yield* new OrchestratorMcpFailure({
-            code: "orchestration_error",
+          return yield* new CuaCallTimedOut({
             message: `cua-driver ${tool} timed out after ${timeoutMs}ms.`,
           });
         }

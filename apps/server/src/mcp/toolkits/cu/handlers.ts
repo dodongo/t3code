@@ -75,7 +75,7 @@ const handlers = {
         input.mode === "set_value"
           ? setValue
           : hasToken
-            ? typeText.pipe(Effect.catch(() => setValue))
+            ? typeText.pipe(Effect.catchTags({ OrchestratorMcpFailure: () => setValue }))
             : typeText;
 
       // The secret flows only into cua-driver stdin; never echo it in failures.
