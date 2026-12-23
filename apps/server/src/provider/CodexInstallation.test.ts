@@ -611,6 +611,20 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
       version: rolledBack,
       installable: false,
     });
+    // It also wins when OpenAI's newest release is the one already installed.
+    responses["https://registry.npmjs.org/@openai/codex/latest"] = () =>
+      Response.json({ version: "0.156.1" });
+    responses[
+      "https://github.com/openai/codex/releases/download/rust-v0.156.1/codex-package_SHA256SUMS"
+    ] = () => new Response(`${checksum}  codex-package-aarch64-apple-darwin.tar.gz\n`);
+    expect(yield* behind.installation.latestRelease).toEqual({
+      version: "0.156.1",
+      installable: false,
+    });
+    expect(yield* older.installation.latestRelease).toEqual({
+      version: "0.156.1",
+      installable: true,
+    });
     // The running session keeps its release until the next start prunes it.
     expect(yield* h.fs.exists(previous.managedVersionDirectory!)).toBe(true);
     yield* Scope.close(sessionScope, Exit.void);

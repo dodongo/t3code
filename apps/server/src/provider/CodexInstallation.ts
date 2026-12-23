@@ -379,10 +379,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         const release = yield* lookupAsset(version);
         if (release === null) return false;
         const installed = yield* keptInstall(managedVersion(yield* SubscriptionRef.get(state)));
-        return (
-          installed === version ||
-          selectManagedRelease(installed, asset, release)?.version === version
-        );
+        return (selectManagedRelease(installed, asset, release)?.version ?? installed) === version;
       }).pipe(
         Effect.timeout(UPDATE_CHECK_TIMEOUT),
         Effect.orElseSucceed(() => false),
