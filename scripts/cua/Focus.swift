@@ -27,6 +27,7 @@ struct GuardWindow {
 
 var operation: GuardWindow?
 var popup: GuardWindow?
+var hidden: GuardWindow?
 var previous = workspace.frontmostApplication
 var recentLoss: (app: NSRunningApplication, chrome: NSRunningApplication, time: TimeInterval, counters: [UInt32])?
 
@@ -38,8 +39,16 @@ func arm(_ app: NSRunningApplication, for duration: TimeInterval) -> GuardWindow
 func restoreHiddenChrome(_ guardWindow: GuardWindow) {
     guard guardWindow.valid, workspace.frontmostApplication == guardWindow.app else { return }
     for chrome in guardWindow.hiddenChrome where !chrome.isTerminated && !chrome.isHidden {
+        hidden = nil
         chrome.hide()
     }
+}
+
+_ = workspace.notificationCenter.addObserver(forName: NSWorkspace.didUnhideApplicationNotification,
+                                               object: nil, queue: .main) { note in
+    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+          app.bundleIdentifier == chromeID, let window = hidden else { return }
+    restoreHiddenChrome(window)
 }
 
 _ = workspace.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -63,6 +72,7 @@ _ = workspace.notificationCenter.addObserver(forName: NSWorkspace.didActivateApp
             return
         }
     }
+    if active != hidden?.app { hidden = nil }
     if active != operation?.app { operation = nil }
     if active != popup?.app { popup = nil }
 }
@@ -74,10 +84,11 @@ DispatchQueue.global(qos: .userInitiated).async {
             switch command {
             case "begin":
                 operation = front.flatMap { isT3($0) ? arm($0, for: 1.8) : nil }
+                hidden = front.flatMap { isT3($0) ? arm($0, for: 5) : nil }
                 print("ready")
                 fflush(stdout)
             case "end":
-                if let window = operation { restoreHiddenChrome(window) }
+                if let window = hidden { restoreHiddenChrome(window) }
                 operation = nil
             case "popup":
                 popup = nil

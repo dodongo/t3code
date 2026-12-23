@@ -7,7 +7,7 @@ export async function openChromeRelay(
   stream: NodeNet.Socket,
   targetId: string,
   token: string,
-  onFrame?: () => void,
+  onWindowOpen?: () => void,
   onPopup?: (target: string) => void,
 ): Promise<{
   endpoint: string;
@@ -90,7 +90,7 @@ export async function openChromeRelay(
         if (typeof message.error === "string") response?.reject(new Error(message.error));
         else response?.resolve(message.result ?? {});
       } else if (typeof message.method === "string" && !message.method.startsWith("Target.")) {
-        if (message.method === "Page.screencastFrame") onFrame?.();
+        if (message.method === "Page.windowOpen") onWindowOpen?.();
         relay?.event(message.method, message.params, undefined);
       }
     }

@@ -5,6 +5,13 @@ import * as Path from "effect/Path";
 import * as NodeEvents from "node:events";
 import * as NodeNet from "node:net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
+import * as RcRef from "effect/RcRef";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Schema from "effect/Schema";
 
 class ChromePreviewError extends Schema.TaggedError<ChromePreviewError>()("ChromePreviewError", {
@@ -28,74 +35,103 @@ export const chromeHelper = Effect.gen(function* () {
     return helper;
 }).pipe(Effect.orElseSucceed(() => undefined));
 
-export const openChromePreview = Effect.fn("openChromePreview")(function* (
-  command: string,
-  target: string | undefined,
-  onPopup: (id: string) => void,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const directory = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "t3-preview-" });
-  const random = yield* SecureRandom.SecureRandom;
-  const session = "preview-" + (yield* random.uuidV4());
-  const token = yield* random.uuidV4();
-  return yield* Effect.tryPromise({
-    try: () => connect(command, directory, session, token, target, onPopup),
+const attempt = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: run,
     catch: (cause) => new ChromePreviewError({ cause }),
   });
-}, Effect.scoped);
 
-async function connect(
-  command: string,
-  directory: string,
-  session: string,
-  token: string,
-  target: string | undefined,
-  onPopup: (id: string) => void,
-) {
+export const makeChromePreview = Effect.fn("makeChromePreview")(function* (command: string) {
+  const owner = yield* Effect.scope;
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const lock = yield* Semaphore.make(1);
+  const random = yield* SecureRandom.SecureRandom;
+  const shared = yield* RcRef.make({
+    idleTimeToLive: "5 minutes",
+    acquire: Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({
+        directory: "/tmp",
+        prefix: "t3-preview-",
+      });
+      const commands = yield* Queue.unbounded<string>();
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const guard = yield* spawner.spawn(
+        ChildProcess.make(`${command}-focus`, [], {
+          stdin: Stream.fromQueue(commands).pipe(Stream.encodeText),
+          stderr: "inherit",
+        }),
+      );
+      const ready = yield* Stream.toPull(guard.stdout.pipe(Stream.decodeText(), Stream.splitLines));
+      const session = "preview-" + (yield* random.uuidV4());
+      const connection = yield* attempt(() => connect(command, `${directory}/tab`, session));
+      yield* Effect.addFinalizer(() =>
+        attempt(connection.close).pipe(
+          Effect.catch(() => Effect.logWarning("Could not end Chrome preview session")),
+        ),
+      );
+      return { connection, commands, ready, guard };
+    }),
+  });
+  const openChromePreview = Effect.fn("openChromePreview")(function* (
+    target: string | undefined,
+    onPopup: (id: string) => void,
+  ) {
+    const token = yield* random.uuidV4();
+    const scope = yield* Scope.fork(owner);
+    const release = Scope.close(scope, Exit.void);
+    const open = Effect.gen(function* () {
+      const { connection, commands, ready, guard } = yield* RcRef.get(shared);
+      if (!connection.connected() || !(yield* guard.isRunning)) return yield* new StaleConnection();
+      yield* Queue.offer(commands, "begin\n");
+      const [response] = yield* ready.pipe(Effect.timeout("2 seconds"));
+      if (response !== "ready")
+        return yield* new ChromePreviewError({ cause: "Focus guard unavailable" });
+      const tab = yield* attempt(() =>
+        connection.open(target, token, () => Queue.offerUnsafe(commands, "popup\n"), onPopup),
+      ).pipe(Effect.ensuring(Queue.offer(commands, "end\n")));
+      yield* Effect.addFinalizer(() => Effect.promise(tab.close));
+      return { ...tab, close: () => runPromise(release) };
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onError(() => RcRef.invalidate(shared)),
+    );
+    return yield* open.pipe(
+      lock.withPermits(1),
+      Effect.onError(() => release),
+    );
+  });
+  return (target: string | undefined, onPopup: (id: string) => void) =>
+    openChromePreview(target, onPopup).pipe(
+      Effect.retry({ times: 1, while: Schema.is(StaleConnection) }),
+    );
+});
+
+class StaleConnection extends Schema.TaggedError<StaleConnection>()("StaleConnection", {}) {}
+
+async function connect(command: string, path: string, session: string) {
   const [{ Client }, { StdioClientTransport }, { openChromeRelay }] = await Promise.all([
     import("@modelcontextprotocol/sdk/client/index.js"),
     import("@modelcontextprotocol/sdk/client/stdio.js"),
     import("./ChromeRelay.ts"),
   ]);
   const client = new Client({ name: "t3-preview", version: "1" });
-  const path = `${directory}/tab`;
-  const listener = NodeNet.createServer();
-  let stream: NodeNet.Socket | undefined;
-  let relay: Awaited<ReturnType<typeof openChromeRelay>> | undefined;
-  let closing: Promise<void> | undefined;
   const call = async (name: string, args: object = {}) => {
     const reply = await client.callTool({ name, arguments: { ...args, session } }, undefined, {
       timeout: name === "browser_prepare" ? 150_000 : 12_000,
     });
     const data = reply.structuredContent as Record<string, unknown> | undefined;
-    if (reply.isError || !data || data.refusal) throw new Error(`Chrome preview failed: ${name}`);
+    if (reply.isError || !data || data.refusal) {
+      const refusal = data?.refusal;
+      const code =
+        refusal && typeof refusal === "object" && "code" in refusal ? refusal.code : undefined;
+      throw new Error(
+        `Chrome preview failed: ${name}${typeof code === "string" ? ": " + code : ""}`,
+      );
+    }
     return data;
   };
-  const close = () =>
-    (closing ??= (async () => {
-      try {
-        await relay?.close();
-        if (stream && !stream.destroyed) {
-          stream.setTimeout(3000, () => stream?.destroy());
-          stream.end();
-          await NodeEvents.EventEmitter.once(stream, "close");
-        }
-        if (client.transport) await call("end_session");
-      } finally {
-        stream?.destroy();
-        await client.close();
-      }
-    })());
   try {
-    listener.listen(path);
-    await NodeEvents.EventEmitter.once(listener, "listening");
-    const connected = Promise.withResolvers<NodeNet.Socket>();
-    listener.once("connection", (socket) => {
-      connected.resolve(socket);
-      stream = socket;
-      socket.on("error", () => socket.destroy());
-      listener.close();
-    });
     await client.connect(
       new StdioClientTransport({
         command,
@@ -105,43 +141,48 @@ async function connect(
           CUA_TELEMETRY: "0",
           T3_CHROME_SESSION: session,
           T3_CHROME_SOCKET: path,
-          T3_CHROME_TARGET: target ?? "",
         },
       }),
     );
-    const visibleWindows = async () => {
-      const { windows } = await call("list_windows", { on_screen_only: true });
-      if (!Array.isArray(windows)) throw new Error("Cannot list browser windows");
-      return windows.filter((w) => w.layer === 0 && w.kind !== "window_sharing_indicator");
-    };
-    const before = await visibleWindows();
-    const front = before[0];
-    const restore = async () => {
-      if (front?.app_name.startsWith("T3 Code")) {
-        for (let attempt = 0; attempt < 6; attempt++) {
-          const current = (await visibleWindows())[0];
-          if (current?.app_name === "Google Chrome") {
-            await call("bring_to_front", { pid: front.pid, window_id: front.window_id });
-            break;
-          }
-          if (current?.window_id !== front.window_id) break;
-          await Effect.runPromise(Effect.sleep("80 millis"));
-        }
-      }
-    };
-    const frame = Promise.withResolvers<void>();
-    let targetId: string;
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+  const close = async () => {
     try {
-      let window = before.find((w) => w.app_name === "Google Chrome");
-      if (!window) {
+      if (client.transport) await call("end_session");
+    } finally {
+      await client.close();
+    }
+  };
+  let window: { pid: number; window_id: number; refresh_target_id?: string } | undefined;
+  const open = async (
+    target: string | undefined,
+    token: string,
+    onWindowOpen: () => void,
+    onPopup: (id: string) => void,
+  ) => {
+    if (!window) {
+      const findWindow = async (on_screen_only = true) => {
+        const { windows } = await call("list_windows", { on_screen_only });
+        if (!Array.isArray(windows)) throw new Error("Cannot list browser windows");
+        return windows.find(
+          (w) =>
+            w.app_name === "Google Chrome" &&
+            w.layer === 0 &&
+            w.kind !== "window_sharing_indicator",
+        );
+      };
+      let chrome = (await findWindow()) ?? (await findWindow(false));
+      if (!chrome) {
         await call("launch_app", { bundle_id: "com.google.Chrome" });
-        for (let attempt = 0; attempt < 30 && !window; attempt++) {
+        for (let attempt = 0; attempt < 30 && !chrome; attempt++) {
           await Effect.runPromise(Effect.sleep("200 millis"));
-          window = (await visibleWindows()).find((w) => w.app_name === "Google Chrome");
+          chrome = await findWindow();
         }
       }
-      if (!window) throw new Error("No Chrome window available");
-      const { pid, window_id } = window;
+      if (!chrome) throw new Error("No Chrome window available");
+      const { pid, window_id } = chrome;
       const prepared = await call("browser_prepare", {
         pid,
         window_id,
@@ -150,13 +191,24 @@ async function connect(
       });
       if (!prepared.prepared || prepared.prepared_pid !== pid)
         throw new Error("Chrome connection unavailable");
-      const { target_id, tabs, binding_quality } = await call("get_browser_state", {
-        pid,
-        window_id,
+      window = { pid, window_id };
+    }
+    const { target_id, tabs, binding_quality } = await call("get_browser_state", window);
+    const anchor = Array.isArray(tabs) && (tabs.find((t) => t.active) ?? tabs[0]);
+    if (binding_quality !== "exact" || typeof target_id !== "string" || !anchor?.tab_id)
+      throw new Error("Chrome window not identified");
+    window.refresh_target_id = target_id;
+    const listener = NodeNet.createServer();
+    let stream: NodeNet.Socket | undefined;
+    try {
+      listener.listen(path);
+      await NodeEvents.EventEmitter.once(listener, "listening");
+      listener.once("connection", (socket) => {
+        stream = socket;
+        socket.on("error", () => socket.destroy());
+        socket.write((target ?? "") + "\n");
+        listener.close();
       });
-      const anchor = Array.isArray(tabs) && (tabs.find((t) => t.active) ?? tabs[0]);
-      if (binding_quality !== "exact" || !anchor?.tab_id)
-        throw new Error("Chrome window not identified");
       const { result } = await call("browser_cdp", {
         target_id,
         tab_id: anchor.tab_id,
@@ -165,57 +217,22 @@ async function connect(
         params: {},
       });
       if (
+        !stream ||
         !result ||
         typeof result !== "object" ||
         !("targetId" in result) ||
         typeof result.targetId !== "string"
       )
         throw new Error("Chrome tab not connected");
-      const socket = await Promise.race([
-        connected.promise,
-        Effect.runPromise(Effect.sleep("2 seconds")),
-      ]);
-      if (!socket) throw new Error("Chrome stream not connected");
-      targetId = result.targetId;
-      relay = await openChromeRelay(
-        socket,
-        targetId,
-        token,
-        () => frame.resolve(),
-        (id) => {
-          onPopup(id);
-          void restore().catch(() => {
-            if (!closing)
-              Effect.runFork(Effect.logWarning("Could not restore T3 focus after Chrome popup"));
-          });
-        },
-      );
+      const targetId = result.targetId;
+      const relay = await openChromeRelay(stream, targetId, token, onWindowOpen, onPopup);
+      return { ...relay, targetId, resumed: targetId === target };
     } catch (error) {
-      await restore();
+      stream?.destroy();
       throw error;
+    } finally {
+      if (listener.listening) listener.close();
     }
-    const restored = Promise.race([frame.promise, Effect.runPromise(Effect.sleep("2 seconds"))])
-      .then(() => Effect.runPromise(Effect.sleep("300 millis")))
-      .then(restore)
-      .catch(() => {
-        if (!closing)
-          Effect.runFork(Effect.logWarning("Could not restore T3 focus after Chrome attachment"));
-      });
-    return {
-      endpoint: relay.endpoint,
-      targetId,
-      resumed: targetId === target,
-      disconnected: relay.disconnected,
-      close: async () => {
-        frame.resolve();
-        await restored;
-        await close();
-      },
-    };
-  } catch (error) {
-    await close();
-    throw error;
-  } finally {
-    if (listener.listening) listener.close();
-  }
+  };
+  return { open, close, connected: () => client.transport !== undefined };
 }

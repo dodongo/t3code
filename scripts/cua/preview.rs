@@ -57,19 +57,28 @@ pub(super) async fn open(
         std::env::var("T3_CHROME_SESSION").as_deref()
             == Ok(crate::session::public_session_label(&session))
     );
-    let stream = UnixStream::connect(std::env::var("T3_CHROME_SOCKET")?).await?;
+    let mut stream = UnixStream::connect(std::env::var("T3_CHROME_SOCKET")?).await?;
     let conn = validated.conn;
-    let requested = std::env::var("T3_CHROME_TARGET").ok();
+    let requested = timeout(
+        Duration::from_secs(2),
+        BufReader::new(&mut stream).lines().next_line(),
+    )
+    .await??
+    .context("Missing preview request")?;
     let mut known: std::collections::HashSet<_> = record
         .tabs
         .values()
         .map(|tab| tab.cdp_target_id.clone())
         .collect();
-    let target = if let Some(id) = requested.filter(|id| known.contains(id)) {
-        id
+    let target = if known.contains(&requested) {
+        requested
     } else {
         let created = conn
-            .preview_call(None, "Target.createTarget", json!({"url":"about:blank"}))
+            .preview_call(
+                None,
+                "Target.createTarget",
+                json!({"url":"about:blank", "background": true}),
+            )
             .await?;
         created["targetId"]
             .as_str()
@@ -80,10 +89,12 @@ pub(super) async fn open(
     tokio::spawn(async move {
         let target_params = json!({"targetId":target});
         let (read, mut write) = stream.into_split();
+        let mut attached_session = None;
         let run: anyhow::Result<()> = async {
             let mut events = conn.subscribe();
             let attached = conn.call(None, "Target.attachToTarget", json!({"targetId":target,"flatten":true})).await?;
             let sid = attached["sessionId"].as_str().context("Missing Chrome session")?;
+            attached_session = Some(sid.to_owned());
             conn.preview_call(Some(sid), "Emulation.setFocusEmulationEnabled", json!({"enabled":true})).await?;
             let mut lines = BufReader::new(read).lines();
             let mut replies = FuturesUnordered::new();
@@ -103,6 +114,7 @@ pub(super) async fn open(
                         if cmd == json!({"close":true}) {
                             check_window().await?;
                             conn.preview_call(None, "Target.closeTarget", target_params.clone()).await?;
+                            attached_session = None;
                             break
                         }
                         let id = cmd["id"].as_u64().context("Missing id")?;
@@ -153,6 +165,16 @@ pub(super) async fn open(
             }
             Ok(())
         }.await;
+        if let Some(sid) = attached_session {
+            if conn
+                .preview_call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
+                .await
+                .is_err()
+                && run.is_err()
+            {
+                eprintln!("Could not detach Chrome preview session");
+            }
+        }
         if run.is_err() {
             eprintln!("Chrome preview stream ended unexpectedly");
         }
@@ -168,6 +190,7 @@ mod tests {
         for method in [
             "Target.createTarget",
             "Target.attachToTarget",
+            "Target.detachFromTarget",
             "Target.closeTarget",
             "Network.clearBrowserCookies",
             "Browser.getWindowForTarget",

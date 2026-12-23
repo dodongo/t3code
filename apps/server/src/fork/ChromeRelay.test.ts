@@ -16,7 +16,17 @@ it.each([true, false])(
     const [stream] = await connected;
     server.close();
     const popup = Promise.withResolvers<string>();
-    const relay = await openChromeRelay(stream, "tab", "test", undefined, popup.resolve);
+    const events: string[] = [];
+    const relay = await openChromeRelay(
+      stream,
+      "tab",
+      "test",
+      () => events.push("window"),
+      (target) => {
+        events.push(target);
+        popup.resolve(target);
+      },
+    );
     try {
       const external = new WebSocket(relay.endpoint, { origin: "https://example.org" });
       await NodeEvents.EventEmitter.once(external, "error");
@@ -54,8 +64,11 @@ it.each([true, false])(
         peer.write(JSON.stringify({ id: request.id, result: {} }) + "\n");
       }
       const closed = NodeEvents.EventEmitter.once(socket, "close");
+      peer.write('{"method":"Page.loadEventFired","params":{}}\n');
+      peer.write('{"method":"Page.windowOpen","params":{}}\n');
       peer.write('{"popups":["child"]}\n');
       expect(await popup.promise).toBe("child");
+      expect(events).toEqual(["window", "child"]);
       if (explicit) {
         const data = NodeEvents.EventEmitter.once(peer, "data");
         await relay.close();

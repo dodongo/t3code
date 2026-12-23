@@ -39,7 +39,7 @@
          let policy = self.method_policy();
 -        if !policy.allows(method) {
 +        let preview_allowed = preview && match session_id {
-+            None => matches!(method, "Target.createTarget" | "Target.closeTarget"),
++            None => matches!(method, "Target.createTarget" | "Target.closeTarget" | "Target.detachFromTarget"),
 +            Some(_) => super::tools::preview::page_method(method),
 +        };
 +        if !preview_allowed && !policy.allows(method) {

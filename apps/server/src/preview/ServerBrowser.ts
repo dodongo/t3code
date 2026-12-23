@@ -99,7 +99,7 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
-import { openChromePreview } from "../fork/ChromePreview.ts";
+import { makeChromePreview } from "../fork/ChromePreview.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { ForkHooks } from "../fork/ForkHooks.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
@@ -824,6 +824,9 @@ const make = Effect.gen(function* () {
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
   >();
+  const openChromePreview = manager.chromeHelper
+    ? yield* makeChromePreview(manager.chromeHelper)
+    : undefined;
   const chromeTargets = new Map<string, string>();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
@@ -1444,9 +1447,9 @@ const make = Effect.gen(function* () {
         : null;
     if (desktop) opened.push(desktop.close);
     const chrome =
-      !adopted && snapshot.headless && snapshot.profileId === "default" && manager.chromeHelper
-        ? await Effect.runPromiseWith(fileServices)(
-            openChromePreview(manager.chromeHelper, chromeTargets.get(key), (id) => {
+      !adopted && snapshot.headless && snapshot.profileId === "default" && openChromePreview
+        ? await runPromise(
+            openChromePreview(chromeTargets.get(key), (id) => {
               const opener = tabs.get(key);
               if (opener) void adoptPopup(opener, id);
             }),
