@@ -3,11 +3,11 @@ import {
   invalidateLatestProviderVersion,
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -26,12 +26,13 @@ const DAY_MS = 86_400_000;
 const MAX_ATTEMPTS = 2;
 const STDERR_DETAIL_LIMIT = 2_000;
 
-const Releases = Schema.fromJsonString(
-  Schema.Record(
-    Schema.String,
-    Schema.Struct({ version: Schema.String, installAt: Schema.Number, attempts: Schema.Number }),
-  ),
-);
+const Release = Schema.Struct({
+  version: Schema.String,
+  installAt: Schema.Number,
+  attempts: Schema.Number,
+});
+export type UnsavedReleases = Map<string, typeof Release.Type>;
+const Releases = Schema.fromJsonString(Schema.Record(Schema.String, Release));
 
 const encodeReleases = Schema.encodeEffect(Releases);
 const decodeReleases = Schema.decodeEffect(Releases);
@@ -43,10 +44,12 @@ class ProviderPinError extends Schema.TaggedError<ProviderPinError>()("ProviderP
 /**
  * Hands each release that has stayed the latest for a day to `providerPinCommand`, and reports
  * whether that command owns automatic updates. Covers providers that are off in T3 Code. A release
- * that is due waits while `busy`.
+ * that is due waits while `busy`. `unsaved` carries releases the store could not take back to the
+ * next sweep.
  */
 export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* <E, R>(
   busy: Effect.Effect<boolean, E, R>,
+  unsaved: UnsavedReleases,
 ) {
   const { getSettings } = yield* Settings.ServerSettingsService;
   const settings = yield* getSettings;
@@ -71,16 +74,19 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         }).pipe(Effect.as({})),
       ),
     )),
+    ...Object.fromEntries(unsaved),
   };
   const save = Effect.suspend(() =>
     encodeReleases(releases).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath, contents })),
+      Effect.tap(() => Effect.sync(() => unsaved.clear())),
     ),
   );
 
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const providers = yield* registry.getProviders;
+  const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const manifest = yield* ModelManifest.ModelManifest;
   const runner = yield* ProcessRunner.ProcessRunner;
   const isRejected = (driver: ProviderDriverKind, version: string) =>
@@ -104,6 +110,8 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     // A known version can be the installed one, so only the installer's lookup names the channel's.
     for (const { latestVersion: known, ...live } of updatable.length ? updatable : capabilities) {
       const channel = known === undefined ? live : { ...live, latestVersion: null };
+      const source = channel.refreshLatestVersionSource;
+      if (source) yield* latestVersions.cached(source.key, Effect.as(source.run, null));
       yield* invalidateLatestProviderVersion(channel);
       const version = (yield* resolveLatestProviderVersion(channel))?.replace(/^v/, "");
       if (version !== undefined) return { version, installable: true };
@@ -144,33 +152,41 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         yield* registry.prepareUpdate(instances);
         // Saved first: installing a pin can restart this server.
         const now = yield* Clock.currentTimeMillis;
-        const cleared = yield* Effect.gen(function* () {
+        let started = false;
+        const result = yield* Effect.gen(function* () {
           releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
           yield* save;
           // Preparing and saving take time, so work can have started since the last check.
-          if (yield* busy) return false;
+          if (yield* busy) return undefined;
           // Read last, so turning the command off stops it up to the moment it starts.
           const latest = yield* getSettings;
-          return (
-            latest.autoUpdateProviders &&
-            latest.enableProviderUpdateChecks &&
-            latest.providerPinCommand.join("\0") === settings.providerPinCommand.join("\0")
-          );
+          if (
+            !latest.autoUpdateProviders ||
+            !latest.enableProviderUpdateChecks ||
+            latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0")
+          ) {
+            return undefined;
+          }
+          return yield* runner.run({
+            command: program,
+            args: [...args, driver, due.version],
+            timeout: "30 minutes",
+            outputMode: "truncate",
+            onSpawn: () => {
+              started = true;
+            },
+          });
         }).pipe(
           // Only a command that starts uses up an attempt, even if this server stops first.
-          Effect.onExit((exit) => {
-            if (Exit.isSuccess(exit) && exit.value) return Effect.void;
+          Effect.onExit(() => {
+            if (started) return Effect.void;
             releases[driver] = due;
+            unsaved.set(driver, due);
             return save;
           }),
         );
-        if (!cleared) return;
-        const { code, stderr } = yield* runner.run({
-          command: program,
-          args: [...args, driver, due.version],
-          timeout: "30 minutes",
-          outputMode: "truncate",
-        });
+        if (!result) return;
+        const { code, stderr } = result;
         if (code !== 0) {
           return yield* new ProviderPinError({
             message: `${program} exited with ${code}: ${stderr.trim().slice(-STDERR_DETAIL_LIMIT)}`,

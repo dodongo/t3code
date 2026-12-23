@@ -373,7 +373,24 @@ describe("providerMaintenanceRunner", () => {
           },
         },
       ]);
-      const runner = yield* makeTestRunner(registry);
+      const runner = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
+          Effect.succeed({
+            ...lifecycleFor(provider),
+            ...(provider === NATIVE_CLI_DRIVER
+              ? {
+                  latestVersionCacheKey: "native-agent",
+                  lookupLatestVersion: Effect.map(
+                    Ref.get(providersRef),
+                    (providers) =>
+                      providers.find(({ driver }) => driver === provider)?.versionAdvisory
+                        ?.latestVersion ?? null,
+                  ),
+                }
+              : {}),
+          }),
+      });
       const otherServerBusy = yield* Ref.make(false);
       // Counts eligibility reads, so work can start at an exact point inside a sweep.
       const eligibilityReads = yield* Ref.make(0);
@@ -1531,59 +1548,66 @@ it.effect(
   },
 );
 
-it.effect("never starts an automatic update on a lookup that failed", () => {
-  let lookups = 0;
-  let failAt = 0;
-  let latest: string | null = null;
-  const spawnedOn: Array<string | null> = [];
-  return Effect.gen(function* () {
-    const offered: Array<string | null> = [];
-    for (failAt = 1; failAt <= 6; failAt++) {
-      lookups = 0;
-      const { registry } = yield* makeRegistry();
-      const updater = yield* makeTestRunner({
-        ...registry,
-        getProviderMaintenanceCapabilitiesForInstance: () =>
-          Effect.succeed({
-            ...makeProviderMaintenanceCapabilities({
-              provider: CODEX_DRIVER,
-              packageName: null,
-              updateExecutable: "/home/dev/.local/bin/agy",
-              updateArgs: ["update"],
-              updateLockKey: "antigravity-path:/home/dev/.local/bin/agy",
-              updateCommand: "agy update",
-              latestVersion: null,
-              lookupLatestVersion: Effect.sync(() => {
-                latest = ++lookups === failAt ? null : "1.5.22";
-                return latest;
+it.effect.each([{ requireVerifiedLatestVersion: true }, { requireVerifiedLatestVersion: false }])(
+  "never starts an automatic update on a lookup that failed: %o",
+  (verification) => {
+    let lookups = 0;
+    let failAt = 0;
+    let latest: string | null = null;
+    const spawnedOn: Array<string | null> = [];
+    return Effect.gen(function* () {
+      const statuses: Array<string | undefined> = [];
+      const offered: Array<string | null> = [];
+      for (failAt = 1; failAt <= 6; failAt++) {
+        lookups = 0;
+        const { registry } = yield* makeRegistry();
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: () =>
+            Effect.succeed({
+              ...makeProviderMaintenanceCapabilities({
+                provider: CODEX_DRIVER,
+                packageName: null,
+                updateExecutable: "/home/dev/.local/bin/agy",
+                updateArgs: ["update"],
+                updateLockKey: "antigravity-path:/home/dev/.local/bin/agy",
+                updateCommand: "agy update",
+                latestVersion: null,
+                lookupLatestVersion: Effect.sync(() => {
+                  latest = ++lookups === failAt ? null : "1.5.22";
+                  return latest;
+                }),
               }),
+              latestVersionCacheKey: "antigravity-cli-manifest",
+              ...verification,
             }),
-            latestVersionCacheKey: "antigravity-cli-manifest",
-            requireVerifiedLatestVersion: true,
+        });
+        yield* updater.updateProvider({
+          provider: CODEX_DRIVER,
+          canStart: (version) => Effect.sync(() => offered.push(version)).pipe(Effect.as(true)),
+        });
+        if (latest === null) statuses.push((yield* registry.getProviders)[0]?.updateState?.status);
+      }
+      assert.isNotEmpty(statuses);
+      assert.notInclude(statuses, "failed");
+      assert.notInclude(offered, null);
+      assert.include(spawnedOn, "1.5.22");
+      assert.notInclude(spawnedOn, null);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.5.22"),
+          layerMockSpawner(() => {
+            spawnedOn.push(latest);
+            return {};
           }),
-      });
-      yield* updater.updateProvider({
-        provider: CODEX_DRIVER,
-        canStart: (version) => Effect.sync(() => offered.push(version)).pipe(Effect.as(true)),
-      });
-    }
-    assert.notInclude(offered, null);
-    assert.include(spawnedOn, "1.5.22");
-    assert.notInclude(spawnedOn, null);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        ProviderInstallationGate.layer,
-        layerNonWindowsPlatform,
-        layerLatestVersionHttpClient("1.5.22"),
-        layerMockSpawner(() => {
-          spawnedOn.push(latest);
-          return {};
-        }),
+        ),
       ),
-    ),
-  );
-});
+    );
+  },
+);
 
 it.effect(
   "rechecks requireVerifiedLatestVersion after waiting for active provider work to finish",

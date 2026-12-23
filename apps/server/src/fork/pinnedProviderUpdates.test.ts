@@ -53,6 +53,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     npmPackage: null as string | null,
     onLookup: Effect.void as Effect.Effect<void>,
     exitCode: 0,
+    spawnFails: false,
+    refreshSource: undefined as Effect.Effect<void> | undefined,
     failing: new Set<string>(),
     timingOut: new Set<string>(),
     installerReleases: new Map<string, { version: string; installable: boolean } | null>(),
@@ -77,6 +79,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
               packageName: state.npmPackage,
             }),
             ...(state.managed === undefined ? {} : { latestVersion: state.managed }),
+            ...(state.refreshSource === undefined
+              ? {}
+              : { refreshLatestVersionSource: { key: "source", run: state.refreshSource } }),
             ...(state.installerReleases.has(instanceId)
               ? {
                   managedUpdate: {
@@ -112,8 +117,10 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
     },
   } as unknown as ProviderRegistry.ProviderRegistry["Service"];
   const runner = ProcessRunner.ProcessRunner.of({
-    run: ({ command, args }) =>
+    run: ({ command, args, onSpawn }) =>
       Effect.suspend(() => {
+        if (state.spawnFails) return Effect.die(new Error("spawn failed"));
+        onSpawn?.();
         calls.push([command, ...args]);
         return state.timingOut.has(args.at(-2) ?? "")
           ? Effect.fail(
@@ -135,7 +142,10 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
             });
       }),
   });
-  const sweep = sweepPinnedProviders(Effect.suspend(() => state.busy)).pipe(
+  const sweep = sweepPinnedProviders(
+    Effect.suspend(() => state.busy),
+    new Map(),
+  ).pipe(
     Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
   );
@@ -417,6 +427,69 @@ it.effect.each(["fails", "is interrupted"] as const)(
       yield* sweep;
       assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps the attempt when the command cannot start", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    state.spawnFails = true;
+    yield* nextDay;
+    yield* nextDay;
+    yield* nextDay;
+    state.spawnFails = false;
+    yield* sweep;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps the last attempt when the store cannot take it back", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const store = (yield* Path.Path).join(
+      (yield* ServerConfig).stateDir,
+      "provider-pin-releases.json",
+    );
+    yield* sweep;
+    state.exitCode = 1;
+    yield* nextDay;
+    let checks = 0;
+    let charged = "";
+    state.busy = Effect.suspend(() =>
+      ++checks < 3
+        ? Effect.succeed(false)
+        : Effect.gen(function* () {
+            charged = yield* fileSystem.readFileString(store);
+            yield* fileSystem.remove(store);
+            yield* fileSystem.makeDirectory(store);
+            return true;
+          }).pipe(Effect.orDie),
+    );
+    yield* nextDay;
+    assert.strictEqual(calls.length, 1);
+    yield* fileSystem.remove(store, { recursive: true });
+    yield* fileSystem.writeFileString(store, charged);
+    state.busy = Effect.succeed(false);
+    yield* sweep;
+    assert.strictEqual(calls.length, 2);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refreshes the installer's source before it reads the latest release", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    let published = "1.6.2";
+    state.refreshSource = Effect.sync(() => {
+      state.latest = published;
+    });
+    yield* sweep;
+    published = "1.6.3";
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    yield* nextDay;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.3"]]);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("starts the day again after a release the installer cannot install", () =>

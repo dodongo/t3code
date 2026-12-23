@@ -651,6 +651,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 ? makeTargetedProviderUpdateAction(fresh, targetVersion)
                 : resolveLatestProviderUpdateAction(fresh, candidateVersion);
             const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
+            // An automatic command names no version itself, so an unknown one cannot be trusted.
+            const mayStart = (version: string | null) =>
+              canStart === undefined
+                ? Effect.succeed(true)
+                : command && version === null
+                  ? Effect.succeed(false)
+                  : canStart(version);
+            // The wait for another installer can outlast the reason an automatic update was
+            // started, and a newer release can land after it was chosen.
+            if (!(yield* mayStart(candidateVersion))) {
+              return yield* finish(previousUpdateState);
+            }
             const rejected =
               targetVersion !== undefined
                 ? !command ||
@@ -673,11 +685,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         : "The latest provider version is incompatible with this T3 Code release. Review provider settings.",
                 }),
               );
-            }
-            // The wait for another installer can outlast the reason an automatic update was
-            // started, and a newer release can land after it was chosen.
-            if (canStart && !(yield* canStart(candidateVersion))) {
-              return yield* finish(previousUpdateState);
             }
 
             if (targetVersion === undefined) {
@@ -753,13 +760,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         ) {
                           yield* setRunningMessage("Checking for the latest version");
                           const rechecked = yield* resolveCandidate(current);
+                          if (!(yield* mayStart(rechecked.candidateVersion))) {
+                            drainedOut = true;
+                            return MANAGED_UPDATE_SUCCEEDED;
+                          }
                           if (rechecked.unverifiedLatest) {
                             postDrainFailure =
                               "Could not verify the latest provider version. Check the network connection and try again.";
-                            return MANAGED_UPDATE_SUCCEEDED;
-                          }
-                          if (canStart && !(yield* canStart(rechecked.candidateVersion))) {
-                            drainedOut = true;
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                           if (
