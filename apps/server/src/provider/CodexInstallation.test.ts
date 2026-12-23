@@ -587,6 +587,22 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("names OpenAI's newest release only once this host's package is published", () =>
+  Effect.gen(function* () {
+    const responses = upstreamResponses("f".repeat(64));
+    const published = yield* makeHarness({ responses });
+    expect(yield* published.installation.latestRelease).toBe(upstreamVersion);
+    const partial = yield* makeHarness({
+      responses: {
+        ...responses,
+        [`${upstreamReleaseUrl}/codex-package_SHA256SUMS`]: () =>
+          new Response(`${"0".repeat(64)}  codex-package-x86_64-apple-darwin.tar.gz\n`),
+      },
+    });
+    expect(yield* partial.installation.latestRelease).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("keeps the managed install when an update fails its published checksum", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({ responses: upstreamResponses("f".repeat(64)) });

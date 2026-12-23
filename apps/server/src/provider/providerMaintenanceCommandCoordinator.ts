@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import type { ProviderDriverKind } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { check, lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import type { Installation, InstallingMarker } from "./ProviderInstallationGate.
 
 export interface ProviderMaintenanceCommandCoordinatorShape<E> {
   readonly withCommandLock: <A, R>(input: {
+    readonly provider: ProviderDriverKind;
     readonly targetKey: string;
     readonly lockKey: string;
     readonly onQueued?: Effect.Effect<void, E, R>;
@@ -32,6 +34,10 @@ const hash = (value: string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
 
 const machineLockFile = (lockKey: string) => NodePath.join(lockDirectory(), hash(lockKey));
+
+/** The machine lock every updater of a provider holds, whichever command it runs. */
+export const providerUpdateLockKey = (provider: ProviderDriverKind) =>
+  `provider-update:${provider}`;
 
 /** Holds a lock shared by the T3 servers on this machine until the scope closes. */
 export const acquireMachineLock = (lockKey: string) =>
@@ -163,6 +169,7 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
 
   const withCommandLock: ProviderMaintenanceCommandCoordinatorShape<E>["withCommandLock"] =
     Effect.fn("providerMaintenanceCommandCoordinator.withCommandLock")(function* ({
+      provider,
       targetKey,
       lockKey,
       onQueued,
@@ -173,7 +180,12 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
         (acquired) =>
           acquired
             ? (onQueued ?? Effect.void).pipe(
-                Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
+                Effect.andThen(
+                  locks.withLock(
+                    lockKey,
+                    withMachineLock(providerUpdateLockKey(provider), withMachineLock(lockKey, run)),
+                  ),
+                ),
               )
             : Effect.fail(input.makeAlreadyRunningError(targetKey)),
         (acquired) => (acquired ? releaseTarget(targetKey) : Effect.void),

@@ -13,7 +13,10 @@ import * as Schema from "effect/Schema";
 
 import { ServerConfig } from "../config.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
-import { acquireMachineLock } from "../provider/providerMaintenanceCommandCoordinator.ts";
+import {
+  acquireMachineLock,
+  providerUpdateLockKey,
+} from "../provider/providerMaintenanceCommandCoordinator.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
@@ -93,12 +96,9 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       instanceId,
       driver,
     );
-    // A known version can be the installed one, so only a live lookup names the channel's.
+    // A known version can be the installed one, so only the installer's lookup names the channel's.
     const { latestVersion: known, ...live } = capabilities;
-    const channel =
-      known !== undefined && capabilities.lookupLatestVersion
-        ? { ...live, latestVersion: null }
-        : live;
+    const channel = known === undefined ? live : { ...live, latestVersion: null };
     const dueRelease = Effect.gen(function* () {
       yield* invalidateLatestProviderVersion(channel);
       const version = (yield* resolveLatestProviderVersion(channel))?.replace(/^v/, "");
@@ -128,23 +128,25 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     const install = gate.update(
       instances,
       Effect.gen(function* () {
-        // Any of these may have changed while this waited for another server or for sessions to
-        // close. The lookup is slow, so settings are read after it.
+        // Either may have changed while this waited for another server or for sessions to close.
         const due = yield* dueRelease;
-        const latest = yield* getSettings;
-        if (
-          !due ||
-          !latest.autoUpdateProviders ||
-          !latest.enableProviderUpdateChecks ||
-          latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0") ||
-          (yield* busy)
-        )
-          return;
+        if (!due || (yield* busy)) return;
         yield* registry.prepareUpdate(instances);
         // Saved first: installing a pin can restart this server.
         const now = yield* Clock.currentTimeMillis;
         releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
         yield* save;
+        // Read last, so turning the command off stops it up to the moment it starts.
+        const latest = yield* getSettings;
+        if (
+          !latest.autoUpdateProviders ||
+          !latest.enableProviderUpdateChecks ||
+          latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0")
+        ) {
+          releases[driver] = due;
+          yield* save;
+          return;
+        }
         const { code, stderr } = yield* runner.run({
           command: program,
           args: [...args, driver, due.version],
@@ -161,7 +163,12 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       }),
       { provider: driver, location: null },
     );
-    yield* Effect.scoped(Effect.andThen(acquireMachineLock("provider-pin-command"), install));
+    yield* Effect.scoped(
+      acquireMachineLock("provider-pin-command").pipe(
+        Effect.andThen(acquireMachineLock(providerUpdateLockKey(driver))),
+        Effect.andThen(install),
+      ),
+    );
   });
   for (const provider of providers) {
     if (checked.has(provider.driver)) continue;

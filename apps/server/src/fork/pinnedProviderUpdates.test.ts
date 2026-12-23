@@ -20,7 +20,10 @@ import { ChildProcessSpawner } from "effect/process";
 import { ServerConfig } from "../config.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
-import { fileInstallingMarker } from "../provider/providerMaintenanceCommandCoordinator.ts";
+import {
+  fileInstallingMarker,
+  makeProviderMaintenanceCommandCoordinator,
+} from "../provider/providerMaintenanceCommandCoordinator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { sweepPinnedProviders } from "./pinnedProviderUpdates.ts";
@@ -217,6 +220,62 @@ it.effect("drops a due release when the command is cleared during the last chann
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps the attempt when the command is cleared during the last work check", () =>
+  Effect.gen(function* () {
+    const { calls, state, settings, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    yield* sweep;
+    let checks = 0;
+    state.busy = Effect.suspend(() =>
+      ++checks === 2
+        ? settings.updateSettings({ providerPinCommand: [] }).pipe(Effect.orDie, Effect.as(false))
+        : Effect.succeed(false),
+    );
+    yield* nextDay;
+    assert.strictEqual(checks, 2);
+    assert.deepStrictEqual(calls, []);
+    yield* settings.updateSettings({ providerPinCommand: ["pin", "--land"] });
+    yield* sweep;
+    assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("holds another server's updater for the provider until its install ends", () =>
+  Effect.gen(function* () {
+    const { state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+    const otherServer = yield* makeProviderMaintenanceCommandCoordinator({
+      makeAlreadyRunningError: (targetKey) => new Error(targetKey),
+    });
+    const installing = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const events: string[] = [];
+    state.install = Deferred.succeed(installing, undefined).pipe(
+      Effect.andThen(Deferred.await(finish)),
+      Effect.andThen(Effect.sync(() => events.push("installed"))),
+    );
+    yield* sweep;
+    const install = yield* Effect.forkChild(nextDay);
+    yield* Deferred.await(installing);
+    const update = yield* otherServer
+      .withCommandLock({
+        provider: ProviderDriverKind.make("antigravity"),
+        targetKey: "agy",
+        lockKey: "agy-built-in",
+        run: Effect.sync(() => events.push("updated")),
+      })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.withLive(Effect.sleep("100 millis"));
+    assert.deepStrictEqual(events, []);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(install);
+    yield* TestClock.adjust("1 second").pipe(
+      Effect.andThen(TestClock.withLive(Effect.sleep("5 millis"))),
+      Effect.repeat({ until: () => events.length === 2 }),
+    );
+    yield* Fiber.join(update);
+    assert.deepStrictEqual(events, ["installed", "updated"]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("starts the day again when the channel moves while it waits and then moves back", () =>
   Effect.gen(function* () {
     const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
@@ -235,7 +294,7 @@ it.effect("starts the day again when the channel moves while it waits and then m
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("asks npm for a managed install that names only its package", () =>
+it.effect("leaves a managed install without an installer lookup alone instead of asking npm", () =>
   Effect.gen(function* () {
     const { calls, state, sweep, nextDay } = yield* makeHarness(["codex"]);
     state.npmPackage = "@openai/codex";
@@ -244,9 +303,8 @@ it.effect("asks npm for a managed install that names only its package", () =>
       Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json({ version: "99.0.0" }))),
     );
     yield* sweep.pipe(Effect.provideService(HttpClient.HttpClient, npm));
-    assert.deepStrictEqual(calls, []);
     yield* nextDay.pipe(Effect.provideService(HttpClient.HttpClient, npm));
-    assert.deepStrictEqual(calls, [["pin", "--land", "codex", "99.0.0"]]);
+    assert.deepStrictEqual(calls, []);
   }).pipe(Effect.provide(layer)),
 );
 

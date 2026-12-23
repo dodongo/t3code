@@ -120,6 +120,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       ? {
           ...manualMaintenance,
           latestVersion: state.version,
+          latestVersionCacheKey: `${DRIVER}-managed`,
+          lookupLatestVersion: installation.latestRelease,
           managedUpdate: { lockKey: `${DRIVER}-managed`, run: updateManagedRuntime },
         }
       : state.source === "local" && state.executablePath

@@ -896,6 +896,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     // Installers cannot be safely killed mid-install, so the update outlives a disconnecting caller.
     const updateFiber = yield* commandCoordinator
       .withCommandLock({
+        provider,
         targetKey,
         lockKey,
         onQueued: setQueuedState,

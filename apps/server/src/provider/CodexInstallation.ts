@@ -162,6 +162,11 @@ interface CodexInstallationService {
    * through `state.version` when it is newer than the managed install.
    */
   readonly checkForUpdate: Effect.Effect<void>;
+  /**
+   * OpenAI's newest Codex release that T3 Code supports and that publishes a
+   * checksum for this host's package. Null when there is none or it cannot be read.
+   */
+  readonly latestRelease: Effect.Effect<string | null>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, CodexInstallationError>;
@@ -354,6 +359,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       archiveBytes: null,
     } satisfies CodexReleaseAsset;
   });
+  const latestRelease = lookupUpstream.pipe(
+    Effect.timeout(UPDATE_CHECK_TIMEOUT),
+    Effect.map((release) => release?.version ?? null),
+    Effect.orElseSucceed(() => null),
+  );
   // A check already in flight covers concurrent subscribers, including when it fails.
   const checkForUpdate = updateCheckGate
     .withPermitsIfAvailable(1)(
@@ -1025,6 +1035,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
     checkForUpdate,
+    latestRelease,
     remove,
   });
 });
