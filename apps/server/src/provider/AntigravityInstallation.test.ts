@@ -670,6 +670,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("installs the last known release offline only when a person asks", () =>
+    Effect.gen(function* () {
+      let offline = false;
+      const h = yield* makeHarness({
+        native: true,
+        nativeManifest: (manifest) => (offline ? {} : manifest),
+        archive: Buffer.from(serverContents),
+        platform: "win32",
+      });
+      expect(yield* h.installation.fetchChannelVersion).toBe("1.5.7");
+      offline = true;
+      const refused = yield* h.installation.startIf(() => Effect.succeed(true)).pipe(Effect.flip);
+      expect(refused.message).toContain("Could not verify");
+      expect(h.requests.filter((url) => !url.includes("/manifests/"))).toEqual([]);
+      yield* h.installation.start;
+      expect(yield* terminalState(h.installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: "1.5.7",
+      });
+    }),
+  );
+
   it.effect("discovers subsequent native releases from Google's CLI channel", () =>
     Effect.gen(function* () {
       const first = yield* makeHarness({

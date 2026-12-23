@@ -126,7 +126,10 @@ interface AntigravityInstallationService {
     environment?: NodeJS.ProcessEnv,
   ) => Effect.Effect<AntigravityExecutable | null, AntigravityInstallationError>;
   readonly start: Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
-  /** Starts only if `canStart` accepts the exact release this would install; fails otherwise. */
+  /**
+   * Starts only if Google's channel can be read now and `canStart` accepts the exact release this
+   * would install; fails otherwise.
+   */
   readonly startIf: (
     canStart: (version: string | null) => Effect.Effect<boolean>,
   ) => Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
@@ -1661,10 +1664,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   });
 
   const startIf = Effect.fn("AntigravityInstallation.startIf")(
-    function* (canStart: (version: string | null) => Effect.Effect<boolean>) {
+    function* (canStart?: (version: string | null) => Effect.Effect<boolean>) {
       const current = yield* SubscriptionRef.get(state);
       if (isRunning(current)) return current;
-      yield* refreshRelease(true);
+      const { channelVersion } = yield* refreshRelease(true);
       return yield* gate.withPermit(
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(state);
@@ -1673,6 +1676,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             return yield* installationError(
               "start",
               `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
+            );
+          }
+          // A person can install the last known release offline; an automatic update must not.
+          if (canStart && channelVersion === null) {
+            return yield* installationError(
+              "start",
+              "Could not verify the latest Antigravity release. Check the network connection and try again.",
             );
           }
           const asset =
@@ -1692,7 +1702,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "start",
               "Could not find a native Antigravity CLI release. Check the network connection and try again.",
             );
-          if (!(yield* canStart(reuse?.version ?? asset?.version ?? null))) {
+          if (canStart && !(yield* canStart(reuse?.version ?? asset?.version ?? null))) {
             return yield* installationError(
               "start",
               "This release can no longer be installed automatically. Check for updates and try again.",
@@ -1962,7 +1972,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     acquire,
     compatibility,
     resolveCompatiblePath,
-    start: startIf(() => Effect.succeed(true)),
+    start: startIf(),
     startIf,
     cancel,
     state: SubscriptionRef.get(state),

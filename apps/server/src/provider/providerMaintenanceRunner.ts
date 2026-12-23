@@ -744,15 +744,22 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             "Provider installation changed. Refresh and try again.";
                           return MANAGED_UPDATE_SUCCEEDED;
                         }
+                        // The latest release can change while the drain runs. One lookup answers every
+                        // check, so a later failed one cannot pass for the verified release.
                         if (
-                          targetVersion === undefined &&
-                          fresh.requireVerifiedLatestVersion === true
+                          canStart ||
+                          (targetVersion === undefined &&
+                            fresh.requireVerifiedLatestVersion === true)
                         ) {
                           yield* setRunningMessage("Checking for the latest version");
                           const rechecked = yield* resolveCandidate(current);
                           if (rechecked.unverifiedLatest) {
                             postDrainFailure =
                               "Could not verify the latest provider version. Check the network connection and try again.";
+                            return MANAGED_UPDATE_SUCCEEDED;
+                          }
+                          if (canStart && !(yield* canStart(rechecked.candidateVersion))) {
+                            drainedOut = true;
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                           if (
@@ -763,14 +770,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                               "The latest provider version is incompatible with this T3 Code release. Review provider settings.";
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
-                        }
-                        // The latest release can change while the drain runs.
-                        if (
-                          canStart &&
-                          !(yield* canStart((yield* resolveCandidate(current)).candidateVersion))
-                        ) {
-                          drainedOut = true;
-                          return MANAGED_UPDATE_SUCCEEDED;
                         }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);

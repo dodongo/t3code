@@ -7,6 +7,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -143,22 +144,27 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
         yield* registry.prepareUpdate(instances);
         // Saved first: installing a pin can restart this server.
         const now = yield* Clock.currentTimeMillis;
-        releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
-        yield* save;
-        // Preparing and saving take time, so work can have started since the last check.
-        const working = yield* busy;
-        // Read last, so turning the command off stops it up to the moment it starts.
-        const latest = yield* getSettings;
-        if (
-          working ||
-          !latest.autoUpdateProviders ||
-          !latest.enableProviderUpdateChecks ||
-          latest.providerPinCommand.join("\0") !== settings.providerPinCommand.join("\0")
-        ) {
-          releases[driver] = due;
+        const cleared = yield* Effect.gen(function* () {
+          releases[driver] = { ...due, installAt: now + DAY_MS, attempts: due.attempts + 1 };
           yield* save;
-          return;
-        }
+          // Preparing and saving take time, so work can have started since the last check.
+          if (yield* busy) return false;
+          // Read last, so turning the command off stops it up to the moment it starts.
+          const latest = yield* getSettings;
+          return (
+            latest.autoUpdateProviders &&
+            latest.enableProviderUpdateChecks &&
+            latest.providerPinCommand.join("\0") === settings.providerPinCommand.join("\0")
+          );
+        }).pipe(
+          // Only a command that starts uses up an attempt, even if this server stops first.
+          Effect.onExit((exit) => {
+            if (Exit.isSuccess(exit) && exit.value) return Effect.void;
+            releases[driver] = due;
+            return save;
+          }),
+        );
+        if (!cleared) return;
         const { code, stderr } = yield* runner.run({
           command: program,
           args: [...args, driver, due.version],

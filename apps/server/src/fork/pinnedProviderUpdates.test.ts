@@ -395,6 +395,30 @@ it.effect("keeps the attempt when work starts while the provider is prepared", (
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect.each(["fails", "is interrupted"] as const)(
+  "keeps the attempt when the last work check %s",
+  (ending) =>
+    Effect.gen(function* () {
+      const { calls, state, sweep, nextDay } = yield* makeHarness(["antigravity"]);
+      yield* sweep;
+      const reached = yield* Deferred.make<void>();
+      let checks = 0;
+      state.busy = Effect.suspend(() => {
+        if (++checks < 3) return Effect.succeed(false);
+        return Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(ending === "fails" ? Effect.die(new Error("lost")) : Effect.never),
+        );
+      });
+      const sweeping = yield* nextDay.pipe(Effect.forkScoped);
+      yield* Deferred.await(reached);
+      yield* ending === "fails" ? Fiber.join(sweeping) : Fiber.interrupt(sweeping);
+      assert.deepStrictEqual(calls, []);
+      state.busy = Effect.succeed(false);
+      yield* sweep;
+      assert.deepStrictEqual(calls, [["pin", "--land", "antigravity", "1.6.2"]]);
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("starts the day again after a release the installer cannot install", () =>
   Effect.gen(function* () {
     const { calls, state, sweep, nextDay } = yield* makeHarness(["codex_managed"]);
