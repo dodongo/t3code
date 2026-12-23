@@ -34,6 +34,14 @@ export interface ProviderMaintenanceCapabilities {
   readonly manualCommand?: string;
   /** Updates a runtime T3 Code installed itself, used when there is no `update` command. */
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
+  /**
+   * The release T3 Code's own installer would leave this host on and whether it can install it, set
+   * before the first install too. Null when unreadable.
+   */
+  readonly latestRelease?: Effect.Effect<{
+    readonly version: string;
+    readonly installable: boolean;
+  } | null>;
   /** True when no package manager or installer T3 Code knows claims the executable. */
   readonly unattributed?: boolean;
 }
@@ -49,11 +57,6 @@ export interface ProviderMaintenanceManagedAction {
     onProgress: (message: string) => Effect.Effect<void>,
     canStart?: (version: string | null) => Effect.Effect<boolean>,
   ) => Effect.Effect<void, Error>;
-  /** The channel's newest release and whether this host can install it; null when unreadable. */
-  readonly latestRelease?: Effect.Effect<{
-    readonly version: string;
-    readonly installable: boolean;
-  } | null>;
 }
 
 export interface ProviderMaintenanceCommandAction {

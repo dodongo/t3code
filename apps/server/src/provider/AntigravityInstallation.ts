@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
+import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenance";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -145,7 +145,7 @@ interface AntigravityInstallationService {
   /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
   readonly fetchChannelVersion: Effect.Effect<string | null>;
   /** The channel's newest release and whether the installer would select it; null when unreadable. */
-  readonly latestRelease: NonNullable<ProviderMaintenanceManagedAction["latestRelease"]>;
+  readonly latestRelease: NonNullable<ProviderMaintenanceCapabilities["latestRelease"]>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,

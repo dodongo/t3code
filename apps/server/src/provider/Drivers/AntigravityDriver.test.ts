@@ -1496,6 +1496,26 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)("offers its installer's release before the first install", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        enabled: false,
+        installState: {
+          ...outdatedManagedRuntime,
+          installedVersion: null,
+          executablePath: null,
+          source: null,
+        },
+      });
+      const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+      expect(maintenance.managedUpdate).toBeUndefined();
+      expect(yield* maintenance.latestRelease ?? Effect.succeed(null)).toEqual({
+        version: "1.5.7",
+        installable: false,
+      });
+    }),
+  );
+
   for (const finished of [
     { phase: "succeeded", message: null },
     { phase: "failed", message: "The download failed its checksum check." },
@@ -1524,9 +1544,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               step(finished.phase, finished.message),
             ],
           });
-          const update = (yield* h.instance.snapshot.resolveMaintenance()).managedUpdate;
+          const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+          const update = maintenance.managedUpdate;
           if (!update) return yield* Effect.die("The managed runtime has no update action.");
-          expect(yield* update.latestRelease ?? Effect.succeed(null)).toEqual({
+          expect(yield* maintenance.latestRelease ?? Effect.succeed(null)).toEqual({
             version: "1.5.7",
             installable: false,
           });

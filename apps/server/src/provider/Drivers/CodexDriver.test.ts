@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -30,7 +31,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
+import { sweepPinnedProviders } from "../../fork/pinnedProviderUpdates.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as ProviderInstallationGate from "../ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../ProviderRegistry.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -640,7 +644,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         packageName: "@openai/codex",
         latestVersion: "0.177.3",
       });
-      expect(yield* maintenance.managedUpdate?.latestRelease ?? Effect.succeed(null)).toEqual({
+      expect(yield* maintenance.latestRelease ?? Effect.succeed(null)).toEqual({
         version: "0.177.4",
         installable: true,
       });
@@ -654,6 +658,107 @@ it.layer(layerTest)("CodexDriver", (it) => {
       ),
       Effect.scoped,
     ),
+  );
+
+  it.effect.each([
+    { installable: false, pins: [] },
+    { installable: true, pins: ["codex 99.0.0"] },
+  ])(
+    "pins only what the installer would install before its first install: $installable",
+    ({ installable, pins }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const installation = yield* CodexInstallation.CodexInstallation;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const instanceId = ProviderInstanceId.make(`fresh-managed-${installable}`);
+        const state = {
+          driver: CodexDriver.driverKind,
+          operationId: null,
+          phase: "idle" as const,
+          downloadedBytes: 0,
+          totalBytes: null,
+          version: "0.166.0",
+          installedVersion: null,
+          executablePath: null,
+          source: null,
+          canRemove: false,
+          message: null,
+        };
+        const instance = yield* CodexDriver.create({
+          instanceId,
+          displayName: "Codex (managed)",
+          enabled: false,
+          environment: [],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            setupMode: "managed",
+            homePath: path.join(serverConfig.stateDir, instanceId),
+          },
+        }).pipe(
+          Effect.provideService(
+            CodexInstallation.CodexInstallation,
+            CodexInstallation.CodexInstallation.of({
+              ...installation,
+              state: Effect.succeed(state),
+              changes: Stream.make(state),
+              checkForUpdate: Effect.void,
+              latestRelease: Effect.succeed({ version: "99.0.0", installable }),
+            }),
+          ),
+        );
+        const calls: Array<string> = [];
+        const sweep = sweepPinnedProviders(Effect.succeed(false), new Map()).pipe(
+          Effect.provideService(ProviderRegistry.ProviderRegistry, {
+            getProviders: Effect.map(instance.snapshot.getSnapshot, (snapshot) => [snapshot]),
+            getProviderMaintenanceCapabilitiesForInstance: () =>
+              instance.snapshot.resolveMaintenance(),
+            prepareUpdate: () => Effect.void,
+          } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            ProcessRunner.ProcessRunner.of({
+              run: ({ args }) =>
+                Effect.sync(() => {
+                  calls.push(args.join(" "));
+                  return {
+                    stdout: "",
+                    stderr: "",
+                    code: ChildProcessSpawner.ExitCode(0),
+                    timedOut: false,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  };
+                }),
+            }),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() =>
+                HttpClientResponse.fromWeb(request, Response.json({ version: "99.0.0" })),
+              ),
+            ),
+          ),
+        );
+        yield* settings.updateSettings({ providerPinCommand: ["pin"], autoUpdateProviders: true });
+        yield* sweep;
+        yield* TestClock.adjust("1 day");
+        yield* sweep;
+        expect(calls).toEqual(pins);
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            ServerSettings.layerTest(),
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-codex-driver-pins-" }),
+          ),
+        ),
+        Effect.scoped,
+      ),
   );
 
   it.effect.skipIf(windowsHost)(

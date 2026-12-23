@@ -104,9 +104,14 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
     );
     // The runtime T3 Code installed decides for its provider, whatever other instances run.
     const managed = capabilities.find(({ managedUpdate }) => managedUpdate !== undefined);
-    if (managed?.managedUpdate?.latestRelease) return yield* managed.managedUpdate.latestRelease;
+    if (managed?.latestRelease) return yield* managed.latestRelease;
     // Next comes what T3 Code can update; an instance it only reports on may name another channel.
     const updatable = managed ? [managed] : capabilities.filter(({ update }) => update !== null);
+    // Before its first install, T3 Code's installer still picks the release over any report-only one.
+    const installer = updatable.length
+      ? undefined
+      : capabilities.find((capability) => capability.latestRelease !== undefined);
+    if (installer?.latestRelease) return yield* installer.latestRelease;
     // A known version can be the installed one, so only the installer's lookup names the channel's.
     for (const { latestVersion: known, ...live } of updatable.length ? updatable : capabilities) {
       const channel = known === undefined ? live : { ...live, latestVersion: null };

@@ -87,10 +87,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
                   managedUpdate: {
                     lockKey: `${driver}-managed`,
                     run: () => Effect.die("unexpected managed install"),
-                    latestRelease: Effect.sync(
-                      () => state.installerReleases.get(instanceId) ?? null,
-                    ),
                   },
+                  latestRelease: Effect.sync(() => state.installerReleases.get(instanceId) ?? null),
                 }
               : {}),
             ...(state.npmPackage === null

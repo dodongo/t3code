@@ -312,14 +312,14 @@ interface AntigravityActiveObservation {
  */
 function antigravityManagedMaintenanceCapabilities(
   state: ProviderInstallState | undefined,
-  action: Omit<ProviderMaintenanceManagedAction, "lockKey">,
+  run: ProviderMaintenanceManagedAction["run"],
 ): ProviderMaintenanceCapabilities {
   if (state?.installedVersion == null) return manualAntigravityMaintenance;
   return {
     ...manualAntigravityMaintenance,
     latestVersion: state.version,
     compareVersions: (current, latest) => (current === latest ? 0 : -1),
-    managedUpdate: { lockKey: `${DRIVER}-managed`, ...action },
+    managedUpdate: { lockKey: `${DRIVER}-managed`, run },
   };
 }
 
@@ -330,7 +330,7 @@ function withVersionAdvisory(input: {
   readonly state: ProviderInstallState | undefined;
   readonly manifestLatestVersion: string | null;
   readonly activeObservation: AntigravityActiveObservation | undefined;
-  readonly managedAction: Omit<ProviderMaintenanceManagedAction, "lockKey">;
+  readonly runManagedUpdate: ProviderMaintenanceManagedAction["run"];
 }): ServerProvider {
   const { snapshot, state, manifestLatestVersion, activeObservation } = input;
   if (state === undefined) return snapshot;
@@ -367,7 +367,7 @@ function withVersionAdvisory(input: {
       checkedAt: snapshot.checkedAt,
       maintenanceCapabilities: antigravityManagedMaintenanceCapabilities(
         state,
-        input.managedAction,
+        input.runManagedUpdate,
       ),
     }),
   };
@@ -584,13 +584,10 @@ export const AntigravityDriver: ProviderDriver<
       latestVersionCacheKey: `${DRIVER}-channel`,
       lookupLatestVersion: installation.fetchChannelVersion,
     };
-    const managedAction = {
-      run: updateManagedRuntime,
-      latestRelease: installation.latestRelease,
-    };
     const managedMaintenance = (state: ProviderInstallState | undefined) => ({
-      ...antigravityManagedMaintenanceCapabilities(state, managedAction),
+      ...antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime),
       ...channelLookup,
+      latestRelease: installation.latestRelease,
     });
     const resolveMaintenance = Effect.gen(function* () {
       const initial = yield* managedRuntimeState;
@@ -657,7 +654,7 @@ export const AntigravityDriver: ProviderDriver<
             state: checksEnabled ? state : undefined,
             manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
             activeObservation: observation,
-            managedAction,
+            runManagedUpdate: updateManagedRuntime,
           });
         }),
       );
