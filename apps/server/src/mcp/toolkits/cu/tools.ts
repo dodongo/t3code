@@ -24,7 +24,8 @@ export const CuRequestFillInput = Schema.Struct({
   appName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
   mode: Schema.optional(
     Schema.Literals(["type_text", "set_value"]).annotate({
-      description: "Default 'type_text'; use 'set_value' for native AX fields that support it.",
+      description:
+        "Default 'type_text', which falls back to 'set_value' if typing fails and element_token is given. Use 'set_value' for macOS password prompts; it needs element_token and replaces the whole field.",
     }),
   ),
   pid: Schema.Int.check(Schema.isGreaterThan(0)),

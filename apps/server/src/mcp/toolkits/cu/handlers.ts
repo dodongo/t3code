@@ -53,22 +53,33 @@ const handlers = {
         return { status: answer.status, note: answer.note };
       }
 
-      const mode = input.mode ?? "type_text";
-      const targetPayload: Record<string, unknown> = {
+      const target = {
         pid: input.pid,
         ...(input.window_id === undefined ? {} : { window_id: input.window_id }),
         ...(input.element_token === undefined ? {} : { element_token: input.element_token }),
-        ...(input.x === undefined ? {} : { x: input.x }),
-        ...(input.y === undefined ? {} : { y: input.y }),
-        ...(input.delivery_mode === undefined ? {} : { delivery_mode: input.delivery_mode }),
         ...(input.session === undefined ? {} : { session: input.session }),
-        ...(mode === "set_value"
-          ? { value: Redacted.value(answer.value) }
-          : { text: Redacted.value(answer.value) }),
       };
+      const setValue = Effect.suspend(() =>
+        driver.call("set_value", { ...target, value: Redacted.value(answer.value) }),
+      );
+      const typeText = Effect.suspend(() =>
+        driver.call("type_text", {
+          ...target,
+          ...(input.x === undefined ? {} : { x: input.x }),
+          ...(input.y === undefined ? {} : { y: input.y }),
+          ...(input.delivery_mode === undefined ? {} : { delivery_mode: input.delivery_mode }),
+          text: Redacted.value(answer.value),
+        }),
+      );
+      const fill =
+        input.mode === "set_value"
+          ? setValue
+          : hasToken
+            ? typeText.pipe(Effect.catch(() => setValue))
+            : typeText;
 
       // The secret flows only into cua-driver stdin; never echo it in failures.
-      const filled = yield* driver.call(mode, targetPayload).pipe(
+      const filled = yield* fill.pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );

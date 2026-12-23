@@ -206,3 +206,69 @@ it.effect("cu_request_fill skips cua-driver when user declines the card", () =>
     expect(calls).toHaveLength(0);
   }),
 );
+
+const rejectWithSecret = Effect.fail(
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "failed with super-secret-value",
+  }),
+);
+
+it.effect("cu_request_fill sets the value directly when typing fails, asking the user once", () =>
+  Effect.gen(function* () {
+    const { result, calls, asked } = yield* runTool(
+      "cu_request_fill",
+      {
+        label: "Mac password",
+        reason: "Allow the change",
+        pid: 123,
+        window_id: 456,
+        element_token: "s00000001:5",
+        x: 10,
+        y: 20,
+        delivery_mode: "background",
+        session: "settings-1",
+      },
+      {
+        onCall: (tool) =>
+          tool === "type_text" ? rejectWithSecret : Effect.succeed({ result: { ok: true } }),
+      },
+    );
+    expect(result).toEqual({ status: "filled" });
+    expect(asked).toHaveLength(1);
+    expect(calls.map((call) => call.tool)).toEqual(["type_text", "set_value"]);
+    expect(calls[1]?.args).toEqual({
+      pid: 123,
+      window_id: 456,
+      element_token: "s00000001:5",
+      session: "settings-1",
+      value: "super-secret-value",
+    });
+  }),
+);
+
+it.effect("cu_request_fill reports one failure without the secret when both methods fail", () =>
+  Effect.gen(function* () {
+    const { result, calls, asked } = yield* runTool(
+      "cu_request_fill",
+      { label: "Password", reason: "Unlock", pid: 123, element_token: "s00000001:5" },
+      { onCall: () => rejectWithSecret },
+    );
+    expect(result).toMatchObject({ status: "fill_failed" });
+    expect(JSON.stringify(result)).not.toContain("super-secret-value");
+    expect(asked).toHaveLength(1);
+    expect(calls.map((call) => call.tool)).toEqual(["type_text", "set_value"]);
+  }),
+);
+
+it.effect("cu_request_fill does not set a value without an element_token", () =>
+  Effect.gen(function* () {
+    const { result, calls } = yield* runTool(
+      "cu_request_fill",
+      { label: "Password", reason: "Unlock", pid: 123, window_id: 456, x: 10, y: 20 },
+      { onCall: () => rejectWithSecret },
+    );
+    expect(result).toMatchObject({ status: "fill_failed" });
+    expect(calls.map((call) => call.tool)).toEqual(["type_text"]);
+  }),
+);
