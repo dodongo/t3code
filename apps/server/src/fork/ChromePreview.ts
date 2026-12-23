@@ -194,7 +194,7 @@ async function connect(
       await restore();
       throw error;
     }
-    void Promise.race([frame.promise, Effect.runPromise(Effect.sleep("2 seconds"))])
+    const restored = Promise.race([frame.promise, Effect.runPromise(Effect.sleep("2 seconds"))])
       .then(() => Effect.runPromise(Effect.sleep("300 millis")))
       .then(restore)
       .catch(() => {
@@ -206,7 +206,11 @@ async function connect(
       targetId,
       resumed: targetId === target,
       disconnected: relay.disconnected,
-      close,
+      close: async () => {
+        frame.resolve();
+        await restored;
+        await close();
+      },
     };
   } catch (error) {
     await close();
