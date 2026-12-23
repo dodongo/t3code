@@ -591,7 +591,10 @@ it.effect("names OpenAI's newest release only once this host's package is publis
   Effect.gen(function* () {
     const responses = upstreamResponses("f".repeat(64));
     const published = yield* makeHarness({ responses });
-    expect(yield* published.installation.latestRelease).toBe(upstreamVersion);
+    expect(yield* published.installation.latestRelease).toEqual({
+      version: upstreamVersion,
+      installable: true,
+    });
     const partial = yield* makeHarness({
       responses: {
         ...responses,
@@ -599,7 +602,22 @@ it.effect("names OpenAI's newest release only once this host's package is publis
           new Response(`${"0".repeat(64)}  codex-package-x86_64-apple-darwin.tar.gz\n`),
       },
     });
-    expect(yield* partial.installation.latestRelease).toBeNull();
+    expect(yield* partial.installation.latestRelease).toEqual({
+      version: upstreamVersion,
+      installable: false,
+    });
+    const latest = "https://registry.npmjs.org/@openai/codex/latest";
+    const unsupported = yield* makeHarness({
+      responses: { ...responses, [latest]: () => Response.json({ version: "0.1.0" }) },
+    });
+    expect(yield* unsupported.installation.latestRelease).toEqual({
+      version: "0.1.0",
+      installable: false,
+    });
+    const offline = yield* makeHarness({
+      responses: { ...responses, [latest]: () => new Response(null, { status: 503 }) },
+    });
+    expect(yield* offline.installation.latestRelease).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

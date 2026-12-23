@@ -87,44 +87,50 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       const status = ModelManifest.providerCompatibility(current, driver, version)?.status;
       return status === "broken" || status === "unsupported";
     });
-  const checked = new Set<ProviderDriverKind>();
-  const check = Effect.fn("checkPinnedProvider")(function* ({
-    driver,
-    instanceId,
-  }: Pick<ServerProvider, "driver" | "instanceId">) {
-    const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
-      instanceId,
-      driver,
+  const latestRelease = Effect.fn("latestPinnableRelease")(function* (
+    driver: ProviderDriverKind,
+    instances: ReadonlyArray<ServerProvider["instanceId"]>,
+  ) {
+    const capabilities = yield* Effect.forEach(instances, (instanceId) =>
+      registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, driver),
     );
+    // The runtime T3 Code installed decides for its provider, whatever other instances run.
+    const managed = capabilities.find(({ managedUpdate }) => managedUpdate !== undefined);
+    if (managed?.managedUpdate?.latestRelease) return yield* managed.managedUpdate.latestRelease;
     // A known version can be the installed one, so only the installer's lookup names the channel's.
-    const { latestVersion: known, ...live } = capabilities;
-    const channel = known === undefined ? live : { ...live, latestVersion: null };
-    const dueRelease = Effect.gen(function* () {
+    for (const { latestVersion: known, ...live } of managed ? [managed] : capabilities) {
+      const channel = known === undefined ? live : { ...live, latestVersion: null };
       yield* invalidateLatestProviderVersion(channel);
       const version = (yield* resolveLatestProviderVersion(channel))?.replace(/^v/, "");
-      if (version === undefined) return undefined;
-      checked.add(driver);
-
-      if (yield* isRejected(driver, version)) {
-        if (driver in releases) {
-          delete releases[driver];
-          yield* save;
-        }
-        return undefined;
-      }
-      const now = yield* Clock.currentTimeMillis;
-      const seen = releases[driver];
-      if (seen?.version !== version) {
-        releases[driver] = { version, installAt: now + DAY_MS, attempts: 0 };
-        yield* save;
-        return undefined;
-      }
-      return now < seen.installAt || seen.attempts >= MAX_ATTEMPTS ? undefined : seen;
-    });
-    if (!(yield* dueRelease) || (yield* busy)) return;
+      if (version !== undefined) return { version, installable: true };
+    }
+    return null;
+  });
+  const check = Effect.fn("checkPinnedProvider")(function* (driver: ProviderDriverKind) {
     const instances = providers
       .filter((provider) => provider.driver === driver)
       .map((provider) => provider.instanceId);
+    const dueRelease = Effect.gen(function* () {
+      const release = yield* latestRelease(driver, instances);
+      if (release === null) return undefined;
+      const { version, installable } = release;
+      const now = yield* Clock.currentTimeMillis;
+      const seen = releases[driver];
+      const rejected = yield* isRejected(driver, version);
+      if (rejected || seen?.version !== version) {
+        if (installable && !rejected) {
+          releases[driver] = { version, installAt: now + DAY_MS, attempts: 0 };
+        } else {
+          delete releases[driver];
+        }
+        yield* save;
+        return undefined;
+      }
+      return !installable || now < seen.installAt || seen.attempts >= MAX_ATTEMPTS
+        ? undefined
+        : seen;
+    });
+    if (!(yield* dueRelease) || (yield* busy)) return;
     const install = gate.update(
       instances,
       Effect.gen(function* () {
@@ -170,11 +176,10 @@ export const sweepPinnedProviders = Effect.fn("sweepPinnedProviders")(function* 
       ),
     );
   });
-  for (const provider of providers) {
-    if (checked.has(provider.driver)) continue;
-    yield* check(provider).pipe(
+  for (const driver of new Set(providers.map((provider) => provider.driver))) {
+    yield* check(driver).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("Provider pin update failed", { driver: provider.driver, cause }),
+        Effect.logWarning("Provider pin update failed", { driver, cause }),
       ),
     );
   }

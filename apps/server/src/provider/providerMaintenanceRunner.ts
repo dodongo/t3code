@@ -618,32 +618,34 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               yield* setRunningMessage("Checking for the latest version");
             }
 
-            const resolveCandidate = Effect.gen(function* () {
-              // Check compatibility against what an unpinned command would install now.
-              const candidateVersion =
-                targetVersion ??
-                (yield* invalidateLatestProviderVersion(fresh).pipe(
-                  Effect.andThen(resolveLatestProviderVersion(fresh)),
-                  Effect.provideService(HttpClient.HttpClient, httpClient),
-                  Effect.provideService(
-                    ProviderLatestVersions.ProviderLatestVersions,
-                    latestVersions,
-                  ),
-                ));
-              const manifest = yield* manifestService.current;
-              const advisory = ModelManifest.providerCompatibility(
-                manifest,
-                provider,
-                candidateVersion,
-              );
-              const unverifiedLatest =
-                targetVersion === undefined &&
-                fresh.requireVerifiedLatestVersion === true &&
-                candidateVersion === null;
-              return { candidateVersion, advisory, unverifiedLatest };
-            });
+            const resolveCandidate = Effect.fn("ProviderMaintenanceRunner.resolveCandidate")(
+              function* (capabilities: ProviderMaintenanceCapabilities) {
+                // Check compatibility against what an unpinned command would install now.
+                const candidateVersion =
+                  targetVersion ??
+                  (yield* invalidateLatestProviderVersion(capabilities).pipe(
+                    Effect.andThen(resolveLatestProviderVersion(capabilities)),
+                    Effect.provideService(HttpClient.HttpClient, httpClient),
+                    Effect.provideService(
+                      ProviderLatestVersions.ProviderLatestVersions,
+                      latestVersions,
+                    ),
+                  ));
+                const manifest = yield* manifestService.current;
+                const advisory = ModelManifest.providerCompatibility(
+                  manifest,
+                  provider,
+                  candidateVersion,
+                );
+                const unverifiedLatest =
+                  targetVersion === undefined &&
+                  capabilities.requireVerifiedLatestVersion === true &&
+                  candidateVersion === null;
+                return { candidateVersion, advisory, unverifiedLatest };
+              },
+            );
 
-            const { candidateVersion, advisory, unverifiedLatest } = yield* resolveCandidate;
+            const { candidateVersion, advisory, unverifiedLatest } = yield* resolveCandidate(fresh);
             const command =
               targetVersion !== undefined
                 ? makeTargetedProviderUpdateAction(fresh, targetVersion)
@@ -747,7 +749,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                           fresh.requireVerifiedLatestVersion === true
                         ) {
                           yield* setRunningMessage("Checking for the latest version");
-                          const rechecked = yield* resolveCandidate;
+                          const rechecked = yield* resolveCandidate(current);
                           if (rechecked.unverifiedLatest) {
                             postDrainFailure =
                               "Could not verify the latest provider version. Check the network connection and try again.";
@@ -765,7 +767,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         // The latest release can change while the drain runs.
                         if (
                           canStart &&
-                          !(yield* canStart((yield* resolveCandidate).candidateVersion))
+                          !(yield* canStart((yield* resolveCandidate(current)).candidateVersion))
                         ) {
                           drainedOut = true;
                           return MANAGED_UPDATE_SUCCEEDED;
@@ -780,8 +782,28 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 )
               : // A managed install lands beside the runtime that open sessions hold, so nothing drains.
                 setRunningMessage("Installing the latest version").pipe(
-                  Effect.andThen(managedUpdate!.run(setRunningMessage)),
-                  Effect.as(MANAGED_UPDATE_SUCCEEDED),
+                  Effect.andThen(
+                    Effect.gen(function* () {
+                      // The refresh above can offer a newer release or outlast the reason an
+                      // automatic update was started.
+                      if (canStart) {
+                        const current =
+                          yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+                            instanceId,
+                            provider,
+                            { fresh: true },
+                          );
+                        if (
+                          !(yield* canStart((yield* resolveCandidate(current)).candidateVersion))
+                        ) {
+                          drainedOut = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
+                      }
+                      yield* managedUpdate!.run(setRunningMessage);
+                      return MANAGED_UPDATE_SUCCEEDED;
+                    }),
+                  ),
                 );
             if (drainedOut) return yield* finish(previousUpdateState);
             const finishedAt = yield* nowIso;

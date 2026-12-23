@@ -620,7 +620,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             state: Effect.succeed(installState),
             changes: Stream.make(installState),
             checkForUpdate: Effect.void,
-            latestRelease: Effect.succeed("0.177.4"),
+            latestRelease: Effect.succeed({ version: "0.177.4", installable: true }),
           }),
         ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
@@ -640,7 +640,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
         packageName: "@openai/codex",
         latestVersion: "0.177.3",
       });
-      expect(yield* maintenance.lookupLatestVersion ?? Effect.succeed(null)).toBe("0.177.4");
+      expect(yield* maintenance.managedUpdate?.latestRelease ?? Effect.succeed(null)).toEqual({
+        version: "0.177.4",
+        installable: true,
+      });
     }).pipe(
       Effect.provide(
         ServerSecretStore.layer.pipe(

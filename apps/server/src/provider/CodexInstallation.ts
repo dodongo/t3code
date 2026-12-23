@@ -163,10 +163,13 @@ interface CodexInstallationService {
    */
   readonly checkForUpdate: Effect.Effect<void>;
   /**
-   * OpenAI's newest Codex release that T3 Code supports and that publishes a
-   * checksum for this host's package. Null when there is none or it cannot be read.
+   * OpenAI's newest Codex release. It is installable when T3 Code supports it and
+   * it publishes a checksum for this host's package. Null when npm cannot be read.
    */
-  readonly latestRelease: Effect.Effect<string | null>;
+  readonly latestRelease: Effect.Effect<{
+    readonly version: string;
+    readonly installable: boolean;
+  } | null>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, CodexInstallationError>;
@@ -333,12 +336,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   });
   // npm names the latest stable release; its GitHub release lists the package
   // checksums, so an upstream update stays SHA-256 verified.
-  const lookupUpstream = Effect.gen(function* () {
+  const lookupVersion = http.execute(HttpClientRequest.get(UPSTREAM_LATEST_URL)).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.json),
+    Effect.flatMap(decodeNpmLatest),
+    Effect.map(({ version }) => version),
+  );
+  const lookupAsset = Effect.fn("CodexInstallation.lookupAsset")(function* (version: string) {
     if (!asset) return null;
-    const latest = yield* http
-      .execute(HttpClientRequest.get(UPSTREAM_LATEST_URL))
-      .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-    const { version } = yield* latest.json.pipe(Effect.flatMap(decodeNpmLatest));
     // Managed resolution refuses anything else, so offering it would break sessions.
     if (!(yield* isSupported(version))) return null;
     const releaseUrl = `${UPSTREAM_RELEASES_URL}/rust-v${version}`;
@@ -359,9 +364,16 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       archiveBytes: null,
     } satisfies CodexReleaseAsset;
   });
-  const latestRelease = lookupUpstream.pipe(
+  const latestRelease = lookupVersion.pipe(
     Effect.timeout(UPDATE_CHECK_TIMEOUT),
-    Effect.map((release) => release?.version ?? null),
+    Effect.flatMap((version) =>
+      lookupAsset(version).pipe(
+        Effect.timeout(UPDATE_CHECK_TIMEOUT),
+        Effect.map((release) => release !== null),
+        Effect.orElseSucceed(() => false),
+        Effect.map((installable) => ({ version, installable })),
+      ),
+    ),
     Effect.orElseSucceed(() => null),
   );
   // A check already in flight covers concurrent subscribers, including when it fails.
@@ -372,7 +384,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         if (upstreamCheckedAt === null || now - upstreamCheckedAt >= UPDATE_CHECK_INTERVAL_MS) {
           // A failed lookup counts too, and keeps whatever release was offered before.
           upstreamCheckedAt = now;
-          upstream = yield* lookupUpstream.pipe(
+          upstream = yield* lookupVersion.pipe(
+            Effect.flatMap(lookupAsset),
             Effect.timeout(UPDATE_CHECK_TIMEOUT),
             Effect.orElseSucceed(() => upstream),
           );

@@ -407,9 +407,9 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, []);
 
       yield* Ref.set(otherServerBusy, false);
-      // A pin command set after the sweep chose this release takes over before it installs.
+      // A pin command set during the last work check takes over before the release installs.
       yield* Ref.set(eligibilityReads, 0);
-      yield* Ref.set(pinAtRead, 1);
+      yield* Ref.set(pinAtRead, 3);
       yield* sweep;
       assert.deepStrictEqual(installed, []);
       yield* Ref.set(pinAtRead, -1);
@@ -683,6 +683,60 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.effect("rechecks a managed update with the release its refresh offers", () =>
+    Effect.gen(function* () {
+      const { registry, updateStatesRef } = yield* makeRegistry({
+        ...baseProvider,
+        version: "1.0.0",
+      });
+      let managedRuns = 0;
+      let latestVersion = "1.1.0";
+      const updater = yield* makeTestRunner({
+        ...registry,
+        refreshInstance: (instanceId) =>
+          Effect.sync(() => {
+            latestVersion = "1.2.0";
+          }).pipe(Effect.andThen(registry.refreshInstance(instanceId))),
+        getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
+          Effect.sync(() => ({
+            ...makeManualOnlyProviderMaintenanceCapabilities({ provider, packageName: null }),
+            latestVersion,
+            managedUpdate: {
+              lockKey: "codex-managed",
+              run: () =>
+                Effect.sync(() => {
+                  managedRuns += 1;
+                }),
+            },
+          })),
+      });
+      const offered: Array<string | null> = [];
+      yield* updater.updateProvider({
+        provider: CODEX_DRIVER,
+        canStart: (version) =>
+          Effect.sync(() => {
+            offered.push(version);
+            return version === "1.1.0";
+          }),
+      });
+      assert.deepStrictEqual(offered, ["1.1.0", "1.2.0"]);
+      assert.strictEqual(managedRuns, 0);
+      assert.notInclude(
+        (yield* Ref.get(updateStatesRef)).map((state) => state?.status),
+        "succeeded",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("9.9.9"),
+          layerMockSpawner(() => ({})),
+        ),
+      ),
+    ),
+  );
 
   it.effect.each([
     { name: "current", probe: {}, skip: true },

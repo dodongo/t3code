@@ -43,6 +43,11 @@ export interface ProviderMaintenanceManagedAction {
   readonly run: (
     onProgress: (message: string) => Effect.Effect<void>,
   ) => Effect.Effect<void, Error>;
+  /** The channel's newest release and whether this host can install it; null when unreadable. */
+  readonly latestRelease?: Effect.Effect<{
+    readonly version: string;
+    readonly installable: boolean;
+  } | null>;
 }
 
 export interface ProviderMaintenanceCommandAction {

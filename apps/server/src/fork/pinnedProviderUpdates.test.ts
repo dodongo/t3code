@@ -28,9 +28,9 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { sweepPinnedProviders } from "./pinnedProviderUpdates.ts";
 
-const provider = (driver: string): ServerProvider => ({
-  instanceId: ProviderInstanceId.make(driver),
-  driver: ProviderDriverKind.make(driver),
+const provider = (instance: string): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(instance),
+  driver: ProviderDriverKind.make(instance.replace(/_.*/, "")),
   enabled: false,
   installed: true,
   version: null,
@@ -42,7 +42,7 @@ const provider = (driver: string): ServerProvider => ({
   skills: [],
 });
 
-const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<string>) {
+const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray<string>) {
   const calls: Array<ReadonlyArray<string>> = [];
   const state = {
     busy: Effect.succeed(false),
@@ -54,12 +54,13 @@ const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<s
     exitCode: 0,
     failing: new Set<string>(),
     timingOut: new Set<string>(),
+    installerReleases: new Map<string, { version: string; installable: boolean } | null>(),
   };
   const registry = {
-    getProviders: Effect.succeed(drivers.map(provider)),
+    getProviders: Effect.succeed(instances.map(provider)),
     prepareUpdate: () => Effect.void,
     getProviderMaintenanceCapabilitiesForInstance: (
-      _instanceId: ProviderInstanceId,
+      instanceId: ProviderInstanceId,
       driver: ProviderDriverKind,
     ) =>
       state.failing.has(driver)
@@ -70,6 +71,17 @@ const makeHarness = Effect.fn("makeHarness")(function* (drivers: ReadonlyArray<s
               packageName: state.npmPackage,
             }),
             ...(state.managed === undefined ? {} : { latestVersion: state.managed }),
+            ...(state.installerReleases.has(instanceId)
+              ? {
+                  managedUpdate: {
+                    lockKey: `${driver}-managed`,
+                    run: () => Effect.die("unexpected managed install"),
+                    latestRelease: Effect.sync(
+                      () => state.installerReleases.get(instanceId) ?? null,
+                    ),
+                  },
+                }
+              : {}),
             ...(state.npmPackage === null
               ? {
                   latestVersionCacheKey: driver,
@@ -305,6 +317,47 @@ it.effect("leaves a managed install without an installer lookup alone instead of
     yield* sweep.pipe(Effect.provideService(HttpClient.HttpClient, npm));
     yield* nextDay.pipe(Effect.provideService(HttpClient.HttpClient, npm));
     assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  { instances: ["codex", "codex_managed"] },
+  { instances: ["codex_managed", "codex"] },
+])(
+  "lets the installer of a managed instance decide for its provider: $instances",
+  ({ instances }) =>
+    Effect.gen(function* () {
+      const { calls, state, sweep, nextDay } = yield* makeHarness(instances);
+      state.latest = "99.0.0";
+      state.installerReleases.set("codex_managed", null);
+      yield* sweep;
+      yield* nextDay;
+      assert.deepStrictEqual(calls, []);
+      state.installerReleases.set("codex_managed", { version: "98.0.0", installable: true });
+      yield* sweep;
+      yield* nextDay;
+      assert.deepStrictEqual(calls, [["pin", "--land", "codex", "98.0.0"]]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("starts the day again after a release the installer cannot install", () =>
+  Effect.gen(function* () {
+    const { calls, state, sweep, nextDay } = yield* makeHarness(["codex_managed"]);
+    const offer = (version: string, installable: boolean) =>
+      state.installerReleases.set("codex_managed", { version, installable });
+    offer("98.0.0", true);
+    yield* sweep;
+    offer("99.0.0", false);
+    yield* nextDay;
+    offer("98.0.0", true);
+    yield* sweep;
+    assert.deepStrictEqual(calls, []);
+    offer("98.0.0", false);
+    yield* nextDay;
+    assert.deepStrictEqual(calls, []);
+    offer("98.0.0", true);
+    yield* sweep;
+    assert.deepStrictEqual(calls, [["pin", "--land", "codex", "98.0.0"]]);
   }).pipe(Effect.provide(layer)),
 );
 

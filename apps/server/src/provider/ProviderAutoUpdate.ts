@@ -23,14 +23,14 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   const settings = yield* Settings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
   const isEligible = Effect.gen(function* () {
+    // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
+    if ((yield* KeepAwake.hasProviderWork) || (yield* machineBusy)) return false;
+    // Read last, so a pin command set during the work checks takes over.
     const current = yield* settings.getSettings;
     return (
       current.autoUpdateProviders &&
       current.enableProviderUpdateChecks &&
-      current.providerPinCommand.length === 0 &&
-      !(yield* KeepAwake.hasProviderWork) &&
-      // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
-      !(yield* machineBusy)
+      current.providerPinCommand.length === 0
     );
   }).pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
