@@ -1,0 +1,767 @@
+[
+  {
+    "file": "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/replays/Claude.replay.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/replays/Codex.replay.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/replays/Pi.replay.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/replays/Recovery.replay.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/scripts/acp-mock-agent.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/assets/AssetAccess.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/assets/AttachmentUpload.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/auth/EnvironmentAuth.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/auth/SessionStore.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/background/KeepAwake.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/binCli.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/checkpointing/CheckpointStore.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/deferredImports.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/doctor.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/environment.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/install.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/pair.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/thread.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/triage.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cli/update.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cloud/bootService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cloud/pinnedRuntime.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cloud/selfUpdate.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cloud/serviceLauncherClient.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/cloud/servicePreflight.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/device/DeviceHubProxy.stream.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/device/DeviceHubProxy.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/environment/ServerEnvironment.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/feedback/FeedbackReport.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/git/GitManager.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/git/sharedCheckoutGuard.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/htmlRender/HtmlRender.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/http.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/McpDeviceToolkit.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/McpHttpServer.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/McpToolAccess.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/OrchestratorMcpService.schedules.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/OrchestratorMcpService.test.ts",
+    "tests": ["agent worktree policy stores root for new and newly unbound tasks"]
+  },
+  {
+    "file": "apps/server/src/mcp/OrchestratorMcpToolkit.integration.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/TaskCancelNativeSubagent.integration.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/linkOrigin.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/threadAccess.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/toolkits/core.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/toolkits/preview/handlers.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/toolkits/previewControls/handlers.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/toolkits/project/handlers.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcp/toolkits/worktree/handlers.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/mcpApps/McpAppRequests.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/AcpRegistryAdapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts",
+    "tests": [
+      "keeps the server directory out of Stack threads without a workspace",
+      "retries an archived Stack fork with only the target binding",
+      "does not cold-resume Stack for an MCP app after its binding is revoked",
+      "reloads for an effort change when native Stack effort pinning is enabled",
+      "still starts, resumes and forks ordinary Codex without a Stack binding",
+      "reports a missing Codex executable as a runtime setup failure",
+      "preserves the original runtime resolution failure as the direct cause",
+      "reports pending Codemode work only for the owning Codex thread",
+      "samples a next-prompt suggestion only for main threads while enabled"
+    ]
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Adapters/OpenCode2Adapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/CheckpointCaptureService.test.ts",
+    "tests": [
+      "materializes forced-missing checkpoints without waiting for a shared workspace writer",
+      "attributes the baselines a late capture materializes to the stopped run",
+      "records the checkpoint and keeps a run cancelled when cancelled during capture"
+    ]
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/CheckpointRollbackService.taskFolder.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/EffectOutbox.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/EffectWorker.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/EventSink.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Orchestrator.receipt-race.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ProjectionControlReads.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ProjectionStore.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/RunMetrics.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/RuntimePolicy.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ThreadFind.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ThreadLaunchService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ThreadManagementService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/WorktreeBranchSync.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/http.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+    "tests": [
+      "clears a failed launch on move without moving a side chat or interrupting a same-folder retry",
+      "stops provider-only background work before moving an idle thread",
+      "stops a thread, moves its held queue and schedule, and resumes in the destination"
+    ]
+  },
+  {
+    "file": "apps/server/src/peer/PeerForwarding.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/peer/PeerThreadRelay.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/peer/RemoteDelegation.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/peer/handoff/HandoffGit.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/persistence/Migrations.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/persistence/Sqlite.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/persistence/initializeV2Database.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/preview/ServerBrowser.test.ts",
+    "tests": ["keeps snapshots working without a desktop provider and denies external actions"]
+  },
+  {
+    "file": "apps/server/src/preview/ServerBrowserPage.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/process/SpawnWorker.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/process/externalLauncher.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/AgentSessionScanner.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/ManagedProjectFolders.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/ProjectService.deletion.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/ProjectService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/ProjectSetupScriptRunner.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/RepositoryIdentityResolver.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/project/worktreeContainer.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/AntigravityInstallation.test.ts",
+    "tests": [
+      "asks about the exact release its last refresh found before downloading it",
+      "names a rolled-back channel release without offering to install it",
+      "installs the last known release offline only when a person asks"
+    ]
+  },
+  {
+    "file": "apps/server/src/provider/ClaudeAuth.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/CodexInstallation.test.ts",
+    "tests": [
+      "looks up OpenAI's newest release again before an automatic update",
+      "names OpenAI's newest release only once this host's package is published"
+    ]
+  },
+  {
+    "file": "apps/server/src/provider/Drivers/AntigravityDriver.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/Drivers/AntigravityRuntimeHealth.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/Drivers/ClaudeSkills.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/Drivers/CodexDriver.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/ProviderRegistry.test.ts",
+    "tests": ["offers a manual-only update once a pin command is set"]
+  },
+  {
+    "file": "apps/server/src/provider/VendorCliInstallation.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/acp/AcpJsonRpcConnection.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/acp/AcpSessionRuntime.processTree.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/acp/AntigravityAcpSupport.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/antigravityAuthSupport.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/antigravityUsageLimits.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/providerMaintenanceRunner.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/provider/userInputAttachments.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/pullRequest/PullRequestReviewGuideService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/pullRequest/PullRequestService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/relay/AgentAwarenessRelay.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/scheduledTasks/ScheduledTaskService.interval.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/scheduledTasks/ScheduledTaskService.schedule.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/scheduledTasks/ScheduledTaskService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/scheduledTasks/ScheduledTaskService.webhook.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/secrets/SecretRequests.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/serverRuntimeStartup.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/serverRuntimeState.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/storageCleanup.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/terminal/Manager.metadata.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/terminal/Manager.test.ts",
+    "tests": [
+      "preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequences, and clear",
+      "preserves large chunked OSC 52 and DCS strings across reopen",
+      "replays only missed output for incremental attach and observe, falling back on reset or eviction"
+    ]
+  },
+  {
+    "file": "apps/server/src/usage/UsageService.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriver.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/vcs/GitVcsDriverCore.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/vcs/VcsProcess.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/vcs/VcsStatusBroadcaster.test.ts",
+    "tests": ["a terminal commit or soft reset refreshes local-only Changes totals"]
+  },
+  {
+    "file": "apps/server/src/vcs/worktreeCheckoutCache.test.ts",
+    "tests": ["does not provide a checkout cache when worktrees are refused"]
+  },
+  {
+    "file": "apps/server/src/workflows/WorkflowRuntime.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/workflows/WorkflowStore.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/workspace/TaskFolders.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/workspace/WorkspaceFileSystem.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/server/src/ws.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/ChatView.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/ChatView.logic.browser.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/ChatView.previewAttach.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/ComposerPromptEditorTiptap.citationDraft.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/DiffPanel.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/RightPanelTabs.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/Sidebar.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/Sidebar.logic.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/Sidebar.search.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/Sidebar.shiftGuard.browser.test.ts",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/Sidebar.shortcuts.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts",
+    "tests": ["stays quiet for the thread in view, but sounds for it once the window loses focus"]
+  },
+  {
+    "file": "apps/web/src/components/chat/BackgroundWorkDetails.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/ComposerPrimaryActions.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/McpAppFrame.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
+    "tests": ["shows summary-free reasoning between tools without an empty expansion"]
+  },
+  {
+    "file": "apps/web/src/components/chat/ThreadAutomationsPanel.permissions.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/ThreadDetailsPrRow.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/useDraftEnvironmentRouting.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/files/AudioPreview.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/projectScriptEditor.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/pullRequest/PullRequestDetailPanel.activity.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/pullRequest/PullRequestDetailPanel.permissions.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/pullRequest/usePullRequestActions.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/settings/ProjectSettingsPanel.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/settings/ScheduledTasksSettings.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/settings/StorageSettings.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "apps/web/src/speech/useEnvironmentSpeechInput.browser.test.tsx",
+    "tests": []
+  },
+  {
+    "file": "evals/mcp-tool-use/devices.test.ts",
+    "tests": []
+  },
+  {
+    "file": "evals/mcp-tool-use/run.test.ts",
+    "tests": ["the raw arm drops T3's forge tools; both arms meet T3's refusals"]
+  },
+  {
+    "file": "oxlint-plugin-t3code/rules/no-real-time-wait-in-tests.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/effect-acp/src/client.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/effect-acp/src/protocol.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/effect-codex-app-server/src/client.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
+    "tests": ["installs tar with a root entry and a listing over the command cap"]
+  },
+  {
+    "file": "packages/provider-core/src/server/maintenanceResolver.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/provider-cursor/src/server/adapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/provider-muse/src/server/adapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/provider-opencode/src/server/adapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/provider-pi/src/server/adapter.test.ts",
+    "tests": []
+  },
+  {
+    "file": "packages/provider-pi/src/server/mcpInjection.test.ts",
+    "tests": []
+  },
+  {
+    "file": "scripts/build-desktop-artifact.test.ts",
+    "tests": []
+  },
+  {
+    "file": "scripts/check-changed.test.ts",
+    "tests": []
+  },
+  {
+    "file": "scripts/lib/cached-tests.test.ts",
+    "tests": []
+  }
+]

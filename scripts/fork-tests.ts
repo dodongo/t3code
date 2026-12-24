@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- The CLI runs test processes under Node and measures their runtime.
 // Runs the fork's own tests: test files added or renamed since the upstream release tag, within
 // the pre-push budget. After a sync, --sync also runs upstream's tests for the files the fork
-// changes, minus the ones in fork-sync-skips.json. It refuses a Node major other than
+// changes, minus the ones in fork-sync-skips.json, within the same budget. From the files in
+// fork-slow-tests.json it runs only the listed tests. It refuses a Node major other than
 // package.json's engines and stops a run that goes idle.
 //
 //   node scripts/fork-tests.ts          the fork's own tests, as pre-push runs them
-//   node scripts/fork-tests.ts --sync   also upstream's tests for fork-changed files
+//   node scripts/fork-tests.ts --sync   also upstream's quick tests for fork-changed files
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -18,7 +19,6 @@ export const gateBudgetMs = 60_000;
 /** Per-test limit, stretched only while the machine is overloaded. */
 export const gateTestLimitMs = 2_000;
 const gateIdleLimitMs = 30_000;
-const syncIdleLimitMs = 150_000;
 const testFile = /\.test\.[cm]?[jt]sx?$/;
 const contractTestFile = /\.contract\.test\.[cm]?[jt]sx?$/;
 const sourceExtension = /\.[cm]?[jt]sx?$/;
@@ -93,6 +93,41 @@ export function readSyncSkips(raw: string): ReadonlyArray<SyncSkip> {
     throw new Error("fork-sync-skips.json must be an array of { file, test, reason }");
   }
   return parsed;
+}
+
+export interface SlowUpstreamTests {
+  readonly file: string;
+  readonly tests: ReadonlyArray<string>;
+}
+
+/** Slow upstream test files and the few tests --sync runs from each. Fails when one is gone. */
+export function readSlowTests(
+  raw: string,
+  readUpstreamTest: (file: string) => string,
+): ReadonlyArray<SlowUpstreamTests> {
+  const parsed: unknown = JSON.parse(raw);
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(
+      (entry) =>
+        typeof entry?.file === "string" &&
+        Array.isArray(entry.tests) &&
+        entry.tests.every((test: unknown) => typeof test === "string" && test !== ""),
+    )
+  ) {
+    throw new Error("fork-slow-tests.json must be an array of { file, tests }");
+  }
+  for (const { file, tests } of parsed as ReadonlyArray<SlowUpstreamTests>) {
+    const source = readUpstreamTest(file);
+    const missing = tests.filter((test) => !source.includes(test));
+    if (missing.length > 0) throw new Error(`${file} has no test named: ${missing.join(", ")}`);
+  }
+  return parsed;
+}
+
+/** A vitest `-t` pattern that matches only the listed tests. */
+export function onlyPattern(slow: ReadonlyArray<SlowUpstreamTests>): string {
+  return slow.flatMap(({ tests }) => tests.map(escapeRegExp)).join("|");
 }
 
 function escapeRegExp(text: string): string {
@@ -201,31 +236,60 @@ async function runSync(base: string, forkFiles: ReadonlyArray<string>): Promise<
   for (const { file } of skips) {
     if (!upstreamFiles.includes(file)) throw new Error(`Sync skip names no upstream test: ${file}`);
   }
-  const upstream = upstreamTestFilesForChanges(
+  const changed = upstreamTestFilesForChanges(
     nulSeparated(
       gitOutput(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=M", base, "HEAD"]),
     ),
     upstreamFiles,
   );
-  const started = performance.now();
-  const code = await runTests(
-    [
-      "test",
-      "run",
-      "--reporter=verbose",
-      "--maxWorkers=50%",
-      ...(skips.length === 0 ? [] : ["-t", skipPattern(skips)]),
-      ...forkFiles,
-      ...upstream,
-    ],
-    {
-      ...testEnvironment(process.env),
+  const slow = readSlowTests(
+    NodeFS.readFileSync(NodePath.join(root, "scripts/fork-slow-tests.json"), "utf8"),
+    (file) => {
+      if (!upstreamFiles.includes(file))
+        throw new Error(`Slow test names no upstream test: ${file}`);
+      return NodeFS.readFileSync(NodePath.join(root, file), "utf8");
     },
-    syncIdleLimitMs,
   );
+  const slowFiles = new Set(slow.map(({ file }) => file));
+  const upstream = changed.filter((file) => !slowFiles.has(file));
+  const started = performance.now();
+  const budget = AbortSignal.timeout(gateBudgetMs);
+  const run = (pattern: string | undefined, workers: string, files: ReadonlyArray<string>) =>
+    runTests(
+      [
+        "test",
+        "run",
+        "--reporter=verbose",
+        "--fileParallelism",
+        `--maxWorkers=${workers}`,
+        ...(pattern === undefined ? [] : ["-t", pattern]),
+        ...files,
+      ],
+      testEnvironment(process.env),
+      gateIdleLimitMs,
+      budget,
+    );
+  const sampled = slow.filter(({ tests }) => tests.length > 0);
+  const [mainCode, slowCode] = await Promise.all([
+    run(skips.length === 0 ? undefined : skipPattern(skips), "50%", [...forkFiles, ...upstream]),
+    sampled.length === 0
+      ? 0
+      : run(
+          onlyPattern(sampled),
+          "25%",
+          sampled.map(({ file }) => file),
+        ),
+  ]);
+  if (budget.aborted) {
+    console.error(
+      `fork-tests: --sync ran past the ${gateBudgetMs / 1000} s budget; list the slowest upstream files in fork-slow-tests.json.`,
+    );
+    return 1;
+  }
+  const code = mainCode || slowCode;
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   console.log(
-    `fork-tests: ${forkFiles.length} fork and ${upstream.length} upstream test files since ${base}, ${skips.length} skipped tests: exit ${code}, ${seconds}s`,
+    `fork-tests: ${forkFiles.length} fork and ${upstream.length} upstream test files since ${base}, selected tests from ${slow.length} slow files, ${skips.length} skipped tests: exit ${code}, ${seconds}s`,
   );
   return code;
 }

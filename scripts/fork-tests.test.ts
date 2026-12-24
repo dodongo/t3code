@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   forkTestFiles,
+  onlyPattern,
+  readSlowTests,
   readSyncSkips,
   skipPattern,
   testEnvironment,
@@ -90,6 +92,31 @@ describe("skipPattern", () => {
     assert.isFalse(pattern.test("suite\nwith a multiline name fails (on macOS)"));
     assert.isTrue(pattern.test("suite passes"));
     assert.isTrue(pattern.test("suite\nwith a multiline name passes"));
+  });
+});
+
+describe("readSlowTests", () => {
+  const raw = '[{"file":"a.test.ts","tests":["keeps (this) one"]}]';
+
+  it("selects only the listed tests", () => {
+    const pattern = new RegExp(onlyPattern(readSlowTests(raw, () => 'it("keeps (this) one")')));
+    assert.isTrue(pattern.test("suite keeps (this) one"));
+    assert.isFalse(pattern.test("suite another"));
+  });
+
+  it("fails when a listed test is gone", () => {
+    assert.throws(() => readSlowTests(raw, () => 'it("renamed")'), "keeps (this) one");
+  });
+
+  it("accepts a file that is skipped whole", () => {
+    assert.deepEqual(
+      readSlowTests('[{"file":"a.test.ts","tests":[]}]', () => ""),
+      [{ file: "a.test.ts", tests: [] }],
+    );
+  });
+
+  it("fails on a malformed list", () => {
+    assert.throws(() => readSlowTests('[{"file":"a.test.ts"}]', () => ""), "must be an array");
   });
 });
 
