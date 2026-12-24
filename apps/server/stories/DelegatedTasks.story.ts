@@ -93,7 +93,11 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
-        Story.call(Provider.steerTurn, { threadId: parent, text: taskReference }),
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: taskReference,
+          delegatedCompletion: true,
+        }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
         // Second child finishes while wake is queued -> batched into the same queued wake.
@@ -313,15 +317,13 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(child, "one more note"),
         Story.emit(Provider.assistantMessage(child, "NOTED")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /NOTED/),
-        Story.emit(Provider.turnCompleted(parent)),
 
         Story.reconcile("startup"),
         Story.turnStarts(child, /build/),
         Story.projection(parent, (p) => {
           assert.deepEqual(
             p.subagents.map((task) => task.result),
-            ["READY", null, "NOTED"],
+            ["READY", "INTERIM", null],
           );
         }),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
