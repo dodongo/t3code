@@ -291,7 +291,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   );
 
   it.effect(
-    "[#63204] holds a follow-up whose awaited command a restart cut after a later follow-up",
+    "[#63204] the newest follow-up inherits interrupted work and reports it after a restart",
     () => {
       const parent = Thread.ref("cut-wait-parent");
       const child = Thread.ref("cut-wait-child");
@@ -326,6 +326,52 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             ["READY", "INTERIM", null],
           );
         }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect(
+    "the newest follow-up reports inherited work a restart cut after its own subagent woke the child",
+    () => {
+      const parent = Thread.ref("cut-wake-parent");
+      const child = Thread.ref("cut-wake-child");
+      const helper = Thread.ref("cut-wake-helper");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(child, "build and wait")),
+        Story.turnStarts(child, "build and wait"),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(Thread.send(child, "one more note")),
+        Story.turnStarts(child, "one more note"),
+        Story.when(Thread.delegate(child, "check it", { as: helper, completionWake: "always" })),
+        Story.turnStarts(helper, /check it/),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.emit(Provider.assistantMessage(helper, "CHECKED")),
+        Story.emit(Provider.turnCompleted(helper)),
+        Story.turnStarts(child, /CHECKED/),
+        Story.emit(Provider.assistantMessage(child, "SEEN")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
         Story.emit(Provider.turnCompleted(child)),
         Story.turnStarts(parent, /FINAL/),

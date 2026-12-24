@@ -1355,15 +1355,20 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
+  readonly getInheritedFollowupIds: (
+    threadId: ThreadId,
+    taskId: NodeId,
+  ) => Effect.Effect<ReadonlyArray<NodeId>, ProjectionStoreV2Error>;
+  /** The open follow-up that took over `taskId`'s unfinished work, if any. */
+  readonly getFollowupOwnerId: (
+    threadId: ThreadId,
+    taskId: NodeId,
+  ) => Effect.Effect<NodeId | undefined, ProjectionStoreV2Error>;
   /**
    * One snapshot: the `windowSize` runs that ended last, unfinished runs, the runs of `taskIds` and
    * their wakes. `runsFloor` is set when older runs were left out; every run that ran after it is
    * in `runs`.
    */
-  readonly getInheritedFollowupIds: (
-    threadId: ThreadId,
-    taskId: NodeId,
-  ) => Effect.Effect<ReadonlyArray<NodeId>, ProjectionStoreV2Error>;
   readonly getDelegatedChildControls: (
     threadId: ThreadId,
     input: { readonly taskIds: ReadonlyArray<NodeId>; readonly windowSize: number },
@@ -10074,6 +10079,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getFollowupOwnerId: ProjectionStoreV2Shape["getFollowupOwnerId"] = (threadId, taskId) =>
+      sql<{ readonly owner_task_id: string }>`
+        SELECT owner_task_id FROM fork_followup_ownership
+        WHERE source_task_id = ${taskId}
+        ORDER BY handoff_sequence DESC LIMIT 1
+      `.pipe(
+        Effect.map((rows) =>
+          rows[0] === undefined ? undefined : NodeId.make(rows[0].owner_task_id),
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getDelegatedChildControls: ProjectionStoreV2Shape["getDelegatedChildControls"] = (
       threadId,
       { taskIds, windowSize },
@@ -15207,6 +15224,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunMessage: readOnReader(getRunMessage),
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getInheritedFollowupIds: readOnReader(getInheritedFollowupIds),
+      getFollowupOwnerId: readOnReader(getFollowupOwnerId),
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),

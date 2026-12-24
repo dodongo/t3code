@@ -8932,27 +8932,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
-  /** The run a restart continuation reports for: one that started the lost work its source awaited. */
-  const lostWorkOwner = Effect.fnUntraced(function* (
+  /** The open task that owns the work a restart continuation resumes. */
+  const restartContinuationTaskId = Effect.fnUntraced(function* (
     source: OrchestrationV2Run,
     providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
   ) {
     // A source cut mid-turn still owes its own report.
-    if (!isRestartNoteSource(source, providerTurns)) return source;
-    const runIds = (source.restartCancelledBackgroundWork ?? [])
-      .filter(isAwaitedWork)
-      .map((work) => work.runId ?? source.id);
-    if (runIds.length === 0 || runIds.includes(source.id)) return source;
-    // The dispatch projection can omit older completed runs.
-    const { runs } = yield* projectionStore.getThreadRecords(source.threadId, ["runs"], { runIds });
-    const owner = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-    if (owner === undefined) return source;
-    if (source.delegatedTaskId === undefined || owner.delegatedTaskId === undefined) return owner;
-    const inheritedTaskIds = yield* projectionStore.getInheritedFollowupIds(
-      source.threadId,
-      source.delegatedTaskId,
+    const runIds = isRestartNoteSource(source, providerTurns)
+      ? (source.restartCancelledBackgroundWork ?? [])
+          .filter(isAwaitedWork)
+          .map((work) => work.runId ?? source.id)
+      : [];
+    let starter = source;
+    if (runIds.length > 0 && !runIds.includes(source.id)) {
+      // The dispatch projection can omit older completed runs.
+      const { runs } = yield* projectionStore.getThreadRecords(source.threadId, ["runs"], {
+        runIds,
+      });
+      starter = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
+    }
+    if (starter.delegatedTaskId === undefined) return undefined;
+    return (
+      (yield* projectionStore.getFollowupOwnerId(source.threadId, starter.delegatedTaskId)) ??
+      starter.delegatedTaskId
     );
-    return inheritedTaskIds.includes(owner.delegatedTaskId) ? source : owner;
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -9258,13 +9261,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? command.senderThreadId === command.threadId && isActiveRun(run)
         : run.id === taskSourceRunId,
     );
-    const continuedTaskId = (
+    const continuedTaskId =
       command.restartContinuationOfRunId === undefined || taskSourceRun === undefined
-        ? taskSourceRun
-        : yield* lostWorkOwner(taskSourceRun, projection.providerTurns).pipe(
+        ? taskSourceRun?.delegatedTaskId
+        : yield* restartContinuationTaskId(taskSourceRun, projection.providerTurns).pipe(
             mapDispatchError(command),
-          )
-    )?.delegatedTaskId;
+          );
 
     if (projection.thread.settledOverride !== null) {
       const now = yield* DateTime.now;
