@@ -3,5 +3,10 @@
     "file": "apps/web/src/components/files/FilePreviewPanel.browser.test.tsx",
     "test": "dismisses the floating toolbar on Escape and when the file reloads from disk",
     "reason": "Intermittent on clean nightly 6386 in Chromium: the selection toolbar is absent after Shift+ArrowDown and ArrowRight in a five-repeat run."
+  },
+  {
+    "file": "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts",
+    "test": "a wake reads a delegated child's history only to join an open follow-up",
+    "reason": "The fork keeps a child's older open follow-up current when the latest one closes, so a wake joins it instead of opening another. DelegatedCompletionDelivery.fork.test.ts covers the fork's behavior."
   }
 ]

@@ -23,7 +23,6 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderThread,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -5191,30 +5190,28 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
     const second = yield* send("user-follow-up", "user");
     yield* closeTask((yield* tasks).find((task) => task.id === second.delegatedTaskId)!);
-    // The older follow-up is still open, so the wake joins it instead of opening another.
+    // The latest follow-up is closed, so the older open one is not joined.
     const third = yield* send("after-closed-follow-up", "wake");
-    assert.lengthOf(yield* tasks, 3);
-    assert.equal(third.delegatedTaskId, first.delegatedTaskId);
-    const latest = yield* send("latest-follow-up", "user");
-    assert.notInclude([first.delegatedTaskId, second.delegatedTaskId], latest.delegatedTaskId);
-    const holdWork = (
-      pendingBackgroundTasks: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
-    ) =>
-      eventSink.write({
-        events: [
-          {
-            id: EventId.make(`event:wake:held-work:${pendingBackgroundTasks?.length ?? 0}`),
-            type: "provider-thread.updated",
-            threadId: childThreadId,
-            occurredAt: now,
-            payload: { ...child.providerThreads[0]!, pendingBackgroundTasks },
+    assert.lengthOf(yield* tasks, 4);
+    assert.notInclude([first.delegatedTaskId, second.delegatedTaskId], third.delegatedTaskId);
+    assert.equal((yield* send("joins-latest", "wake")).delegatedTaskId, third.delegatedTaskId);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:wake:held-work"),
+          type: "provider-thread.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...child.providerThreads[0]!,
+            pendingBackgroundTasks: [
+              { taskId: "command", kind: "command", awaited: true, runId: first.id },
+            ],
           },
-        ],
-      });
-    yield* holdWork([{ taskId: "command", kind: "command", awaited: true, runId: first.id }]);
+        },
+      ],
+    });
     assert.equal((yield* send("joins-owner", "wake")).delegatedTaskId, first.delegatedTaskId);
-    yield* holdWork([]);
-    assert.equal((yield* send("joins-latest", "wake")).delegatedTaskId, latest.delegatedTaskId);
     assert.lengthOf(yield* tasks, 4);
   }).pipe(Effect.provide(layerTest)),
 );

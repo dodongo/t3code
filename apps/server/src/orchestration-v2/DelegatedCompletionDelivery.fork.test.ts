@@ -2309,6 +2309,92 @@ it.effect.each(["untagged", "settled", "open"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a wake joins the older open follow-up once the latest one closes", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parentThreadId = ThreadId.make("thread:wake-join-parent");
+    const projectId = ProjectId.make("project:wake-join");
+    const parentRunId = RunId.make("run:wake-join-parent");
+    const rootNodeId = NodeId.make("node:wake-join-parent");
+    yield* seedParentWithTerminalTask({
+      threadId: parentThreadId,
+      projectId,
+      runId: parentRunId,
+      rootNodeId,
+      taskId: NodeId.make("node:wake-join-seed"),
+      deliveryState: "acknowledged",
+      now,
+    });
+    const child = yield* seedRestartCancelledChild({
+      parentThreadId,
+      projectId,
+      parentRunId,
+      rootNodeId,
+      name: "wake-join-child",
+      completionWake: "always",
+      continuationPending: false,
+      runStatus: "completed",
+      now,
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    const tasks = orchestrator
+      .getThreadProjection(parentThreadId)
+      .pipe(
+        Effect.map(({ subagents }) =>
+          subagents.filter((task) => task.childThreadId === child.childThreadId),
+        ),
+      );
+    const send = Effect.fnUntraced(function* (name: string, sender: "user" | "wake") {
+      const messageId = MessageId.make(`message:wake-join-${name}`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:wake-join-${name}`),
+        threadId: child.childThreadId,
+        messageId,
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        ...(sender === "user"
+          ? { createdBy: "user", creationSource: "web" }
+          : {
+              createdBy: "agent",
+              creationSource: "server",
+              notification: {
+                source: { kind: "command" },
+                outcome: "completed",
+                summary: "Command finished",
+              },
+            }),
+      });
+      return (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+        (run) => run.userMessageId === messageId,
+      )?.delegatedTaskId;
+    });
+    const older = yield* send("older", "user");
+    const latest = yield* send("latest", "user");
+    assert.isDefined(older);
+    assert.isDefined(latest);
+    assert.notEqual(older, latest);
+    const closing = (yield* tasks).find((task) => task.id === latest)!;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:wake-join-close-latest"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: { ...closing, status: "completed", result: "Done", completedAt: now },
+        },
+      ],
+    });
+    const count = (yield* tasks).length;
+    assert.equal(yield* send("wake", "wake"), older);
+    assert.lengthOf(yield* tasks, count);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("fork review completion", (it) => {
   it.effect("delivers an upstream provider failure without counting it as a review round", () =>
     Effect.gen(function* () {
