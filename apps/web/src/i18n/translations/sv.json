@@ -12653,7 +12653,7 @@
   "1a29174dd207ee11": "Synligt på sidan",
   "92f06c06ebe0ab04": "Skrivs direkt i fältet på den här sidan och sparas aldrig. Agenten ser bara det sidan visar, och lösenord visas som punkter",
   "c65d4bfdeebf01ee": "Hålls utanför chatten och sparas aldrig. Nästa kommando som den här agenten kör och som läser det får det en gång",
-  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
+  "2e1f051eb87f58e8": "Lagras i minnet tills det används och visas aldrig för agenten",
   "9d31fae8d799fb32": ["Codemode ", ["executionId"], " slutfördes"],
   "23a677bd2c17989a": ["Codemode ", ["executionId"], " misslyckades"],
   "34a91ee053ab47b3": "Byter den gren du arbetar i.",

@@ -12972,7 +12972,7 @@
   "1a29174dd207ee11": "Visible sur la page",
   "92f06c06ebe0ab04": "Saisi directement dans le champ de cette page, jamais enregistré. L'agent ne voit que ce que la page affiche, et les mots de passe apparaissent sous forme de points",
   "c65d4bfdeebf01ee": "Hors du chat et jamais enregistré. La prochaine commande de cet agent qui le lit le reçoit une seule fois",
-  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
+  "2e1f051eb87f58e8": "Conservé en mémoire jusqu’à utilisation, jamais montré à l’agent",
   "9d31fae8d799fb32": ["Codemode ", ["executionId"], " terminé"],
   "23a677bd2c17989a": ["Codemode ", ["executionId"], " a échoué"],
   "34a91ee053ab47b3": "Change la branche sur laquelle vous travaillez.",

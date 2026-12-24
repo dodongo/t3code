@@ -4,10 +4,10 @@ import * as RpcSchema from "effect/rpc/RpcSchema";
 import type * as Rpc from "effect/rpc/Rpc";
 
 export const optInCompactCodecRoots = new Set([
-  "index.OrchestrationV2ArchivedShellSnapshot",
-  "index.OrchestrationV2OlderSettledThreadsPage",
-  "index.OrchestrationV2ShellStreamItem",
-  "index.OrchestrationV2ThreadFamily",
+  "orchestrationV2.OrchestrationV2ArchivedShellSnapshot",
+  "orchestrationV2.OrchestrationV2OlderSettledThreadsPage",
+  "orchestrationV2.OrchestrationV2ShellStreamItem",
+  "orchestrationV2.OrchestrationV2ThreadFamily",
   "orchestration.getArchivedShellSnapshot response",
   "orchestration.getOlderSettledThreads response",
   "orchestration.getThreadFamily response",

@@ -12913,7 +12913,7 @@
   "1a29174dd207ee11": "Visible en la página",
   "92f06c06ebe0ab04": "Se escribe directamente en el campo de esta página y nunca se guarda. El agente solo ve lo que muestra la página, y las contraseñas aparecen como puntos",
   "c65d4bfdeebf01ee": "Fuera del chat y nunca se guarda. El próximo comando de este agente que lo lea lo recibe una sola vez",
-  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
+  "2e1f051eb87f58e8": "Se mantiene en memoria hasta su uso y nunca se muestra al agente",
   "9d31fae8d799fb32": ["Codemode ", ["executionId"], " completado"],
   "23a677bd2c17989a": ["Codemode ", ["executionId"], " falló"],
   "34a91ee053ab47b3": "Cambia la rama en la que estás trabajando.",

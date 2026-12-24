@@ -13167,7 +13167,7 @@
   "1a29174dd207ee11": "Auf der Seite sichtbar",
   "92f06c06ebe0ab04": "Wird direkt in das Feld dieser Seite eingegeben und nie gespeichert. Der Agent sieht nur, was die Seite anzeigt, und Passwörter erscheinen als Punkte",
   "c65d4bfdeebf01ee": "Bleibt aus dem Chat heraus und wird nie gespeichert. Der nächste Befehl dieses Agenten, der ihn liest, erhält ihn einmalig",
-  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
+  "2e1f051eb87f58e8": "Bis zur Verwendung im Arbeitsspeicher, für den Agenten nie sichtbar",
   "9d31fae8d799fb32": ["Codemode ", ["executionId"], " abgeschlossen"],
   "23a677bd2c17989a": ["Codemode ", ["executionId"], " fehlgeschlagen"],
   "34a91ee053ab47b3": "Wechselt den Branch, in dem du arbeitest.",

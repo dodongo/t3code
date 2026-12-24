@@ -7,7 +7,6 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -198,13 +197,7 @@ export interface FxAdapterOptions {
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
   /** Replaces the `fx acp` launch (replay tests). fx's session setup still applies. */
-  readonly makeRuntime?: (
-    input: AcpAdapterRuntimeInput,
-  ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
-    EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
-  >;
+  readonly makeRuntime?: AcpAdapterFlavor["makeRuntime"];
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 

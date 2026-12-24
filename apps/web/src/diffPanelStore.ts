@@ -222,9 +222,12 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         if (
           previous?.kind !== "turn" ||
           previous.turnId === null ||
-          latestTurnId === undefined ||
           availableTurnIds.includes(previous.turnId)
         ) {
+          return;
+        }
+        if (latestTurnId === undefined) {
+          set(withScope(state, ref, state.defaultScope));
           return;
         }
         set({

@@ -69,8 +69,10 @@ process.on("message", async (message) => {
         }
       };
       const { voiceClip, ...request } = message.request;
-      if (voiceClip && !clips.has(voiceClip))
+      if (voiceClip && !clips.has(voiceClip)) {
+        clips.clear();
         clips.set(voiceClip, wavAudio(readFileSync(voiceClip)));
+      }
       const voiceAudio = voiceClip && clips.get(voiceClip);
       const { lines, ...options } = request;
       const pending = lines.map(({ text, start, end }) => ({ text, span: { start, end } }));

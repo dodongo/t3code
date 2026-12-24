@@ -4869,21 +4869,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.shellOpenInEditor]: (input) =>
-            externalLauncher.launchEditor(input).pipe(
-              Effect.mapError((error) =>
-                error._tag === "ExternalLauncherNoDesktopSessionError"
-                  ? new ExternalLauncher.ExternalLauncherEditorSpawnError({
-                      editor: error.editor,
-                      target: error.target,
-                      command: "explorer.exe",
-                      args: [],
-                      detail: error.message,
-                      cause: error,
-                    })
-                  : error,
-              ),
-            ),
+          [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(

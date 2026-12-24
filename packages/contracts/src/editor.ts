@@ -371,29 +371,22 @@ export class ExternalLauncherEditorSpawnError extends Schema.TaggedError<Externa
     ...ExternalLauncherSpawnFields,
     editor: EditorId,
     target: Schema.String,
-    detail: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return (
-      this.detail ??
-      `Failed to launch '${this.target}' in ${this.editor} with '${[this.command, ...this.args].join(" ")}'`
-    );
+    return `Failed to launch '${this.target}' in ${this.editor} with '${[this.command, ...this.args].join(" ")}'`;
   }
 }
 
-export const OpenInEditorError = Schema.Union([
+export const ExternalLauncherError = Schema.Union([
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherUnsupportedTargetError,
   ExternalLauncherRevealTargetMissingError,
+  ExternalLauncherNoDesktopSessionError,
   ExternalLauncherProjectNotFoundError,
   ExternalLauncherBrowserSpawnError,
   ExternalLauncherEditorSpawnError,
-]);
-export const ExternalLauncherError = Schema.Union([
-  ...OpenInEditorError.members,
-  ExternalLauncherNoDesktopSessionError,
 ]);
 export type ExternalLauncherError = typeof ExternalLauncherError.Type;

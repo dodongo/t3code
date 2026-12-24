@@ -773,6 +773,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return {
             connection: {
               ...connection,
+              get sessionCwd() {
+                return connection.sessionCwd;
+              },
               terminate: Effect.sync(stopper.beginTeardown).pipe(
                 Effect.andThen(connection.terminate),
               ),

@@ -10,7 +10,6 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -172,13 +171,7 @@ export interface KiroAdapterOptions {
    */
   readonly defaultModel?: Effect.Effect<string>;
   /** Replaces the `kiro-cli` launch (replay tests). Kiro's session setup still applies. */
-  readonly makeRuntime?: (
-    input: AcpAdapterRuntimeInput,
-  ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
-    EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
-  >;
+  readonly makeRuntime?: AcpAdapterFlavor["makeRuntime"];
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
 }

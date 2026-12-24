@@ -1123,7 +1123,7 @@ describe("PiAdapter", () => {
                 .ensureThread({ threadId: THREAD_ID, modelSelection: model, runtimePolicy: policy })
                 .pipe(Effect.result);
               if (cwd === physicalCheckout) {
-                if (result._tag !== "Success") return assert.fail(String(result.failure));
+                if (result._tag !== "Success") return assert.fail(String(result.failure.cause));
                 assert.equal(result.success.nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
               } else {
                 if (result._tag !== "Failure")

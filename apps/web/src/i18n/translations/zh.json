@@ -11940,7 +11940,7 @@
   "1a29174dd207ee11": "在页面上可见",
   "92f06c06ebe0ab04": "直接输入到此页面的字段中，绝不存储。代理只能看到页面显示的内容，密码显示为圆点",
   "c65d4bfdeebf01ee": "不会出现在聊天中，也绝不存储。此代理下一个读取它的命令只能获取一次",
-  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
+  "2e1f051eb87f58e8": "使用前保留在内存中，永不向代理显示",
   "9d31fae8d799fb32": ["Codemode ", ["executionId"], " 已完成"],
   "23a677bd2c17989a": ["Codemode ", ["executionId"], " 失败"],
   "34a91ee053ab47b3": "切换你正在使用的分支。",

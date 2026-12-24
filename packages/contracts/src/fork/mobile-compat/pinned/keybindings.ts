@@ -1,4 +1,4 @@
-// T3 mobile iOS release mobile-ios-build/production/2.5.0/405429817d1117ad1248c5de64afe1b917f9ebb9 (276d1ee5fa90b8f0d46ef42049aca2ce6325aa91).
+// T3 mobile iOS release mobile-ios-build/production/2.6.3/d89a6afd73f24a0a338ddd6e73e4a127ad2c71bd (3cc1bfe2f72e1d15561dddcd0c639d7ff49a5893).
 import * as Schema from "effect/Schema";
 import { ForwardCompatibleArray, TrimmedString } from "./baseSchemas.ts";
 
@@ -41,9 +41,15 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.editQueuedMessage",
   "thread.previous",
   "thread.next",
+  "thread.previousTurn",
+  "thread.nextTurn",
+  "thread.recent.next",
+  "thread.recent.previous",
   "thread.copyReference",
+  "thread.toggleRead",
   "thread.settle",
   "thread.pin",
+  "thread.popout",
   "thread.regenerateTitle",
   "thread.undo",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
@@ -95,6 +101,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "composer.sendAlternate",
   "composer.sendBackground",
   "composer.sendAndNewThread",
+  "composer.sendAndNextThread",
   "composer.dictation",
   "composer.host",
   "composer.cycleHost",
@@ -109,6 +116,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.newLocal",
   "chat.newWithoutProject",
   "chat.find",
+  "chat.citeSelection",
   "editor.openFavorite",
   "usage.cost",
   "usage.tokens",

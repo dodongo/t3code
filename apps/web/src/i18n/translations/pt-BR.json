@@ -12873,7 +12873,7 @@
   "1a29174dd207ee11": "Visível na página",
   "92f06c06ebe0ab04": "Digitado direto no campo desta página e nunca armazenado. O agente vê apenas o que a página mostra, e senhas aparecem como pontos",
   "c65d4bfdeebf01ee": "Fica fora do chat e nunca é armazenado. O próximo comando deste agente que o ler o recebe uma única vez",
-  "2e1f051eb87f58e8": "Held in memory until used, never shown to the agent",
+  "2e1f051eb87f58e8": "Mantido na memória até o uso, nunca exibido ao agente",
   "9d31fae8d799fb32": ["Codemode ", ["executionId"], " concluído"],
   "23a677bd2c17989a": ["Codemode ", ["executionId"], " falhou"],
   "34a91ee053ab47b3": "Troca o branch em que você está trabalhando.",

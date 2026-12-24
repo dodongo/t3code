@@ -1,4 +1,4 @@
-import * as contracts from "./stableExports.test-support.ts";
+import * as modules from "./stableExports.test-support.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 import { ResolvedKeybindingsConfig } from "../../keybindings.ts";
@@ -18,7 +18,6 @@ import { ServerConfigStreamEvent, ServerConfig } from "../../server.ts";
 
 import { EnvironmentId } from "../../baseSchemas.ts";
 
-import * as relay from "../../relay.ts";
 import * as settings from "../../settings.ts";
 import * as pinnedBaseSchemas from "./pinned/baseSchemas.ts";
 import * as pinnedKeybindings from "./pinned/keybindings.ts";
@@ -38,126 +37,6 @@ const decodeAnswer = Schema.decodeSync(SecretRequestAnswerInput);
 const encodeSecretError = Schema.encodeSync(SecretRequestError);
 const decodePinnedSecretError = Schema.decodeUnknownSync(pinnedSecrets.SecretRequestError);
 
-const forwardCompatibleKeybindingCommands = [
-  "composer.sendAndNextThread",
-  "thread.popout",
-  "chat.citeSelection",
-  "thread.previousTurn",
-  "thread.nextTurn",
-  "thread.recent.next",
-  "thread.recent.previous",
-  "thread.toggleRead",
-];
-const elevenLabsOnly = ["elevenlabs"];
-const previewOpenFailure = ["preview_open_failed"];
-const optInProjectCheckStage = ["check-project"];
-const editorsOlderClientsDrop = ["xcode"];
-const editorsOlderClientsNeverRequest = ["xcode"];
-const errorsForEditorsOlderClientsNeverRequest = ["ExternalLauncherProjectNotFoundError"];
-const httpOnlyInvalidRequestReasons = ["session_key_required", "project_not_empty"];
-
-const knownAddedLiterals: Readonly<Record<string, readonly string[]>> = {
-  "index.ServerConfig.availableEditors[0]": editorsOlderClientsDrop,
-  "index.ServerConfigStreamEvent[0].config.availableEditors[0]": editorsOlderClientsDrop,
-  "server.getConfig response.availableEditors[0]": editorsOlderClientsDrop,
-  "shell.openInEditor request.editor": editorsOlderClientsNeverRequest,
-  "shell.openInEditor error[1].editor": editorsOlderClientsNeverRequest,
-  "shell.openInEditor error[2].editor": editorsOlderClientsNeverRequest,
-  "shell.openInEditor error[3].editor": editorsOlderClientsNeverRequest,
-  "shell.openInEditor error[4].editor": editorsOlderClientsNeverRequest,
-  "shell.openInEditor error[6].editor": editorsOlderClientsNeverRequest,
-  "subscribeServerConfig stream item[0].config.availableEditors[0]": editorsOlderClientsDrop,
-  "index.CloudSpeechProvider": elevenLabsOnly,
-  "index.CloudSpeechError.provider": elevenLabsOnly,
-  "index.VoiceTranscriptionDestination[1].provider": elevenLabsOnly,
-  "index.EnvironmentHttpCommonError[0].reason": httpOnlyInvalidRequestReasons,
-  "index.EnvironmentRequestInvalidError.reason": httpOnlyInvalidRequestReasons,
-  "index.EnvironmentHttpCommonError[5].reason": previewOpenFailure,
-  "index.EnvironmentInternalError.reason": previewOpenFailure,
-  "index.WorktreeSetupSnapshot.stages[0].id": optInProjectCheckStage,
-  "index.WorktreeSetupStage.id": optInProjectCheckStage,
-  "index.WorktreeSetupStageId": optInProjectCheckStage,
-  "subscribeWorktreeSetup stream item[0].stages[0].id": optInProjectCheckStage,
-  "index.OrchestrationV2DomainEvent[18].payload[21].delivery": ["browser"],
-  "index.ServerConfig.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
-  "index.OrchestrationV2ProjectedTurnItem.item[21].delivery": ["browser"],
-  "index.OrchestrationV2ThreadDetailSnapshot.projection.turnItems[0][21].delivery": ["browser"],
-  "index.OrchestrationV2ThreadDetailSnapshot.projection.visibleTurnItems[0].item[21].delivery": [
-    "browser",
-  ],
-  "index.OrchestrationV2ThreadProjection.turnItems[0][21].delivery": ["browser"],
-  "index.OrchestrationV2ThreadProjection.visibleTurnItems[0].item[21].delivery": ["browser"],
-  "index.OrchestrationV2ThreadProjectionJson.turnItems[0][21].delivery": ["browser"],
-  "index.OrchestrationV2ThreadProjectionJson.visibleTurnItems[0].item[21].delivery": ["browser"],
-  "index.OrchestrationV2TurnItem[21].delivery": ["browser"],
-  "index.ServerConfigStreamEvent[0].config.keybindings[0][0].command":
-    forwardCompatibleKeybindingCommands,
-  "index.ServerConfigStreamEvent[1].payload.keybindings[0][0].command":
-    forwardCompatibleKeybindingCommands,
-  "server.getConfig response.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
-  "server.upsertKeybinding request.command": forwardCompatibleKeybindingCommands,
-  "server.upsertKeybinding request.replace[0].command": forwardCompatibleKeybindingCommands,
-  "server.upsertKeybinding response.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
-  "server.removeKeybinding request.command": forwardCompatibleKeybindingCommands,
-  "server.removeKeybinding response.keybindings[0][0].command": forwardCompatibleKeybindingCommands,
-  "peerLinks.threadItem response.item[21].delivery": ["browser"],
-  "subscribeServerConfig stream item[0].config.keybindings[0][0].command":
-    forwardCompatibleKeybindingCommands,
-  "subscribeServerConfig stream item[1].payload.keybindings[0][0].command":
-    forwardCompatibleKeybindingCommands,
-  "orchestration.getTurnItem response.item[21].delivery": ["browser"],
-  "orchestration.getThreadProjection response.turnItems[0][21].delivery": ["browser"],
-  "orchestration.getThreadProjection response.visibleTurnItems[0].item[21].delivery": ["browser"],
-  "orchestration.launchThread response.projection.turnItems[0][21].delivery": ["browser"],
-  "orchestration.launchThread response.projection.visibleTurnItems[0].item[21].delivery": [
-    "browser",
-  ],
-};
-
-const optInConfigEvents = [
-  "compactSnapshot",
-  "settingsPatched",
-  "discoveryUpdated",
-  "checkStampsUpdated",
-];
-const relayErrorsFromHostEnrollmentOrServerPublishing = [
-  "RelayAgentActivityPublishRateLimitedError",
-  "RelayHostRequestInvalidError",
-  "RelayHostRequestNotFoundError",
-  "RelayHostRequestConflictError",
-  "RelayHostRequestRateLimitedError",
-];
-const optInShellDeltaEvents = ["cursor", "thread.patched"];
-const commandsOlderClientsNeverSend = ["thread.group.set"];
-const knownAddedUnionTags: Readonly<Record<string, readonly string[]>> = {
-  "index.ServerConfigStreamEvent": optInConfigEvents,
-  "subscribeServerConfig stream item": optInConfigEvents,
-  "relay.RelayProtectedError": relayErrorsFromHostEnrollmentOrServerPublishing,
-  "index.OrchestrationV2ShellStreamItem": optInShellDeltaEvents,
-  "orchestration.subscribeShell stream item": optInShellDeltaEvents,
-  "index.OrchestrationV2Command": commandsOlderClientsNeverSend,
-  "orchestration.dispatchCommand request": commandsOlderClientsNeverSend,
-  "shell.openInEditor error": errorsForEditorsOlderClientsNeverRequest,
-};
-
-const conditionalTextGeneratorUpdatePaths = new Set([
-  "index.ServerSettingsPatch.textGenerators[1]",
-  "server.updateSettings request.patch.textGenerators[1]",
-]);
-
-const responsesGatedByRequestFlags: Readonly<
-  Record<string, { readonly requestFlag: string; readonly memberField: string }>
-> = {
-  "pullRequests.subscribeRefreshes stream item": { requestFlag: "scoped", memberField: "revision" },
-  "vcs.refreshStatus response": { requestFlag: "omitResult", memberField: "omitted" },
-};
-
-const modules: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  index: contracts,
-  relay,
-  settings,
-};
-
 it("keeps the release fixture's runtime exports intact", () => {
   const sources = {
     baseSchemas: pinnedBaseSchemas,
@@ -173,11 +52,12 @@ it("keeps the release fixture's runtime exports intact", () => {
 });
 
 it("keeps the stable mobile WebSocket methods and wire shapes", () => {
+  const sources: Readonly<Record<string, Readonly<Record<string, unknown>>>> = modules;
   const schemas: Record<string, Schema.Constraint> = {};
   for (const name of Object.keys(pinned.roots)) {
     const [module, symbol] = name.split(".");
-    if (!module || !symbol || !Object.hasOwn(modules, module)) continue;
-    const schema = modules[module]?.[symbol];
+    if (!module || !symbol || name.includes(" ")) continue;
+    const schema = sources[module]?.[symbol];
     expect(Schema.isSchema(schema), name).toBe(true);
     if (Schema.isSchema(schema)) schemas[name] = schema;
   }
@@ -207,34 +87,11 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
       const newNodes = jsonCodec ? compactCurrent.nodes : current.nodes;
       const before = nodeAt(oldNodes, oldId);
       const after = nodeAt(newNodes, newId);
-      const optIn = responsesGatedByRequestFlags[path];
-      if (optIn !== undefined && after.kind === "Union" && after.children?.length === 2) {
-        const legacy = after.children.filter(
-          (id) => !Object.hasOwn(nodeAt(newNodes, id).fields ?? {}, optIn.memberField),
-        );
-        const requestRoot = `${path.split(" ")[0]} request`;
-        const oldRequest = pinned.roots[requestRoot as keyof typeof pinned.roots];
-        const newRequest = current.roots[requestRoot];
-        if (oldRequest === undefined || newRequest === undefined)
-          throw new Error(`Missing ${requestRoot}`);
-        expect(nodeAt(pinned.nodes, oldRequest).fields?.[optIn.requestFlag]).toBeUndefined();
-        const flag = nodeAt(current.nodes, newRequest).fields?.[optIn.requestFlag];
-        expect(flag === undefined ? undefined : nodeAt(current.nodes, flag).optional).toBe(true);
-        if (legacy.length === 1 && legacy[0] !== undefined) {
-          compare(oldId, legacy[0], path, jsonCodec);
-          return;
-        }
-      }
       if (before.kind !== after.kind || before.value !== after.value) {
         differences.add(`${path}: ${before.value ?? before.kind} → ${after.value ?? after.kind}`);
         return;
       }
-      const acceptsOmittedWorktreeBaseRef =
-        path === "orchestration.launchThread request.workspaceStrategy[2].baseRef" &&
-        !before.optional &&
-        after.optional;
-      if (before.optional !== after.optional && !acceptsOmittedWorktreeBaseRef)
-        differences.add(`${path}: key optionality changed`);
+      if (before.optional !== after.optional) differences.add(`${path}: key optionality changed`);
       for (const [field, id] of Object.entries(before.fields ?? {})) {
         const next = after.fields?.[field];
         if (next === undefined) differences.add(`${path}.${field}: removed`);
@@ -246,37 +103,22 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
         }
       }
       const oldChildren = before.children ?? [];
-      const known = knownAddedLiterals[path] ?? [];
-      const addedTags = knownAddedUnionTags[path] ?? [];
       const newChildren = (after.children ?? []).filter((id) => {
         if (before.kind !== "Union") return true;
-        const node = nodeAt(newNodes, id);
-        if (node.kind === "Literal:string") return !known.includes(node.value ?? "");
+        const child = nodeAt(newNodes, id);
+        if (path.endsWith(".delivery") && child.value === "browser") return false;
         if (
-          (path === "index.OrchestrationV2Command[21].continuation" ||
-            path === "orchestration.dispatchCommand request[21].continuation") &&
-          node.kind === "Objects" &&
-          node.fields?.resumeRunId !== undefined
-        ) {
-          expect(Object.keys(node.fields).sort()).toEqual(["messageId", "resumeRunId"]);
-          for (const field of Object.values(node.fields)) {
-            expect(nodeAt(newNodes, field)).toEqual({ kind: "String" });
-          }
-          return false;
-        }
-        if (conditionalTextGeneratorUpdatePaths.has(path) && node.kind === "Objects") {
-          const update = node.fields?.update;
-          if (update !== undefined && Object.keys(node.fields ?? {}).length === 1) {
-            const legacy = oldChildren.find((child) => nodeAt(oldNodes, child).kind === "Objects");
-            if (legacy === undefined) throw new Error(`Missing legacy generator at ${path}`);
-            compare(legacy, update, `${path}.update`, jsonCodec);
-            return false;
-          }
-        }
-        const tag = node.fields?.type ?? node.fields?.kind ?? node.fields?._tag;
-        return tag === undefined || !addedTags.includes(nodeAt(newNodes, tag).value ?? "");
+          path.endsWith(".availableEditors[0]") ||
+          (path.startsWith("shell.openInEditor ") && path.endsWith(".editor"))
+        )
+          return child.value !== "xcode";
+        const tag = child.fields?._tag;
+        return (
+          path !== "shell.openInEditor error" ||
+          tag === undefined ||
+          nodeAt(newNodes, tag).value !== "ExternalLauncherProjectNotFoundError"
+        );
       });
-
       if (oldChildren.length !== newChildren.length) {
         differences.add(
           `${path}: ${before.kind} member count ${oldChildren.length} → ${newChildren.length}`,
@@ -460,7 +302,7 @@ it("accepts the optional agent worktree preference without changing existing set
   });
 });
 
-it("lets stable mobile drop unknown keybinding commands without rejecting config", () => {
+it("preserves the fork keybinding commands supported by stable mobile", () => {
   const shortcut = {
     key: "v",
     metaKey: false,
@@ -481,9 +323,7 @@ it("lets stable mobile drop unknown keybinding commands without rejecting config
     { command: "composer.sendAlternate", shortcut },
   ] as const;
   const encoded = encodeKeybindings(rules);
-  expect(decodePinnedKeybindings(encoded)).toEqual([
-    { command: "composer.sendAlternate", shortcut },
-  ]);
+  expect(decodePinnedKeybindings(encoded)).toEqual(rules);
 });
 
 it("accepts stable text continuations alongside resume requests", () => {
