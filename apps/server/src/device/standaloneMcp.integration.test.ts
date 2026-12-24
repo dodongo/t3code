@@ -39,7 +39,6 @@ import { ServerConfig } from "../config.ts";
 import { deviceAccessOff } from "./deviceAccess.ts";
 import fixture from "../mcp/testFixtures/t3-device-tools.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
@@ -59,6 +58,7 @@ import { t3DeviceConfigurationLayer } from "./t3DeviceConfiguration.ts";
 import { deviceRpcRoutes } from "./deviceRpcServer.ts";
 import { deviceServerBuild } from "./deviceServerBuild.ts";
 import { holdServerOwnershipLock } from "../serverOwnership.ts";
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 
 const serveDeviceCore = <E, R>(layer: Layer.Layer<DeviceService.DeviceService, E, R>) =>
   Effect.flatMap(ServerConfig, (config) =>
@@ -913,7 +913,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ServerSettings.layer.pipe(
               Layer.provide(ServerSecretStore.layer),
               Layer.provide(ManagedPolicy.layerTest(undefined)),
-              Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+              Layer.provide(Layer.fresh(freshDatabase)),
               Layer.provide(Layer.succeed(ServerConfig, config)),
             ),
           ),
@@ -953,7 +953,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ServerSettings.layer.pipe(
               Layer.provide(ServerSecretStore.layer),
               Layer.provide(ManagedPolicy.layerTest(undefined)),
-              Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+              Layer.provide(Layer.fresh(freshDatabase)),
               Layer.provide(Layer.succeed(ServerConfig, config)),
             ),
           ),

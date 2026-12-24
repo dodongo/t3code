@@ -14,13 +14,13 @@ import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import { wholeLists, Workflows } from "../workflows/Workflows.ts";
 import { ForkHooks } from "./ForkHooks.ts";
 import { makePromptWorkflows } from "./promptWorkflows.ts";
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 
 it.effect("Run now and the timer deliver through workflow steps without replaying the prompt", () =>
   Effect.gen(function* () {
@@ -163,7 +163,5 @@ it.effect("Run now and the timer deliver through workflow steps without replayin
       assert.equal(stopped.steps[0]?.status, "failed");
       assert.deepEqual(yield* notPruned, []);
     }).pipe(Effect.provide(Layer.merge(tasks, reader)));
-  }).pipe(
-    Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer, ForkHooks.noop)),
-  ),
+  }).pipe(Effect.provide(Layer.mergeAll(freshDatabase, NodeCrypto.layer, ForkHooks.noop))),
 );

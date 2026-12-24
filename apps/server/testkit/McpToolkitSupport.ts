@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { freshDatabase } from "./FreshDatabase.ts";
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
@@ -41,7 +42,6 @@ import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
@@ -195,8 +195,7 @@ export const makeMcpTestBaseLayer = (options?: {
   const layerConfig = ServerConfig.layerTest(options?.baseDir ?? process.cwd(), {
     prefix: options?.prefix ?? "t3-mcp-test-",
   }).pipe(Layer.provide(NodeServices.layer));
-  const layerDatabase =
-    options?.databaseLayer ?? SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerDatabase = options?.databaseLayer ?? freshDatabase;
   const layerAdapters = options?.adapterRegistry ?? ProviderAdapterRegistry.layerFromAdapters([]);
   const layerStores = Layer.mergeAll(
     EventStore.layer,

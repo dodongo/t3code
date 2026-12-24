@@ -18,6 +18,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -119,7 +120,12 @@ const makeLayer = (options: {
     ProviderReplayHarness.layerWithRegistry(
       { name: "pushed-branches" },
       ProviderAdapterRegistry.layerFromAdapters([]),
-      { databaseLayer, runEffectWorker: false },
+      {
+        databaseLayer,
+        runEffectWorker: false,
+        workspace: "/work/widgets",
+        vcsProcessLayer: layerNoRepositoryGit,
+      },
     ),
     projects,
     registry,

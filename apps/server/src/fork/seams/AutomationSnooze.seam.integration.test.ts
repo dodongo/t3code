@@ -20,10 +20,10 @@ import {
 import { layerWithRegistry } from "../../../testkit/ProviderReplayHarness.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { layerSingle } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
-import { layerMemory } from "../../persistence/Sqlite.ts";
 import { Scheduler } from "../../scheduling/Scheduler.ts";
 import { makeAutomationSnooze } from "../automationSnooze.ts";
 import { ForkHooks } from "../ForkHooks.ts";
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 
 it.live(
   "snoozes a visited automation thread, tracks its first deadline and preserves manual choices",
@@ -211,5 +211,5 @@ it.live(
         assert.equal(locks, 0);
         assert.equal(reads, 0);
       }).pipe(Effect.provide(runtime));
-    }).pipe(Effect.provide(Layer.merge(layerMemory, ForkHooks.noop))),
+    }).pipe(Effect.provide(Layer.merge(freshDatabase, ForkHooks.noop))),
 );

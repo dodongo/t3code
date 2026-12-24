@@ -29,10 +29,11 @@ import {
 } from "../../orchestration-v2/ProjectionStore.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { layerFromAdapters } from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { layerMemory } from "../../persistence/Sqlite.ts";
 import { pruneClientLabel } from "./protocol.ts";
 import { handlers, toolkit } from "./toolkit.ts";
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const clientScope: McpInvocationScope = {
@@ -55,11 +56,16 @@ const layer = Layer.mergeAll(
         openSession: () => Effect.die("Prune does not start provider sessions"),
       },
     ]),
-    { databaseLayer: layerMemory, runEffectWorker: false },
+    {
+      databaseLayer: freshDatabase,
+      runEffectWorker: false,
+      workspace: "/work/app",
+      vcsProcessLayer: layerNoRepositoryGit,
+    },
   ),
-  projectionLayer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerMemory)),
+  projectionLayer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(freshDatabase)),
   HandlersLayer.layer(handlers),
-  layerMemory,
+  freshDatabase,
   liveThreadsLayer,
 );
 const callPrune = (apply: boolean, caller: McpInvocationScope = clientScope, days = 90) =>

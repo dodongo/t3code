@@ -28,7 +28,6 @@ import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as Ref from "effect/Ref";
@@ -41,6 +40,7 @@ import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 
 import {
   client,
@@ -336,7 +336,7 @@ it.effect.each(["race", "ui", "system", "agent"] as const)(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          SqlitePersistence.layerMemory,
+          freshDatabase,
           ServerSettings.layerTest({
             delegation: { providerByVendor: {}, profiles: {}, agentWorktrees: false },
           }),

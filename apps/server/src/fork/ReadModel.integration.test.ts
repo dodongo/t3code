@@ -8,8 +8,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { expect, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import * as Maintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import { layerMemory } from "../persistence/Sqlite.ts";
 import { ForkReadModel } from "./ReadModel.ts";
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 
 it.effect(
   "ForkReadModel: reads a profile's newest runs on one provider instance with each failed run's last provider failure",
@@ -116,7 +116,7 @@ it.effect(
       Effect.provide(
         ForkReadModel.layer.pipe(
           Layer.provide(NodeCrypto.layerDigest),
-          Layer.provideMerge(layerMemory),
+          Layer.provideMerge(freshDatabase),
         ),
       ),
     ),
@@ -174,7 +174,7 @@ it.effect(
       Effect.provide(
         Layer.merge(ForkReadModel.layer, Maintenance.layer).pipe(
           Layer.provide(NodeCrypto.layerDigest),
-          Layer.provideMerge(layerMemory),
+          Layer.provideMerge(freshDatabase),
         ),
       ),
     ),

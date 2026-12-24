@@ -25,15 +25,15 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
-import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { ForkHooks } from "../ForkHooks.ts";
 import { layerInlineResults } from "../mcp/inlineResults.ts";
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 
 const stores = EventSink.layer.pipe(
   Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-  Layer.provide(Sqlite.layerMemory),
+  Layer.provide(freshDatabase),
 );
 const tools = Layer.mergeAll(
   McpHttpServer.layerHtmlToolkit,

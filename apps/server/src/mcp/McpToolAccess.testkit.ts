@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -66,7 +67,13 @@ export const liveThreadsLayer = Layer.effect(
     }),
   ),
 ).pipe(
-  Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-live-threads" })),
+  Layer.provide(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      workspace: "/work/app",
+      vcsProcessLayer: layerNoRepositoryGit,
+      name: "mcp-tool-access-live-threads",
+    }),
+  ),
 );
 
 export const idleThreadProjection = (

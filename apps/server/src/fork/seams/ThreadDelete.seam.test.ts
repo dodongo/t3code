@@ -19,6 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { ServerConfig } from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -44,7 +46,12 @@ const adapterFor = (id: ProviderInstanceId) =>
 const layerTest = ProviderReplayHarness.layerWithRegistry(
   { name: "thread-delete-mode-limit" },
   ProviderAdapterRegistry.layerFromAdapters([adapterFor(instanceId)]),
-  { runEffectWorker: false },
+  {
+    runEffectWorker: false,
+    databaseLayer: freshDatabase,
+    workspace: "/work/app",
+    vcsProcessLayer: layerNoRepositoryGit,
+  },
 );
 
 const supervised = { runtimeMode: "approval-required", interactionMode: "default" } as const;
@@ -148,6 +155,7 @@ const layerDeleteWorker = (home: string, purged: Queue.Queue<ThreadId>) =>
   ProviderReplayHarness.layerWithRegistry(
     { name: "thread-delete-worker" },
     ProviderAdapterRegistry.layerFromAdapters([adapterFor(claudeInstanceId)]),
+    { databaseLayer: freshDatabase, workspace: "/work/app", vcsProcessLayer: layerNoRepositoryGit },
   ).pipe(
     Layer.provide(
       Layer.effect(

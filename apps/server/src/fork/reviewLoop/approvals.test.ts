@@ -7,11 +7,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
-import { layerMemory } from "../../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 import { makeReviewLoopHooks } from "./hooks.ts";
 import { handlers, layerReadModel, toolkit } from "./approvals.ts";
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 
 const profile = { model: "openai:replay", checkout: "shared", deniedSkills: [] } as const;
 const reviewLoop = { maxRounds: 3, maxLowScores: 2, lowScore: 3 };
@@ -31,7 +31,7 @@ const layer = Layer.mergeAll(
       },
     },
   }),
-).pipe(Layer.provideMerge(NodeCrypto.layerDigest), Layer.provideMerge(layerMemory));
+).pipe(Layer.provideMerge(NodeCrypto.layerDigest), Layer.provideMerge(freshDatabase));
 
 const time = "2026-01-01T00:00:00.000Z";
 const head = "a".repeat(40);
