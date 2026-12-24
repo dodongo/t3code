@@ -1987,7 +1987,7 @@ const make = Effect.gen(function* () {
           : delegatedTaskAwaitsWork(followupRuns, childControls) ||
               (task.result === null &&
                 (yield* threadManagement
-                  .delegatedTaskResultPending(task.childThreadId, task.id, true)
+                  .delegatedTaskResultPending(task.childThreadId, task.id, { workOnly: true })
                   .pipe(Effect.mapError(threadManagementFailure))))
             ? "waiting_for_children"
             : "result_available";

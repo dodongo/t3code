@@ -1693,6 +1693,41 @@ it.effect.each(["refuse", "noop"] as const)(
     }),
 );
 
+it.effect("promoting a queued MCP send preserves its retry notice boundary", () =>
+  Effect.gen(function* () {
+    const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness("promoted-mcp");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      const messageId = MessageId.make("message:mcp");
+      const notice = "Task complete.\n";
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queue-mcp"),
+        threadId,
+        messageId,
+        text: notice + "continue",
+        mcpNoticeLength: notice.length,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const queued = yield* orchestrator.getThreadProjection(threadId);
+      yield* orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote-mcp"),
+        threadId,
+        queuedRunId: queued.runs.find((run) => run.userMessageId === messageId)!.id,
+        targetRunId: started[0]!.runId,
+      });
+      const promoted = yield* orchestrator.getThreadProjection(threadId);
+      const message = promoted.messages.find((item) => item.id === messageId)!;
+      assert.equal(message.text.slice(message.mcpNoticeLength), "continue");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("force sends multiple queued messages and can force send a requeued message again", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(

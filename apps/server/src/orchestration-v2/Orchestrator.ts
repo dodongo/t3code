@@ -600,6 +600,11 @@ export interface OrchestratorV2DispatchResult {
   readonly replayed?: true;
 }
 
+type DelegatedTaskPendingOptions = {
+  readonly workOnly?: boolean;
+  readonly onPendingContinuation?: (run: OrchestrationV2Run) => void;
+};
+
 type DelegatedTaskCancellation<E, R> = {
   readonly parentThreadId: ThreadId;
   readonly taskId: NodeId;
@@ -631,7 +636,7 @@ export interface OrchestratorV2Shape {
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
     taskId?: NodeId,
-    workOnlyOrOnPendingContinuation?: boolean | ((run: OrchestrationV2Run) => void),
+    options?: DelegatedTaskPendingOptions,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly interruptRunFollowingRestart: (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
@@ -4622,6 +4627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { scheduledTaskId: message.scheduledTaskId }),
         ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
         timeLimitSeconds: message.timeLimitSeconds,
+        mcpNoticeLength: message.mcpNoticeLength,
         ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
       } as const;
       const dispatched = yield* dispatchWithReceiptEffect(followUp).pipe(
@@ -8066,6 +8072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
     readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
     readonly timeLimitSeconds?: number | undefined;
+    readonly mcpNoticeLength?: number | undefined;
     readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
     readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
@@ -8213,6 +8220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }) {
         const message: OrchestrationV2ConversationMessage = {
           timeLimitSeconds: input.timeLimitSeconds,
+          mcpNoticeLength: input.mcpNoticeLength,
           createdBy: input.createdBy,
           creationSource: input.creationSource,
           ...(input.delegatedCompletion === undefined
@@ -9858,6 +9866,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: command.messageId,
         messageCreatedAt: existingMessageCreatedAt,
         timeLimitSeconds: command.timeLimitSeconds,
+        mcpNoticeLength: command.mcpNoticeLength,
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
@@ -10318,6 +10327,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const message: OrchestrationV2ConversationMessage = {
         timeLimitSeconds: command.timeLimitSeconds,
+        mcpNoticeLength: command.mcpNoticeLength,
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -10795,6 +10805,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const message: OrchestrationV2ConversationMessage = {
         timeLimitSeconds: command.timeLimitSeconds,
+        mcpNoticeLength: command.mcpNoticeLength,
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         ...(command.scheduledTaskId === undefined
@@ -11682,6 +11693,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
     const message: OrchestrationV2ConversationMessage = {
       timeLimitSeconds: command.timeLimitSeconds,
+      mcpNoticeLength: command.mcpNoticeLength,
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       ...(command.scheduledTaskId === undefined
@@ -15028,6 +15040,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageId: queuedMessage.id,
       messageCreatedAt: queuedMessage.createdAt,
       timeLimitSeconds: queuedMessage.timeLimitSeconds,
+      mcpNoticeLength: queuedMessage.mcpNoticeLength,
       text: queuedMessage.text,
       attachments: queuedMessage.attachments,
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
@@ -19849,18 +19862,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
-        if (command.mcpNoticeLength !== undefined) {
-          yield* Ref.update(events, (pending) =>
-            pending.map((event) =>
-              event.type === "message.updated" && event.payload.id === command.messageId
-                ? {
-                    ...event,
-                    payload: { ...event.payload, mcpNoticeLength: command.mcpNoticeLength },
-                  }
-                : event,
-            ),
-          );
-        }
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }
@@ -21485,16 +21486,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const delegatedTaskResultPending = Effect.fn("Orchestrator.delegatedTaskResultPending")(
-    function* (
-      childThreadId: ThreadId,
-      taskId?: NodeId,
-      workOnlyOrOnPendingContinuation?: boolean | ((run: OrchestrationV2Run) => void),
-    ) {
-      const workOnly = workOnlyOrOnPendingContinuation === true;
-      const onPendingContinuation =
-        typeof workOnlyOrOnPendingContinuation === "function"
-          ? workOnlyOrOnPendingContinuation
-          : undefined;
+    function* (childThreadId: ThreadId, taskId?: NodeId, options?: DelegatedTaskPendingOptions) {
+      const { workOnly, onPendingContinuation } = options ?? {};
       if (taskId !== undefined) {
         const thread = yield* projectionStore.getThread(childThreadId);
         const { parentThreadId } = thread.lineage;
@@ -21556,7 +21549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         onPendingContinuation,
       );
     },
-    (effect, childThreadId, _taskId?, _onPendingContinuation?) =>
+    (effect, childThreadId, _taskId?, _options?) =>
       effect.pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),

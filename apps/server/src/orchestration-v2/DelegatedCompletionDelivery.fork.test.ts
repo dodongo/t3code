@@ -2100,7 +2100,11 @@ it.effect.each([
       }),
     );
     assert.equal(refused._tag, "Failure");
-    assert.isTrue(yield* orchestrator.delegatedTaskResultPending(child.childThreadId, taskB, true));
+    assert.isTrue(
+      yield* orchestrator.delegatedTaskResultPending(child.childThreadId, taskB, {
+        workOnly: true,
+      }),
+    );
 
     const beforeSettle = yield* eventSink.latestSequence();
     yield* eventSink.write({

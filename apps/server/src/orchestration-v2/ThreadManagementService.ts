@@ -1586,7 +1586,9 @@ const make = Effect.gen(function* () {
       }
       if (dropped.size === 0) {
         const pending = yield* orchestrator
-          .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
+          .delegatedTaskResultPending(input.threadId, undefined, {
+            onPendingContinuation: watchContinuation,
+          })
           .pipe(Effect.mapError(loadError));
         return {
           resultRun: pending ? undefined : yield* reportingRun(resultRun),

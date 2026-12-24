@@ -918,8 +918,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                       ? parentProjection
                       : { ...childProjection, runs: childRuns },
                   ),
-                delegatedTaskResultPending: (_threadId, _taskId, workOnly) =>
-                  workOnly === true
+                delegatedTaskResultPending: (_threadId, _taskId, options) =>
+                  options?.workOnly === true
                     ? Effect.succeed(false)
                     : readFails
                       ? Effect.fail(new OrchestratorProjectionError({ threadId: childThreadId }))
