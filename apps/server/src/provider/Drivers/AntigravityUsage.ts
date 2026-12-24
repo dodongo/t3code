@@ -268,6 +268,7 @@ const make = Effect.gen(function* () {
 
     if (fromMemory && (cache.resolved?.rootsKey === rootsKey || cache.databases.size > 0)) {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
       if (cachedResult.files.some((file) => file.records.length > 0)) {
@@ -284,6 +285,7 @@ const make = Effect.gen(function* () {
       nowMs - cache.lastScannedAtMs <= maxStaleMs
     ) {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
       return buildScanned(dirs, cachedResult, false);
@@ -303,7 +305,10 @@ const make = Effect.gen(function* () {
             dirs,
             windowStartMs,
             cache,
-          ).pipe(Effect.provideService(Path.Path, path));
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
           return buildScanned(dirs, cachedResult, false);
         }
         const result = yield* readAntigravityUsage(
