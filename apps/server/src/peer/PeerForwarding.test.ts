@@ -20,7 +20,8 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts/orchestrationV2";
-
+import { OrchestratorMcpThreadListItem } from "@t3tools/contracts/orchestratorMcp";
+import { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { SourceControlCloneRepositoryInput } from "@t3tools/contracts/sourceControl";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -34,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
+import * as Schema from "effect/Schema";
 import * as McpServer from "effect/ai/McpServer";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -625,6 +627,7 @@ const makeLaptop = Effect.fnUntraced(function* (
     );
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
+    peers: Context.get(linking, PeerMcpClient.PeerMcpClient),
     call,
     callAsClient,
     tools: server.tools,
@@ -667,8 +670,42 @@ it.effect("an agent here works on a linked environment's threads within its own 
       expect(threads.isError).toBe(false);
       expect(threads.structuredContent).toMatchObject({
         projectId: boxProject,
-        threads: [{ threadId: boxThread, runtimeMode: "auto" }],
+        threads: [
+          {
+            threadId: boxThread,
+            runtimeMode: "auto",
+            link: expect.any(String),
+            settledAt: null,
+            snoozedUntil: null,
+          },
+        ],
       });
+      const projects = yield* a.call("thread:laptop-full", "t3_project_list", {
+        environmentId: box.environmentId,
+      });
+      expect(projects.structuredContent).toEqual({
+        projects: [{ id: boxProject, title: "t3code", workspaceRoot: "/box/t3code" }],
+        nextCursor: null,
+      });
+      expect(JSON.stringify(threads.structuredContent)).not.toMatch(
+        /"(latestRunId|settled|snoozed|pinned)"/,
+      );
+
+      // An older version there or here refuses a row without every field, so the link carries them.
+      const overLink = <S extends Schema.Decoder<unknown>>(tool: string, success: S) =>
+        a.peers.call({
+          environmentId: box.environmentId,
+          tool,
+          arguments: tool === "t3_thread_list" ? { projectId: boxProject } : {},
+          limits: { runtimeMode: "auto", interactionMode: "default" },
+          success,
+        });
+      const full = yield* overLink(
+        "t3_thread_list",
+        Schema.Struct({ threads: Schema.Array(OrchestratorMcpThreadListItem) }),
+      );
+      expect(full.threads).toMatchObject([{ threadId: boxThread, snoozed: false, pinned: false }]);
+      yield* overLink("t3_project_list", Schema.Struct({ projects: Schema.Array(Project) }));
 
       // A full-access agent here is held to the link's `auto` there, which
       // the box's `auto` thread is within.

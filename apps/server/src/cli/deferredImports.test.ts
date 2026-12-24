@@ -15,10 +15,12 @@ import * as NodeUrl from "node:url";
 
 const binCliUrl = NodeUrl.pathToFileURL("src/binCli.ts").href;
 const deviceServer = import.meta.resolve("@dotfiles/device/DeviceServer");
+const authUrl = NodeUrl.pathToFileURL("src/auth/EnvironmentAuth.ts").href;
 const deferred = new Set([
   deviceServer,
   import.meta.resolve("@dotfiles/device/DeviceService"),
   NodeUrl.pathToFileURL("src/mcp/McpHttpServer.ts").href,
+  authUrl,
   NodeUrl.pathToFileURL("src/server.ts").href,
   NodeUrl.pathToFileURL("src/persistence/DatabaseMaintenance.ts").href,
   NodeUrl.pathToFileURL("src/orchestration-v2/runtimeLayer.ts").href,
@@ -60,12 +62,15 @@ const layer = Layer.mergeAll(
 for (const args of [
   ["--version"],
   ["--help"],
-  ["project", "--help"],
   ["thread", "--help"],
   ["thread", "start", "--help"],
   ["device", "serve", "--help"],
   ["settings", "check", "--help"],
+  ["workflow", "--help"],
+  // Last, because project commands load auth up front.
+  ["project", "--help"],
 ]) {
+  if (args[0] === "project") deferred.delete(authUrl);
   await Effect.runPromise(runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layer)));
 }
 

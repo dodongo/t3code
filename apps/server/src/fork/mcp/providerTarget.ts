@@ -8,9 +8,10 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
-import { refuseAgentModePick } from "../../mcp/delegatedTaskModes.ts";
+import { refuseAgentModePick, withoutAgentModePicks } from "../../mcp/delegatedTaskModes.ts";
 import { advertisedModel, antigravitySuffixedModel } from "../../mcp/delegationProfiles.ts";
 import { providerConstraints } from "./workspaceModels.ts";
 
@@ -107,6 +108,30 @@ export function knownOptions(
   return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
 }
 
+const selectsModel = (selection: ModelSelection, provider: ServerProvider, model: string) =>
+  selection.instanceId === provider.instanceId &&
+  (advertisedModel(provider, selection.model)?.slug ?? selection.model) ===
+    (advertisedModel(provider, model)?.slug ?? model);
+
+/**
+ * The options the user saved with their default or fallback model, when a delegated task runs that
+ * model. An agent's own mode is left out: a saved one must not widen what the task may do.
+ */
+export function savedModelOptions(
+  settings: Pick<ServerSettings, "defaultModelSelection" | "fallbackModelSelection">,
+  provider: ServerProvider,
+  model: string,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const saved = [settings.defaultModelSelection, settings.fallbackModelSelection].find(
+    (selection) => selection !== null && selectsModel(selection, provider, model),
+  );
+  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+  return withoutAgentModePicks(
+    knownOptions(withLegacyUltracodeEffort(descriptors, saved?.options), descriptors),
+    descriptors ?? [],
+  );
+}
+
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
 function invalidOptionSelections(
   selections: ReadonlyArray<ProviderOptionSelection>,
@@ -172,6 +197,10 @@ export const resolveProviderTarget = Effect.fn("resolveProviderTarget")(function
   readonly instanceDefaultModel?: (
     provider: ServerProvider,
   ) => Effect.Effect<string | undefined, OrchestratorMcpFailure>;
+  readonly savedOptions?: (
+    provider: ServerProvider,
+    model: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure>;
   readonly skipAgentModeRefusal?: boolean;
 }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
   const { instanceId } = input;
@@ -246,13 +275,9 @@ export const resolveProviderTarget = Effect.fn("resolveProviderTarget")(function
     });
   }
 
-  const inheritsOptions =
-    instanceId === inheritedSelection.instanceId &&
-    (advertised?.slug ?? model) ===
-      (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
-  let options = inheritsOptions
+  let options = selectsModel(inheritedSelection, provider, model)
     ? knownOptions(withLegacyUltracodeEffort(descriptors, inheritedSelection.options), descriptors)
-    : undefined;
+    : yield* input.savedOptions?.(provider, model) ?? Effect.undefined;
   if (requestedOptions !== undefined || antigravityTarget !== undefined) {
     const selections = new Map(
       (requestedOptions?.length === 0 ? [] : (options ?? [])).map((selection) => [
