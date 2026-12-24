@@ -18,6 +18,10 @@ const hooks = vi.hoisted(() => ({
   served: [] as Array<string>,
 }));
 
+vi.mock("../os-jank.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../os-jank.ts")>()),
+  fixPath: () => Effect.void,
+}));
 vi.mock("node:child_process", async (importOriginal) => {
   const NodeEvents = await import("node:events");
   return {
