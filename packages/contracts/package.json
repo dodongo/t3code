@@ -98,7 +98,7 @@
     "refresh:mobile-compat": "bun src/fork/mobile-compat/refresh.mjs"
   },
   "dependencies": {
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#a0ec6efdff5c090c7ab020c00be4ee85949fdd9f",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274",
     "effect": "catalog:"
   },
   "devDependencies": {

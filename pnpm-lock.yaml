@@ -1149,8 +1149,8 @@ importers:
         specifier: 1.7.0
         version: 1.7.0(patch_hash=47a9f46b03981430fe70c5ba27df1918bd979e5d93385d4e0f7898c6b46b6b12)(zod@4.6.7)
       '@dotfiles/device':
-        specifier: github:dodongo/agent-device-mcp#a0ec6efdff5c090c7ab020c00be4ee85949fdd9f
-        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
+        specifier: github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274
+        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1)
@@ -1643,8 +1643,8 @@ importers:
   evals:
     dependencies:
       '@dotfiles/device':
-        specifier: github:dodongo/agent-device-mcp#a0ec6efdff5c090c7ab020c00be4ee85949fdd9f
-        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
+        specifier: github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274
+        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1)
@@ -1982,8 +1982,8 @@ importers:
   packages/contracts:
     dependencies:
       '@dotfiles/device':
-        specifier: github:dodongo/agent-device-mcp#a0ec6efdff5c090c7ab020c00be4ee85949fdd9f
-        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
+        specifier: github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274
+        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea)
@@ -3042,8 +3042,8 @@ importers:
   scripts:
     dependencies:
       '@dotfiles/device':
-        specifier: github:dodongo/agent-device-mcp#a0ec6efdff5c090c7ab020c00be4ee85949fdd9f
-        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
+        specifier: github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274
+        version: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))
       '@e2e-dev/mobile':
         specifier: 0.12.6
         version: 0.12.6(ai@7.0.187(zod@4.6.7))(e2e@0.24.0(ai@7.0.187(zod@4.6.7)))
@@ -4551,8 +4551,8 @@ packages:
     peerDependencies:
       react: '>=16.8.0'
 
-  '@dotfiles/device@https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f':
-    resolution: {gitHosted: true, integrity: sha512-tov6vhoNko9W4RsIkF9HxMS6JdWAuELF3wG4xyut8FdXEMhipI/m3X58XJIbQJ9Ybt4QOQhTM0cechu8GMSrtg==, tarball: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f}
+  '@dotfiles/device@https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274':
+    resolution: {gitHosted: true, integrity: sha512-bm6ndMgVWoeF8djM5yswhyCjBfe4wEBacjHIaI9SsNsYFLrItbGu5N7fKxm4lhzsD9dESMld2z6Mxeo7mj7wHg==, tarball: https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274}
     version: 0.1.0
     engines: {node: '>=26.0.0'}
     hasBin: true
@@ -17379,7 +17379,7 @@ snapshots:
       react: 19.3.0
       tslib: 2.8.1
 
-  '@dotfiles/device@https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/a0ec6efdff5c090c7ab020c00be4ee85949fdd9f(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))':
+  '@dotfiles/device@https://codeload.github.com/dodongo/agent-device-mcp/tar.gz/4594e81b465cb1244b282a5a517345dbc6373274(@effect/platform-node@4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1))(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))':
     dependencies:
       '@effect/platform-node': 4.2.0(effect@4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea))(redis@6.2.1)
       effect: 4.2.0(patch_hash=d4ec8893d28ee89bb884a206b9585a610945b518118e7d2bf764007994cbf0ea)
