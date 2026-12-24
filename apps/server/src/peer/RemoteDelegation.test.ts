@@ -3062,6 +3062,7 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
 
       const shared = yield* a.call("delegate_task", {
         task: "Inspect the repo in place.",
+        userWords,
         target,
         isolation: "shared",
         clientRequestId: "shared",
@@ -3071,6 +3072,7 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
 
       const omitted = yield* a.call("delegate_task", {
         task: "Inspect the repo with default isolation.",
+        userWords,
         target,
         clientRequestId: "omitted",
       });
@@ -3079,6 +3081,7 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
 
       const worktree = yield* a.call("delegate_task", {
         task: "Edit in a separate worktree.",
+        userWords,
         target,
         isolation: "worktree",
         clientRequestId: "worktree",

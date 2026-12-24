@@ -37,7 +37,13 @@ const CFGS = new Set(
     " ",
   ),
 );
-const DIFF_BASE = "--no-color --no-ext-diff --no-textconv --submodule=short";
+const DIFF_BASE = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--ignore-submodules=none",
+  "--submodule=short",
+];
 const sha1 = (s: string) => NodeCrypto.createHash("sha1").update(s).digest("hex");
 const real = (p: string) =>
   NodeFS.existsSync(p) ? NodeFS.realpathSync.native(p) : NodePath.resolve(p);
@@ -456,7 +462,8 @@ export function createFakeGit() {
             ? "patch"
             : fail();
       const tail = flags.slice(mode === "numstat" ? 2 : 1);
-      let k = tail.slice(0, 4).join(" ") === DIFF_BASE ? 4 : fail();
+      if (!DIFF_BASE.every((flag, index) => tail[index] === flag)) return fail();
+      let k = DIFF_BASE.length;
       if (tail[k] === "--no-renames") k++;
       if (
         tail.length !== k + 2 ||
