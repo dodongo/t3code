@@ -144,7 +144,11 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
     if (next === undefined) differences.add(`${name}: removed`);
     else compare(root, next, name, true);
   }
-  expect([...differences]).toEqual([]);
+  // No released mobile app sends the removed text continuation.
+  expect([...differences]).toEqual([
+    "orchestrationV2.OrchestrationV2Command[22].continuation: Union member count 3 → 2",
+    "orchestration.dispatchCommand request[22].continuation: Union member count 3 → 2",
+  ]);
 });
 
 const shellSnapshot = { schemaVersion: 1, snapshotSequence: 2, projects: [], threads: [] };
@@ -326,17 +330,12 @@ it("preserves the fork keybinding commands supported by stable mobile", () => {
   expect(decodePinnedKeybindings(encoded)).toEqual(rules);
 });
 
-it("accepts stable text continuations alongside resume requests", () => {
+it("accepts metadata updates with and without a resume request", () => {
   const decode = Schema.decodeUnknownSync(OrchestrationV2Command);
   const update = { type: "thread.metadata.update", commandId: "command", threadId: "thread" };
   expect(decode(update)).toEqual(update);
-  for (const continuation of [
-    { messageId: "message", text: "Continue" },
-    { messageId: "message", resumeRunId: "run" },
-  ]) {
-    const command = { ...update, continuation };
-    expect(decode(command)).toEqual(command);
-  }
+  const command = { ...update, continuation: { messageId: "message", resumeRunId: "run" } };
+  expect(decode(command)).toEqual(command);
   expect(() => decode({ ...update, continuation: { messageId: "message" } })).toThrow();
 });
 
