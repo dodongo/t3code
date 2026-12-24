@@ -95,8 +95,7 @@
     "./usageBudget": "./src/usageBudget.ts"
   },
   "scripts": {
-    "refresh:mobile-compat": "bun src/fork/mobile-compat/refresh.mjs",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "refresh:mobile-compat": "bun src/fork/mobile-compat/refresh.mjs"
   },
   "dependencies": {
     "@dotfiles/device": "github:dodongo/agent-device-mcp#9c4f34e7697c6c374c5acaac4006d8f02268cec3",
