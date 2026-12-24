@@ -626,20 +626,29 @@ const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId
  * defaults. A file that exists but cannot be read or decoded may hold an opt-out, so it reads with
  * opt-in behaviour off.
  */
-export const readServerSettingsFromDisk = Effect.gen(function* () {
+export const readSettingsFileFromDisk = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const settings = yield* fs.readFileString(settingsPath).pipe(
-    Effect.map((raw) => decodeSettingsFile(raw, managed).settings),
+  const file = yield* fs.readFileString(settingsPath).pipe(
+    Effect.map((raw) => {
+      const { settings, failure } = decodeSettingsFile(raw, managed);
+      return { settings, valid: failure === undefined };
+    }),
     Effect.catch((error) =>
       Effect.succeed(
-        error.reason._tag === "NotFound" ? managed.defaults : unreadableSettings(managed),
+        error.reason._tag === "NotFound"
+          ? { settings: managed.defaults, valid: true }
+          : { settings: unreadableSettings(managed), valid: false },
       ),
     ),
   );
-  return managed.applyLocks(settings);
-}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
+  return { settings: managed.applyLocks(file.settings), valid: file.valid };
+}).pipe(Effect.withSpan("ServerSettings.readSettingsFileFromDisk"));
+
+export const readServerSettingsFromDisk = readSettingsFileFromDisk.pipe(
+  Effect.map(({ settings }) => settings),
+);
 
 type ServerSettingsFileReport =
   | { readonly _tag: "Rejected"; readonly settingsPath: string; readonly reason: string }

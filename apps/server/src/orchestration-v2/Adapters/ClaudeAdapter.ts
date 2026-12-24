@@ -2907,14 +2907,6 @@ const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
 
 "Manually backgrounded by user" means T3 Code moved it to deliver a message, not the user.`;
 
-// Claude 5.1+ returns text written before a tool call as a progress update, which the API
-// returns only as a summary.
-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
-### Text the user must read mid-turn
-
-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
-`;
-
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -3130,9 +3122,6 @@ export function makeClaudeQueryOptions(input: {
             ]
           : []),
         CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS,
-        ...(input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
-          ? []
-          : [CLAUDE_SEND_TO_USER_INSTRUCTIONS]),
         ...(input.instructions ? [input.instructions] : []),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),

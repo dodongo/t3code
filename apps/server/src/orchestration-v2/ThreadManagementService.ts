@@ -197,6 +197,7 @@ export interface ThreadManagementSendInput {
   readonly text: string;
   readonly delegatedTaskTitle?: string;
   readonly timeLimitSeconds?: number | undefined;
+  readonly mcpNoticeLength?: number | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
@@ -1105,6 +1106,7 @@ const make = Effect.gen(function* () {
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       text: input.text,
       timeLimitSeconds: input.timeLimitSeconds,
+      mcpNoticeLength: input.mcpNoticeLength,
       ...(input.delegatedTaskTitle === undefined
         ? {}
         : { delegatedTaskTitle: input.delegatedTaskTitle }),

@@ -19849,6 +19849,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        if (command.mcpNoticeLength !== undefined) {
+          yield* Ref.update(events, (pending) =>
+            pending.map((event) =>
+              event.type === "message.updated" && event.payload.id === command.messageId
+                ? {
+                    ...event,
+                    payload: { ...event.payload, mcpNoticeLength: command.mcpNoticeLength },
+                  }
+                : event,
+            ),
+          );
+        }
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }

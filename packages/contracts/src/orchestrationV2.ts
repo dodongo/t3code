@@ -1842,6 +1842,7 @@ export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMedi
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   timeLimitSeconds: Schema.optional(PositiveInt),
+  mcpNoticeLength: Schema.optional(PositiveInt),
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -4104,6 +4105,7 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     delegatedTaskTitle: Schema.optional(TrimmedNonEmptyString),
     timeLimitSeconds: Schema.optional(PositiveInt),
+    mcpNoticeLength: Schema.optional(PositiveInt),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),

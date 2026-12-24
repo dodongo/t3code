@@ -399,7 +399,7 @@ const senderRun = {
 };
 const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
   type: "user_message",
-  id: TurnItemId.make("item:steer"),
+  id: IdAllocator.derive.userTurnItem({ messageId: message.id }),
   threadId: source.threadId,
   runId: source.id,
   nodeId: source.rootNodeId,

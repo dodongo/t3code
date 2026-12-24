@@ -293,6 +293,10 @@ const makeProgram = (sources: Sources, rootPath: string) => {
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       allowImportingTsExtensions: true,
       paths: {
+        [`${contractsModule}/device`]: [`${virtualRoot}/packages/contracts/src/device.ts`],
+        [`${contractsModule}/orchestratorMcp`]: [
+          `${virtualRoot}/packages/contracts/src/orchestratorMcp.ts`,
+        ],
         [contractsModule]: [`${virtualRoot}/packages/contracts/src/index.ts`],
         [deviceSchemasModule]: [`${virtualRoot}/${forkSchemasPath}`],
       },
@@ -374,6 +378,12 @@ const makeCanonicalizer = (program: ts.Program) => {
       if (declaration === undefined) throw new Error(`${symbol.name} has no declaration`);
       const module = aliasModule(declaration);
       if (module !== undefined && !isInternalModule(module)) {
+        if (
+          ts.isNamespaceImport(declaration) &&
+          (module === "effect/ai/Tool" || module === "effect/ai/McpSchema")
+        ) {
+          return `effect/ai#${module.slice("effect/ai/".length)}`;
+        }
         return `${module}#${importedName(declaration, symbol)}`;
       }
       const next = checker.getImmediateAliasedSymbol(symbol);
@@ -840,6 +850,19 @@ const diff = (
   );
 
 const changedSchemas = schemas.replace("Device id.", "Changed id.");
+
+it("compares direct Effect and contracts imports with barrel imports", () => {
+  const direct = namedTools.replace('"@t3tools/contracts"', '"@t3tools/contracts/device"').replace(
+    'import { McpSchema, Tool, Toolkit } from "effect/ai";',
+    `import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";`,
+  );
+  expect(diff(repo(namedTools), repo(direct))).toEqual([]);
+  expect(diff(repo(namedTools), repo(direct, { "device.ts": changedSchemas }))).toEqual([
+    expect.stringMatching(/^device_open\.parameters: .*Changed id/u),
+  ]);
+});
 
 it("accepts host wiring changes and a description moved into a const", () => {
   const fork = tools(`import { OpenInput } from "@t3tools/contracts";`, "OpenInput")

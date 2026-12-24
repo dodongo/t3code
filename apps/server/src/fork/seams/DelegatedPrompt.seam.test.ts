@@ -352,6 +352,7 @@ describe("orchestrator MCP toolkit", () => {
               ...request,
               clientRequestId: `task-only-${index}`,
             });
+            expect(taskOnly.isError, JSON.stringify(taskOnly.content)).not.toBe(true);
             const spawned = yield* decodeDelegateTaskResult(taskOnly.structuredContent);
             const projection = yield* orchestrator.getThreadProjection(
               localChild(spawned.childThreadId),
@@ -383,6 +384,7 @@ describe("orchestrator MCP toolkit", () => {
             timeLimitSeconds: 215,
           };
           const taskOnly = yield* invoke("delegate_task", taskOnlyRequest);
+          expect(taskOnly.isError, JSON.stringify(taskOnly.content)).not.toBe(true);
           const spawned = yield* decodeDelegateTaskResult(taskOnly.structuredContent);
           const childThreadId = localChild(spawned.childThreadId);
           const readTime = () =>
@@ -425,7 +427,16 @@ describe("orchestrator MCP toolkit", () => {
             task: { elapsedSeconds: 14, limitSeconds: initialSeconds },
           });
 
+          const conflict = yield* invoke("t3_thread_send", {
+            ...followUp,
+            message: "Check the revised request.",
+          });
+          expect(conflict.isError).toBe(true);
+          expect(conflict.content[0]).toMatchObject({
+            text: expect.stringContaining("already used for a different message"),
+          });
           const retriedSend = yield* invoke("t3_thread_send", followUp);
+          expect(retriedSend.isError, JSON.stringify(retriedSend.content)).not.toBe(true);
           expect(yield* decodeThreadSend(retriedSend.structuredContent)).toEqual(delivery);
           yield* TestClock.adjust("1 second");
           expect(yield* readTime()).toEqual({
@@ -447,6 +458,7 @@ describe("orchestrator MCP toolkit", () => {
             task: { elapsedSeconds: 16, limitSeconds: initialSeconds },
           });
           const retried = yield* invoke("delegate_task", taskOnlyRequest);
+          expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
           expect(yield* decodeDelegateTaskResult(retried.structuredContent)).toEqual({
             ...spawned,
             hasPendingChildRuns: true,
@@ -1085,7 +1097,7 @@ describe("orchestrator MCP toolkit", () => {
           userWords,
           task: delegatedPrompt,
           profile: "reviewer",
-          target: '{"unexpected":true}',
+          target: { providerInstanceId: reviewer },
         });
         expect(contradictory.isError).toBe(true);
         const failureText = contradictory.content[0];

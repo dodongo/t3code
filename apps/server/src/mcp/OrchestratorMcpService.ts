@@ -3824,6 +3824,7 @@ const make = Effect.gen(function* () {
             : {}),
           messageId,
           text,
+          mcpNoticeLength: text.length - input.message.length || undefined,
           delegatedTaskTitle,
           timeLimitSeconds,
           attachments: [],
@@ -3858,7 +3859,7 @@ const make = Effect.gen(function* () {
       if (
         result.dispatch.replayed === true &&
         sent?.type === "message.updated" &&
-        sent.payload.text !== input.message
+        sent.payload.text.slice(sent.payload.mcpNoticeLength) !== input.message
       ) {
         return yield* failure(
           "invalid_request",

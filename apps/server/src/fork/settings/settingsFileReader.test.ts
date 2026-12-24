@@ -7,7 +7,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as ServerConfig from "../../config.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { readSettingsFileFromDisk } from "./settingsFileReader.ts";
 
 const testLayers = Layer.mergeAll(
   ManagedPolicy.layerTest({
@@ -56,7 +55,7 @@ it.layer(testLayers)("readSettingsFileFromDisk", (it) => {
       failure: "PermissionDenied",
       valid: false,
       autoPull: true,
-      runtimeMode: "full-access",
+      runtimeMode: "approval-required",
     },
   ] as const)("marks $name valid=$valid while applying managed policy", (scenario) =>
     Effect.gen(function* () {
@@ -76,7 +75,7 @@ it.layer(testLayers)("readSettingsFileFromDisk", (it) => {
         },
       });
       const result = yield* Effect.provideService(
-        readSettingsFileFromDisk,
+        ServerSettings.readSettingsFileFromDisk,
         FileSystem.FileSystem,
         fs,
       );
