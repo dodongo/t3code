@@ -13,7 +13,7 @@ import * as Sqlite from "../src/persistence/Sqlite.ts";
 const databaseRoot = Config.String("FORK_TEST_DB_ROOT").pipe(Config.withDefault(undefined));
 let migrated: Uint8Array | undefined;
 
-/** Opens a private copy of an empty, fully migrated database for each layer build. */
+/** Opens a private copy of an empty, fully migrated database, without disk syncs, for each layer build. */
 export const freshDatabase = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -31,7 +31,12 @@ export const freshDatabase = Layer.unwrap(
     } else {
       yield* fs.writeFile(file, migrated);
     }
-    return Sqlite.layerFromPath(file).pipe(
+    return Layer.effectDiscard(
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.andThen(sql`PRAGMA synchronous = OFF`, sql`PRAGMA checkpoint_fullfsync = OFF`),
+      ),
+    ).pipe(
+      Layer.provideMerge(Sqlite.layerFromPath(file)),
       Layer.provide(
         Layer.succeed(Sqlite.SqliteClientLayer, (config) =>
           NodeSqliteClient.layer({ ...config, readerWorker: false, writerWorker: false }),
