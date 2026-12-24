@@ -1,4 +1,4 @@
-import { VcsProcessExitError, VcsProcessOutputLimitError } from "@t3tools/contracts";
+import { VcsProcessExitError, VcsProcessOutputLimitError } from "@t3tools/contracts/vcs";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

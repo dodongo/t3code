@@ -1,4 +1,5 @@
-import { OrchestratorMcpFailure, type RunId, type ThreadId } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import { HTML_RENDER_TOOL_NAME, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";

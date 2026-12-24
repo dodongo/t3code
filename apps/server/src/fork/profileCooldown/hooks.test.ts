@@ -1,9 +1,10 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ForkHooks } from "../ForkHooks.ts";

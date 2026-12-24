@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type DelegationSettings,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { DelegationSettings } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -265,14 +262,10 @@ describe("resolveDelegationModel", () => {
         const apply = applyAntigravityAcpModelSelection({
           runtime: {
             getConfigOptions,
-            setModel: (value) =>
-              Effect.sync(() => {
-                currentModel = value;
-                requests.push({ id: "model", value });
-              }),
-            setConfigOption: (id, value) =>
+            setConfigOption: (id, value, options) =>
               Effect.gen(function* () {
-                requests.push({ id, value });
+                if (id === "model" && typeof value === "string") currentModel = value;
+                requests.push({ id, value, ...options });
                 return { configOptions: yield* getConfigOptions };
               }),
           },
@@ -297,10 +290,13 @@ describe("resolveDelegationModel", () => {
             requests,
             switchModel
               ? [
-                  { id: "model", value: "gemini-4-neon" },
+                  { id: "model", value: "gemini-4-neon", resendCurrentValue: true },
                   { id: "native_neon_thinking", value: "high" },
                 ]
-              : [{ id: "default_thinking", value: "high" }],
+              : [
+                  { id: "model", value: "gemini-default", resendCurrentValue: true },
+                  { id: "default_thinking", value: "high" },
+                ],
           );
         }
       }),

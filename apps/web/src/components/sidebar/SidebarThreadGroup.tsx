@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   threadGroupCollapsed,
+  threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
   toggleThreadGroupCollapse,
@@ -28,7 +29,9 @@ import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ProjectIconColor, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -532,10 +535,12 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           ) : null}
           <MenuSeparator />
-          <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
-            {props.groupPinned ? <PinOffIcon /> : <PinIcon />}
-            {props.groupPinned ? <T>Unpin group</T> : <T>Pin group</T>}
-          </MenuItem>
+          {threadGroupPinnable(section) ? (
+            <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
+              {props.groupPinned ? <PinOffIcon /> : <PinIcon />}
+              {props.groupPinned ? <T>Unpin group</T> : <T>Pin group</T>}
+            </MenuItem>
+          ) : null}
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}

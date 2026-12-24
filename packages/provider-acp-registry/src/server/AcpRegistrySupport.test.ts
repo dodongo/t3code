@@ -2,11 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -983,7 +980,6 @@ describe("AcpRegistrySupport", () => {
       name: "Codex Darwin",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
 
-    const lookups: string[] = [];
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -994,14 +990,11 @@ describe("AcpRegistrySupport", () => {
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
       }).pipe(
-        Effect.provideService(SpawnExecutableResolution, async (command) => {
-          lookups.push(command);
-          return "/bin/npm";
-        }),
+        // npm is not on PATH; its agents must still be listed.
+        Effect.provideService(SpawnExecutableResolution, async () => undefined),
       );
       const result = yield* resolver.search({ query: "codex" });
 
-      expect(lookups).toEqual(["npm"]);
       expect(result.agents.map((agent) => agent.id)).toEqual(["codex-acp", "other-agent"]);
       expect(result.agents[0]).toMatchObject({
         authors: ["OpenAI", "Zed Industries"],

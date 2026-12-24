@@ -1,43 +1,45 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { useTurnItemDetail } from "../../state/queries";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  type EnvironmentId,
-  type OrchestrationV2PendingBackgroundTask,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
   codemodeExecutionId,
   codemodeScript,
   codemodeScriptPreview,
   codemodeTaskId,
   codemodeTaskLabel,
-  isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
+
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
+
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useThreadNowDisclosure } from "./ThreadNow";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { SubagentTurnItemLink } from "./V2LifecycleRow";
 import { WatchedPullRequests } from "./WatchedPullRequests";
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
+import { useTurnItemDetail } from "../../state/queries";
 
 interface BackgroundWorkCommonProps {
   readonly environmentId: EnvironmentId;
@@ -198,7 +200,7 @@ function BackgroundWorkBranchRow({
         aria-hidden
         className="pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45"
       >
-        {isLast ? null : <span className="absolute inset-y-0 start-0 w-px bg-current" />}
+        {isLast ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
         <span className="absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current" />
       </span>
       {children}
@@ -225,6 +227,7 @@ function PendingSubagentRow({
     childThreadId ? scopeThreadRef(environmentId, childThreadId) : null,
   )?.source;
   const status = child?.activityRunStatus ?? child?.status ?? null;
+  const displayTitle = formatSubagentDisplayTitle(title);
   return (
     <ThreadDetailsControl
       part="backgroundAgent"
@@ -234,8 +237,11 @@ function PendingSubagentRow({
           })
         : { render: <div /> })}
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground">
-        {formatSubagentDisplayTitle(title)}
+      <span
+        dir={textDirection(displayTitle)}
+        className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+      >
+        {displayTitle}
       </span>
       {action ?? (
         <span className="shrink-0 text-xs font-normal text-muted-foreground/70">
@@ -402,8 +408,8 @@ function BackgroundWorkDetailsContent(
                     taskStart ?? (item?.startedAt ? DateTime.formatIso(item.startedAt) : null);
                   const waiting =
                     task.needsUserAction ||
-                    (!taskStart &&
-                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task])));
+                    item?.status === "waiting" ||
+                    (!taskStart && backgroundWorkHoldsCompletion([task]));
                   const status = (
                     <BackgroundWorkStatus
                       environmentId={props.environmentId}
@@ -415,7 +421,7 @@ function BackgroundWorkDetailsContent(
                       timing={
                         startedAt
                           ? {
-                              status: task.needsUserAction
+                              status: waiting
                                 ? "waiting"
                                 : taskStart
                                   ? "running"

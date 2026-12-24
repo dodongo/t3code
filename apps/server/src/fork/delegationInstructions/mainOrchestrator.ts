@@ -1,4 +1,5 @@
-import { ThreadId, type OrchestratorMcpThreadDetail } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorMcpThreadDetail } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

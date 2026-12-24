@@ -1,10 +1,10 @@
 import {
   SECRET_REF_PATTERN,
-  SecretRequestError,
   type SecretRef,
   type ProjectId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

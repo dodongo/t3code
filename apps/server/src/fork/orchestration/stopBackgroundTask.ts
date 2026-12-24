@@ -1,10 +1,10 @@
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  type CommandId,
   isOrchestrationV2WorkActive,
   orchestrationV2NativeSubagentStopId,
   OrchestrationV2StopBackgroundTaskError,
   type OrchestrationV2StopBackgroundTaskInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import type { ThreadManagementServiceShape } from "../../orchestration-v2/ThreadManagementService.ts";
 import type { makeCodemodeTasks } from "../mcp/codemodeTasks.ts";

@@ -1,7 +1,8 @@
 import { deviceAccessOff } from "./deviceAccess.ts";
 import { DeviceClient } from "./DeviceClient.ts";
 import * as Tools from "@dotfiles/device/tools";
-import { McpSchema, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Effect from "effect/Effect";
 import { hiddenOutsideDeviceMount } from "../fork/deviceMount/visibility.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";

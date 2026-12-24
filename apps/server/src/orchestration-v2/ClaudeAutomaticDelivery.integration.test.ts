@@ -3,19 +3,19 @@ import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import {
-  ClaudeSettings,
   CommandId,
   EventId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   type RunId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -170,6 +170,7 @@ it.effect.each(deliveries)(
               contextLimits: Effect.never,
               stopTask: () => Effect.void,
               interrupt: Effect.die("automatic delivery must never interrupt"),
+              hasListeningServer: Effect.succeed(false),
               close: Effect.void,
             }),
           forkSession: () => Effect.die("unused"),
@@ -562,6 +563,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
                 contextLimits: Effect.never,
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
+                hasListeningServer: Effect.succeed(false),
                 close: Effect.void,
               }),
             forkSession: () => Effect.die("unused"),
@@ -782,6 +784,7 @@ it.effect.each([
             contextLimits: Effect.never,
             stopTask: () => Effect.void,
             interrupt: Queue.shutdown(sdkMessages),
+            hasListeningServer: Effect.succeed(false),
             close: Effect.void,
           }),
         forkSession: () => Effect.die("unused"),
@@ -1136,6 +1139,7 @@ const exitWhileIdle = (options: {
                     contextLimits: Effect.never,
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
+                    hasListeningServer: Effect.succeed(false),
                     close: Queue.shutdown(sdkMessages),
                   };
                 }),

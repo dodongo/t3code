@@ -1,15 +1,14 @@
 import {
   isMainThread,
-  ScheduledTaskError,
-  OrchestratorMcpFailure,
-  ThreadId,
-  type OrchestratorMcpThreadDetail,
-  type EnvironmentId,
-  type ScheduledTask,
-  type MessageId,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadDetail,
+} from "@t3tools/contracts/orchestratorMcp";
+import { ThreadId, type EnvironmentId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";

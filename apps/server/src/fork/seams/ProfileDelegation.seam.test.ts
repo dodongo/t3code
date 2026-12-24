@@ -1,27 +1,29 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { agentWorkspace } from "../../fork/agentWorktrees/policy.ts";
 import { ForkHooks, ForkRefusal } from "../../fork/ForkHooks.ts";
+import { layerServerConfig } from "./server-config.test-support.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
   EventId,
-  GitCommandError,
   MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpFailure,
-  type DelegationSettings,
-  type ModelSelection,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
-  ThreadId,
-  type OrchestrationV2ServerCommand,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { DelegationSettings } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProfileFallback } from "../orchestration/ProfileFallback.ts";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +40,7 @@ import * as References from "effect/References";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
@@ -238,6 +240,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         },
       });
       const serviceLayer = layerOrchestratorService.pipe(
+        Layer.provide(layerServerConfig),
         Layer.provide(
           Layer.mergeAll(
             NodeServices.layer,
@@ -1150,6 +1153,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       },
     });
     const serviceLayer = OrchestratorMcpService.layer.pipe(
+      Layer.provide(layerServerConfig),
       Layer.provideMerge(gitLayer),
       Layer.provideMerge(
         ThreadManagementService.layer.pipe(

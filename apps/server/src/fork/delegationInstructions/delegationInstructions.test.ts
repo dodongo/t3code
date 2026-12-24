@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "@effect/vitest";
-import { DelegationSettings } from "@t3tools/contracts";
+import { DelegationSettings } from "@t3tools/contracts/settings";
 
 const isDelegationSettings = Schema.is(DelegationSettings);
 const main = { providerByVendor: {}, profiles: {} };

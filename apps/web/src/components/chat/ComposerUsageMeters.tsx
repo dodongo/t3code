@@ -1,5 +1,5 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import type { UsageBudgetStatus, UsageBudgetWindow } from "@t3tools/contracts";
+import type { UsageBudgetStatus, UsageBudgetWindow } from "@t3tools/contracts/usageBudget";
 import { useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";

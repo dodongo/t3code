@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, RunId } from "@t3tools/contracts";
+import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -29,6 +29,7 @@ import {
   adapterRegistryLayer,
   parentProjection,
 } from "../../mcp/OrchestratorMcpService.test-support.ts";
+import { layerServerConfig } from "./server-config.test-support.ts";
 
 describe("OrchestratorMcpService secret cards", () => {
   it.effect("rejects MCP file delivery before creating a card on Windows", () => {
@@ -67,7 +68,9 @@ describe("OrchestratorMcpService secret cards", () => {
         );
       }
     }).pipe(
-      Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
+      Effect.provide(
+        layerOrchestratorService.pipe(Layer.provide(Layer.merge(dependencies, layerServerConfig))),
+      ),
       Effect.provideService(HostProcess.Platform, "win32"),
     );
   });
@@ -120,7 +123,13 @@ describe("OrchestratorMcpService secret cards", () => {
         yield* TestClock.adjust(Duration.millis(1));
         assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
         assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorService.pipe(
+            Layer.provide(Layer.merge(dependencies, layerServerConfig)),
+          ),
+        ),
+      );
     }),
   );
 
@@ -190,7 +199,13 @@ describe("OrchestratorMcpService secret cards", () => {
         const later = yield* ask;
         assert.notEqual(later.commandId, first.commandId);
         assert.notEqual(later.turnItemId, first.turnItemId);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorService.pipe(
+            Layer.provide(Layer.merge(dependencies, layerServerConfig)),
+          ),
+        ),
+      );
     }),
   );
 
@@ -271,7 +286,13 @@ describe("OrchestratorMcpService secret cards", () => {
         assert.deepEqual(discarded, [second.turnItemId]);
         yield* TestClock.adjust(Duration.seconds(60));
         assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorService.pipe(
+            Layer.provide(Layer.merge(dependencies, layerServerConfig)),
+          ),
+        ),
+      );
     }),
   );
 });

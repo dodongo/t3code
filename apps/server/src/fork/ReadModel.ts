@@ -1,10 +1,7 @@
-import {
-  ModelSelection,
-  OrchestrationV2ProviderFailure,
-  type ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -13,8 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { SqlClient } from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
 /** How a delegated run on a profile ended, with the provider failure a failed run recorded. */
@@ -54,8 +51,13 @@ export class ForkReadModel extends Context.Service<
       threadId: ThreadId,
       parentThreadId: ThreadId,
       startedAt: DateTime.Utc,
-    ) => Effect.Effect<{ startedAt: number; limitSeconds: number | null } | null, SqlError>;
-    readonly latestHumanMessageAt: (threadId: ThreadId) => Effect.Effect<number | null, SqlError>;
+    ) => Effect.Effect<
+      { startedAt: number; limitSeconds: number | null } | null,
+      SqlError.SqlError
+    >;
+    readonly latestHumanMessageAt: (
+      threadId: ThreadId,
+    ) => Effect.Effect<number | null, SqlError.SqlError>;
     readonly completedReviewRuns: (
       id: ThreadId,
       limit: number,
@@ -64,13 +66,13 @@ export class ForkReadModel extends Context.Service<
       id: string,
     ) => Effect.Effect<
       { readonly selection: ModelSelection; readonly preference: number | null } | undefined,
-      SqlError
+      SqlError.SqlError
     >;
     readonly childReviewTasks: (
       parent: ThreadId,
       profiles: ReadonlyArray<string>,
       limit: number,
-    ) => Effect.Effect<ReadonlyArray<ReviewTask>, SqlError>;
+    ) => Effect.Effect<ReadonlyArray<ReviewTask>, SqlError.SqlError>;
     readonly finalReplies: (
       id: ThreadId,
       runs: ReadonlyArray<RunId>,
@@ -94,7 +96,7 @@ export class ForkReadModel extends Context.Service<
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
-      const sql = yield* SqlClient;
+      const sql = yield* SqlClient.SqlClient;
       const store = yield* ProjectionStore.ProjectionStoreV2;
       return {
         thread: Effect.fn("ForkReadModel.thread")(function* (id) {

@@ -1,11 +1,9 @@
+import type { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2Subagent,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -152,7 +150,7 @@ export function makeFollowupConsolidation<E, WE>(
     for (const [index, prior] of previousTasks.entries()) {
       if (prior.cancelledRunId !== undefined) continue;
       const runs = delegatedTaskRuns(controls, prior.id);
-      const resultRun = delegatedTaskResultRun(runs);
+      const resultRun = delegatedTaskResultRun(runs, controls.messages);
       if (resultRun === undefined || delegatedTaskTerminalStatus(runOutcome(resultRun)) === null)
         continue;
       if (

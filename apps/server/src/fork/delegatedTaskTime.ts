@@ -1,4 +1,6 @@
-import type { DelegationSettings, ModelSelection, ThreadId } from "@t3tools/contracts";
+import type { DelegationSettings } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

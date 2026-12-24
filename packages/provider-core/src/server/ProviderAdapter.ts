@@ -1,16 +1,25 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
-
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
-  type AgentFeedbackMode,
-  ChatAttachment,
   CheckpointId,
   MessageId,
-  ModelSelection,
   NodeId,
+  PositiveInt,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2HistoricalMessage,
   OrchestrationV2AppThread,
-  OrchestrationV2DeniedSkills,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PendingBackgroundTask,
@@ -24,31 +33,27 @@ import {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  OrchestrationV2DeniedSkills,
+} from "@t3tools/contracts/orchestrationV2";
+
+import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+
+import {
   ProviderApprovalDecision,
   ProviderInteractionMode,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderMcpSignInError,
-  PositiveInt,
   ProviderUserInputAnswers,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
   RuntimeMode,
-  RuntimeRequestId,
-  RunAttemptId,
-  RunId,
-  type ServerProviderAuth,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+
+import type { ServerProviderAuth } from "@t3tools/contracts/server";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-
 import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,
@@ -91,6 +96,7 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
+   * A `Redacted` label names the account, so a renewed token is not taken for another login.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
@@ -124,7 +130,9 @@ export function runtimePolicyEnvironment(
   };
 }
 
-/** Tells processes started with different process variables apart, without holding a secret. */
+const secretDigest = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+/** Tells processes started with different workspace variables apart, without holding a secret. */
 export function runtimePolicyEnvironmentKey(
   policy:
     | Pick<ProviderAdapterRuntimePolicy, "environment" | "profileEnvironment">
@@ -134,7 +142,21 @@ export function runtimePolicyEnvironmentKey(
   return JSON.stringify(
     Object.entries(runtimePolicyEnvironment(policy))
       .toSorted(([left], [right]) => left.localeCompare(right))
-      .map(([name, value]) => [name, NodeCrypto.createHash("sha256").update(value).digest("hex")]),
+      .map(([name, value]) => [name, secretDigest(value)]),
+  );
+}
+
+/**
+ * Whose variables these are, by `Redacted` label: unchanged when an account's token is renewed.
+ * Without a label the account is unknown, so any other value counts as another account.
+ */
+export function runtimePolicyEnvironmentAccountKey(
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(policy?.environment ?? {})
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => [name, value.label ?? secretDigest(Redacted.value(value))]),
   );
 }
 
@@ -662,6 +684,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
+  /** Providers that negotiate suggestions at initialization need the opening turn's eligibility. */
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
@@ -698,6 +722,12 @@ export interface ProviderAdapterTurnInput {
   readonly message: ProviderAdapterTurnMessage;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
+  /**
+   * Run right before the prompt can first reach the provider, after every wait that sends nothing.
+   * A start interrupted before this delivered nothing, so the native session stays usable. If it
+   * fails, fail the start without sending the prompt.
+   */
+  readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -741,6 +771,11 @@ export interface ProviderAdapterSteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterTurnInput["appContext"];
+  /**
+   * The orchestrator sends this steer again as a turn if the provider never reads it. Report one
+   * that could not be submitted as `cancelled`, and tell nobody to resend one dropped unread.
+   */
+  readonly requeuedIfUnread?: boolean;
 }
 
 export interface ProviderAdapterInterruptInput {
@@ -942,10 +977,16 @@ export interface ProviderAdapterSessionRuntime {
     owner?: { readonly providerThreadId: ProviderThreadId; readonly runOrdinal: number },
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
     options?: ProviderBackgroundWorkOptions,
+  ) => Effect.Effect<boolean>;
+  /** Work ended but its wake turn has not started; the stored roster still lists it as running. */
+  readonly owesBackgroundWake?: (
+    providerThread: OrchestrationV2ProviderThread,
   ) => Effect.Effect<boolean>;
   /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the
@@ -953,6 +994,16 @@ export interface ProviderAdapterSessionRuntime {
    * must keep Waiting.
    */
   readonly backgroundTasksEndWithProcess?: true;
+  /**
+   * Whether a network change may now end an idle session before its timeout, or unload the idle
+   * thread of a shared one. Set it only if that closes the connection to the model, the agent can
+   * resume the conversation, and T3 sees the background work and dev servers it started.
+   */
+  readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
+  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  readonly programReplaced?: Effect.Effect<boolean>;
+  /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
+  readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,
@@ -1062,6 +1113,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly prefersMessageReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
+  /** Native steers stay pending from submission until this session reports a receipt. */
+  readonly reportsSteerAcceptance?: boolean;
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;

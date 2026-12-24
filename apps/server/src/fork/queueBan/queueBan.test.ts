@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { MessageId, OrchestrationV2CreationSource, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2CreationSource } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import { beforeQueuedDelivery } from "./queueBan.ts";
 

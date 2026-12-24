@@ -1,8 +1,8 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  ProviderInstanceId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 type SystemNotice = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
 

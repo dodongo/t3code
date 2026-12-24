@@ -1,7 +1,5 @@
-import {
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  type OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,

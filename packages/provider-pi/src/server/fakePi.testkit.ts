@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -24,8 +24,8 @@ import type { PiRpcRecord } from "./rpc.ts";
 const decodeJsonLine = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeJsonLine = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const PI_INSTANCE_ID = ProviderInstanceId.make("pi");
-const FAKE_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/0001_abc.jsonl";
+export const PI_INSTANCE_ID = ProviderInstanceId.make("pi");
+export const FAKE_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/0001_abc.jsonl";
 /** Deliberately outside the valid pid range so a group-kill can never land. */
 const FAKE_PID = 999_999_999;
 /** Pi 1.4.0 rejects every prompt while compaction runs, including steers. */
@@ -61,7 +61,7 @@ export const sessionMessage = (
   message: { role, content: [] },
 });
 
-const recordedIdleState = (sessionFile: string) => ({
+export const recordedIdleState = (sessionFile: string) => ({
   thinkingLevel: "high",
   isStreaming: false,
   isCompacting: false,
@@ -74,7 +74,7 @@ const recordedIdleState = (sessionFile: string) => ({
   pendingMessageCount: 0,
 });
 
-const makeFakeChildHandle = (
+export const makeFakeChildHandle = (
   overrides: Partial<Parameters<typeof ChildProcessSpawner.makeHandle>[0]> = {},
 ) =>
   ChildProcessSpawner.makeHandle({
@@ -546,6 +546,8 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   readonly leafIdFor?: (file: string, entries: ReadonlyArray<FakePiSessionEntry>) => string | null;
   readonly hangSwitch?: Deferred.Deferred<void>;
   readonly persistFork?: boolean;
+  /** Fails `get_entries` without `since`, as Pi's response for a long session exceeds the RPC record limit. */
+  readonly oversizedFullListing?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const sessions = new Map<string, ReadonlyArray<FakePiSessionEntry>>();
@@ -575,6 +577,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
         const leafId = options.leafIdFor
           ? options.leafIdFor(liveFile, entries)
           : (entries.at(-1)?.id ?? null);
+        if (typeof req.since === "string") {
+          const i = entries.findIndex(({ id }) => id === req.since);
+          if (i === -1) return { ...res, success: false, error: `Entry not found: ${req.since}` };
+          return { ...res, data: { entries: entries.slice(i + 1), leafId } };
+        }
+        if (options.oversizedFullListing)
+          return { ...res, success: false, error: "response is larger than the limit" };
         return { ...res, data: { entries, leafId } };
       }
       if (req.type === "switch_session") {

@@ -1,14 +1,14 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
-  makePersistenceLayers,
   makeThread,
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../../testkit/PersistenceLayers.ts";
 import { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ForkHooks } from "../ForkHooks.ts";

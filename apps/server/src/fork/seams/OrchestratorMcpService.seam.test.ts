@@ -5,14 +5,15 @@ import {
   EventId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,6 +43,7 @@ import { ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import { layerWithReadModel } from "../live.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 import { mockReadModel } from "../testkit/mock-read-model.ts";
+import { layerServerConfig } from "./server-config.test-support.ts";
 
 const threadId = ThreadId.make("thread:mcp-fork-seam");
 const shell = liveThreadShell(threadId);
@@ -57,6 +59,7 @@ const scope: McpInvocationScope = {
 };
 
 const serviceDependencies = Layer.mergeAll(
+  layerServerConfig,
   Digest.layerWebCrypto,
   SecureRandom.layerWebCrypto,
   FileSystem.layerNoop({}),

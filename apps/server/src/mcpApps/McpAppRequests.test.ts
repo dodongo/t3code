@@ -1,28 +1,37 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
-  EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
   TurnItemId,
-  type McpAppRequestError,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+
+import type { McpAppRequestError } from "@t3tools/contracts/mcpApps";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
+
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-
-import { layerMcpAppServerPolicy } from "../fork/mcp/mcpAppServerPolicy.testkit.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  makeProviderSession,
+  makeProviderThread,
+  makeThread,
+  makeTurnItem,
+  providerThreadUpdatedEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -33,6 +42,8 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
+import { layerMcpAppServerPolicy } from "../fork/mcp/mcpAppServerPolicy.testkit.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 
 const now = DateTime.makeUnsafe(0);
 const projectId = ProjectId.make("project-app");
@@ -47,50 +58,13 @@ const forkId = ThreadId.make("thread-fork");
 const unrelatedId = ThreadId.make("thread-unrelated");
 const deepForkId = (depth: number) => ThreadId.make(`thread-deep-${depth}`);
 
-const makeAppThread = (
-  id: ThreadId,
-  lineage: OrchestrationV2AppThread["lineage"],
-): OrchestrationV2AppThread => ({
-  id,
-  projectId,
-  title: id,
-  providerInstanceId: instanceId,
-  modelSelection,
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  createdBy: "user",
-  creationSource: "web",
-  activeProviderThreadId: id === threadId ? providerThreadId : null,
-  lineage,
-  forkedFrom: null,
-  createdAt: now,
-  updatedAt: now,
-  archivedAt: null,
-  settledOverride: null,
-  settledAt: null,
-  lastVisitedAt: null,
-  deletedAt: null,
-});
+const makeAppThread = (id: ThreadId, overrides: Partial<OrchestrationV2AppThread> = {}) =>
+  makeThread(id, now, { projectId, title: id, ...overrides });
 
-const appProviderThread: OrchestrationV2ProviderThread = {
-  id: providerThreadId,
-  driver,
-  providerInstanceId: instanceId,
+const appProviderThread = makeProviderThread(threadId, providerThreadId, now, {
   providerSessionId,
-  appThreadId: threadId,
-  ownerNodeId: null,
   nativeThreadRef: { driver, nativeId: "native-thread-app", strength: "strong" },
-  nativeConversationHeadRef: null,
-  status: "idle",
-  firstRunOrdinal: 1,
-  lastRunOrdinal: 1,
-  handoffIds: [],
-  forkedFrom: null,
-  createdAt: now,
-  updatedAt: now,
-};
+});
 
 const app = {
   attachmentId: "thread-app-00000000-0000-0000-0000-000000000000-html",
@@ -99,26 +73,17 @@ const app = {
   resourceUri: "ui://weather/dashboard",
 };
 
-const appItem = (output: unknown, toolName = "weather.get_weather"): OrchestrationV2TurnItem => ({
-  id: itemId,
-  threadId,
-  runId: null,
-  nodeId: null,
-  providerThreadId,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
-  ordinal: 0,
-  status: "completed",
-  title: null,
-  startedAt: null,
-  completedAt: null,
-  updatedAt: now,
-  type: "dynamic_tool",
-  toolName,
-  input: {},
-  output,
-});
+const appItem = (output: unknown, toolName = "weather.get_weather") =>
+  makeTurnItem(threadId, itemId, now, {
+    type: "dynamic_tool",
+    providerThreadId,
+    ordinal: 0,
+    startedAt: null,
+    completedAt: null,
+    toolName,
+    input: {},
+    output,
+  });
 
 const makeAdapter = (
   mcpApps?: ProviderAdapter.ProviderAdapterMcpApps,
@@ -133,18 +98,10 @@ const makeAdapter = (
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
-      providerSession: {
-        id: input.providerSessionId,
-        driver,
-        providerInstanceId: instanceId,
-        status: "ready",
+      providerSession: makeProviderSession(input.providerSessionId, now, {
         cwd: input.runtimePolicy.cwd ?? process.cwd(),
         model: input.modelSelection.model,
-        capabilities: CodexProviderCapabilities,
-        createdAt: now,
-        updatedAt: now,
-        lastError: null,
-      },
+      }),
       events: Stream.never,
       ensureThread: unsupported,
       resumeThread: unsupported,
@@ -200,34 +157,12 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const putThread = (thread: OrchestrationV2AppThread) =>
-    projections.apply({
-      id: EventId.make(`event:thread:${thread.id}`),
-      type: "thread.created",
-      threadId: thread.id,
-      occurredAt: now,
-      payload: thread,
-    });
-  yield* putThread(
-    makeAppThread(threadId, {
-      parentThreadId: null,
-      relationshipToParent: null,
-      rootThreadId: threadId,
-    }),
+    projections.apply(threadCreatedEvent(`event:thread:${thread.id}`, thread));
+  yield* putThread(makeAppThread(threadId));
+  yield* projections.apply(providerThreadUpdatedEvent("event:provider-thread", appProviderThread));
+  yield* projections.apply(
+    turnItemUpdatedEvent("event:turn-item", options.item ?? appItem({ t3McpApp: app })),
   );
-  yield* projections.apply({
-    id: EventId.make("event:provider-thread"),
-    type: "provider-thread.updated",
-    threadId,
-    occurredAt: now,
-    payload: appProviderThread,
-  });
-  yield* projections.apply({
-    id: EventId.make("event:turn-item"),
-    type: "turn-item.updated",
-    threadId,
-    occurredAt: now,
-    payload: options.item ?? appItem({ t3McpApp: app }),
-  });
   if (options.live !== false) {
     yield* providerSessions.open({
       threadId,
@@ -243,24 +178,22 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
   if (options.seedLineage) {
     yield* putThread(
       makeAppThread(forkId, {
-        parentThreadId: threadId,
-        relationshipToParent: "fork",
-        rootThreadId: threadId,
+        lineage: {
+          parentThreadId: threadId,
+          relationshipToParent: "fork",
+          rootThreadId: threadId,
+        },
       }),
     );
-    yield* putThread(
-      makeAppThread(unrelatedId, {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: unrelatedId,
-      }),
-    );
+    yield* putThread(makeAppThread(unrelatedId));
     for (let depth = 1; depth <= 70; depth += 1) {
       yield* putThread(
         makeAppThread(deepForkId(depth), {
-          parentThreadId: depth === 1 ? threadId : deepForkId(depth - 1),
-          relationshipToParent: "fork",
-          rootThreadId: threadId,
+          lineage: {
+            parentThreadId: depth === 1 ? threadId : deepForkId(depth - 1),
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
         }),
       );
     }

@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,7 +41,7 @@ it.effect.each([
       expect(
         (yield* Effect.flip(driver.removeWorktree({ cwd, path: cwd, force: true }))).detail,
       ).toBe(refusal);
-      expect((yield* Effect.flip(driver.pruneWorktrees({ cwd }))).detail).toBe(refusal);
+      expect((yield* Effect.flip(driver.pruneWorktrees({ cwd, path: cwd }))).detail).toBe(refusal);
     }
     if (refusal === undefined) expect(failure.detail).not.toBe("worktrees off");
     else

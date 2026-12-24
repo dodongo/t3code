@@ -1,7 +1,9 @@
-import { EnvironmentId, ProviderInstanceId, ScheduledTask, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 

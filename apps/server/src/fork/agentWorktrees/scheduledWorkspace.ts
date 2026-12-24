@@ -1,4 +1,4 @@
-import type { ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import { ForkHooks } from "../ForkHooks.ts";
 

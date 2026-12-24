@@ -11,10 +11,9 @@ import {
   ProviderThreadId,
   ProviderSessionId,
   RunId,
-  ProviderInstanceId,
-  ProviderDriverKind,
-  type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -22,8 +21,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { HttpServerRequest } from "effect/http";
-import { TestClock } from "effect/testing";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as TestClock from "effect/testing/TestClock";
 import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import { scope, threadId } from "../../mcp/toolkits/core.test-support.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";

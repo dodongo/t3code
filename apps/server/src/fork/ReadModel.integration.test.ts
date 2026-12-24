@@ -1,11 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import { expect, it } from "@effect/vitest";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as Maintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { layerMemory } from "../persistence/Sqlite.ts";
 import { ForkReadModel } from "./ReadModel.ts";
@@ -15,7 +16,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const store = yield* ForkReadModel;
-      const sql = yield* SqlClient;
+      const sql = yield* SqlClient.SqlClient;
       const thread = (id: string, profile: string | null, deletedAt: string | null = null) => sql`
         INSERT INTO orchestration_v2_projection_threads
           (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at, payload_json)
@@ -126,7 +127,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const store = yield* ForkReadModel;
-      const sql = yield* SqlClient;
+      const sql = yield* SqlClient.SqlClient;
       const time = "2026-01-01T00:00:00.000Z";
       const reviewer = ThreadId.make("reviewer");
       const parent = ThreadId.make("parent");

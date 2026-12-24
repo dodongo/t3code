@@ -1,23 +1,25 @@
 import {
   CommandId,
-  type EnvironmentId,
   GitRefName,
-  linkOriginIsFenced,
   MessageId,
-  type ModelSelection,
   ThreadId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  type TaskFolderError,
-  type Project as ProjectRecord,
+  type EnvironmentId,
   type RunId,
-  type ServerProvider,
-  T3_PROJECT_FILE_NAME,
-} from "@t3tools/contracts";
-import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
-import { checkImportWorkspace, checkLaunchWorkspace } from "../../../fork/mcp/agentToolGuards.ts";
-import type { Tool } from "effect/ai";
+} from "@t3tools/contracts/baseSchemas";
+
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t3tools/contracts/orchestrationV2";
+
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project as ProjectRecord } from "@t3tools/contracts/project";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
+import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -46,6 +48,7 @@ import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
@@ -53,14 +56,9 @@ import {
   refuseAgentModePick,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
+
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  modelCatalogSwitchedByOptions,
-  requireAdvertisedModel,
-  validateModelOptions,
-} from "../../../fork/mcp/providerTarget.ts";
-import { withWorkspaceModels } from "../../../fork/mcp/workspaceModels.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
@@ -72,8 +70,19 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
+
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
+import { checkAgentWorkspace } from "../../../fork/agentWorktrees/check.ts";
+import { checkImportWorkspace, checkLaunchWorkspace } from "../../../fork/mcp/agentToolGuards.ts";
+
+import {
+  modelCatalogSwitchedByOptions,
+  requireAdvertisedModel,
+  validateModelOptions,
+} from "../../../fork/mcp/providerTarget.ts";
+
+import { withWorkspaceModels } from "../../../fork/mcp/workspaceModels.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -242,7 +251,7 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * For `notifyOnCompletion`: queues one message to the caller once the launch's first run and the
+ * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
  * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
  * any error drops it. Stable ids make a launch retry's second notice a replay.
  */
@@ -308,7 +317,13 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       messageId: MessageId.make(`message:launch-notice:${key}`),
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
       notification: {
-        source: { kind: "system" },
+        source: { kind: "system", launchedThreadId: launched.threadId },
+        threads: [
+          {
+            threadId: launched.threadId,
+            ...(environmentId === undefined ? {} : { environmentId }),
+          },
+        ],
         outcome:
           status === "completed" || status === "failed"
             ? status
@@ -654,6 +669,7 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -689,6 +705,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(launchedFrom === undefined ? {} : { launchedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
@@ -886,17 +903,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(workspace === undefined ? {} : { workspace }),
           })
           .pipe(
-            Effect.mapError((error) =>
-              error._tag === "OrchestratorMcpFailure"
-                ? error
-                : new OrchestratorMcpFailure({
-                    code:
-                      error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
-                        ? "invalid_request"
-                        : "orchestration_error",
-                    message: error.message,
-                  }),
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  // Only workspace preparation runs after the locked lookup found no imported thread.
+                  code:
+                    error._tag === "OrchestratorMcpFailure"
+                      ? "thread_not_found"
+                      : "orchestration_error",
+                  message: error.message,
+                }),
             ),
           );
       }),

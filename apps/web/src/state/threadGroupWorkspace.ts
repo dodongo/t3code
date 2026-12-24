@@ -1,13 +1,11 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import type { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2ThreadShell,
   OrchestrationV2OlderSettledCursor,
-  ThreadId,
-  ProjectId,
   ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 export function isWorkspaceProject(

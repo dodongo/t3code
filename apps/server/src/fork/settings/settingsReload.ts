@@ -1,4 +1,4 @@
-import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts";
+import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -42,12 +42,14 @@ export const reportSettingsParseFailure = Effect.fn("serverSettings.reportSettin
   },
 );
 
-export const reloadSettingsFile = Effect.fn("serverSettings.reloadSettings")(function* <Key, E>(
-  settingsCache: Cache.Cache<Key, LoadedSettings, E>,
+export const reloadSettingsFile = Effect.fn("serverSettings.reloadSettings")(function* <
+  Key,
+  E,
+  Loaded extends LoadedSettings,
+>(
+  settingsCache: Cache.Cache<Key, Loaded, E>,
   cacheKey: Key,
-  loadSettingsFromDisk: (
-    previousValidSettings?: ServerSettings,
-  ) => Effect.Effect<LoadedSettings, E>,
+  loadSettingsFromDisk: (previousValidSettings?: ServerSettings) => Effect.Effect<Loaded, E>,
 ) {
   const previous = yield* Cache.getOption(settingsCache, cacheKey);
   if (Option.isNone(previous)) return yield* Cache.get(settingsCache, cacheKey);
@@ -61,10 +63,10 @@ export const reloadSettingsFile = Effect.fn("serverSettings.reloadSettings")(fun
   return loaded;
 });
 
-export function settingsReloadEffects<Key, E>(
-  settingsCache: Cache.Cache<Key, LoadedSettings, E>,
+export function settingsReloadEffects<Key, E, Loaded extends LoadedSettings>(
+  settingsCache: Cache.Cache<Key, Loaded, E>,
   cacheKey: Key,
-  reloadSettings: Effect.Effect<LoadedSettings, E>,
+  reloadSettings: Effect.Effect<Loaded, E>,
   getMaterializedSettings: Effect.Effect<ServerSettings, ServerSettingsError>,
   toEffective: (settings: ServerSettings) => ServerSettings,
   published: Ref.Ref<Option.Option<ServerSettings>>,

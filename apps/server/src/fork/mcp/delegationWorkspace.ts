@@ -1,4 +1,7 @@
-import { OrchestratorMcpFailure, type OrchestratorMcpDelegateTaskInput } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpDelegateTaskInput,
+} from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

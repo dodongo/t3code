@@ -1,8 +1,5 @@
-import {
-  isProviderAvailable,
-  type OrchestratorMcpFailure,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import type { ProjectService } from "../../project/ProjectService.ts";
 import type { ProviderRegistry } from "../../provider/ProviderRegistry.ts";

@@ -1,4 +1,4 @@
-import { PreviewTabId } from "@t3tools/contracts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 
 export const BrowserAction = Schema.Struct({

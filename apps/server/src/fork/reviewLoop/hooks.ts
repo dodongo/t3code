@@ -1,4 +1,5 @@
-import type { ModelSelection, ThreadId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";

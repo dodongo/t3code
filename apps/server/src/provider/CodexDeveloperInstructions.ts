@@ -1,5 +1,5 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
@@ -16,7 +16,7 @@ export interface CodexRuntimeInfo {
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   homeWidgets = false,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   return {
     ...(homeWidgets
       ? {

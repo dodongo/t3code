@@ -1,11 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  type OrchestrationV2ProviderRef,
-  ProviderDriverKind,
-  ServerSettingsPatch,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ProviderRef } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "@effect/vitest";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -52,7 +52,7 @@ const run = (modelSelection = selection) =>
 const evidencePrompt = `# Task: Verify\nHEAD: ${head}\n${recording}\n${scope}`;
 
 const reviewFixture = Effect.gen(function* () {
-  const sql = yield* SqlClient;
+  const sql = yield* SqlClient.SqlClient;
   const tools = yield* toolkit;
   const thread = (id: string, delegationProfile?: string) => {
     const payload = {

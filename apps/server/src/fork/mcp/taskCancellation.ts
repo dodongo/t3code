@@ -1,15 +1,15 @@
 import {
   isOrchestrationV2WorkActive,
-  OrchestratorMcpFailure,
-  type CommandId,
-  type NodeId,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { CommandId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import { resolveInteractionMode, resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";

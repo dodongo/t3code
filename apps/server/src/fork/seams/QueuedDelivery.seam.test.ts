@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  DelegationProfileName,
   EventId,
   NodeId,
   ProviderSessionId,
@@ -9,15 +8,17 @@ import {
   ProviderTurnId,
   RunId,
   TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DelegationProfileName } from "@t3tools/contracts/settings";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -65,6 +66,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ThreadTitleRegenerationService } from "../../orchestration-v2/ThreadTitleRegenerationService.ts";
 import { ForkHooks, ForkRefusal, SteerQueueFallback } from "../ForkHooks.ts";
 import { undeliveredSteerEvents } from "../undeliveredSteer.ts";
+import { layerServerConfig } from "./server-config.test-support.ts";
 
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test-model" };
 const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
@@ -120,7 +122,11 @@ const orchestratorLayer = (hooks: Layer.Layer<ForkHooks>) => {
         }),
     }),
   );
-  return Orchestrator.layer.pipe(Layer.provideMerge(dependencies), Layer.provide(NodeCrypto.layer));
+  return Orchestrator.layer.pipe(
+    Layer.provideMerge(dependencies),
+    Layer.provide(layerServerConfig),
+    Layer.provide(NodeCrypto.layer),
+  );
 };
 
 const createThread = (orchestrator: Orchestrator.OrchestratorV2["Service"], threadId: ThreadId) =>
@@ -377,7 +383,11 @@ it.effect("OrchestrationEffectExecutorV2.execute: marks a declined steer fallbac
     );
   }).pipe(
     Effect.provide(
-      layer.pipe(Layer.provideMerge(orchestratorLayer(hooks)), Layer.provide(NodeCrypto.layer)),
+      layer.pipe(
+        Layer.provideMerge(orchestratorLayer(hooks)),
+        Layer.provide(layerServerConfig),
+        Layer.provide(NodeCrypto.layer),
+      ),
     ),
   );
 });

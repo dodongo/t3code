@@ -1,12 +1,12 @@
 import {
   DelegationModelReferenceParts,
   type DelegationSettings,
-  type ModelSelection,
-  OrchestratorMcpFailure,
-  ProviderInstanceId,
-  type SelectProviderOptionDescriptor,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { SelectProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ANTIGRAVITY_PROFILE_THINKING_OPTION } from "../provider/acp/AntigravityAcpSupport.ts";

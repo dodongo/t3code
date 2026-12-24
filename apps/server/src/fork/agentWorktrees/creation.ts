@@ -1,4 +1,5 @@
-import { GitCommandError, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

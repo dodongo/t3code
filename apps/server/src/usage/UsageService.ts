@@ -2,20 +2,27 @@
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
-  providerInstanceConfigEnabledFlag,
-  type ProviderInstanceConfig,
   ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
+
+import {
+  providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
-  type UsageAccessRequest,
-  USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
+
+import {
+  type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
-  UsageSummary,
   type UsageSummaryInput,
+  USAGE_CONTRACT_VERSION,
+  UsageSummary,
   UsageReadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -32,14 +39,15 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientResponse } from "effect/http";
-
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { UsageDefaultRate } from "../fork/ForkHooks.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -48,6 +56,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -58,6 +67,7 @@ import {
   UsageAggregator,
   type PreAggregatedFileRollup,
 } from "./usageAggregation.ts";
+
 import {
   createOverrideRateTable,
   isUnlistedModel,
@@ -65,6 +75,7 @@ import {
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
+
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
@@ -74,6 +85,7 @@ import {
   readPhysicalSourceId,
   readTranscriptRecords,
 } from "./usageTranscriptReader.ts";
+
 import {
   decodeScanCache,
   dedupeWithinFile,
@@ -85,6 +97,8 @@ import {
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
+
+import { UsageDefaultRate } from "../fork/ForkHooks.ts";
 
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -169,14 +183,19 @@ const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
 function decodeSnapshot(document: unknown) {
   const files = decodeScanCache(document, transcriptFormats);
-  const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
+  const saved = document as {
+    readonly baseId?: unknown;
+    readonly files?: unknown;
+    readonly order?: unknown;
+  } | null;
+  const paths =
+    typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
   return {
     files,
+    paths: paths ?? [],
+    order: saved?.order,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
-    complete:
-      typeof saved?.files === "object" &&
-      saved.files !== null &&
-      Object.keys(saved.files).length === files.size,
+    complete: paths?.length === files.size,
   };
 }
 
@@ -976,72 +995,73 @@ export const make = Effect.gen(function* () {
       const readDocument = (filePath: string) =>
         fileSystem.readFileString(filePath).pipe(
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
         );
-      let document = yield* readDocument(scanCachePath);
+      const saved = yield* readDocument(scanCachePath);
+      let document = saved === "unreadable" ? null : saved;
       const current = document !== null;
-      let legacyPath: string | undefined;
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (document !== null) break;
-        legacyPath = path.join(config.stateDir, fileName);
-        document = yield* readDocument(legacyPath);
-        cacheDirty = document !== null;
-      }
-      if (document === null) {
-        scanCacheLoaded = true;
-        return;
-      }
       const snapshot = decodeSnapshot(document);
-      const decoded = snapshot.files;
+      let decoded = snapshot.files;
       let complete = snapshot.complete;
-      if (current && snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
+      if (snapshot.id !== undefined) {
+        const loaded = scanCacheBase(snapshot.id, decoded, snapshot.paths);
+        if (complete) base = loaded;
         const changes = yield* readDocument(changesPath);
-        if (changes !== null) {
+        if (changes !== null && changes !== "unreadable") {
           const patch = decodeSnapshot(changes);
           if (patch.id === snapshot.id) {
-            complete = complete && patch.complete;
             for (const [path, entry] of patch.files) decoded.set(path, entry);
+            const restored = loaded.restoreOrder(decoded, patch);
+            complete = complete && patch.complete && restored !== undefined;
+            decoded = restored ?? decoded;
             document = changes;
           }
         }
       }
-      // An older version's changes file holds usage its snapshot lacks, deleted transcripts
-      // included. One that could not be read stays on disk with its snapshot, and is merged on a
-      // later start, after this version's cache was saved without it.
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES) {
-        const pathToSnapshot = path.join(config.stateDir, fileName);
-        const primary = pathToSnapshot === legacyPath;
-        const saved = primary ? document : yield* readDocument(pathToSnapshot);
-        if (saved === null) continue;
-        const legacy = primary ? snapshot : decodeSnapshot(saved);
-        if (!primary) {
-          for (const [path, entry] of legacy.files) {
-            if (decoded.has(path)) continue;
-            decoded.set(path, entry);
-            cacheDirty = true;
-          }
-        }
-        if (legacy.id === undefined) continue;
-        const changes = yield* fileSystem.readFileString(`${pathToSnapshot}.changes`).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
+      // An older server sharing this directory may have saved usage this cache never held, and an
+      // older version's changes file holds usage its snapshot lacks, deleted transcripts included.
+      // One that could not be read stays on disk with its snapshot, and is merged on a later start,
+      // after this version's cache was saved without it.
+      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+        const hasChanges = LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some(
+          (name) => name === fileName,
         );
+        if (document !== null && !hasChanges) break;
+        const legacyPath = path.join(config.stateDir, fileName);
+        let legacyDocument = yield* readDocument(legacyPath);
+        if (legacyDocument === null) continue;
+        if (legacyDocument === "unreadable") {
+          unmergedLegacyPaths.add(legacyPath);
+          continue;
+        }
+        const legacy = decodeSnapshot(legacyDocument);
+        for (const [path, entry] of legacy.files) {
+          if (decoded.has(path)) continue;
+          decoded.set(path, entry);
+          cacheDirty = true;
+        }
+        const changes =
+          legacy.id === undefined ? null : yield* readDocument(`${legacyPath}.changes`);
         if (changes === "unreadable") {
-          unmergedLegacyPaths.add(pathToSnapshot);
+          unmergedLegacyPaths.add(legacyPath);
         } else if (changes !== null) {
           const patch = decodeSnapshot(changes);
           if (patch.id === legacy.id) {
             for (const [path, entry] of patch.files) {
+              // An entry scanned again since the legacy snapshot is newer than the changes file.
               const loaded = decoded.get(path);
               if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
                 decoded.set(path, entry);
               }
             }
-            if (primary) document = changes;
+            legacyDocument = changes;
             cacheDirty = true;
           }
+        }
+        if (document === null) {
+          document = legacyDocument;
+          cacheDirty = true;
         }
       }
       for (const [path, entry] of decoded) setFileCache(path, entry);
@@ -1250,7 +1270,8 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
-        const contents = makeScanCacheWriter()(changes ?? fileCache, {
+        const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
+          order: changes?.order,
           baseId: snapshot.id,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),

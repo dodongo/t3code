@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,9 +15,9 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 
-import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -162,14 +163,16 @@ describe("VcsProcess.run", () => {
     expect(
       VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
     ).toEqual({
-      GIT_CONFIG_COUNT: "4",
-      Git_Config_Count: "4",
+      GIT_CONFIG_COUNT: "5",
+      Git_Config_Count: "5",
       GIT_CONFIG_KEY_1: "safe.bareRepository",
       GIT_CONFIG_VALUE_1: "explicit",
       GIT_CONFIG_KEY_2: "maintenance.auto",
       GIT_CONFIG_VALUE_2: "false",
       GIT_CONFIG_KEY_3: "gc.auto",
       GIT_CONFIG_VALUE_3: "0",
+      GIT_CONFIG_KEY_4: "fetch.hideRefs",
+      GIT_CONFIG_VALUE_4: "worktrees",
     });
     expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
   });

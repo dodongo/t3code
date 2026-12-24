@@ -1,9 +1,5 @@
-import {
-  CommandId,
-  SourceControlProviderKind,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { CommandId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

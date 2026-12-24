@@ -1,16 +1,19 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
 import type {
-  EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+
 import {
   sideThreadOpenIntentOf,
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
+
 import {
   compactBackgroundWorkLabels,
   presentPendingBackgroundWork,
@@ -18,14 +21,12 @@ import {
   providerGoalControls,
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
+
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import {
-  codemodeExecutionId,
-  codemodeScriptPreview,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
+
 import {
   CircleDashedIcon,
   CircleStopIcon,
@@ -36,22 +37,32 @@ import {
   TerminalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+
 import { Fragment, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
-import { tickLiveDuration } from "~/lib/tickTextContent";
+import { tickLiveDuration, tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
-import { AgentElapsed } from "./AgentElapsed";
 import {
-  backgroundWorkTurnItem,
   BackgroundWorkDetailsPanel,
   BackgroundWorkDetailsTrigger,
+  backgroundWorkTurnItem,
 } from "./BackgroundWorkDetails";
+
 import { UserExclamationIcon } from "../UserExclamationIcon";
 import { Button, InlineButton } from "../ui/button";
+
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  codemodeExecutionId,
+  codemodeScriptPreview,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
@@ -139,11 +150,12 @@ export function goalNowItem(
     readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
+    readonly locale: string | undefined;
   },
   resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
-  const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+  const presentation = presentProviderGoal(input.goal, isWorking, resolve, input.locale);
   const controls = providerGoalControls({
     goal: input.goal,
     driver: input.driver,
@@ -197,6 +209,7 @@ export function goalNowItem(
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(input: {
   readonly resolve: MessageResolver;
+  readonly locale: string | undefined;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -222,7 +235,10 @@ export function runStopNowItem(input: {
     ) : undefined,
     actions: (
       <>
-        <span ref={tickLiveDuration(requestedAtMs, input.resolve)} className="tabular-nums" />
+        <span
+          ref={tickLiveDuration(requestedAtMs, input.resolve, input.locale)}
+          className="tabular-nums"
+        />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
             {input.forceStopping ? <T>Force stopping...</T> : <T>Force stop</T>}
@@ -250,6 +266,7 @@ export function backgroundWorkNowItems(
 }
 
 interface BackgroundWorkNowInput {
+  readonly locale: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
@@ -328,7 +345,7 @@ function backgroundWorkNowItem(
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
-  const startedAt = only?.startedAt ?? null;
+  const startedAtMs = only?.startedAt ? Date.parse(only.startedAt) : null;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
     icon: forUser ? (
@@ -378,10 +395,18 @@ function backgroundWorkNowItem(
       ),
     actions: (
       <>
-        {startedAt === null ? null : (
-          <AgentElapsed
-            environmentId={input.environmentId}
-            agent={{ status: "running", startedAt, completedAt: null }}
+        {startedAtMs === null || !Number.isFinite(startedAtMs) ? null : (
+          <span
+            ref={tickTextContent(
+              (nowMs) =>
+                formatLiveDuration(
+                  toServerClock(input.environmentId, nowMs) - startedAtMs,
+                  resolve,
+                  input.locale,
+                ),
+              true,
+            )}
+            className="tabular-nums"
           />
         )}
         <BackgroundWorkDetailsTrigger

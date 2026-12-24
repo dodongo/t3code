@@ -1,4 +1,4 @@
-import { type ServerSettings, ServerSettingsError } from "@t3tools/contracts";
+import { type ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";

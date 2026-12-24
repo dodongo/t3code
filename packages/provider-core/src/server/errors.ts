@@ -1,8 +1,9 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import type { PlatformError } from "effect/PlatformError";
-import * as Schema from "effect/Schema";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
-export const isMissingProviderExecutable = ({ reason }: PlatformError) =>
+import * as Schema from "effect/Schema";
+import type * as PlatformError from "effect/PlatformError";
+
+export const isMissingProviderExecutable = ({ reason }: PlatformError.PlatformError) =>
   reason._tag === "NotFound" && reason.module === "ChildProcess" && reason.method === "spawn";
 
 export class ProviderDriverError extends Schema.TaggedError<ProviderDriverError>()(

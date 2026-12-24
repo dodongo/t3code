@@ -4,7 +4,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as FileSystem from "effect/FileSystem";
 import { threadCommand } from "../../cli/thread.ts";
 

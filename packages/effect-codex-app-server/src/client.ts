@@ -6,7 +6,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stdio from "effect/Stdio";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
 import * as CodexRpc from "./_generated/meta.gen.ts";
 import * as CodexSchema from "./_generated/schema.gen.ts";
 import * as CodexError from "./errors.ts";
@@ -17,6 +16,7 @@ import {
   encodeOptionalPayload,
   runHandler,
 } from "./_internal/shared.ts";
+
 import { makeChildStdio, makeStderrTail, makeTerminationError } from "./_internal/stdio.ts";
 
 export interface CodexAppServerClientOptions {
@@ -89,12 +89,12 @@ type ServerNotificationHandler = (
 /** The generated `turn/start` schema omits these fields; this is what the wire accepts. */
 export const V2TurnStartParams = CodexSchema.V2TurnStartParams.pipe(
   Schema.fieldsAssign({
-    collaborationMode: Schema.optionalKey(CodexSchema.ClientRequest__CollaborationMode),
+    collaborationMode: Schema.optionalKey(CodexSchema.V2CollaborationMode),
     environments: Schema.optionalKey(Schema.Tuple([])),
     additionalContext: Schema.optionalKey(
-      Schema.Record(Schema.String, CodexSchema.V2TurnStartParams__AdditionalContextEntry),
+      Schema.Record(Schema.String, CodexSchema.V2AdditionalContextEntry),
     ),
-    cyberAccessProgram: Schema.optionalKey(CodexSchema.V2TurnStartParams__CyberAccessProgram),
+    cyberAccessProgram: Schema.optionalKey(CodexSchema.V2CyberAccessProgram),
   }),
 );
 

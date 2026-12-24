@@ -6,7 +6,8 @@ import type { DeviceHost, DeviceHostAgentReady } from "@dotfiles/device/DeviceHo
 import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -16,28 +17,27 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import {
-  HttpEffect,
-  HttpServer,
-  HttpServerRequest,
-  type HttpServerResponse,
-  type HttpMiddleware,
-} from "effect/http";
+import * as HttpEffect from "effect/http/HttpEffect";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import type * as HttpServerResponse from "effect/http/HttpServerResponse";
+import type * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { DeviceServiceState } from "@dotfiles/device/schemas";
 import * as Queue from "effect/Queue";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { Socket } from "effect/socket";
+import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { layerTest, ServerConfig } from "../config.ts";
-import { NetAddress } from "effect/net";
+import * as NetAddress from "effect/net/NetAddress";
 import { deviceRpcRoutes } from "./deviceRpcServer.ts";
 import { deviceServerBuild } from "./deviceServerBuild.ts";
 import { deviceAccessOff } from "./deviceAccess.ts";

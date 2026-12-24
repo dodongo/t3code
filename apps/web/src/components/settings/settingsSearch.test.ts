@@ -82,10 +82,10 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
-    for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
-      const searchPaths = searchSettings(
+  it("shows the graduated MCP settings without a Labs toggle", () => {
+    expect(settingsNavGroups(false).flatMap((group) => group.paths)).toContain("/settings/tools");
+    expect(
+      searchSettings(
         "mcp",
         filterAvailableSettingsSearchItems({
           hasCloudPublicConfig: false,
@@ -94,19 +94,18 @@ describe("searchSettings", () => {
           canManageLocalBackend: false,
           isWslSettingsRowVisible: false,
           hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
         }),
-      ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
-    }
+      ),
+    ).toContainEqual(expect.objectContaining({ id: "mcp-servers", to: "/settings/tools" }));
   });
 
   it("finds settings by section heading without exposing hidden worktree settings", () => {
-    expect(searchSettings("creation").map((item) => item.to)).not.toContain("/settings/worktrees");
     expect(searchSettings("confirmations").map((item) => item.id)).toEqual(
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
+    expect(searchSettings("opening threads").map((item) => item.id)).toEqual([
+      "open-threads-at-last-user-message",
+    ]);
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {
@@ -178,7 +177,6 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-      hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems
@@ -189,7 +187,7 @@ describe("searchSettings", () => {
       .map((item) => item.id);
 
     expect(blockedInAllScope).toEqual([]);
-    expect(settingsNavGroups(true, true).flatMap((group) => group.paths)).not.toContain(
+    expect(settingsNavGroups(true).flatMap((group) => group.paths)).not.toContain(
       "/settings/worktrees",
     );
     expect(searchSettings("workspace").map((item) => item.id)).not.toContain("new-threads");

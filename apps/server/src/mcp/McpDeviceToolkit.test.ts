@@ -1,32 +1,37 @@
-import * as DeviceService from "@dotfiles/device/DeviceService";
-import { agentDeviceQuickStart } from "@dotfiles/device/handlers";
 import { describe, expect, it } from "@effect/vitest";
+
 import {
-  DeviceHostUnavailableError,
-  DeviceId,
-  DeviceOperationError,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+
+import {
+  DeviceHostUnavailableError,
+  DeviceId,
+  DeviceOperationError,
+} from "@t3tools/contracts/device";
+
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { McpSchema, McpServer } from "effect/ai";
-
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import * as DeviceClient from "../device/DeviceClient.ts";
-import * as DeviceEnvironment from "../device/DeviceEnvironment.ts";
+import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import { agentDeviceQuickStart } from "@dotfiles/device/handlers";
+import * as DeviceClient from "../device/DeviceClient.ts";
+import * as DeviceEnvironment from "../device/DeviceEnvironment.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const projectId = ProjectId.make("project:device-test");

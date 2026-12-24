@@ -1,4 +1,5 @@
-import { TrimmedNonEmptyString, type PullRequestViewerPermissions } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestViewerPermissions } from "@t3tools/contracts/pullRequest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ProcessRunner } from "@t3tools/shared/processRunner";
 import {

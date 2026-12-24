@@ -3,7 +3,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { makePromptWorkflows } from "./promptWorkflows.ts";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as BitbucketServerPullRequests from "./vcs/BitbucketServerPullRequests.ts";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";

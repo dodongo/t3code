@@ -3,10 +3,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
-  type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+  type AttachmentCreateUploadUrlInput,
+} from "@t3tools/contracts/assets";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -168,6 +168,7 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
 
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
+const largeUploadSamples = new Map<string, { readers: number; claimed: number }>();
 
 /**
  * Holds disk room for a large upload until the scope closes, or gives false when there is none.
@@ -178,18 +179,32 @@ const largeUploadClaimedBytes = new Map<string, number>();
 const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
   const claimBytes = sizeBytes * 2;
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
+
   return Effect.acquireRelease(
     Effect.gen(function* () {
       const readFreeDiskBytes = yield* FreeDiskBytes;
       const claimedAtSample = claimedBytes();
-      const freeBytes = yield* readFreeDiskBytes(directory);
-      // An upload that ended during the sample may not show in it, so its claim still counts.
-      const claimed = Math.max(claimedAtSample, claimedBytes());
-      if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
-        return false;
-      }
-      largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
-      return true;
+      const sample = largeUploadSamples.get(directory) ?? { readers: 0, claimed: 0 };
+      const cumulativeAtSample = sample.claimed;
+      sample.readers++;
+      largeUploadSamples.set(directory, sample);
+      return yield* Effect.gen(function* () {
+        const freeBytes = yield* readFreeDiskBytes(directory);
+        // An upload active at or reserved during the sample may not show in it, so its claim counts.
+        const claimed = claimedAtSample + (sample.claimed - cumulativeAtSample);
+        if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
+          return false;
+        }
+        largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
+        sample.claimed += claimBytes;
+        return true;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (--sample.readers === 0) largeUploadSamples.delete(directory);
+          }),
+        ),
+      );
     }),
     (reserved) =>
       Effect.sync(() => {

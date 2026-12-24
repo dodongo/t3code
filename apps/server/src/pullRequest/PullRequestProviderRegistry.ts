@@ -1,7 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { PullRequestHooks } from "../fork/ForkHooks.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";

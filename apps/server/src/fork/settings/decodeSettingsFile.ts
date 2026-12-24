@@ -1,10 +1,10 @@
 import {
   keepUnknownOverrideKeys,
-  ProjectId,
   ProjectSettingsOverrides,
   ResponseStreamingMode,
   ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

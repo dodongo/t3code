@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -6,11 +7,13 @@ import {
   resolveCommandPath,
   resolveSpawnCommand,
 } from "@t3tools/shared/shell";
+
 import {
   type VendorCliInstallDriver,
   vendorCliBinary,
   vendorCliInstallCommand,
 } from "@t3tools/shared/vendorCliInstall";
+
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

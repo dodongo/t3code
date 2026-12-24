@@ -2,18 +2,22 @@ import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
 import {
   OrchestratorMcpFailure,
-  type OrchestrationV2Run,
-  resolveProjectProviderInstanceEnabled,
-  type DelegationSettings,
-  type ModelSelection,
-  type OrchestrationV2ThreadProjection,
   type OrchestratorMcpDelegateTaskInput,
-  type ThreadId,
-  type ProjectId,
-  type RuntimeMode,
-  type ServerProvider,
+} from "@t3tools/contracts/orchestratorMcp";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings as Settings,
-} from "@t3tools/contracts";
+  type DelegationSettings,
+} from "@t3tools/contracts/settings";
+
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { modelSelectionsEqual } from "@t3tools/shared/model";

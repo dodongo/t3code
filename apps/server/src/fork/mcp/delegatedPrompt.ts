@@ -1,12 +1,11 @@
+import type { DelegationSettings } from "@t3tools/contracts/settings";
 import {
-  type DelegationSettings,
   idleCompactionOf,
-  type MessageId,
   type OrchestrationV2ConversationMessage as Message,
-  type ThreadId,
   type OrchestrationV2TurnItem,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";

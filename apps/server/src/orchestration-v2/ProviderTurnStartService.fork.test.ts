@@ -6,23 +6,24 @@ import {
   CheckpointScopeId,
   ContextHandoffId,
   ContextTransferId,
-  GitCommandError,
   MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import {
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -221,6 +222,7 @@ function startWithMissingWorktree(
                   childThreadId,
                   providerThreadId,
                 })),
+              omittedCompletedRuns: false,
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -1135,6 +1137,7 @@ function makeLocalCommandHarness(input: {
           childThreadId,
           providerThreadId,
         })),
+      omittedCompletedRuns: false,
       hasConversation: projection.messages.some(
         (m) =>
           m.role === "user" &&

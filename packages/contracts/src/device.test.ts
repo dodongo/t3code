@@ -1,10 +1,12 @@
-import { DEFAULT_DEVICE_SETTINGS } from "@dotfiles/device/DeviceEnvironment";
 import { describe, expect, it } from "@effect/vitest";
-import { Schema } from "effect";
 
+import * as Schema from "effect/Schema";
 import { DeviceServiceState, EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
+
+import { secretSettingsFields, DEFAULT_SERVER_SETTINGS } from "./settings.ts";
+import { DEFAULT_DEVICE_SETTINGS } from "@dotfiles/device/DeviceEnvironment";
 import { SecretProviderId } from "./secretReference.ts";
-import { DEFAULT_SERVER_SETTINGS, secretSettingsFields } from "./settings.ts";
+
 import {
   acceptsSecretReference,
   secretReferencesInSettings,

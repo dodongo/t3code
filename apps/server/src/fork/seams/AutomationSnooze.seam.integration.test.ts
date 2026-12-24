@@ -3,14 +3,14 @@ import {
   CommandId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import {
@@ -29,7 +29,7 @@ it.live(
   "snoozes a visited automation thread, tracks its first deadline and preserves manual choices",
   () =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient;
+      const sql = yield* SqlClient.SqlClient;
       let tick: Effect.Effect<void> = Effect.die("scheduler not registered");
       const { start: register, schedulesChanged } = yield* makeAutomationSnooze.pipe(
         Effect.provideService(
@@ -71,7 +71,7 @@ it.live(
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const adapter = makeCapturingCodexAdapter(turns, { response: "Done", modelSelection });
       const runtime = layerWithRegistry({ name: "automation-snooze" }, layerSingle(adapter), {
-        databaseLayer: Layer.succeed(SqlClient, sql),
+        databaseLayer: Layer.succeed(SqlClient.SqlClient, sql),
       }).pipe(
         Layer.provide(
           Layer.succeed(ForkHooks, { ...hooks, automationSnooze: { start, schedulesChanged } }),

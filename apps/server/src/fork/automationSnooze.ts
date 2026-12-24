@@ -1,9 +1,10 @@
-import { CommandId, type OrchestrationV2Command, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { OrchestratorV2Error, OrchestratorV2Shape } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore.ts";
@@ -17,7 +18,7 @@ type Binding = { thread_id: ThreadId; project_id: string; due: string; blocked: 
 
 export const makeAutomationSnooze = Effect.gen(function* () {
   const scheduler = yield* Scheduler;
-  const sql = yield* SqlClient;
+  const sql = yield* SqlClient.SqlClient;
   const schedules = DueHint.make();
   const start = Effect.fnUntraced(function* (
     events: OrchestratorV2Shape["streamDomainEvents"],

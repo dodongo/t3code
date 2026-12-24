@@ -1,10 +1,5 @@
-import {
-  CommandId,
-  type DelegationSettings,
-  type NodeId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type NodeId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DelegationSettings } from "@t3tools/contracts/settings";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

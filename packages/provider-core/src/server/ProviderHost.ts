@@ -1,20 +1,17 @@
-import type {
-  BackgroundScope,
-  ChatAttachment,
-  ServerSettings,
-  ServerSettingsError,
-  ThreadId,
-} from "@t3tools/contracts";
-import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import type { BackgroundScope } from "@t3tools/contracts/background";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
+
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
-import type * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import type * as PlatformError from "effect/PlatformError";
 
 export interface ProviderHostPaths {
   readonly cwd: string;

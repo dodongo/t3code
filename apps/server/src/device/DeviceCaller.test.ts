@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { DeviceToolkit } from "@dotfiles/device/tools";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import {
   DeviceScreenshotTool,

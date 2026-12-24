@@ -7,16 +7,16 @@
     "mcp-tool-use:trim-capture": "node mcp-tool-use/trim-capture.ts",
     "mcp-tool-use:regrade": "node mcp-tool-use/regrade.ts",
     "mcp-tool-use:compare": "node mcp-tool-use/compare-arms.ts",
+    "thread-search": "node thread-search/run.ts",
     "thread-titles": "node --env-file-if-exists=../.env thread-titles/run.ts",
     "pr-content": "node --env-file-if-exists=../.env pr-content/run.ts",
     "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
-    "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
-    "test": "vp test run --config ../vite.config.ts --dir ."
+    "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts"
   },
   "dependencies": {
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#e8a29c86961214009917b535d44ccb8b125797e1",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#9c4f34e7697c6c374c5acaac4006d8f02268cec3",
     "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",

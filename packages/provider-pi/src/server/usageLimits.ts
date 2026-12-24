@@ -1,4 +1,4 @@
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { providerProbeEnvironment } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,6 @@
 import { usesClaudeAgentStack } from "../../provider/Drivers/ClaudeSkills.ts";
-import type { ClaudeSettings, ProviderRuntimeModeLimitReason } from "@t3tools/contracts";
+import type { ProviderRuntimeModeLimitReason } from "@t3tools/contracts/server";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-agent-sdk";
 import * as Effect from "effect/Effect";
@@ -7,10 +8,8 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  ClaudeAgentSdkQueryRunnerError,
-  readClaudeLaunchArgSettings,
-} from "./ClaudeAdapterSupport.ts";
+import { readClaudeLaunchArgSettings } from "../../provider/Drivers/ClaudeSkills.ts";
+import { ClaudeAgentSdkQueryRunnerError } from "./ClaudeAdapterSupport.ts";
 
 export function claudeSettingsSources(customHome: boolean, usesStack: boolean) {
   const sources: Array<"user" | "project" | "local"> = customHome ? [] : ["user"];

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { invoke } from "../../mcp/toolkits/preview/handlers.ts";
 import {

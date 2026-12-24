@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { advertisedJsonSchema } from "@t3tools/shared/advertisedJsonSchema";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 
 it("advertises the active theme and auto-sized frame as optional HTML tool inputs", () => {

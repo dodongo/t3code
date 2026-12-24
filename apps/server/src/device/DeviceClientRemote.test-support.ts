@@ -2,7 +2,8 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { deviceConfigurationFromSettings } from "@dotfiles/device/DeviceEnvironment";
 import * as DeviceService from "@dotfiles/device/DeviceService";
 import * as DeviceSchema from "@dotfiles/device/schemas";
-import { DEFAULT_SERVER_SETTINGS, ServerSettingsError, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,7 +13,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
-import { SocketServer } from "effect/socket/SocketServer";
+import * as SocketServer from "effect/socket/SocketServer";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -24,8 +25,10 @@ import {
   DeviceCloseTool,
 } from "@dotfiles/device/tools";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServer } from "effect/http";
-import { RpcSerialization, RpcServer } from "effect/rpc";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
 import type { DeviceSettingsPush } from "@dotfiles/device/DeviceServer";
 import { deviceServerBuild } from "./deviceServerBuild.ts";
 import { ServerConfig } from "../config.ts";
@@ -265,7 +268,7 @@ export const fixture = Effect.fn("DeviceClientRemoteTest.fixture")(function* (
         Layer.provide(RpcServer.layerProtocolSocketServer),
         Layer.provide(RpcSerialization.layerJson),
         Layer.provide(
-          Layer.succeed(SocketServer, {
+          Layer.succeed(SocketServer.SocketServer, {
             address: NetAddress.unixPathAddress("/rpc"),
             run: Effect.fn("SocketServer.run")(
               <R, E, A>(handle: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>

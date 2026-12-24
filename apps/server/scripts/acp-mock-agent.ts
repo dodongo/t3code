@@ -14,8 +14,6 @@ import * as AcpError from "effect-acp/errors";
 import * as AcpSchema from "effect-acp/schema";
 import type * as AcpCompat from "effect-acp/compat";
 
-import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
-
 const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
@@ -938,7 +936,7 @@ const program = Effect.gen(function* () {
           errorMessage: `Resource not found: ${requestedSessionId}`,
         });
       }
-      beginAcpMockPrompt(cancelledSessions, requestedSessionId);
+      cancelledSessions.delete(requestedSessionId);
       const promptCancelled = yield* Deferred.make<void>();
       promptCancels.set(requestedSessionId, promptCancelled);
       const endOnCancel = Deferred.await(promptCancelled).pipe(

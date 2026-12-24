@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { decodePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 import type { PromptSuggestionRequest } from "@t3tools/provider-core/server/ProviderAdapter";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";

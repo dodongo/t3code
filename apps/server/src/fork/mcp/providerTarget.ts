@@ -1,15 +1,13 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import {
-  type ModelSelection,
-  type OrchestrationV2ThreadProjection,
   OrchestratorMcpFailure,
   type OrchestratorMcpTarget,
-  ProviderDriverKind,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  type RuntimeMode,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import { refuseAgentModePick } from "../../mcp/delegatedTaskModes.ts";

@@ -1,10 +1,10 @@
+import type { GitCommandError } from "@t3tools/contracts/git";
 import type {
-  GitCommandError,
   ReviewDiffFileContentsInput,
   ReviewDiffFileStat,
   ReviewDiffPreviewInput,
   ReviewDiffPreviewSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

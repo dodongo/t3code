@@ -1,4 +1,5 @@
-import type { OrchestrationV2AppThread, ProviderInstanceId } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapter } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";

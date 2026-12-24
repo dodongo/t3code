@@ -1,16 +1,18 @@
 import type {
   CommandId,
   MessageId,
-  OrchestrationV2Run,
-  OrchestratorMcpFailure,
   RunId,
-  ProviderInstanceId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
-  ScheduledTaskId,
-  SourceControlProviderKind,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { PullRequestProviderApi } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { compactCommandError, normalizeSystemNotice } from "./compactCommand.ts";
 import type { codexHistoryRejection } from "./codexHistoryRejection.ts";

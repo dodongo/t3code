@@ -11,7 +11,8 @@ import * as RcRef from "effect/RcRef";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
 class ChromePreviewError extends Schema.TaggedError<ChromePreviewError>()("ChromePreviewError", {

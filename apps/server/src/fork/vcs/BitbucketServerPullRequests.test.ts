@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId, PullRequestDetail, PullRequestListResult } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestDetail, PullRequestListResult } from "@t3tools/contracts/pullRequest";
 import { definition } from "@t3tools/source-control-bitbucket/shared/definition";
 import {
   ProcessRunner,
@@ -13,7 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makePullRequestServiceHarness } from "../../../testkit/PullRequestServiceHarness.ts";
 import * as Registry from "../../pullRequest/PullRequestProviderRegistry.ts";
 import * as Drivers from "../../sourceControl/builtInDrivers.ts";

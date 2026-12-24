@@ -1,4 +1,5 @@
-import { isMainThread, type OrchestrationV2AppThread, type ThreadId } from "@t3tools/contracts";
+import { isMainThread, type OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -6,7 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import type { ForkHooks } from "../ForkHooks.ts";

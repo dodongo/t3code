@@ -1,4 +1,5 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
+
 import {
   createContext,
   use,
@@ -10,7 +11,6 @@ import {
 } from "react";
 
 import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
-
 import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
@@ -76,7 +76,6 @@ function ThreadNowLine({
     <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
       <div className="mx-auto w-full max-w-(--chat-content-max-width)">
         <div
-          role={announce ? "alert" : undefined}
           className={cn(lineClassName, "items-baseline", open && item.details && "pb-0.5")}
           data-thread-now-line="true"
         >
@@ -87,6 +86,8 @@ function ThreadNowLine({
             {item.icon}
           </span>
           <Summary
+            dir="auto"
+            role={announce && !item.discloseOnClick ? "alert" : undefined}
             ref={(node) => {
               textRef.current = node;
             }}
@@ -113,6 +114,11 @@ function ThreadNowLine({
               </>
             ) : null}
           </Summary>
+          {announce && item.discloseOnClick ? (
+            <span role="alert" dir="auto" className="sr-only">
+              {item.title} {item.description}
+            </span>
+          ) : null}
           {item.actions ? (
             <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
           ) : null}

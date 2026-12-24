@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import { checkAgentWorkspace } from "./check.ts";
 
 const workspace = checkAgentWorkspace({ request: "default" }).pipe(Effect.orDie);

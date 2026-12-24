@@ -2,7 +2,8 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Effect from "effect/Effect";
-import type { CodexSettings, ThreadId } from "@t3tools/contracts";
+import type { CodexSettings } from "@t3tools/contracts/settings";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
 import {
@@ -12,10 +13,7 @@ import {
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Schema from "effect/Schema";
-import type {
-  V2HooksListResponse,
-  V2TurnStartParams__AdditionalContextEntry,
-} from "effect-codex-app-server/schema";
+import type { V2HooksListResponse, V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 
 const terra = "gpt-6.1-terra";
 const catalogWindows = Schema.fromJsonString(
@@ -352,7 +350,7 @@ export const makeCodexStack = Path.Path.pipe(
       configCwd: options.settings.homePath,
       turn: (
         cwd: string | null,
-        context: Readonly<Record<string, V2TurnStartParams__AdditionalContextEntry>> | undefined,
+        context: Readonly<Record<string, V2AdditionalContextEntry>> | undefined,
       ) => ({
         environments: [] as const,
         additionalContext: {

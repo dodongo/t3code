@@ -1,6 +1,6 @@
 import * as Settings from "../../serverSettings.ts";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

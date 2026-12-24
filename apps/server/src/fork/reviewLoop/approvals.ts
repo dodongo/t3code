@@ -1,5 +1,7 @@
-import { OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
-import { Tool, Toolkit } from "effect/ai";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ServerProviderUsageLimits } from "@t3tools/contracts";
+import { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { piCodexLimits } from "./piCodexLimits.ts";

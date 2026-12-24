@@ -1,6 +1,23 @@
+import * as contracts from "./stableExports.test-support.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
-import * as contracts from "../../index.ts";
+import { ResolvedKeybindingsConfig } from "../../keybindings.ts";
+import { SecretRequestAnswerInput, SecretRequestError } from "../../secretRequest.ts";
+
+import { WS_METHODS, WsRpcGroup } from "../../rpc.ts";
+
+import {
+  OrchestrationV2ArchivedShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2OlderSettledThreadsPage,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2Command,
+} from "../../orchestrationV2.ts";
+
+import { ServerConfigStreamEvent, ServerConfig } from "../../server.ts";
+
+import { EnvironmentId } from "../../baseSchemas.ts";
+
 import * as relay from "../../relay.ts";
 import * as settings from "../../settings.ts";
 import * as pinnedBaseSchemas from "./pinned/baseSchemas.ts";
@@ -12,13 +29,13 @@ import pinned from "./pinned/wire.json" with { type: "json" };
 import { optInCompactCodecRoots, wireShape, type WireNode } from "./wire-shape.test-support.ts";
 
 const encodeFullSettings = Schema.encodeSync(Schema.toCodecJson(settings.ServerSettings));
-const encodeKeybindings = Schema.encodeSync(contracts.ResolvedKeybindingsConfig);
+const encodeKeybindings = Schema.encodeSync(ResolvedKeybindingsConfig);
 const decodePinnedKeybindings = Schema.decodeUnknownSync(
   pinnedKeybindings.ResolvedKeybindingsConfig,
 );
 const encodePinnedAnswer = Schema.encodeSync(pinnedSecrets.SecretRequestAnswerInput);
-const decodeAnswer = Schema.decodeSync(contracts.SecretRequestAnswerInput);
-const encodeSecretError = Schema.encodeSync(contracts.SecretRequestError);
+const decodeAnswer = Schema.decodeSync(SecretRequestAnswerInput);
+const encodeSecretError = Schema.encodeSync(SecretRequestError);
 const decodePinnedSecretError = Schema.decodeUnknownSync(pinnedSecrets.SecretRequestError);
 
 const forwardCompatibleKeybindingCommands = [
@@ -164,10 +181,10 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
     expect(Schema.isSchema(schema), name).toBe(true);
     if (Schema.isSchema(schema)) schemas[name] = schema;
   }
-  const current = wireShape(contracts.WS_METHODS, contracts.WsRpcGroup.requests, schemas);
+  const current = wireShape(WS_METHODS, WsRpcGroup.requests, schemas);
   const compactCurrent = wireShape(
-    contracts.WS_METHODS,
-    contracts.WsRpcGroup.requests,
+    WS_METHODS,
+    WsRpcGroup.requests,
     schemas,
     optInCompactCodecRoots,
   );
@@ -293,25 +310,25 @@ const shellSnapshot = { schemaVersion: 1, snapshotSequence: 2, projects: [], thr
 it.each([
   {
     name: "archived shell snapshot",
-    schema: contracts.OrchestrationV2ArchivedShellSnapshot,
+    schema: OrchestrationV2ArchivedShellSnapshot,
     plain: shellSnapshot,
     compact: { schemaVersion: 1, snapshotSequence: 2, compactShell: true },
   },
   {
     name: "thread family",
-    schema: contracts.OrchestrationV2ThreadFamily,
+    schema: OrchestrationV2ThreadFamily,
     plain: { snapshotSequence: 2, threads: [] },
     compact: { snapshotSequence: 2, compactShell: true },
   },
   {
     name: "older settled threads page",
-    schema: contracts.OrchestrationV2OlderSettledThreadsPage,
+    schema: OrchestrationV2OlderSettledThreadsPage,
     plain: { snapshotSequence: 2, threads: [], counts: [] },
     compact: { snapshotSequence: 2, compactShell: true },
   },
   {
     name: "shell stream snapshot",
-    schema: contracts.OrchestrationV2ShellStreamItem,
+    schema: OrchestrationV2ShellStreamItem,
     plain: { kind: "snapshot", snapshot: { ...shellSnapshot, archivedThreads: [] } },
     compact: {
       kind: "snapshot",
@@ -354,12 +371,10 @@ it.each([true, false])(
     const encodeUpdate = Schema.encodeUnknownSync(
       Schema.toCodecJson(settings.ServerSettingsUpdateResult),
     );
-    const encodeEvent = Schema.encodeUnknownSync(
-      Schema.toCodecJson(contracts.ServerConfigStreamEvent),
-    );
-    const config = contracts.ServerConfig.make({
+    const encodeEvent = Schema.encodeUnknownSync(Schema.toCodecJson(ServerConfigStreamEvent));
+    const config = ServerConfig.make({
       environment: {
-        environmentId: contracts.EnvironmentId.make("env"),
+        environmentId: EnvironmentId.make("env"),
         label: "Env",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "1.0.0",
@@ -387,7 +402,7 @@ it.each([true, false])(
       settings: full,
     });
 
-    const encodeConfig = Schema.encodeSync(Schema.toCodecJson(contracts.ServerConfig));
+    const encodeConfig = Schema.encodeSync(Schema.toCodecJson(ServerConfig));
     expect(encodeConfig(config)).toMatchObject({ settings: expected });
     expect(encodeEvent({ version: 1, type: "snapshot", config })).toMatchObject({
       config: { settings: expected },
@@ -403,7 +418,7 @@ it.each([true, false])(
 );
 
 it("accepts the retired mobile toggle without dropping the rest of the patch", () => {
-  const request = contracts.WsRpcGroup.requests.get(contracts.WS_METHODS.serverUpdateSettings);
+  const request = WsRpcGroup.requests.get(WS_METHODS.serverUpdateSettings);
   if (!request) throw new Error("Missing server.updateSettings");
   const decode = Schema.decodeUnknownSync(Schema.toCodecJson(request.payloadSchema));
   for (const linkedEnvironmentsEnabled of [true, false]) {
@@ -472,7 +487,7 @@ it("lets stable mobile drop unknown keybinding commands without rejecting config
 });
 
 it("accepts stable text continuations alongside resume requests", () => {
-  const decode = Schema.decodeUnknownSync(contracts.OrchestrationV2Command);
+  const decode = Schema.decodeUnknownSync(OrchestrationV2Command);
   const update = { type: "thread.metadata.update", commandId: "command", threadId: "thread" };
   expect(decode(update)).toEqual(update);
   for (const continuation of [
@@ -496,6 +511,6 @@ it("accepts a stable mobile secret request answer", () => {
 });
 
 it("decodes a file storage failure with the stable mobile secret answer codec", () => {
-  const encoded = encodeSecretError(new contracts.SecretRequestError({ reason: "store_failed" }));
+  const encoded = encodeSecretError(new SecretRequestError({ reason: "store_failed" }));
   expect(decodePinnedSecretError(encoded).reason).toBe("store_failed");
 });

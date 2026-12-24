@@ -1,4 +1,4 @@
-import type { ServerSettingsError } from "@t3tools/contracts";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

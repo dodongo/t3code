@@ -1,22 +1,24 @@
 import {
   DelegationSettings,
-  isMainThread,
-  OrchestratorMcpFailure,
-  OrchestratorMcpThreadSendInput,
   resolveProjectProviderInstanceEnabled,
-  type CommandId,
-  type NodeId,
-  type OrchestratorMcpDelegateTaskResult,
-  type EnvironmentId,
+  type ServerSettings as Settings,
+} from "@t3tools/contracts/settings";
+import {
+  isMainThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadSendInput,
+  type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDelegateTaskInput,
-  type RuntimeMode,
-  type ServerProvider,
-  type ServerSettings as Settings,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+
+import type { CommandId, NodeId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

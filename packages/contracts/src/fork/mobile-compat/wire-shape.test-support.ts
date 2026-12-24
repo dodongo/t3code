@@ -1,6 +1,7 @@
 import type * as SchemaAST from "effect/SchemaAST";
-import { Schema } from "effect";
-import { RpcSchema, type Rpc } from "effect/rpc";
+import * as Schema from "effect/Schema";
+import * as RpcSchema from "effect/rpc/RpcSchema";
+import type * as Rpc from "effect/rpc/Rpc";
 
 export const optInCompactCodecRoots = new Set([
   "index.OrchestrationV2ArchivedShellSnapshot",

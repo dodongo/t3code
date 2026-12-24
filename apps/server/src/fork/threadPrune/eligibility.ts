@@ -1,4 +1,4 @@
-import { OrchestrationV2RunStatus } from "@t3tools/contracts";
+import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import { isTerminalRunStatus } from "../../orchestration-v2/runStatus.ts";
 
 export const liveRunStatuses = () =>

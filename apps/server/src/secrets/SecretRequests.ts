@@ -1,15 +1,18 @@
 import {
   CommandId,
   SecretRef,
-  SecretRequestError,
-  type OrchestrationV2TurnItem,
   type ProjectId,
-  type SecretReference,
-  type SecretRequestAnswerInput,
   type ThreadId,
-} from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+} from "@t3tools/contracts/baseSchemas";
 
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import {
+  SecretRequestError,
+  type SecretRequestAnswerInput,
+} from "@t3tools/contracts/secretRequest";
+
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Mac from "effect/crypto/Mac";
@@ -18,7 +21,6 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
-
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { makeSecretRequestDelivery } from "../fork/live.ts";
@@ -72,14 +74,15 @@ export class SecretRequests extends Context.Service<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
     >;
-    /** Writes a secret the user pasted in chat to an owner-only file and returns its path. */
-    readonly savePasted: (input: {
-      readonly threadId: ThreadId;
-      /** The provider session's namespace, so two sessions' keys never share a file. */
-      readonly requestNamespace: string;
-      readonly requestKey: string;
-      readonly value: string;
-    }) => Effect.Effect<string, SecretRequestError>;
+    /** Writes a secret the user pasted in chat, or one read through `reference`, to an owner-only file and returns its path. */
+    readonly savePasted: (
+      input: {
+        readonly threadId: ThreadId;
+        /** The provider session's namespace, so two sessions' keys never share a file. */
+        readonly requestNamespace: string;
+        readonly requestKey: string;
+      } & ({ readonly value: string } | { readonly reference: SecretReference }),
+    ) => Effect.Effect<string, SecretRequestError>;
   } & SecretRequestExtensions
 >()("t3/secrets/SecretRequests") {}
 
@@ -158,8 +161,7 @@ const make = Effect.gen(function* () {
     if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
-    // Create before recording so racing answers cannot overwrite values or show saved before storage.
-    // Existing values on pending cards finish earlier saves whose recording failed.
+    // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
     yield* delivery.validateDelivery(item.delivery, input.answer.type === "decline");
     const values =
       input.answer.type === "decline"
@@ -168,14 +170,25 @@ const make = Effect.gen(function* () {
           ? [[undefined, yield* readReference(input.answer.reference)] as const]
           : (answerValues(item, input.answer) ??
             (yield* new SecretRequestError({ reason: "fields_mismatch" })));
-    if (values !== undefined) {
+    const removeField = (field: FieldName) =>
+      refFor(input.threadId, item.id, field).pipe(Effect.map(delivery.remove));
+    if (values === undefined) {
+      yield* Effect.forEach(fieldNames(item), removeField);
+    } else {
       const savedAt = yield* Clock.currentTimeMillis;
-      yield* Effect.forEach(values, ([field, value]) =>
-        Effect.gen(function* () {
-          const ref = yield* refFor(input.threadId, item.id, field);
-          delivery.save(ref, item.delivery, records.thread.projectId, value, savedAt);
-        }),
-      ).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+      const answeredFields = new Set(values.map(([field]) => field));
+      yield* Effect.gen(function* () {
+        yield* Effect.forEach(values, ([field, value]) =>
+          Effect.gen(function* () {
+            const ref = yield* refFor(input.threadId, item.id, field);
+            delivery.save(ref, item.delivery, records.thread.projectId, value, savedAt);
+          }),
+        );
+        yield* Effect.forEach(
+          fieldNames(item).filter((field) => !answeredFields.has(field)),
+          removeField,
+        );
+      }).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
     }
     const secretStatus = values === undefined ? "declined" : "saved";
     yield* threadManagement
@@ -262,7 +275,15 @@ const make = Effect.gen(function* () {
     savedRef,
     consume: delivery.consume,
     saveToFile,
-    savePasted: delivery.savePasted,
+    savePasted: Effect.fn("SecretRequests.savePasted")(function* (input) {
+      const value = "reference" in input ? yield* readReference(input.reference) : input.value;
+      return yield* delivery.savePasted({
+        threadId: input.threadId,
+        requestNamespace: input.requestNamespace,
+        requestKey: input.requestKey,
+        value,
+      });
+    }),
     takeBrowserValue: delivery.takeBrowserValue,
     discard: delivery.discard,
     openShowPipe: delivery.openShowPipe,

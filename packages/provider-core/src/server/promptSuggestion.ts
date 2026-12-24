@@ -1,14 +1,47 @@
-import { isMainThread } from "@t3tools/contracts";
+import { isCompactionCommandMessage, isMainThread } from "@t3tools/contracts/orchestrationV2";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import type * as Scope from "effect/Scope";
+import type { ProviderAdapterTurnInput, PromptSuggestionRequest } from "./ProviderAdapter.ts";
+
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 
-import type { PromptSuggestionRequest, ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 import { toJsonSchemaObject } from "./textGenerationUtils.ts";
+
+// A delivered steer has its own sender and attachments, with no inline history from the opening prompt.
+export function promptSuggestionSource(
+  turn: ProviderAdapterTurnInput,
+  steer: ProviderAdapterTurnInput["message"] | undefined,
+) {
+  if (steer === undefined) return turn;
+  const { appThread, threadId, runId } = turn;
+  return { appThread, threadId, runId, message: steer };
+}
+
+export function canSuggestPrompt(turn: {
+  readonly appThread: ProviderAdapterTurnInput["appThread"];
+  readonly message: Omit<ProviderAdapterTurnInput["message"], "messageId">;
+  readonly resume?: boolean;
+  readonly restartContinuationOfRunId?: ProviderAdapterTurnInput["restartContinuationOfRunId"];
+}): boolean {
+  const { message } = turn;
+  return (
+    !turn.resume &&
+    turn.restartContinuationOfRunId === undefined &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    message.scheduledTaskId === undefined &&
+    isMainThread(turn.appThread) &&
+    !isCompactionCommandMessage({
+      role: "user",
+      text: message.text,
+      attachments: message.attachments,
+    })
+  );
+}
 
 const Prediction = Schema.Struct({ suggestion: Schema.NullOr(Schema.String) });
 const decodePrediction = Schema.decodeOption(Schema.fromJsonString(Prediction));
@@ -144,13 +177,14 @@ export function offerablePromptSuggestion(
 
 /**
  * Runs at most one prediction per thread in `scope`. A newer turn's prediction interrupts the
- * one it supersedes, so a slow older result never replaces the newer suggestion.
+ * one it supersedes. Pass null to cancel it when the new turn needs no prediction.
  */
 export const makeLatestPromptSampler = (scope: Scope.Scope, failureLog: string) => {
   const running = new Map<string, Fiber.Fiber<void>>();
-  return Effect.fnUntraced(function* <E>(threadId: string, sample: Effect.Effect<void, E>) {
+  return Effect.fnUntraced(function* <E>(threadId: string, sample: Effect.Effect<void, E> | null) {
     const previous = running.get(threadId);
     if (previous !== undefined) yield* Fiber.interrupt(previous).pipe(Effect.forkDetach);
+    if (sample === null) return;
     const fiber: Fiber.Fiber<void> = yield* sample.pipe(
       // Provider errors can carry response text, so only the tag is logged.
       Effect.catchCause((cause) => Effect.logDebug(failureLog, { error: causeErrorTag(cause) })),

@@ -10,8 +10,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, assert } from "@effect/vitest";
 
@@ -26,8 +26,8 @@ import {
   jsonRpcRequest,
   jsonRpcResponse,
 } from "./_internal/shared.ts";
-import { makeInMemoryStdio } from "./_internal/stdio.ts";
 
+import { makeInMemoryStdio } from "./_internal/stdio.ts";
 import antigravityInitialize from "../test/fixtures/antigravity-initialize.json" with { type: "json" };
 
 const InitializeRequest = jsonRpcRequest("initialize", AcpSchema.InitializeRequest);

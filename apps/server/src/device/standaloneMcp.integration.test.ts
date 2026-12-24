@@ -1,13 +1,11 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
   DeviceConfiguration,
   deviceConfigurationFromSettings,
+  DeviceEnvironment,
 } from "@dotfiles/device/DeviceEnvironment";
 import * as Queue from "effect/Queue";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -26,18 +24,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServer,
-  HttpServerResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { createGuardedHttpServer } from "../httpResponseErrorGuard.ts";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../config.ts";
 import { deviceAccessOff } from "./deviceAccess.ts";
@@ -47,7 +43,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
-import { DeviceEnvironment } from "@dotfiles/device/DeviceEnvironment";
+
 import * as DeviceService from "@dotfiles/device/DeviceService";
 import type { DeviceHost, DeviceHostAgentReady } from "@dotfiles/device/DeviceHost";
 import * as Scope from "effect/Scope";
@@ -1133,7 +1129,6 @@ it.layer(
         const easToken = "eas-secret-fixture";
         const settings = {
           ...enabledConfiguration,
-          simlockDeviceHostsEnabled: true,
           easDeviceHosts: [
             {
               kind: "eas" as const,

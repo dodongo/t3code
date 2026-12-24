@@ -8,14 +8,13 @@ import {
   TurnItemId,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   ThreadId,
-} from "@t3tools/contracts";
-import { McpSchema } from "effect/ai";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -190,7 +189,7 @@ it.effect(
       now = DateTime.add(now, { days: 100 });
       yield* create("recent");
       yield* fork("protected", "recent-child");
-      const sql = yield* SqlClient;
+      const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, thread_mode, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count) VALUES ('test-task', 'Test', '', 0, '{}', 'project:prune', 'scheduled', 'continue', '{}', '{}', 'full-access', 'default', 'user', 'web', '2026-01-01', '2026-01-01', 'never', 0)`;
       const cutoff = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 90 }));
       const initial = yield* callPrune(false);

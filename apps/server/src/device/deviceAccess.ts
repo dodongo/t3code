@@ -1,4 +1,4 @@
-import { DeviceToolUnavailableError } from "@t3tools/contracts";
+import { DeviceToolUnavailableError } from "@t3tools/contracts/device";
 
 export const deviceAccessOff = () =>
   new DeviceToolUnavailableError({

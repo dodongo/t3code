@@ -1,28 +1,40 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { assert, describe, expect, it } from "@effect/vitest";
-import * as Context from "effect/Context";
+import { describe, expect, it, assert } from "@effect/vitest";
+
+import {
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+  EventId,
+  MessageId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
+
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2Run,
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadSettlementService from "./ThreadSettlementService.ts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+
+import * as Context from "effect/Context";
 import {
   DEFAULT_SERVER_SETTINGS,
-  GitManagerError,
-  ProjectId,
-  EventId,
-  ProviderInstanceId,
-  MessageId,
-  RuntimeRequestId,
-  RunId,
-  type OrchestrationV2Run,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadShell,
-  type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { GitManagerError } from "@t3tools/contracts/git";
+
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -39,8 +51,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { TestClock } from "effect/testing";
-
+import * as TestClock from "effect/testing/TestClock";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -49,8 +60,6 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -651,9 +660,10 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
         ),
     },
     orchestrator: {
-      streamDomainEvents: Stream.fromPubSub(domainEvents).pipe(
-        Stream.tap((event) => Queue.offer(observedEvents, event.id)),
-      ),
+      streamReactorEvents: () =>
+        Stream.fromPubSub(domainEvents).pipe(
+          Stream.tap((event) => Queue.offer(observedEvents, event.id)),
+        ),
       dispatch,
     },
     terminals: {

@@ -1,5 +1,5 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { UsageBudgetStatus } from "@t3tools/contracts";
+import { UsageBudgetStatus } from "@t3tools/contracts/usageBudget";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

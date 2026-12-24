@@ -1,10 +1,9 @@
+import type { MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 
 type TurnItemUpdate = Omit<

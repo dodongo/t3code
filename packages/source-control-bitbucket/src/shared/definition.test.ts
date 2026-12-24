@@ -2,6 +2,7 @@ import {
   makeSourceControlDefinitionRegistry,
   recognizeRemoteWith,
 } from "@t3tools/source-control-core/shared/definition";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { definition } from "./definition.ts";
@@ -84,6 +85,28 @@ it("matches personal Server projects to HTTPS clones without uppercasing user sl
       link,
     ),
   ).toBe(true);
+});
+
+describe("Bitbucket commit URLs", () => {
+  const sha = "a".repeat(40);
+  const parseCommit = (url: string) => definition.parseCommitUrl(new URL(url));
+
+  it("reads pull request commit URLs and rejects ranges or non-Bitbucket hosts", () => {
+    expect(
+      parseCommit(`https://bitbucket.org/Workspace/Repo/pull-requests/5/commits/${sha}`),
+    ).toEqual({
+      host: "bitbucket.org",
+      repository: "workspace/repo",
+      sha,
+    });
+    for (const url of [
+      `https://bitbucket.org/workspace/repo/pull-requests/5/commits/${sha}..${sha}`,
+      `https://bitbucket.org/workspace/repo/pull-requests/5/commits`,
+      `https://example.test/workspace/repo/pull-requests/5/commits/${sha}`,
+    ]) {
+      expect(parseCommit(url), url).toBeNull();
+    }
+  });
 });
 
 describe("Bitbucket remotes", () => {

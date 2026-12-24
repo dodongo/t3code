@@ -1,5 +1,7 @@
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
-import { SkillName, type ClaudeSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { SkillName, type ClaudeSettings } from "@t3tools/contracts/settings";
+
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

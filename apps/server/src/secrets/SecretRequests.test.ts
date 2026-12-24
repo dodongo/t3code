@@ -1,14 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as FileSystem from "effect/FileSystem";
-import * as SecretPipe from "./secretPipe.ts";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
-import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
+import * as SecretPipe from "./secretPipe.ts";
 import {
   fakeVault,
   projectId,
@@ -87,6 +89,37 @@ it.effect(
         }),
       { resolver: layer },
     );
+  },
+);
+
+it.effect(
+  "a pasted secret can be read through a reference, and a locked provider writes nothing",
+  () => {
+    const { state, layer } = fakeVault();
+    state.unlocked = false;
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const input = {
+              threadId,
+              requestNamespace: "composer",
+              requestKey: "key-1",
+              reference: { provider: vault, reference: "fake://github/token" },
+            };
+            const locked = yield* service.savePasted(input).pipe(Effect.flip);
+            assert.equal(locked.reason, "reference_unreadable");
+            assert.isFalse(yield* fs.exists(`${directory}/files`));
+
+            state.unlocked = true;
+            const file = yield* service.savePasted(input);
+            assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
+          }),
+        { directory, resolver: layer },
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
   },
 );
 

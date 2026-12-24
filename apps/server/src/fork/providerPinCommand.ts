@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   makeProviderMaintenanceCapabilities,
   PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,

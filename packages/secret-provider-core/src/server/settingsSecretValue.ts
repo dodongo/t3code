@@ -1,10 +1,8 @@
-import {
-  isSecretReference,
-  secretReferencesInSettings,
-  SettingsSecretUnresolvedError,
-  type SettingsSecretValue,
-  withSettingsSecrets,
-} from "@t3tools/contracts";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { secretReferencesInSettings } from "@t3tools/contracts/settingsSecretValue";
+import { SettingsSecretUnresolvedError } from "@t3tools/contracts/settingsSecretValue";
+import { withSettingsSecrets } from "@t3tools/contracts/settingsSecretValue";
+import { type SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import type * as SecretResolver from "./SecretResolver.ts";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";

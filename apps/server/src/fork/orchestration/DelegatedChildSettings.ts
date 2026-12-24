@@ -2,7 +2,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Command,
   OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 export function delegatedChildSettings(
   parent: OrchestrationV2AppThread,

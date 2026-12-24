@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import { StrictMode, type CSSProperties } from "react";
 import { page, userEvent } from "vite-plus/test/browser";

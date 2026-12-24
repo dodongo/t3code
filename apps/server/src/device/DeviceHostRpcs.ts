@@ -22,7 +22,7 @@ import {
   SshDeviceHostConfig,
 } from "@dotfiles/device/schemas";
 import { DeviceConfiguration } from "@dotfiles/device/DeviceEnvironment";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DeviceCloseTool,
   DeviceListTool,
@@ -31,7 +31,8 @@ import {
 } from "@dotfiles/device/tools";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Rpc, RpcGroup } from "effect/rpc";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { DeviceClient } from "./DeviceClient.ts";
 

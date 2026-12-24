@@ -1,23 +1,25 @@
 import {
   CommandId,
   MessageId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2GetTurnItemInput,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2TurnItem,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type TurnItemId,
   type ProviderThreadId,
   type ProviderSessionId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2GetTurnItemInput,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { derive, type IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import {
   collectAssistantCitations,
@@ -44,7 +46,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { eventStreamResponse } from "../../eventStreamResponse.ts";
-import { HttpServerResponse, type HttpServerRequest } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type { McpInvocationScope, McpThreadCaller } from "../../mcp/McpInvocationContext.ts";
 import type { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";

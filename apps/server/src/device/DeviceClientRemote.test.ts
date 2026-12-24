@@ -1,7 +1,8 @@
 import * as Path from "effect/Path";
 import { expect, it } from "@effect/vitest";
 import { deviceConfigurationFromSettings } from "@dotfiles/device/DeviceEnvironment";
-import { DEFAULT_SERVER_SETTINGS, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -12,7 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { DeviceClient, layerRemote } from "./DeviceClient.ts";

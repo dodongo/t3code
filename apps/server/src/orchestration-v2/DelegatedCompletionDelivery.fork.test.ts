@@ -1,4 +1,4 @@
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { makeCodemodeTasks } from "../fork/mcp/codemodeTasks.ts";
 import { makeStopBackgroundTask } from "../fork/orchestration/stopBackgroundTask.ts";
@@ -11,21 +11,20 @@ import {
   CommandId,
   EventId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2Run,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  DelegationProfileName,
   RunAttemptId,
   ProviderTurnId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DelegationProfileName } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -1069,8 +1068,15 @@ it.effect.each([
     });
     yield* orchestrator.recoverDelegatedTasks;
     const notifications = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-    let firstWake = yield* notifications.take;
-    while (firstWake.threadId !== parentThreadId) firstWake = yield* notifications.take;
+    const takeWake = notifications.take.pipe(
+      Effect.map(({ request, release, settle }) => {
+        release();
+        settle();
+        return request;
+      }),
+    );
+    let firstWake = yield* takeWake;
+    while (firstWake.threadId !== parentThreadId) firstWake = yield* takeWake;
     yield* orchestrator.dispatch({
       type: "delegated_task.completion-delivery.acknowledge",
       commandId: CommandId.make(`command:ack:${child.taskId}`),
@@ -1699,12 +1705,12 @@ it.effect.each([
     assert.equal(settled?.status, "completed");
     assert.equal(settled?.result, expectedReport);
     const final = yield* orchestrator.getThreadProjection(parentThreadId);
-    let wake = yield* notifications.take;
+    let wake = yield* takeWake;
     while (
       wake.threadId !== parentThreadId ||
       wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
     )
-      wake = yield* notifications.take;
+      wake = yield* takeWake;
     assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
     assert.deepEqual(
       final.runs.find((run) => run.id === parentRunId)?.delegatedCompletion?.delivery?.taskIds,
@@ -1778,8 +1784,15 @@ it.effect.each([
     });
     yield* orchestrator.recoverDelegatedTasks;
     const notifications = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-    let firstWake = yield* notifications.take;
-    while (firstWake.threadId !== parentThreadId) firstWake = yield* notifications.take;
+    const takeWake = notifications.take.pipe(
+      Effect.map(({ request, release, settle }) => {
+        release();
+        settle();
+        return request;
+      }),
+    );
+    let firstWake = yield* takeWake;
+    while (firstWake.threadId !== parentThreadId) firstWake = yield* takeWake;
     yield* orchestrator.dispatch({
       type: "delegated_task.completion-delivery.acknowledge",
       commandId: CommandId.make(`command:ack:${child.taskId}`),
@@ -1972,12 +1985,12 @@ it.effect.each([
       assert.include(completedA?.result ?? "", "A-DONE");
       assert.equal(completedA?.completionDelivery?.state, "claimed");
       assert.isNull(afterA.subagents.find((task) => task.id === taskB)?.result);
-      let wake = yield* notifications.take;
+      let wake = yield* takeWake;
       while (
         wake.threadId !== parentThreadId ||
         wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
       )
-        wake = yield* notifications.take;
+        wake = yield* takeWake;
       assert.notEqual(
         wake.delegatedCompletion?.messageId,
         firstWake.delegatedCompletion?.messageId,
@@ -2014,13 +2027,13 @@ it.effect.each([
       const completedB = afterB.subagents.find((task) => task.id === taskB);
       assert.equal(completedB?.result, "B-DONE");
       assert.equal(completedB?.completionDelivery?.state, "claimed");
-      let wakeB = yield* notifications.take;
+      let wakeB = yield* takeWake;
       while (
         wakeB.threadId !== parentThreadId ||
         wakeB.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId ||
         wakeB.delegatedCompletion?.messageId === wake.delegatedCompletion?.messageId
       )
-        wakeB = yield* notifications.take;
+        wakeB = yield* takeWake;
       assert.notEqual(wakeB.delegatedCompletion?.messageId, wake.delegatedCompletion?.messageId);
       assert.equal(wakeB.delegatedCompletion?.parentRunId, parentRunId);
       return;
@@ -2102,12 +2115,12 @@ it.effect.each([
       final.subagents.find((task) => task.id === taskA),
       old,
     );
-    let wake = yield* notifications.take;
+    let wake = yield* takeWake;
     while (
       wake.threadId !== parentThreadId ||
       wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
     )
-      wake = yield* notifications.take;
+      wake = yield* takeWake;
     assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
     assert.deepEqual(
       final.runs.find((run) => run.id === parentRunId)?.delegatedCompletion?.delivery?.taskIds,

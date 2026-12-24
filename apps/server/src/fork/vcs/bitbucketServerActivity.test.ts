@@ -1,4 +1,4 @@
-import { PullRequestActivity } from "@t3tools/contracts";
+import { PullRequestActivity } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 

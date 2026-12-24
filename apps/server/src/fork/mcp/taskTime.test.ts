@@ -6,18 +6,20 @@ import {
   MessageId,
   ProjectId,
   NodeId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
@@ -258,7 +260,7 @@ it.effect("t3_task_time uses the latest human message on a main thread", () =>
         },
       });
     }
-    const sql = yield* SqlClient;
+    const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE orchestration_v2_projection_messages
       SET payload_json = json_remove(payload_json, '$.createdBy')
       WHERE message_id = 'message:4'`;

@@ -1,6 +1,6 @@
-import { PreviewAutomationScriptInput } from "@t3tools/contracts";
+import { PreviewAutomationScriptInput } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import type { invoke } from "../../mcp/toolkits/preview/handlers.ts";
 import type {
