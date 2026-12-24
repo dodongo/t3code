@@ -1690,7 +1690,9 @@ describe("sidebar thread group collapse", () => {
             )!,
           );
           await expect.element(page.getByRole("menuitem", { name: settleLabel })).toBeVisible();
-          await expect.element(page.getByRole("menuitem", { name: "Unpin group" })).toBeVisible();
+          const unpin = page.getByRole("menuitem", { name: "Unpin group" });
+          if (shelf === "pinned") await expect.element(unpin).toBeVisible();
+          else await expect.element(unpin).not.toBeInTheDocument();
           await userEvent.keyboard("{Escape}");
         };
         await groupMenu("pinned", "Settle group");

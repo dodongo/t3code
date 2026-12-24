@@ -3345,7 +3345,7 @@ const make = Effect.gen(function* () {
             tab,
             resolveNavigationUrl(navigateInput),
             navigateInput.readiness ?? "load",
-            request.timeoutMs,
+            Math.min(navigateInput.timeoutMs ?? request.timeoutMs, request.timeoutMs),
             request.agentSessionId!,
             deadlineMs - request.timeoutMs,
           ),

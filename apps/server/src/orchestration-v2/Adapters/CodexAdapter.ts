@@ -14,6 +14,8 @@ import {
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
+  canSuggestPrompt,
+  promptSuggestionSource,
   decodePromptSuggestion,
   offerablePromptSuggestion,
   PROMPT_SUGGESTION_INSTRUCTION,
@@ -61,7 +63,6 @@ import {
   OrchestrationV2ProviderGoal,
   parseGoalCommand,
   isDelegatedAppThread,
-  isMainThread,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -3420,7 +3421,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeThreadId: string,
             nativeTurnId: string,
           ) {
-            if (!isMainThread(context.input.appThread) || !(yield* promptSuggestionsEnabled)) {
+            const source = promptSuggestionSource(context.input, context.lastRecordedSteer);
+            if (!canSuggestPrompt(source) || !(yield* promptSuggestionsEnabled)) {
               return;
             }
             const response = yield* client.raw.request("thread/sample", {
@@ -3453,7 +3455,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (yield* decodeCodexThreadSampleResponse(response)).text,
             );
             if (!text) return;
-            const suggestion = offerablePromptSuggestion(context.input, text);
+            const suggestion = offerablePromptSuggestion(source, text);
             if (suggestion === null) return;
             yield* emitProviderEvent({
               type: "prompt_suggestion.updated",
@@ -8761,6 +8763,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 !input.reportedAgentItemIds?.has(id) &&
                 latestReply !== undefined &&
                 id !== latestReply &&
+                id !== input.context.commentaryDraft?.id &&
                 !input.context.asyncMessageIds.has(id);
               yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardAbandonedReply);
               yield* reasoningDeltas.flushTurn(input.nativeTurnId);

@@ -2584,7 +2584,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               Effect.andThen(controller.completeTurn({ threadId, turnId, status: scenario.end })),
             ),
           onRequest: (method, params, ctrl, fallback) => {
-            if (method === "thread/sample") return Effect.succeed({ text: "Run tests" });
+            if (method === "thread/sample")
+              return Effect.succeed({ text: JSON.stringify({ suggestion: "Run tests" }) });
             if (method !== "turn/steer") return fallback();
             const { threadId, expectedTurnId } = params as {
               readonly threadId: string;

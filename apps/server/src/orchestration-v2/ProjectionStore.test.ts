@@ -4436,7 +4436,7 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
     assert.isUndefined(wake.historyGapCursor);
 
     // A turn an agent's message started is not the turn of the user prompt below it.
-    yield* turn(RunId.make("run:notification-gap:agent"), 5, 600, 3_000, "agent");
+    yield* turn(RunId.make("run:notification-gap:agent"), 6, 600, 3_000, "agent");
     const promptReads: Array<readonly [string, ReadonlyArray<unknown>]> = [];
     const sent = buildBoundedThreadProjection(
       yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }).pipe(

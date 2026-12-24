@@ -5423,103 +5423,107 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }),
   );
 
-  it.effect("moves a thread and its schedule and starts the next run in the destination", () =>
-    Effect.gen(function* () {
-      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
-      const newProjectId = ProjectId.make("move-thread-destination");
-      yield* projects.create({
-        commandId: CommandId.make("move-thread-project"),
-        projectId: newProjectId,
-        title: "Destination",
-        workspaceRoot: destination,
-      });
-      const { folder, createThread } = yield* setup("workspace-move");
-      const threadId = yield* createThread("main", folder);
-      const { task } = yield* tasks.upsert({
-        id: ScheduledTaskId.make("move-thread-bound"),
-        title: "Bound",
-        prompt: "Check in",
-        enabled: true,
-        schedule: { type: "interval", everyMs: 60_000 },
-        projectId: SCRATCH_PROJECT_ID,
-        threadId,
-        workspaceStrategy: { type: "root" },
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const target = { type: "project", projectId: newProjectId } as const;
-      const sideId = ThreadId.make("workspace-move-side");
-      yield* orchestrator.dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("workspace-move-side"),
-        sourceThreadId: threadId,
-        targetThreadId: sideId,
-        sourcePoint: { type: "latest_stable" },
-        sideChat: true,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const refused = yield* workspace
-        .moveWorkspace({ threadId: sideId, target })
-        .pipe(Effect.flip);
-      assert.match(refused.message, /Side chats cannot change projects/);
-      const direct = yield* orchestrator
-        .dispatch({
-          type: "thread.workspace.move",
-          commandId: CommandId.make("workspace-move-side-direct"),
-          threadId: sideId,
+  it.effect(
+    "clears a failed launch on move without moving a side chat or interrupting a same-folder retry",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const destination = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-thread-move-",
+        });
+        const newProjectId = ProjectId.make("move-launch-destination");
+        yield* projects.create({
+          commandId: CommandId.make("move-launch-project"),
           projectId: newProjectId,
-          worktreePath: null,
-          expectedProjectId: SCRATCH_PROJECT_ID,
-          expectedWorktreePath: folder,
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
-      assert.equal(direct.cause, refused.message);
-      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-      const release = yield* tracker.holdWorkspace(threadId);
-      const blocked = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
-      assert.match(blocked.message, /Finish or stop/);
-      assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
-      yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
-      yield* release;
-      const moved = yield* workspace.moveWorkspace({ threadId, target });
-      assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
-      assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
-      const shell = yield* shellOf(threadId);
-      assert.equal(shell?.id, threadId);
-      assert.equal(shell?.projectId, newProjectId);
-      assert.isNull(shell?.worktreePath);
-      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
-      assert.equal(saved?.threadId, threadId);
-      assert.equal(saved?.projectId, newProjectId);
+          title: "Destination",
+          workspaceRoot: destination,
+        });
+        const { folder, createThread } = yield* setup("launch-move");
+        const threadId = yield* createThread("main", folder);
+        const { task } = yield* tasks.upsert({
+          id: ScheduledTaskId.make("move-launch-bound"),
+          title: "Bound",
+          prompt: "Check in",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: SCRATCH_PROJECT_ID,
+          threadId,
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const target = { type: "project", projectId: newProjectId } as const;
+        const sideId = ThreadId.make("workspace-move-side");
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("workspace-move-side"),
+          sourceThreadId: threadId,
+          targetThreadId: sideId,
+          sourcePoint: { type: "latest_stable" },
+          sideChat: true,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const refused = yield* workspace
+          .moveWorkspace({ threadId: sideId, target })
+          .pipe(Effect.flip);
+        assert.match(refused.message, /Side chats cannot change projects/);
+        const direct = yield* orchestrator
+          .dispatch({
+            type: "thread.workspace.move",
+            commandId: CommandId.make("workspace-move-side-direct"),
+            threadId: sideId,
+            projectId: newProjectId,
+            worktreePath: null,
+            expectedProjectId: SCRATCH_PROJECT_ID,
+            expectedWorktreePath: folder,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
+        assert.equal(direct.cause, refused.message);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const release = yield* tracker.holdWorkspace(threadId);
+        const blocked = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+        assert.match(blocked.message, /still has work running/);
+        assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+        yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
+        yield* release;
+        const moved = yield* workspace.moveWorkspace({ threadId, target });
+        assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
+        assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
+        const shell = yield* shellOf(threadId);
+        assert.equal(shell?.id, threadId);
+        assert.equal(shell?.projectId, newProjectId);
+        assert.isNull(shell?.worktreePath);
+        const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+        assert.equal(saved?.threadId, threadId);
+        assert.equal(saved?.projectId, newProjectId);
 
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("move-thread-send"),
-        threadId,
-        messageId: MessageId.make("move-thread-send"),
-        text: "Continue in the destination.",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("move-launch-send"),
+          threadId,
+          messageId: MessageId.make("move-launch-send"),
+          text: "Continue in the destination.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
 
-      const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
-      assert.match(error.message, /Finish or stop/);
-    }).pipe(Effect.scoped),
+        assert.deepEqual(yield* workspace.moveWorkspace({ threadId, target }), moved);
+        assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).runs, projection.runs);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("stops provider-only background work before moving an idle thread", () =>
