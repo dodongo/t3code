@@ -4890,7 +4890,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             });
             assert.deepStrictEqual(
               nestedPreview.sources[0]!.files?.map((file) => file.path),
-              ["sub/sub.txt"],
+              [`${sub}/sub.txt`],
             );
 
             const driver = yield* makeGitVcsDriverCore();

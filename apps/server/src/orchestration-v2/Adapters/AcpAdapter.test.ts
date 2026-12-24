@@ -1033,7 +1033,10 @@ describe("AcpAdapter", () => {
         const firstDef = yield* runTurn("/src/app.ts crashes on startup.");
         assert.equal(firstDef.textBlockCount, 2);
         assert.include(firstDef.prompt, "ACP fallback:");
-        assert.include(firstDef.prompt, "<user_request>\nFirst default request.\n</user_request>");
+        assert.include(
+          firstDef.prompt,
+          "<user_request>\n/src/app.ts crashes on startup.\n</user_request>",
+        );
         assert.notInclude(firstDef.prompt, "T3 Code interaction mode:");
         assert.notInclude(firstDef.prompt, "## T3 Code browser");
         assert.notInclude(firstDef.prompt, "T3 Code orchestration");
