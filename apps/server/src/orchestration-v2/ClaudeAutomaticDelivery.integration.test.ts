@@ -40,6 +40,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const sessionId = "automatic-delivery-session";
@@ -433,7 +434,12 @@ it.effect.each(deliveries)(
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-automatic-delivery" },
             ProviderAdapterRegistry.layerSingle(adapter),
-            { databaseLayer: freshDatabase, runEffectWorker: false },
+            {
+              databaseLayer: freshDatabase,
+              runEffectWorker: false,
+              workspace: cwd,
+              vcsProcessLayer: layerNoRepositoryGit,
+            },
           ),
         ),
       );
@@ -714,7 +720,12 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-cancelled-continuation" },
           registry,
-          { databaseLayer: freshDatabase, runEffectWorker: false },
+          {
+            databaseLayer: freshDatabase,
+            runEffectWorker: false,
+            workspace: cwd,
+            vcsProcessLayer: layerNoRepositoryGit,
+          },
         ),
       ),
     );
@@ -1076,7 +1087,12 @@ it.effect.each([
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-unread-steer" },
           ProviderAdapterRegistry.layerSingle(adapter),
-          { databaseLayer: freshDatabase, runEffectWorker: false },
+          {
+            databaseLayer: freshDatabase,
+            runEffectWorker: false,
+            workspace: cwd,
+            vcsProcessLayer: layerNoRepositoryGit,
+          },
         ).pipe(Layer.provide(hooks)),
       ),
     );
@@ -1332,7 +1348,12 @@ const exitWhileIdle = (options: {
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-idle-exit-awaited-task" },
             registry,
-            { databaseLayer: freshDatabase, runEffectWorker: false },
+            {
+              databaseLayer: freshDatabase,
+              runEffectWorker: false,
+              workspace: cwd,
+              vcsProcessLayer: layerNoRepositoryGit,
+            },
           ),
         ),
       );

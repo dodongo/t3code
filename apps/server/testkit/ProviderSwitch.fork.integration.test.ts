@@ -36,6 +36,7 @@ import { PreviewAgentActivity } from "../src/preview/PreviewAgentActivity.ts";
 import { ForkHooks } from "../src/fork/ForkHooks.ts";
 import { codexHistoryRejection } from "../src/fork/codexHistoryRejection.ts";
 import { freshDatabase } from "./FreshDatabase.ts";
+import { layerNoRepositoryGit } from "./NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -672,7 +673,7 @@ const unverifiedReplacementHarness = <A, E, R>(
               },
             },
             ProviderAdapterRegistry.layerFromAdapters(adapters),
-            { databaseLayer: freshDatabase, workspace: cwd },
+            { databaseLayer: freshDatabase, workspace: cwd, vcsProcessLayer: layerNoRepositoryGit },
           ),
         ),
       );

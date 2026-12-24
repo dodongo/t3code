@@ -38,6 +38,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -133,12 +134,15 @@ const makeAdapter = (
 };
 
 const makeLayer = (
+  cwd: string,
   adapter: ProviderAdapter.ProviderAdapter["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
 ) => {
   const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
     name: "task-cancel-usage-limit",
     databaseLayer: freshDatabase,
+    workspace: cwd,
+    vcsProcessLayer: layerNoRepositoryGit,
     adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
     providerRegistry: ProviderRegistryMock.layer(),
   });
@@ -202,7 +206,7 @@ it.effect.each([
       const turns: Array<StartedTurn> = [];
       const adapter = makeAdapter(cwd, turns, () => limitInFlight);
       const sweeps = new Map<string, Effect.Effect<void>>();
-      const layerTest = makeLayer(adapter, sweeps);
+      const layerTest = makeLayer(cwd, adapter, sweeps);
 
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -421,6 +425,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
     // Set once the child runs: the provider confirms Stop by ending its turn.
     let onInterrupt: Effect.Effect<void> = Effect.void;
     const layerTest = makeLayer(
+      cwd,
       makeAdapter(cwd, turns, () => onInterrupt),
       new Map(),
     );
@@ -560,6 +565,7 @@ const withListedDelegate = <A, E>(
     const cwd = yield* ProviderReplayHarness.emptyWorkspace;
     const turns: Array<StartedTurn> = [];
     const layerTest = makeLayer(
+      cwd,
       makeAdapter(cwd, turns, () => Effect.void),
       new Map(),
     );
@@ -1049,7 +1055,12 @@ it.effect.each([
             adapter,
             { ...adapter, instanceId: alternateInstanceId },
           ]),
-          { databaseLayer: freshDatabase, runEffectWorker: false },
+          {
+            databaseLayer: freshDatabase,
+            runEffectWorker: false,
+            workspace: process.cwd(),
+            vcsProcessLayer: layerNoRepositoryGit,
+          },
         ).pipe(
           Layer.provide(
             Layer.effect(

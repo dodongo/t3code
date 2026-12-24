@@ -33,6 +33,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { freshDatabase } from "../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
@@ -226,6 +227,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       databaseLayer: freshDatabase,
       runEffectWorker: false,
       workspace: cwd,
+      vcsProcessLayer: layerNoRepositoryGit,
       settings: { promptSuggestionsEnabled: samplePrompt !== undefined },
     },
   );
@@ -774,7 +776,12 @@ it.effect.each(
         ProviderReplayHarness.layerWithRegistry(
           { name: `steering-completion-${timing}` },
           ProviderAdapterRegistry.layerSingle(adapter),
-          { databaseLayer: freshDatabase, runEffectWorker: false, workspace: cwd },
+          {
+            databaseLayer: freshDatabase,
+            runEffectWorker: false,
+            workspace: cwd,
+            vcsProcessLayer: layerNoRepositoryGit,
+          },
         ).pipe(Layer.provide(hooks)),
       ),
     );

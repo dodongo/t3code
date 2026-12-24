@@ -184,6 +184,8 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly managedPolicy?: Parameters<typeof ManagedPolicy.layerTest>[0];
   readonly runEffectWorker?: boolean;
+  readonly workspace?: string;
+  readonly vcsProcessLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["vcsProcessLayer"];
   readonly recoverOnStartup?: boolean;
   readonly databaseLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["databaseLayer"];
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
@@ -208,6 +210,10 @@ export const makeMcpTestBaseLayer = (options?: {
       ...(options?.recoverOnStartup === true
         ? { recoverOnStartup: true }
         : { runEffectWorker: options?.runEffectWorker ?? false }),
+      ...(options?.workspace !== undefined ? { workspace: options.workspace } : {}),
+      ...(options?.vcsProcessLayer !== undefined
+        ? { vcsProcessLayer: options.vcsProcessLayer }
+        : {}),
       ...(options?.managedPolicy !== undefined ? { managedPolicy: options.managedPolicy } : {}),
       ...(options?.settings !== undefined ? { settings: options.settings } : {}),
       continuationRequests: Layer.succeed(

@@ -49,11 +49,11 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -1081,19 +1081,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         settings: initialSettings,
         runEffectWorker: false,
         workspace: parentCwd,
-        vcsProcessLayer: Layer.mock(VcsProcess.VcsProcess)({
-          run: ({ command, args, cwd }) =>
-            command === "git" &&
-            args.join(" ") === "rev-parse --is-inside-work-tree --show-toplevel --git-common-dir"
-              ? Effect.succeed({
-                  exitCode: ChildProcessSpawner.ExitCode(128),
-                  stdout: "",
-                  stderr: "fatal: not a git repository\n",
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                })
-              : Effect.die(`Unexpected checkpoint command in ${cwd}: ${command} ${args.join(" ")}`),
-        }),
+        vcsProcessLayer: layerNoRepositoryGit,
       },
     );
     const settingsFileProblem = yield* Ref.make<

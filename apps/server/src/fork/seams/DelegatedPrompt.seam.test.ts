@@ -57,6 +57,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
+import { layerNoRepositoryGit } from "../../../testkit/NoRepositoryGit.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -209,7 +210,12 @@ describe("orchestrator MCP toolkit", () => {
       const orchestration = ProviderReplayHarness.layerWithRegistry(
         { name: "mcp-delegation-profile", runtimePolicyOverride: { cwd } },
         registry,
-        { databaseLayer: freshDatabase, runEffectWorker: false, workspace: cwd },
+        {
+          databaseLayer: freshDatabase,
+          runEffectWorker: false,
+          workspace: cwd,
+          vcsProcessLayer: layerNoRepositoryGit,
+        },
       );
       const settingsLayer = ServerSettings.layerTest({
         providerInstances: {
