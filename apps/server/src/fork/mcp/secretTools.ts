@@ -159,6 +159,7 @@ export const makeSecretTools = Effect.fnUntraced(function* (
           while (true) {
             const projection = yield* threadManagement
               .getThreadRecords(threadId, ["runs", "turnItems"], {
+                runIds: [runId],
                 turnItemTypes: ["secret_request"],
                 messageRoles: [],
               })
@@ -337,7 +338,11 @@ export const makeSecretTools = Effect.fnUntraced(function* (
       const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
       const showMs = input.showMs ?? DEFAULT_SHOW_SECRET_MS;
       const runIsLive = threadManagement
-        .getThreadRecords(threadId, ["runs"], { turnItemTypes: [], messageRoles: [] })
+        .getThreadRecords(threadId, ["runs"], {
+          runIds: [runId],
+          turnItemTypes: [],
+          messageRoles: [],
+        })
         .pipe(
           Effect.map((records) => {
             const current = records.runs.find((candidate) => candidate.id === runId);
