@@ -456,22 +456,19 @@ it.effect("a server stop before a one-time run is dispatched still sends it afte
     );
 
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* Layer.build(
-          makeScheduledTaskServiceLayer({
-            sql,
-            decorateLaunch: (real) => ({
-              ...real,
-              launch: (input) =>
-                Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
-                  Effect.as(makeStubLaunchResult(ThreadId.make("thread:once-stopped"), input)),
-                ),
-            }),
+    yield* runFirstSchedulerTick.pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: (input) =>
+              Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                Effect.as(makeStubLaunchResult(ThreadId.make("thread:once-stopped"), input)),
+              ),
           }),
-        );
-        yield* TestClock.adjust("6 seconds");
-      }),
+        }),
+      ),
     );
     assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

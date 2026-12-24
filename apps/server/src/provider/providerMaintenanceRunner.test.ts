@@ -688,7 +688,11 @@ describe("providerMaintenanceRunner", () => {
           maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
         }),
       });
-      const runner = yield* makeTestRunner(registry);
+      const runner = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
+          Effect.succeed({ ...lifecycleFor(provider), latestVersion: "1.0.0" }),
+      });
       // A sweep keeps nothing in memory, so each one stands for a newly started server's first.
       const firstSweepAfterStart = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),

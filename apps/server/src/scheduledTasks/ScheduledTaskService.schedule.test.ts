@@ -474,13 +474,8 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     const pollAt = (time: DateTime.Zoned) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(DateTime.toEpochMillis(time));
-        return yield* withServer(
-          Effect.gen(function* () {
-            const service = yield* ScheduledTaskService.ScheduledTaskService;
-            yield* TestClock.adjust("6 seconds");
-            return (yield* service.list()).tasks[0]?.nextRunAt;
-          }),
-        );
+        const [task] = yield* withServer(runFirstSchedulerTick);
+        return task?.nextRunAt;
       });
     expect(yield* pollAt(at(8, 0, 6))).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
     expect(yield* Ref.get(launches)).toBe(3);
