@@ -71,6 +71,11 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
   expect(compactPinned.release).toEqual(pinned.release);
   expect(Object.keys(compactPinned.roots).sort()).toEqual([...optInCompactCodecRoots].sort());
   expect(current.methods).toMatchObject(pinned.methods);
+  // No released mobile app sends the removed text continuation.
+  const removedTextContinuationPaths = new Set([
+    "orchestrationV2.OrchestrationV2Command[22].continuation",
+    "orchestration.dispatchCommand request[22].continuation",
+  ]);
   const differences = new Set<string>();
   const activePairs = new Set<string>();
   const nodeAt = (nodes: readonly WireNode[], id: number): WireNode => {
@@ -102,7 +107,11 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
           differences.add(`${path}.${field}: newly required`);
         }
       }
-      const oldChildren = before.children ?? [];
+      const oldChildren = (before.children ?? []).filter(
+        (id) =>
+          !removedTextContinuationPaths.has(path) ||
+          !Object.hasOwn(nodeAt(oldNodes, id).fields ?? {}, "text"),
+      );
       const newChildren = (after.children ?? []).filter((id) => {
         if (before.kind !== "Union") return true;
         const child = nodeAt(newNodes, id);
@@ -144,11 +153,7 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
     if (next === undefined) differences.add(`${name}: removed`);
     else compare(root, next, name, true);
   }
-  // No released mobile app sends the removed text continuation.
-  expect([...differences]).toEqual([
-    "orchestrationV2.OrchestrationV2Command[22].continuation: Union member count 3 → 2",
-    "orchestration.dispatchCommand request[22].continuation: Union member count 3 → 2",
-  ]);
+  expect([...differences]).toEqual([]);
 });
 
 const shellSnapshot = { schemaVersion: 1, snapshotSequence: 2, projects: [], threads: [] };

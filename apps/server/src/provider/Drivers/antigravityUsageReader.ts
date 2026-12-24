@@ -962,7 +962,6 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   sinceMs: number,
   cache: AntigravityUsageCache,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const rootsKey = roots.join("\0");
   if (cache.resolved?.rootsKey === rootsKey) {
@@ -972,7 +971,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
       existingDirs: cache.resolved.existingDirs,
     };
   }
-  // Build a provisional view from disk-loaded databases without listing or opening them.
+  // Build a provisional view from disk-loaded databases without touching the filesystem.
   const pending: Array<{
     root: string;
     path: string;
@@ -981,16 +980,15 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   const existingDirs = new Set<string>();
   const visited = new Set<string>();
   for (const root of roots) {
-    const canonicalRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
     // Match readAntigravityUsage's depth-first entry-name walk order so equal-quality dedupe
     // tie-breaks assign the exact same owner model and session as a fresh disk scan.
     const withinRoot: Array<{ readonly canonical: string; readonly segments: readonly string[] }> =
       [];
     for (const canonical of cache.databases.keys()) {
-      if (visited.has(canonical) || !isWithin(pathService, canonical, canonicalRoot)) continue;
+      if (visited.has(canonical) || !isWithin(pathService, canonical, root)) continue;
       withinRoot.push({
         canonical,
-        segments: pathService.relative(canonicalRoot, canonical).split(pathService.sep),
+        segments: pathService.relative(root, canonical).split(pathService.sep),
       });
     }
     withinRoot.sort((a, b) => compareSegments(a.segments, b.segments));
@@ -1131,10 +1129,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
   });
 
-  const canonicalRoots = new Map<string, string>();
   for (const root of roots) {
     const canonicalRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    canonicalRoots.set(root, canonicalRoot);
     yield* walk(root, root, canonicalRoot);
   }
 
@@ -1150,9 +1146,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       if (visited.has(canonical)) continue;
       // Like a deleted Claude or Codex transcript, a deleted database keeps counting
       // until none of its usage is inside the retention window.
-      const root = roots.find((candidate) =>
-        isWithin(pathService, canonical, canonicalRoots.get(candidate) ?? candidate),
-      );
+      const root = roots.find((candidate) => isWithin(pathService, canonical, candidate));
       if (
         root !== undefined &&
         entry.data?.candidates.some(({ record }) => record.timestampMs >= retentionCutoffMs)
