@@ -13,7 +13,7 @@ import * as Sqlite from "../src/persistence/Sqlite.ts";
 const databaseRoot = Config.String("FORK_TEST_DB_ROOT").pipe(Config.withDefault(undefined));
 let migrated: Uint8Array | undefined;
 
-/** Opens a private copy of an empty, fully migrated database, without disk syncs, for each layer build. Test files run by fork-tests share one migration. */
+/** Opens a private copy of an empty, fully migrated database, without disk syncs, for each layer build. Test files run by fork-tests reuse the first published migration. */
 export const freshDatabase = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
