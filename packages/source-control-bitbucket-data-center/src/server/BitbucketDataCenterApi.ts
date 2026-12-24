@@ -1,7 +1,7 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { SourceControlProviderInfo } from "@t3tools/contracts/sourceControl";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
