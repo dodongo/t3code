@@ -117,7 +117,6 @@ const setup = ({ failures = 0, pausePublication = 0, instance = "codex-stack" } 
       lastRunOrdinal: 1,
       handoffIds: [],
       forkedFrom: null,
-      nativeMetadata: null,
       createdAt: now,
       updatedAt: now,
     };

@@ -2191,6 +2191,9 @@ const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
 const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+/** Re-encodes a stored provider thread so fields its writer omitted carry their decoded defaults. */
+export const normalizeProviderThreadPayload = (payloadJson: string) =>
+  decodeProviderThreadPayload(payloadJson).pipe(Effect.flatMap(encodeProviderThreadPayload));
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );

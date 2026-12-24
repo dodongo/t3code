@@ -1193,7 +1193,15 @@ const layerBase: Layer.Layer<
           FROM orchestration_v2_projection_provider_threads
           WHERE provider_thread_id = ${input.expected.id}
           LIMIT 1
-        `,
+        `.pipe(
+          Effect.flatMap(
+            Effect.forEach(({ payload_json }) =>
+              ProjectionStore.normalizeProviderThreadPayload(payload_json).pipe(
+                Effect.map((normalized) => ({ payload_json: normalized })),
+              ),
+            ),
+          ),
+        ),
         expectedJson,
         input.events,
       );

@@ -148,6 +148,33 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
+it.effect("guards a provider thread saved without its optional fields by its content", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("guarded-thread");
+    const saved = makeProviderThread(threadId, ProviderThreadId.make("guarded-provider"), now);
+    assert.notProperty(saved, "nativeMetadata");
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("guarded-created", makeThread(threadId, now)),
+        providerThreadUpdatedEvent("guarded-saved", saved),
+      ],
+    });
+    const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    const expected = providerThreads[0];
+    if (!expected) return yield* Effect.die("missing provider thread");
+    const write = (id: string) =>
+      sink.writeIfProviderThreadUnchanged({
+        expected,
+        events: [providerThreadUpdatedEvent(id, { ...expected, status: "closed" })],
+      });
+    assert.isTrue((yield* write("guarded-first")).committed);
+    assert.isFalse((yield* write("guarded-stale")).committed);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
