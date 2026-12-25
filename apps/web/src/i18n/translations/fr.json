@@ -9135,7 +9135,7 @@
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
-  "770555c758a61386": "Supprime définitivement les appels d’outils et le raisonnement après 2 jours d’inactivité d’un sous-agent ou 30 jours pour un autre fil, et les longues entrées et sorties d’outils antérieures à un compactage après 2 jours. Les messages et les réponses restent. S’exécute seulement quand la base de données dépasse 1 Gio.",
+  "6d6d419e8a9b99d4": "Supprime définitivement les appels d’outils et le raisonnement après 2 jours d’inactivité d’un sous-agent ou 30 jours pour un autre fil, et les longues entrées et sorties d’outils antérieures à un compactage après 2 jours. Les messages, les réponses et les fils sans journal complet du fournisseur restent. S’exécute seulement quand la base de données dépasse 1 Gio.",
   "5d4bc25be26e6736": "Supprimer les anciens appels d’outils",
   "438623164fe8ee89": "Ces fonctionnalités sont EXPÉRIMENTALES.",
   "4ce090096269a1dc": "Ce qui se trouve ici peut cesser de fonctionner, changer ou disparaître à tout moment",

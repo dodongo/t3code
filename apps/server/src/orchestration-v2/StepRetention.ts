@@ -66,6 +66,15 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
     )
+    -- Antigravity's log omits reasoning and cuts long output, so T3 holds the only full copy.
+    OR NOT COALESCE((
+      SELECT MIN(
+        provider.driver IS NOT 'antigravity'
+        AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
+      )
+      FROM orchestration_v2_projection_provider_threads AS provider
+      WHERE provider.thread_id = thread.thread_id
+    ), 0)
   )`;
   // A provider's own subagent works in turns without a run.
   const working = sql`(

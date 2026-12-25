@@ -9083,7 +9083,7 @@
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
-  "770555c758a61386": "Elimina de forma permanente las llamadas a herramientas y el razonamiento cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días, y las entradas y salidas largas de herramientas anteriores a una compactación después de 2 días. Los mensajes y las respuestas se conservan. Solo se ejecuta cuando la base de datos supera 1 GiB.",
+  "6d6d419e8a9b99d4": "Elimina de forma permanente las llamadas a herramientas y el razonamiento cuando un subagente lleva 2 días inactivo u otro hilo lleva 30 días, y las entradas y salidas largas de herramientas anteriores a una compactación después de 2 días. Los mensajes, las respuestas y los hilos sin un registro completo del proveedor se conservan. Solo se ejecuta cuando la base de datos supera 1 GiB.",
   "5d4bc25be26e6736": "Eliminar llamadas a herramientas antiguas",
   "438623164fe8ee89": "Estas funciones son EXPERIMENTALES.",
   "4ce090096269a1dc": "Lo que hay aquí puede fallar, cambiar o desaparecer en cualquier momento",

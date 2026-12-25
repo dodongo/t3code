@@ -9324,7 +9324,7 @@
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
-  "770555c758a61386": "Löscht Tool-Aufrufe und Denkschritte dauerhaft, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war, und lange Tool-Eingaben und -Ausgaben von vor einer Komprimierung nach 2 Tagen. Nachrichten und Antworten bleiben. Läuft nur, wenn die Datenbank größer als 1 GiB ist.",
+  "6d6d419e8a9b99d4": "Löscht Tool-Aufrufe und Denkschritte dauerhaft, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war, und lange Tool-Eingaben und -Ausgaben von vor einer Komprimierung nach 2 Tagen. Nachrichten, Antworten und Threads ohne vollständiges Anbieterprotokoll bleiben. Läuft nur, wenn die Datenbank größer als 1 GiB ist.",
   "5d4bc25be26e6736": "Alte Tool-Aufrufe löschen",
   "438623164fe8ee89": "Diese Funktionen sind EXPERIMENTELL.",
   "4ce090096269a1dc": "Hier kann jederzeit etwas ausfallen, sich ändern oder verschwinden",

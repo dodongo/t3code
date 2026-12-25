@@ -8824,7 +8824,7 @@
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
-  "770555c758a61386": "Tar permanent bort verktygsanrop och resonemang när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, och lång verktygsindata och utdata från före en komprimering efter 2 dagar. Meddelanden och svar finns kvar. Körs bara när databasen är större än 1 GiB.",
+  "6d6d419e8a9b99d4": "Tar permanent bort verktygsanrop och resonemang när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, och lång verktygsindata och utdata från före en komprimering efter 2 dagar. Meddelanden, svar och trådar utan en fullständig leverantörslogg finns kvar. Körs bara när databasen är större än 1 GiB.",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
   "438623164fe8ee89": "Det här är EXPERIMENTELLA funktioner.",
   "4ce090096269a1dc": "Saker här kan när som helst sluta fungera, ändras eller försvinna",

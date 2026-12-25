@@ -470,6 +470,24 @@ const pruneSteps = Effect.flatMap(ProjectionMaintenance.ProjectionMaintenanceV2,
   maintenance.pruneSteps(),
 );
 
+const nativeLog = (
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  driver = "codex",
+  nativeId: string | null = "native",
+) => {
+  const providerDriver = ProviderDriverKind.make(driver);
+  const id = ProviderThreadId.make(`provider-thread:${threadId}:${driver}:${nativeId}`);
+  return providerThreadUpdatedEvent(
+    `event:${id}`,
+    makeProviderThread(threadId, id, now, {
+      driver: providerDriver,
+      nativeThreadRef:
+        nativeId === null ? null : { driver: providerDriver, nativeId, strength: "strong" },
+    }),
+  );
+};
+
 const itemIds = (threadId: ThreadId) =>
   Effect.flatMap(ProjectionStore.ProjectionStoreV2, (projections) =>
     projections.getThreadProjection(threadId),
@@ -478,7 +496,13 @@ const itemIds = (threadId: ThreadId) =>
 it.effect("steps of idle threads go and everything a person reads stays", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
-    const start = (id: string, overrides: Partial<OrchestrationV2AppThread> = {}) => {
+    const start = (
+      id: string,
+      overrides: Partial<OrchestrationV2AppThread> = {},
+      logs: ReadonlyArray<readonly [driver: string, nativeId: string | null]> = [
+        ["codex", "native"],
+      ],
+    ) => {
       const threadId = ThreadId.make(`thread:${id}`);
       const step = (name: string, ordinal: number, more: object = {}) =>
         turnItemUpdatedEvent(
@@ -490,6 +514,7 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
         );
       return ingest([
         threadCreatedEvent(`event:${id}`, makeFixtureThread(threadId, now, overrides)),
+        ...logs.map(([driver, nativeId]) => nativeLog(threadId, now, driver, nativeId)),
         step("read", 1),
         step("unnamed", 2, { toolName: null }),
         step("failed", 3, { status: "failed" }),
@@ -516,6 +541,15 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     yield* start("side", { lineage: lineage(true) });
     yield* start("working", { lineage: lineage(false) });
     yield* start("forked");
+    yield* start("no-log", { lineage: lineage(false) }, []);
+    yield* start("unnamed-log", { lineage: lineage(false) }, [
+      ["codex", "native"],
+      ["codex", null],
+    ]);
+    yield* start("partial-log", { lineage: lineage(false) }, [
+      ["codex", "native"],
+      ["antigravity", "native"],
+    ]);
     const forkOf = (source: string, id: string, deletedAt: DateTime.Utc | null) =>
       threadCreatedEvent(
         `event:${id}`,
@@ -550,7 +584,17 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     const all = ["read", "unnamed", "failed", "page", "recording", "answer"];
     const kept = all.slice(2);
     const remaining = Effect.forEach(
-      ["child", "main", "side", "working", "forked", "native"],
+      [
+        "child",
+        "main",
+        "side",
+        "working",
+        "forked",
+        "native",
+        "no-log",
+        "unnamed-log",
+        "partial-log",
+      ],
       (id) =>
         Effect.map(itemIds(ThreadId.make(`thread:${id}`)), (ids) =>
           ids.map((itemId) => itemId.slice(id.length + 1)),
@@ -559,15 +603,17 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
 
     yield* TestClock.adjust("47 hours");
     yield* pruneSteps;
-    assert.deepEqual(yield* remaining, [all, all, all, all, all, all]);
+    const untouched = [all, all, all, all, all, all, all];
+    assert.deepEqual(yield* remaining, [all, all, ...untouched]);
     yield* TestClock.adjust("1 hour");
     assert.equal((yield* pruneSteps).deletedStepCount, 2);
-    assert.deepEqual(yield* remaining, [kept, all, all, all, all, all]);
+    assert.deepEqual(yield* remaining, [kept, all, ...untouched]);
     yield* TestClock.adjust("28 days");
     yield* pruneSteps;
     // A file restore reads a side chat's steps, a running thread is not idle, and a live fork of a
-    // deleted fork still shows the first thread's steps.
-    assert.deepEqual(yield* remaining, [kept, kept, all, all, all, all]);
+    // deleted fork still shows the first thread's steps. Without a complete provider log, T3 holds
+    // the only full copy.
+    assert.deepEqual(yield* remaining, [kept, kept, ...untouched]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -615,6 +661,7 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
     ];
     yield* ingest([
       threadCreatedEvent("event:compacted", makeFixtureThread(threadId, now)),
+      nativeLog(threadId, now),
       ...items.map((item) => turnItemUpdatedEvent(`event:${item.id}`, item)),
     ]);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
