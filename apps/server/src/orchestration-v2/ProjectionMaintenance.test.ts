@@ -670,32 +670,42 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
       (projection) => projection.turnItems,
     );
     const before = yield* read;
-    const side = ThreadId.make("thread:compacted-side");
-    yield* ingest([
-      threadCreatedEvent(
-        "event:compacted-side",
-        makeFixtureThread(side, now, {
-          lineage: {
-            parentThreadId: threadId,
-            rootThreadId: threadId,
-            relationshipToParent: "fork",
-            sideChat: true,
-          },
-        }),
-      ),
-      ...items.map((item) =>
-        turnItemUpdatedEvent(`event:side:${item.id}`, {
-          ...item,
-          id: TurnItemId.make(`side:${item.id}`),
-          threadId: side,
-        }),
-      ),
-    ]);
-    const sideRead = Effect.map(
-      projections.getThreadProjection(side),
-      (projection) => projection.turnItems,
+    const protectedThreads = [
+      { name: "side", sideChat: true, driver: "codex" },
+      { name: "partial-log", sideChat: false, driver: "antigravity" },
+    ];
+    const protectedId = (name: string) => ThreadId.make(`thread:compacted-${name}`);
+    yield* Effect.forEach(protectedThreads, ({ name, sideChat, driver }) => {
+      const id = protectedId(name);
+      return ingest([
+        threadCreatedEvent(
+          `event:compacted-${name}`,
+          makeFixtureThread(id, now, {
+            lineage: {
+              parentThreadId: threadId,
+              rootThreadId: threadId,
+              relationshipToParent: "fork",
+              sideChat,
+            },
+          }),
+        ),
+        nativeLog(id, now, driver),
+        ...items.map((item) =>
+          turnItemUpdatedEvent(`event:${name}:${item.id}`, {
+            ...item,
+            id: TurnItemId.make(`${name}:${item.id}`),
+            threadId: id,
+          }),
+        ),
+      ]);
+    });
+    const readProtected = Effect.forEach(protectedThreads, ({ name }) =>
+      Effect.map(projections.getThreadProjection(protectedId(name)), ({ turnItems }) => ({
+        name,
+        turnItems,
+      })),
     );
-    const sideBefore = yield* sideRead;
+    const protectedBefore = yield* readProtected;
     const handoff = (item: OrchestrationV2TurnItem) => historicalMessage(limitCommandOutput(item));
 
     yield* TestClock.adjust("47 hours");
@@ -704,7 +714,7 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
     assert.equal((yield* pruneSteps).expiredOutputCount, 2);
     const [command, tool, ...rest] = yield* read;
     assert.deepEqual(rest, before.slice(2));
-    assert.deepEqual(yield* sideRead, sideBefore);
+    assert.deepEqual(yield* readProtected, protectedBefore);
     // Another provider gets the same text, and the red mark outlives the output it was read from.
     assert.deepEqual(handoff(command!), handoff(before[0]!));
     assert.deepInclude(command, { outputIndicatesFailure: true });
