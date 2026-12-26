@@ -12,8 +12,10 @@ import {
   type ProviderAdapterRuntimePolicy,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Schema from "effect/Schema";
 import type { V2HooksListResponse, V2AdditionalContextEntry } from "effect-codex-app-server/schema";
+import { AGENT_MCP_SERVER_ENV } from "../preview/PortScanner.ts";
 
 const terra = "gpt-6.1-terra";
 const catalogWindows = Schema.fromJsonString(
@@ -188,16 +190,48 @@ export function codexStackRoleEnvironment(
     : undefined;
 }
 const sessionVariable = "CODEX_AGENT_STACK_SESSION_ID";
-const servers = JSON.stringify({
-  mcpServers: {
-    "t3-code": {
-      type: "http",
-      url: "${T3_MCP_URL}",
-      headers: { Authorization: "Bearer ${T3_MCP_BEARER_TOKEN}" },
-      timeout: 3900,
-    },
-  },
-});
+const codemodeServers = (servers: ReadonlyArray<ResolvedMcpServer>) => {
+  const env: Record<string, string> = {};
+  const reference = (value: string) => {
+    const name = `T3_MCP_SERVER_${Object.keys(env).length}_SECRET`;
+    env[name] = value;
+    return `\${${name}}`;
+  };
+  const references = (values: Readonly<Record<string, string>>) =>
+    Object.fromEntries(Object.entries(values).map(([name, value]) => [name, reference(value)]));
+  const mounted = servers.map(({ name, transport }) => [
+    name,
+    transport.type === "stdio"
+      ? {
+          type: "stdio",
+          command: reference(transport.command),
+          args: transport.args.map(reference),
+          env: {
+            ...references(mcpServerVariableRecord(transport.env)),
+            [AGENT_MCP_SERVER_ENV]: "1",
+          },
+        }
+      : {
+          type: "http",
+          url: reference(transport.url),
+          headers: references(mcpServerVariableRecord(transport.headers)),
+        },
+  ]);
+  return {
+    env,
+    config: JSON.stringify({
+      mcpServers: {
+        "t3-code": {
+          type: "http",
+          url: "${T3_MCP_URL}",
+          headers: { Authorization: "Bearer ${T3_MCP_BEARER_TOKEN}" },
+          timeout: 3900,
+        },
+        ...Object.fromEntries(mounted),
+      },
+    }),
+  };
+};
 
 interface CodexStackOptions {
   readonly instanceId: string;
@@ -300,18 +334,19 @@ export const makeCodexStack = Path.Path.pipe(
         policy.sandboxPolicy === undefined &&
         (policy.maxRuntimeMode === undefined || policy.maxRuntimeMode === "full-access") &&
         input.mcpServerNames?.stackReady === true &&
-        !tools?.servers.length &&
-        !tools?.disabledAgentMcpServers?.length &&
+        !tools?.disabledAgentMcpServers?.includes("codemode") &&
         input.modelSelection !== undefined
       ) {
         const deniedNames = [
           ...new Set([...(policy.deniedSkills ?? []), ...(tools?.disabledSkills ?? [])]),
         ].sort();
+        const servers = codemodeServers(tools?.servers ?? []);
         const token = policy.environment?.GH_TOKEN;
         config["mcp_servers.codemode"] = {
           command: `${profile.home}/.agents/core/bin/codemode-mcp`,
-          args: ["--session-env", sessionVariable, "--mcp-config", servers],
+          args: ["--session-env", sessionVariable, "--mcp-config", servers.config],
           env: {
+            ...servers.env,
             ...(token === undefined ? {} : { GH_TOKEN: Redacted.value(token) }),
             ...scopedRole,
             HOME: profile.home,

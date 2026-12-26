@@ -54,6 +54,12 @@ const input = {
   backgroundCompaction: true,
 };
 const server = "mcp_servers.codemode";
+const decodeBridge = Schema.decodeUnknownSync(
+  Schema.Struct({
+    args: Schema.Array(Schema.String),
+    env: Schema.Record(Schema.String, Schema.String),
+  }),
+);
 
 describe("codexStack", () => {
   it.effect("selects Stack only with live fork hooks", () =>
@@ -373,6 +379,85 @@ describe("codexStack", () => {
     }),
   );
   it.effect(
+    "starts with other agent servers switched off",
+    Effect.fnUntraced(function* () {
+      const stack = (yield* makeCodexStack)(options);
+      const disabled = { ...tools, disabledAgentMcpServers: ["figma"] };
+      expect(stack?.params({ ...input, mcpSession: { ...mcpSession, tools: disabled } })).toEqual(
+        stack?.params(input),
+      );
+    }),
+  );
+  it.effect(
+    "mounts T3's MCP servers behind codemode without exposing their values in its arguments",
+    Effect.fnUntraced(function* () {
+      const stack = (yield* makeCodexStack)(options);
+      if (!stack) throw new Error("missing profile");
+      const withServers = (token: string) =>
+        stack.params({
+          ...input,
+          mcpSession: {
+            ...mcpSession,
+            tools: {
+              ...tools,
+              servers: [
+                {
+                  name: "docs",
+                  transport: {
+                    type: "http",
+                    url: "https://docs.test/mcp",
+                    headers: [
+                      { name: "X-Key", value: token, sensitive: true },
+                      { name: "X-Missing", value: "", sensitive: true, valueRedacted: true },
+                    ],
+                  },
+                },
+                {
+                  name: "machine_refresh",
+                  transport: {
+                    type: "stdio",
+                    command: "/usr/bin/python3",
+                    args: ["-IB", '/srv/"quoted"/${HOME}.py'],
+                    env: [{ name: "PIN", value: "pin-secret", sensitive: true }],
+                  },
+                },
+              ],
+            },
+          },
+        });
+      const params = withServers("key-secret");
+      expect(Object.keys(params.config).filter((key) => key.startsWith("mcp_servers."))).toEqual([
+        server,
+      ]);
+      const { args, env } = decodeBridge(params.config[server]);
+      const argument = args.at(-1) ?? "";
+      expect(argument).not.toMatch(/key-secret|pin-secret/);
+      const expanded = argument.replaceAll(/\$\{(\w+)\}/g, (_, name: string) =>
+        JSON.stringify(env[name]).slice(1, -1),
+      );
+      expect(JSON.parse(expanded)).toEqual({
+        mcpServers: {
+          "t3-code": {
+            type: "http",
+            url: mcpSession.endpoint,
+            headers: { Authorization: "Bearer synthetic" },
+            timeout: 3900,
+          },
+          docs: { type: "http", url: "https://docs.test/mcp", headers: { "X-Key": "key-secret" } },
+          machine_refresh: {
+            type: "stdio",
+            command: "/usr/bin/python3",
+            args: ["-IB", '/srv/"quoted"/${HOME}.py'],
+            env: { PIN: "pin-secret", T3CODE_MCP_SERVER: "1" },
+          },
+        },
+      });
+      expect(stack.needsReload(params, withServers("key-secret"), true)).toBe(false);
+      expect(stack.needsReload(params, withServers("rotated"), true)).toBe(true);
+      expect(stack.needsReload(params, stack.params(input), true)).toBe(true);
+    }),
+  );
+  it.effect(
     "scopes the workspace GitHub token to codemode and reloads on rotation or removal",
     Effect.fnUntraced(function* () {
       const stack = (yield* makeCodexStack)(options);
@@ -519,20 +604,6 @@ describe("codexStack", () => {
         { mcpSession: { ...mcpSession, threadId: ThreadId.make("other") } },
         {
           mcpSession: { ...mcpSession, tools: { ...tools, disabledAgentMcpServers: ["codemode"] } },
-        },
-        {
-          mcpSession: {
-            ...mcpSession,
-            tools: {
-              ...tools,
-              servers: [
-                {
-                  name: "other",
-                  transport: { type: "http" as const, url: "http://localhost", headers: [] },
-                },
-              ],
-            },
-          },
         },
       ])
         expect(build?.({ ...input, ...patch }).config[server]).toBeUndefined();
