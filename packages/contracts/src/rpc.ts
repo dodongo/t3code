@@ -508,6 +508,8 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  SecretDisplay,
+  SecretDisplayInput,
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -732,6 +734,7 @@ export const WS_METHODS = {
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
+  secretsReadDisplay: "secrets.readDisplay",
   secretsAnswerRequest: "secrets.answerRequest",
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
@@ -2760,6 +2763,12 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsSecretsReadDisplayRpc = Rpc.make(WS_METHODS.secretsReadDisplay, {
+  payload: SecretDisplayInput,
+  success: Schema.NullOr(SecretDisplay),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -2925,6 +2934,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsSecretsReadDisplayRpc,
   WsSecretsAnswerRequestRpc,
   WsSecretsStorePastedRpc,
   WsAgentFeedbackAnswerRequestRpc,

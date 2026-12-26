@@ -36,6 +36,9 @@ import {
 } from "react";
 
 import { createPortal } from "react-dom";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { serverEnvironment } from "../../state/server";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -3355,10 +3358,10 @@ it("focuses the secret input and respects owning-window text selection in a thre
   expect(popoutWindow.getSelection()?.isCollapsed).toBe(false);
 });
 
-it("fills a secret request field that holds only whitespace from a composer paste", async () => {
+function secretCardItem() {
   const at = DateTime.makeUnsafe(CREATED_AT);
   const threadId = ThreadId.make("thread-secret-whitespace");
-  const item = {
+  return {
     id: TurnItemId.make("secret-whitespace-1"),
     threadId,
     runId: RunId.make("run-1"),
@@ -3378,6 +3381,50 @@ it("fills a secret request field that holds only whitespace from a composer past
     reason: "Needed to deploy.",
     secretStatus: "pending" as const,
   };
+}
+it("shows a display card without an input, counts down and clears on expiry or dismissal", async () => {
+  using _timers = fakeTimers();
+  using read = vi
+    .spyOn(serverEnvironment.readSecretDisplay, "run")
+    .mockReturnValue(Effect.succeed({ value: Redacted.make("042"), remainingMs: 5000 }));
+  using answer = vi
+    .spyOn(serverEnvironment.answerSecretRequest, "run")
+    .mockReturnValue(Effect.void);
+  const item = {
+    ...secretCardItem(),
+    id: TurnItemId.make("turn-item:secret-show:first"),
+    label: "Verification number",
+  };
+  const card = (value: typeof item) => (
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={value} visibility="local" />
+  );
+  await using screen = await render(card(item), { router: false });
+  expect(document.body.textContent).toContain("042");
+  expect(document.querySelector("form,input,select")).toBeNull();
+  expect(fillPendingSecretRequest(ENVIRONMENT_ID, item.threadId, "ignored")).toBe(false);
+  expect(document.querySelector('[role="timer"]')?.textContent).toBe("0:05");
+  await act(() => vi.advanceTimersByTime(1000));
+  expect(document.querySelector('[role="timer"]')?.textContent).toBe("0:04");
+  await act(() => vi.advanceTimersByTime(4000));
+  expect(document.body.textContent).not.toContain("042");
+  expect(answer).not.toHaveBeenCalled();
+  const next = { ...item, id: TurnItemId.make("turn-item:secret-show:next") };
+  await screen.rerender(card(next));
+  expect(document.body.textContent).toContain("042");
+  const button = document.querySelector<HTMLButtonElement>("button");
+  expect(button?.textContent).toBe("Dismiss");
+  await act(() => button?.click());
+  expect(answer).toHaveBeenCalledWith(expect.anything(), {
+    environmentId: ENVIRONMENT_ID,
+    input: { threadId: item.threadId, turnItemId: next.id, answer: { type: "decline" } },
+  });
+  expect(document.body.textContent).not.toContain("042");
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("fills a secret request field that holds only whitespace from a composer paste", async () => {
+  const item = secretCardItem();
+  const { threadId } = item;
 
   await using _screen = await render(
     <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,

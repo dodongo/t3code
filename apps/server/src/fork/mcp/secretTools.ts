@@ -5,7 +5,10 @@ import {
   type OrchestratorMcpShowSecretInput,
   type OrchestratorMcpShowSecretResult,
 } from "@t3tools/contracts/orchestratorMcp";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import {
+  SECRET_DISPLAY_PREFIX,
+  SECRET_REQUEST_UNSAVED_NOTE,
+} from "@t3tools/contracts/secretRequest";
 import { TurnItemId, type CommandId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,7 +34,6 @@ const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
 const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const DEFAULT_SHOW_SECRET_MS = 60 * 1_000;
-const SHOW_SECRET_CARD_NOTE = "Nothing to enter here: Decline closes this card.";
 
 export interface SecretTools {
   readonly requestSecret: (
@@ -354,14 +356,14 @@ export const makeSecretTools = Effect.fnUntraced(function* (
           }),
           Effect.orElseSucceed(() => false),
         );
-      let shown = 0;
+      let closed = false;
       const showCard = Effect.fn("OrchestratorMcpService.showSecretCard")(function* (
         value: Redacted.Redacted<string>,
-        cardKey: string,
       ) {
-        const turnItemId = TurnItemId.make(
-          `turn-item:secret-show:${encodeURIComponent(threadId)}:${encodeURIComponent(cardKey)}`,
-        );
+        const cardKey = yield* requestKey(undefined);
+        const turnItemId = TurnItemId.make(`${SECRET_DISPLAY_PREFIX}${cardKey}`);
+        const until = (yield* Clock.currentTimeMillis) + showMs;
+        yield* secretRequests.showDisplay({ threadId, turnItemId }, { value, expiresAt: until });
         const record = (secretStatus: "pending" | "cancelled") =>
           threadManagement.dispatch({
             type: "secret_request.record",
@@ -374,20 +376,18 @@ export const makeSecretTools = Effect.fnUntraced(function* (
             runId,
             nodeId,
             turnItemId,
-            label: `${input.label}: ${Redacted.value(value)}`,
-            reason: `${input.reason} ${SHOW_SECRET_CARD_NOTE}`,
+            label: input.label,
+            reason: input.reason,
             secretStatus,
           });
         yield* record("pending");
-        const until = (yield* Clock.currentTimeMillis) + showMs;
-        while ((yield* Clock.currentTimeMillis) < until && (yield* runIsLive)) {
+        while (!closed && (yield* Clock.currentTimeMillis) < until && (yield* runIsLive)) {
           const records = yield* threadManagement.getThreadRecords(threadId, ["turnItems"], {
             turnItemTypes: ["secret_request"],
             messageRoles: [],
           });
           const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
           if (item?.type === "secret_request" && item.secretStatus !== "pending") {
-            yield* secretRequests.discard({ threadId, turnItemId });
             return;
           }
           yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
@@ -400,9 +400,12 @@ export const makeSecretTools = Effect.fnUntraced(function* (
           requestNamespace: scope.requestNamespace,
           requestKey: key,
           isOpen: runIsLive,
+          onClose: () => {
+            closed = true;
+          },
           onValue: (value) => {
-            shown += 1;
-            return showCard(value, `${key}:${shown}`).pipe(
+            return showCard(value).pipe(
+              Effect.scoped,
               Effect.catchCause((cause) =>
                 Effect.logWarning("Could not show a secret card", { cause }),
               ),

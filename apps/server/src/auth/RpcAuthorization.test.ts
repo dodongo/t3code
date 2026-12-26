@@ -702,6 +702,35 @@ describe("settings mutation authorization", () => {
   );
 });
 
+it.effect("only a thread operator with provider management can read a display card", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.secretsReadDisplay;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const handler = group.toLayerHandler(method, () => Effect.succeed(null));
+    const read = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.flatMap((client) =>
+          client[method]({
+            threadId: ThreadId.make("thread"),
+            turnItemId: TurnItemId.make("item"),
+          }),
+        ),
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    expect(yield* Effect.flip(read(...mcpClientScopes("full-access")))).toMatchObject({
+      requiredPermission: AuthProvidersManageScope,
+    });
+    expect(yield* Effect.flip(read(AuthProvidersManageScope))).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(yield* read(AuthOrchestrationOperateScope, AuthProvidersManageScope)).toBeNull();
+  }),
+);
+
 it.effect("answering a secret request with a reference needs provider management", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(

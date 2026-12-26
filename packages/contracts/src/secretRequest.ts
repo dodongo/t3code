@@ -3,6 +3,16 @@ import * as Schema from "effect/Schema";
 import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
+export const SECRET_DISPLAY_PREFIX = "turn-item:secret-show:";
+
+export const SecretDisplayInput = Schema.Struct({ threadId: ThreadId, turnItemId: TurnItemId });
+export type SecretDisplayInput = typeof SecretDisplayInput.Type;
+export const SecretDisplay = Schema.Struct({
+  value: Schema.RedactedFromValue(Schema.String),
+  remainingMs: Schema.Number,
+});
+export type SecretDisplay = typeof SecretDisplay.Type;
+
 /** The http(s) page a secret card may open, or null for anything else. */
 export function secretRequestPageUrl(value: string): URL | null {
   // React Native's URL has no `canParse`.

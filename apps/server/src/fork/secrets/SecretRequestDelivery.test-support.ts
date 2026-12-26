@@ -57,6 +57,7 @@ export const withService = Effect.fn("SecretRequestDeliveryTest.withService")(fu
   }) => Effect.Effect<A, E>,
   options: {
     readonly threadId?: ThreadId;
+    readonly turnItemId?: TurnItemId;
     readonly delivery?: "file" | "browser";
     readonly fields?: ReadonlyArray<{ readonly name: string; readonly label: string }>;
     readonly directory?: string;
@@ -128,7 +129,7 @@ export const withService = Effect.fn("SecretRequestDeliveryTest.withService")(fu
             runs: [{ id: "run-1", status: options.runStatus ?? "running" }],
             turnItems: [
               {
-                id: turnItemId,
+                id: options.turnItemId ?? turnItemId,
                 threadId: requestThreadId,
                 runId: "run-1",
                 nodeId: "node-root",

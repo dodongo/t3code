@@ -2215,6 +2215,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
     }),
+    readSecretDisplay: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:read-display",
+      tag: WS_METHODS.secretsReadDisplay,
+    }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.
     answerSecretRequest: createEnvironmentRpcCommand(runtime, {

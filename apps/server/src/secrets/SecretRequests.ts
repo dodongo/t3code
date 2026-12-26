@@ -162,7 +162,7 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
-    yield* delivery.validateDelivery(item.delivery, input.answer.type === "decline");
+    yield* delivery.validateDelivery(item.id, item.delivery, input.answer.type === "decline");
     const values =
       input.answer.type === "decline"
         ? undefined
@@ -214,7 +214,7 @@ const make = Effect.gen(function* () {
           values !== undefined ? removeAnswered(input.threadId, item) : Effect.void,
         ),
       );
-    if (values === undefined) return;
+    if (values === undefined) return yield* delivery.dismissDisplay(input);
     // The wait may have closed the card; delete unrecorded answers because no one receives their refs.
     const recorded = yield* threadManagement
       .getThreadRecords(input.threadId, ["turnItems"], {
@@ -287,6 +287,9 @@ const make = Effect.gen(function* () {
     takeBrowserValue: delivery.takeBrowserValue,
     discard: delivery.discard,
     openShowPipe: delivery.openShowPipe,
+    showDisplay: delivery.showDisplay,
+    readDisplay: delivery.readDisplay,
+    dismissDisplay: delivery.dismissDisplay,
   });
 });
 

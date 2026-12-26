@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -23,12 +23,15 @@ import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import {
   layerOrchestratorService,
+  parentThreadId,
+  childThreadId,
   parentRunId,
   scope,
   providerRegistryLayer,
   adapterRegistryLayer,
   parentProjection,
 } from "../../mcp/OrchestratorMcpService.test-support.ts";
+import { makeSecretDisplays } from "../secrets/SecretRequestDelivery.ts";
 import { layerServerConfig } from "./server-config.test-support.ts";
 
 describe("OrchestratorMcpService secret cards", () => {
@@ -218,7 +221,8 @@ describe("OrchestratorMcpService secret cards", () => {
         readonly secretStatus: string;
       }>();
       const answered = new Set<string>();
-      const discarded: Array<string> = [];
+      const displays = makeSecretDisplays();
+      let close: (() => void) | undefined;
       let onValue: ((value: Redacted.Redacted<string>) => Effect.Effect<void>) | undefined;
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
@@ -246,11 +250,12 @@ describe("OrchestratorMcpService secret cards", () => {
         adapterRegistryLayer([]),
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(SecretRequests.SecretRequests)({
+          ...displays,
           openShowPipe: (input) => {
+            close = input.onClose;
             onValue = input.onValue;
             return Effect.succeed("/tmp/show-pipe");
           },
-          discard: (input) => Effect.sync(() => void discarded.push(input.turnItemId)),
         }),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -268,12 +273,18 @@ describe("OrchestratorMcpService secret cards", () => {
 
         yield* show(Redacted.make("608"));
         const first = yield* Queue.take(dispatched);
-        assert.include(first, { label: "AWS Duo code: 608", secretStatus: "pending" });
+        assert.include(first, { label: "AWS Duo code", secretStatus: "pending" });
+        assert.notInclude(first.reason, "608");
+        const read = (id: string, threadId = parentThreadId) =>
+          displays.readDisplay({ threadId, turnItemId: TurnItemId.make(id) });
+        assert.equal(Redacted.value((yield* read(first.turnItemId))!.value), "608");
+        assert.isNull(yield* read(first.turnItemId, childThreadId));
         assert.include(first.reason, "Approve the push only if it matches.");
         yield* TestClock.adjust(Duration.seconds(30));
         yield* show(Redacted.make("111"));
         const second = yield* Queue.take(dispatched);
-        assert.include(second, { label: "AWS Duo code: 111", secretStatus: "pending" });
+        assert.include(second, { label: "AWS Duo code", secretStatus: "pending" });
+        assert.equal(Redacted.value((yield* read(second.turnItemId))!.value), "111");
         assert.notEqual(second.turnItemId, first.turnItemId);
 
         yield* TestClock.adjust(Duration.seconds(30));
@@ -283,7 +294,18 @@ describe("OrchestratorMcpService secret cards", () => {
         });
         answered.add(second.turnItemId);
         yield* TestClock.adjust(Duration.seconds(1));
-        assert.deepEqual(discarded, [second.turnItemId]);
+        assert.isNull(yield* read(first.turnItemId));
+        assert.isNull(yield* read(second.turnItemId));
+        yield* show(Redacted.make("412"));
+        const third = yield* Queue.take(dispatched);
+        if (!close) return assert.fail("missing pipe cleanup");
+        close();
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.include(yield* Queue.take(dispatched), {
+          turnItemId: third.turnItemId,
+          secretStatus: "cancelled",
+        });
+        assert.isNull(yield* read(third.turnItemId));
         yield* TestClock.adjust(Duration.seconds(60));
         assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
       }).pipe(

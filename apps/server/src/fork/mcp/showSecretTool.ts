@@ -13,7 +13,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 
 export const ShowSecretTool = Tool.make("show_secret", {
   description:
-    "Show the user values your command produces, such as a Duo code, without you seeing them: the counterpart of request_secret. Returns a pipe; pass it to the command, which writes one value per line. Each line opens its own card and alerts the user's devices. Call in the turn that runs the command.",
+    "Show the user values your command produces, such as a Duo code, without you seeing them: the counterpart of request_secret. Returns a pipe; pass it to the command, which writes one value per line. Each line opens a display-only card. Keep the writer open while the value is needed. Closing it dismisses the cards. Call in the turn that runs the command.",
   parameters: OrchestratorMcpShowSecretInput,
   success: OrchestratorMcpShowSecretResult,
   failure: OrchestratorMcpFailure,

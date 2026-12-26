@@ -1,3 +1,5 @@
+import { SECRET_DISPLAY_PREFIX } from "@t3tools/contracts/secretRequest";
+import { SecretDisplayCard } from "../../fork/SecretDisplayCard";
 import * as Function from "effect/Function";
 import {
   secretRequestAnswerInput,
@@ -57,6 +59,15 @@ export function SecretRequestCard(props: {
 }) {
   const { item } = props;
   const messages = useMessages();
+  if (item.id.startsWith(SECRET_DISPLAY_PREFIX)) {
+    return item.secretStatus === "pending" && props.visibility === "local" ? (
+      <SecretDisplayCard
+        key={JSON.stringify([props.environmentId, item.threadId, item.id])}
+        environmentId={props.environmentId}
+        item={item}
+      />
+    ) : null;
+  }
   const display = secretRequestDisplay(item, props.visibility, messages);
   if (display.kind === "answered" || display.kind === "pending-elsewhere") {
     const Icon =

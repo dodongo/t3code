@@ -4,7 +4,12 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import {
+  SECRET_DISPLAY_PREFIX,
+  SecretRequestError,
+  type SecretDisplay,
+  type SecretDisplayInput,
+} from "@t3tools/contracts/secretRequest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -36,7 +41,34 @@ type HeldValue = {
   readonly ttlMs: number;
 };
 
-export interface SecretRequestExtensions {
+export function makeSecretDisplays() {
+  type Display = { readonly value: SecretDisplay["value"]; readonly expiresAt: number };
+  const active = new Map<string, Display & { readonly threadId: ThreadId }>();
+  const dismissDisplay = ({ threadId, turnItemId }: SecretDisplayInput) =>
+    Effect.sync(() => {
+      if (active.get(turnItemId)?.threadId === threadId) active.delete(turnItemId);
+    });
+  return {
+    showDisplay: (input: SecretDisplayInput, display: Display) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          active.set(input.turnItemId, { ...display, threadId: input.threadId });
+          return input;
+        }),
+        dismissDisplay,
+      ),
+    readDisplay: ({ threadId, turnItemId }: SecretDisplayInput) =>
+      Effect.map(Clock.currentTimeMillis, (now): SecretDisplay | null => {
+        const entry = active.get(turnItemId);
+        return entry?.threadId === threadId && now < entry.expiresAt
+          ? { value: entry.value, remainingMs: entry.expiresAt - now }
+          : null;
+      }),
+    dismissDisplay,
+  };
+}
+
+export interface SecretRequestExtensions extends ReturnType<typeof makeSecretDisplays> {
   /**
    * Takes a saved `browser` request's value out of memory. It can be taken once, within
    * `BROWSER_VALUE_TTL_MS` of the answer; after that, or a second time, there is none.
@@ -61,6 +93,7 @@ export interface SecretRequestExtensions {
     readonly requestNamespace: string;
     readonly requestKey: string;
     readonly isOpen: Effect.Effect<boolean>;
+    readonly onClose: () => void;
     readonly onValue: (value: Redacted.Redacted<string>) => Effect.Effect<void>;
   }) => Effect.Effect<string, SecretRequestError>;
 }
@@ -84,10 +117,12 @@ export const makeSecretRequestDelivery = Effect.fnUntraced(function* (
     for (const [key, entry] of held) if (isExpired(entry, now)) held.delete(key);
   });
 
-  const validateDelivery = (kind: HeldKind | undefined, declined: boolean) =>
-    kind === "file" && !declined && !pipesSupported
-      ? new SecretRequestError({ reason: "store_failed" })
-      : Effect.void;
+  const validateDelivery = (turnItemId: string, kind: HeldKind | undefined, declined: boolean) =>
+    turnItemId.startsWith(SECRET_DISPLAY_PREFIX) && !declined
+      ? new SecretRequestError({ reason: "fields_mismatch" })
+      : kind === "file" && !declined && !pipesSupported
+        ? new SecretRequestError({ reason: "store_failed" })
+        : Effect.void;
 
   const save = (
     ref: SecretRef,
@@ -256,6 +291,7 @@ export const makeSecretRequestDelivery = Effect.fnUntraced(function* (
       Effect.catchCause((cause) => Effect.logWarning("A show pipe stopped reading", { cause })),
       Effect.ensuring(
         Effect.sync(() => {
+          input.onClose();
           reader.close();
           servingPipes.delete(pipe);
         }),
@@ -296,6 +332,7 @@ export const makeSecretRequestDelivery = Effect.fnUntraced(function* (
   );
 
   return {
+    ...makeSecretDisplays(),
     validateDelivery,
     save,
     remove,
