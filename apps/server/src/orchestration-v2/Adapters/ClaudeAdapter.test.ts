@@ -8437,6 +8437,27 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     ),
   ];
 
+  const reportSessionCrons = (h: ClaudeHarness, session_crons: SessionCronSummary[]) =>
+    Effect.forEach(
+      (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+      (hook) =>
+        Effect.promise((signal) =>
+          hook(
+            {
+              hook_event_name: "Stop",
+              session_id: NATIVE_SESSION,
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              stop_hook_active: false,
+              session_crons,
+            },
+            undefined,
+            { signal },
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+
   const startScheduleWakeupTurn = Effect.fnUntraced(function* (h: ClaudeHarness) {
     const now = yield* DateTime.now;
     yield* h.startTurn("Wake up in a minute.");
@@ -9101,25 +9122,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           recurring: false,
           prompt: "Start the overnight task.",
         };
-        yield* Effect.forEach(
-          (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
-          (hook) =>
-            Effect.promise((signal) =>
-              hook(
-                {
-                  hook_event_name: "Stop",
-                  session_id: NATIVE_SESSION,
-                  transcript_path: "/tmp/transcript.jsonl",
-                  cwd: "/tmp",
-                  stop_hook_active: false,
-                  session_crons: [cron],
-                },
-                undefined,
-                { signal },
-              ),
-            ),
-          { concurrency: "unbounded", discard: true },
-        );
+        yield* reportSessionCrons(h, [cron]);
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
         assert.lengthOf(h.publishedRoster(), 1);
@@ -9242,6 +9245,109 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           yield* h.finishTurn();
         }
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["background task", "session cron"] as const)(
+    "turning off one of the agent's MCP servers waits for a %s to end",
+    (work) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const session = makeMcpSession(h.threadId);
+        let agentServersOff: string[] = [];
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          ...session,
+          refreshGatewayTools: () =>
+            Effect.succeed({ ...session, tools: agentTools([], [], agentServersOff) }),
+        });
+        yield* h.startTurn("Start the work.");
+        if (work === "background task") {
+          yield* h.claude.emitAndWait(wakeTaskStarted);
+        } else {
+          yield* reportSessionCrons(h, [
+            { id: "35f28405", schedule: "13 0 * * *", recurring: true, prompt: "Check the build." },
+          ]);
+        }
+        yield* h.finishTurn("Started.");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        agentServersOff = ["figma"];
+        yield* h.startTurn("Please don't get stalled.", { providerTurnOrdinal: 2 });
+        if (work === "session cron") yield* reportSessionCrons(h, []);
+        yield* h.finishTurn("On it.");
+        assert.equal(h.claude.processCount(), 1);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.lengthOf(h.claude.offers(), 2);
+
+        if (work === "background task") {
+          assert.isTrue(yield* h.hasPendingBackgroundWork);
+          yield* h.claude.emitAll([wakeNotification, wakeTurnInit, wakeAssistant]);
+          yield* h.awaitContinuation(1);
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+          yield* h.claude.emitAndWait(wakeResult);
+          yield* h.awaitTerminal(3);
+        }
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+
+        yield* h.startTurn("Anything else?", { providerTurnOrdinal: 4 });
+        assert.equal(h.claude.processCount(), 2);
+        assert.equal(h.claude.latestOptions()?.resume, NATIVE_SESSION);
+        yield* h.finishTurn();
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["T3 settings", "thread"] as const)(
+    "refuses a skill turned off in %s while a background task runs",
+    (source) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const session = makeMcpSession(h.threadId);
+        let skillsOff: string[] = [];
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          ...session,
+          refreshGatewayTools: () =>
+            Effect.succeed({ ...session, tools: agentTools([], skillsOff) }),
+        });
+        yield* h.startTurn("Start the build.");
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.finishTurn("Started.");
+
+        if (source === "T3 settings") skillsOff = ["grill-me"];
+        const refused = yield* h
+          .startTurn("Grill me.", {
+            providerTurnOrdinal: 2,
+            ...(source === "thread" ? { runtimePolicy: { deniedSkills: ["grill-me"] } } : {}),
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          refused.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+        assert.equal(refused.cause.change, "skill");
+        assert.lengthOf(h.claude.offers(), 1);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a pending ScheduleWakeup when only the project's repositories change", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* startScheduleWakeupTurn(h);
+      yield* h.startTurn("What time is it?", {
+        providerTurnOrdinal: 2,
+        runtimePolicy: {
+          workspace: {
+            folders: [{ name: "foo", path: "/workspace/vendor/foo", isGitRepository: true }],
+            extraRoots: [],
+          },
+        },
+      });
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.finishTurn("Noon.");
+      assert.equal(h.claude.processCount(), 1);
+      assert.equal(h.claude.closeCount(), 0);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

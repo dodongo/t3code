@@ -6307,6 +6307,8 @@ interface ClaudeLiveQueryContext {
   /** Leaves out what may change without ending background work: folders, renewed tokens and the user's MCP servers. */
   readonly backgroundWorkPolicyKey: string;
   readonly permissionKey: string;
+  /** Covers skills turned off for the thread and in T3's settings. */
+  readonly skillKey: string;
   readonly accountKey: string;
   readonly t3McpServerKey: string;
   readonly mcpToolsFingerprint: string | undefined;
@@ -16391,13 +16393,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const permissionKey = claudeRuntimeQueryPolicyKey(queryPolicy);
           const t3McpServer = mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER];
           const t3McpServerKey = encodeClaudeJson(t3McpServer ?? null);
+          const skillKey = encodeClaudeJson([
+            skillDenyKey,
+            mcpOverrides.sdkSettings?.skillOverrides ?? null,
+          ]);
           const backgroundWorkPolicyKey = encodeClaudeJson([
             claudeEffectiveQueryPolicyKey(queryPolicy, {
               ...mcpOverrides,
               mcpServers: t3McpServer && { [CLAUDE_T3_MCP_SERVER]: t3McpServer },
+              sdkSettings: {},
               environmentKey: accountKey,
             }),
-            skillDenyKey,
+            skillKey,
           ]);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -16444,7 +16451,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !hasClaudeQueryEnded(existing) &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              (mcpServersChanged && holdsScheduledWork(existing)) ||
+              holdsScheduledWork(existing) ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0);
           const queryPolicyKey = keepsProcessForWork
             ? existing.queryPolicyKey
@@ -16607,7 +16614,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ? "permission"
                     : existing.accountKey !== accountKey
                       ? "account or environment"
-                      : existing.skillDenyKey !== skillDenyKey
+                      : existing.skillKey !== skillKey
                         ? "skill"
                         : existing.t3McpServerKey !== t3McpServerKey
                           ? "T3 connection"
@@ -16863,6 +16870,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             environmentKey,
             backgroundWorkPolicyKey,
             permissionKey,
+            skillKey,
             accountKey,
             t3McpServerKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
