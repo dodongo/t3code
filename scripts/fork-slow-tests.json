@@ -634,7 +634,11 @@
   },
   {
     "file": "apps/web/src/components/chat/MessagesTimeline.browser.test.tsx",
-    "tests": ["shows summary-free reasoning between tools without an empty expansion"]
+    "tests": [
+      "shows summary-free reasoning between tools without an empty expansion",
+      "shows a display card without an input, counts down and clears on expiry or dismissal",
+      "drops late display reads and recovers from a failed dismissal"
+    ]
   },
   {
     "file": "apps/web/src/components/chat/ThreadAutomationsPanel.permissions.browser.test.tsx",
