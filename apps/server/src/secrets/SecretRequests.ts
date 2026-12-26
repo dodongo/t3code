@@ -289,7 +289,6 @@ const make = Effect.gen(function* () {
     openShowPipe: delivery.openShowPipe,
     showDisplay: delivery.showDisplay,
     readDisplay: delivery.readDisplay,
-    dismissDisplay: delivery.dismissDisplay,
   });
 });
 

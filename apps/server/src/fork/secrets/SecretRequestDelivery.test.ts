@@ -96,6 +96,43 @@ it.effect("nothing a user types is ever written to the secret store", () =>
   ),
 );
 
+it.effect("a display pipe reports closure only after its writer finishes", () =>
+  Effect.gen(function* () {
+    if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-display-test-" });
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          const events: string[] = [];
+          const pipe = yield* service.openShowPipe({
+            threadId,
+            requestNamespace: "session",
+            requestKey: "display",
+            isOpen: Effect.succeed(true),
+            onValue: (line) =>
+              Effect.sync(() => {
+                events.push(Redacted.value(line));
+              }),
+            onClose: () => events.push("closed"),
+          });
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const writer = yield* fs.open(pipe, { flag: "w" });
+              yield* writer.writeAll(new TextEncoder().encode("042\n"));
+              yield* TestClock.adjust("1 second");
+              assert.deepEqual(events, ["042"]);
+            }),
+          );
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual(events, ["042", "closed"]);
+          assert.isFalse(yield* fs.exists(pipe));
+        }),
+      { directory },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a file request streams its value once through an owner-only pipe", () =>
   Effect.gen(function* () {
     if (!SecretPipe.pipesSupportedOn(yield* HostProcess.Platform)) return;

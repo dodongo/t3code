@@ -68,7 +68,10 @@ export function makeSecretDisplays() {
   };
 }
 
-export interface SecretRequestExtensions extends ReturnType<typeof makeSecretDisplays> {
+export interface SecretRequestExtensions extends Pick<
+  ReturnType<typeof makeSecretDisplays>,
+  "showDisplay" | "readDisplay"
+> {
   /**
    * Takes a saved `browser` request's value out of memory. It can be taken once, within
    * `BROWSER_VALUE_TTL_MS` of the answer; after that, or a second time, there is none.

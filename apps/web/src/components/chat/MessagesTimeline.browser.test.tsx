@@ -3422,6 +3422,42 @@ it("shows a display card without an input, counts down and clears on expiry or d
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+it("drops late display reads and recovers from a failed dismissal", async () => {
+  const pending = Promise.withResolvers<void>();
+  const result = { value: Redacted.make("042"), remainingMs: 60000 };
+  using read = vi
+    .spyOn(serverEnvironment.readSecretDisplay, "run")
+    .mockReturnValueOnce(
+      Effect.promise(async () => {
+        await pending.promise;
+        return { ...result, value: Redacted.make("953") };
+      }),
+    )
+    .mockReturnValue(Effect.succeed(result));
+  using answer = vi
+    .spyOn(serverEnvironment.answerSecretRequest, "run")
+    .mockReturnValueOnce(Effect.die("offline"))
+    .mockReturnValue(Effect.void);
+  const card = (key: string) => (
+    <SecretRequestCard
+      environmentId={ENVIRONMENT_ID}
+      visibility="local"
+      item={{ ...secretCardItem(), id: TurnItemId.make(`turn-item:secret-show:${key}`) }}
+    />
+  );
+  await using screen = await render(card("old"), { router: false });
+  expect(read).toHaveBeenCalledTimes(1);
+  await screen.rerender(card("new"));
+  await act(async () => pending.resolve());
+  expect(document.body.textContent).not.toContain("953");
+  expect(document.body.textContent).toContain("042");
+  await act(() => document.querySelector("button")?.click());
+  expect(document.querySelector("button")?.textContent).toBe("Retry");
+  await act(() => document.querySelector("button")?.click());
+  expect(answer).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain("042");
+});
+
 it("fills a secret request field that holds only whitespace from a composer paste", async () => {
   const item = secretCardItem();
   const { threadId } = item;
