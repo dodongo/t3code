@@ -62,10 +62,13 @@ export class ForkReadModel extends Context.Service<
       id: ThreadId,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<RunId>, Error>;
-    readonly reviewExecution: (
-      id: string,
-    ) => Effect.Effect<
-      { readonly selection: ModelSelection; readonly preference: number | null } | undefined,
+    readonly reviewExecution: (id: string) => Effect.Effect<
+      | {
+          readonly selection: ModelSelection;
+          readonly preference: number | null;
+          readonly mainFallback: boolean;
+        }
+      | undefined,
       SqlError.SqlError
     >;
     readonly childReviewTasks: (
@@ -168,9 +171,12 @@ export class ForkReadModel extends Context.Service<
             selection: string;
             actual: string | null;
             preference: number | null;
+            mainFallback: number | null;
           }>`
             SELECT json_extract(r.payload_json, '$.modelSelection') AS selection,
               CASE WHEN r.ordinal=1 THEN json_extract(r.payload_json, '$.profileLaunch.preference') END AS preference,
+              CASE WHEN r.ordinal=1 AND json_extract(r.payload_json, '$.profileLaunch.preference') > 0
+                THEN json_type(r.payload_json, '$.profileLaunch.mainFallback')='true' END AS mainFallback,
               (SELECT CASE WHEN p.status='completed' THEN json_extract(p.payload_json, '$.model') END
                FROM orchestration_v2_projection_provider_turns p INDEXED BY orchestration_v2_projection_provider_turns_attempt_idx
                WHERE p.run_attempt_id=json_extract(r.payload_json, '$.activeAttemptId')
@@ -184,7 +190,11 @@ export class ForkReadModel extends Context.Service<
           if (!row?.actual) return undefined;
           const selection = decodeSelection(row.selection);
           return Option.isSome(selection) && selection.value.model === row.actual
-            ? { selection: selection.value, preference: row.preference }
+            ? {
+                selection: selection.value,
+                preference: row.preference,
+                mainFallback: row.mainFallback === 1,
+              }
             : undefined;
         }),
         childReviewTasks: Effect.fn("ForkReadModel.childReviewTasks")(

@@ -196,7 +196,6 @@ export function makeProfileRoutes(
     const last = profile.fallbacks?.at(-1) ?? profile;
     const endsWithOpus =
       last.model === `anthropic:${finalOpus}` && last.options?.thinking === "high";
-    const useMain = !evidence && !endsWithOpus;
     const backups = profile.fallbacks ?? [];
     const terraBackups = endsWithOpus ? backups.slice(0, -1) : backups;
     const evidenceBackups =
@@ -205,7 +204,6 @@ export function makeProfileRoutes(
       profile.providerInstanceId === CODEX_STACK_PROFILE_INSTANCE &&
       profile.model === `openai:openai-codex/${terra}` &&
       profile.options?.thinking === "high" &&
-      backups.length > 0 &&
       terraBackups.length <= 1 &&
       terraBackups.every(
         (backup) =>
@@ -214,7 +212,7 @@ export function makeProfileRoutes(
           backup.options?.thinking === "high",
       );
     const evidenceRequirement =
-      "Functional review requires GPT-6.1 Terra High on Codex Stack, with Bedrock Terra High and/or Opus 5.6 High as fallbacks, in that order.";
+      "Functional review requires GPT-6.1 Terra High on Codex Stack, then optional Bedrock Terra High and Opus 5.6 High in that order, then current Main.";
     if (evidence && target?.model !== undefined && target.model !== profile.model) {
       return yield* failure("invalid_request", evidenceRequirement);
     }
@@ -255,7 +253,7 @@ export function makeProfileRoutes(
         attempt: resolveProfile({ ...context, profile: candidate, modelOverride }),
       });
     }
-    if (allowFallbacks && parent !== undefined && useMain) {
+    if (allowFallbacks && parent !== undefined) {
       attempts.push({
         index: preferences.length,
         attempt: Effect.gen(function* () {
@@ -284,6 +282,7 @@ export function makeProfileRoutes(
     let first: OrchestratorMcpFailure | undefined;
     for (const [position, { index, attempt }] of attempts.entries()) {
       if (input.after && position <= input.after.preference) continue;
+      const mainFallback = index === preferences.length;
       const resolved = yield* Effect.result(
         Effect.gen(function* () {
           const candidate = yield* attempt;
@@ -299,7 +298,7 @@ export function makeProfileRoutes(
             );
           }
           const { slug } = candidate;
-          if (evidence && !isEvidenceModel(candidate.modelSelection, index)) {
+          if (evidence && !mainFallback && !isEvidenceModel(candidate.modelSelection, index)) {
             return yield* failure("model_unavailable", evidenceRequirement);
           }
           if (
@@ -368,7 +367,7 @@ export function makeProfileRoutes(
       );
       if (Result.isSuccess(resolved)) {
         const { instanceId, model } = resolved.success.modelSelection;
-        const source = index === preferences.length ? "current Main" : `fallback ${index}`;
+        const source = mainFallback ? "current Main" : `fallback ${index}`;
         return {
           ...resolved.success,
           profileLaunch:
@@ -376,6 +375,7 @@ export function makeProfileRoutes(
               ? {
                   ...input.after,
                   preference: position,
+                  ...(mainFallback ? { mainFallback: true as const } : {}),
                   ...(modelOverride === undefined
                     ? {}
                     : { override: { model: modelOverride, ...profile.options } }),

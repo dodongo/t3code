@@ -151,8 +151,9 @@ export const handlers = McpToolAccess.toLayer(toolkit, {
         },
       );
       if (
-        !executions.every((execution) =>
-          isEvidenceModel(execution?.selection, execution?.preference),
+        !executions.every(
+          (execution) =>
+            execution?.mainFallback || isEvidenceModel(execution?.selection, execution?.preference),
         )
       )
         return blocked;

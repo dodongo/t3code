@@ -775,7 +775,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           });
         yield* configure(ft);
         const empty = yield* service.capabilities(caller, { profile: "ft-reviewer" });
-        assert.isFalse(empty.profiles?.[0]?.canRunChildTask);
+        assert.deepEqual(empty.profiles?.[0]?.selectedFallback, inheritedSelection);
         const terraSlug = "amazon-bedrock/us.openai.gpt-6.1-terra";
         ftModels.push(
           ...models(
@@ -786,7 +786,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           ),
         );
         const alias = yield* service.capabilities(caller, { profile: "ft-reviewer" });
-        assert.isFalse(alias.profiles?.[0]?.canRunChildTask);
+        assert.deepEqual(alias.profiles?.[0]?.selectedFallback, inheritedSelection);
         ftModels.push(...models(terraSlug, "thinking", [], ["high", "max"]));
         const evidence = yield* start({ profile: "ft-reviewer" });
         assert.equal(evidence.providerInstanceId, defaultPi);
@@ -827,7 +827,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
                 ...worker,
                 model: "openai:missing",
                 fallbacks: [opusRoute],
-                excludedModels: ["claude-opus-5-6"],
+                excludedModels: ["claude-opus-5-6", piModel],
               },
             },
           },
@@ -1700,36 +1700,82 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
   it.effect.each([
     { fallbacks: [bedrockTerra, opusRoute], tried: ["codex-stack", "pi", "claudeAgent"] },
     { fallbacks: [opusRoute], tried: ["codex-stack", "claudeAgent"] },
-  ] as const)("delegateTask: ends FT with Opus High after $tried", ({ fallbacks, tried }) =>
-    Effect.gen(function* () {
-      const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
-        profileName: "ft-reviewer",
-        profile: { ...ftProfile, fallbacks },
-        refuse: ({ instanceId }) => (instanceId === "claudeAgent" ? undefined : "selection"),
-      });
-      const task = yield* service.delegateTask(scope, { ...startRequest, profile: "ft-reviewer" });
-      yield* worker.drain();
-      const child = yield* orchestration.getThreadProjection(task.childThreadId!);
-      assert.deepEqual(
-        opened.map(({ instanceId }) => String(instanceId)),
-        [...tried],
-      );
-      assert.deepEqual(
-        prompted.map(({ modelSelection }) => modelSelection),
-        [
-          {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            model: "claude-opus-5-6",
-            options: [{ id: "effort", value: "high" }],
-          },
-        ],
-      );
-      assert.equal(child.runs[0]?.profileLaunch?.preference, tried.length - 1);
-    }),
+  ] as const)(
+    "delegateTask: uses Opus High before Main for FT after $tried",
+    ({ fallbacks, tried }) =>
+      Effect.gen(function* () {
+        const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+          profileName: "ft-reviewer",
+          profile: { ...ftProfile, fallbacks },
+          refuse: ({ instanceId }) => (instanceId === "claudeAgent" ? undefined : "selection"),
+        });
+        const task = yield* service.delegateTask(scope, {
+          ...startRequest,
+          profile: "ft-reviewer",
+        });
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+        assert.deepEqual(
+          opened.map(({ instanceId }) => String(instanceId)),
+          [...tried],
+        );
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection),
+          [
+            {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: "claude-opus-5-6",
+              options: [{ id: "effort", value: "high" }],
+            },
+          ],
+        );
+        assert.equal(child.runs[0]?.profileLaunch?.preference, tried.length - 1);
+      }),
+  );
+
+  it.effect.each([
+    {
+      profile: "shared",
+      route: { ...launchProfile, ...opusRoute, fallbacks: [] },
+      tried: ["claudeAgent"],
+    },
+    { profile: "ft-reviewer", route: { ...ftProfile, fallbacks: [] }, tried: ["codex-stack"] },
+    {
+      profile: "ft-reviewer",
+      route: { ...ftProfile, fallbacks: [bedrockTerra, opusRoute] },
+      tried: ["codex-stack", "pi", "claudeAgent"],
+    },
+  ] as const)(
+    "delegateTask: $profile uses Main after $tried refuse startup",
+    ({ profile, route, tried }) =>
+      Effect.gen(function* () {
+        const main = { ...modelSelection, options: [{ id: "thinking", value: "medium" }] };
+        const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
+          ...(profile === "shared" ? {} : { profileName: profile }),
+          profile: route,
+          parentSelection: main,
+          refuse: ({ instanceId }) => (instanceId === main.instanceId ? undefined : "auth"),
+        });
+        const task = yield* service.delegateTask(scope, { ...startRequest, profile });
+        yield* worker.drain();
+        const child = yield* orchestration.getThreadProjection(task.childThreadId!);
+        assert.deepEqual(
+          opened.map(({ instanceId }) => instanceId),
+          [...tried, main.instanceId],
+        );
+        assert.deepEqual(
+          prompted.map(({ modelSelection }) => modelSelection),
+          [main],
+        );
+        assert.include(child.runs[0]?.profileLaunch, {
+          preference: tried.length,
+          mainFallback: true,
+        });
+      }),
   );
 
   it.effect.each(["stack", "bedrock", "open", "prepare", "uncertain"] as const)(
-    "delegateTask: allows one FT prompt in Stack, Bedrock order (%s)",
+    "delegateTask: allows one FT prompt in Stack, Bedrock, Main order (%s)",
     (stage) =>
       Effect.gen(function* () {
         const { service, scope, worker, opened, prompted, orchestration } = yield* trialFixture({
@@ -1738,7 +1784,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           refuse: ({ instanceId }) => {
             if (stage === "stack") return;
             if (instanceId === "codex-stack") return "selection";
-            return stage === "bedrock" ? undefined : stage;
+            return stage === "bedrock" || instanceId === "codex" ? undefined : stage;
           },
         });
         const task = yield* service.delegateTask(scope, {
@@ -1748,7 +1794,8 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         yield* worker.drain();
         if (task.childThreadId === null) return yield* Effect.die("Expected a delegated child.");
         const child = yield* orchestration.getThreadProjection(task.childThreadId);
-        const preference = stage === "stack" ? 0 : 1;
+        const preference =
+          stage === "stack" ? 0 : stage === "bedrock" || stage === "uncertain" ? 1 : 2;
         const order: ModelSelection[] = [
           {
             instanceId: ProviderInstanceId.make("codex-stack"),
@@ -1760,11 +1807,12 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
             model: "amazon-bedrock/us.openai.gpt-6.1-terra",
             options: [{ id: "thinking", value: "high" }],
           },
+          { ...modelSelection, options: [] },
         ];
         assert.deepEqual(opened, order.slice(0, preference + 1));
         assert.deepEqual(
           prompted.map(({ modelSelection }) => modelSelection),
-          stage === "stack" || stage === "bedrock" ? order.slice(preference, preference + 1) : [],
+          stage === "uncertain" ? [] : order.slice(preference, preference + 1),
         );
         assert.equal(child.runs[0]?.profileLaunch?.preference, preference);
         assert.isFalse(child.turnItems.some((item) => item.type === "error"));
@@ -1944,7 +1992,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         yield* worker.drain();
         const child = yield* orchestration.getThreadProjection(task.childThreadId!);
         assert.lengthOf(child.runs, 1);
-        assert.lengthOf(opened, scenario === "exhausted" ? 3 : 1);
+        assert.lengthOf(opened, scenario === "exhausted" ? 4 : 1);
         assert.lengthOf(prompted, scenario === "after prompt" ? 1 : 0);
         assert.lengthOf(prepared, prompted.length);
         assert.equal(child.runs[0]?.status, "failed");

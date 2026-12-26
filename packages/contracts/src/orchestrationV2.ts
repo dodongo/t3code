@@ -1011,6 +1011,7 @@ export const OrchestrationV2Run = Schema.Struct({
   profileLaunch: Schema.optional(
     Schema.Struct({
       preference: NonNegativeInt,
+      mainFallback: Schema.optional(Schema.Literal(true)),
       settingsKey: Schema.String,
       override: Schema.optional(
         Schema.Struct({

@@ -356,6 +356,18 @@ it.effect(
       }
       yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
       expect(yield* check()).toMatchObject(noProof);
+      const main = { ...selection, model: "gpt-6.3-astra" };
+      yield* fallback(main, 3);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json=${JSON.stringify({ model: main.model })} WHERE provider_turn_id='turn'`;
+      expect(yield* check()).toMatchObject(noProof);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json, '$.profileLaunch.mainFallback', json('true'), '$.profileLaunch.preference', 0) WHERE run_id='ft-run'`;
+      expect(yield* check()).toMatchObject(noProof);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json, '$.profileLaunch.preference', 3) WHERE run_id='ft-run'`;
+      expect(yield* check()).toMatchObject([
+        { result: { approvedHeads: [head], approvedRecording: digest } },
+      ]);
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"model":"other"}' WHERE provider_turn_id='turn'`;
+      expect(yield* check()).toMatchObject(noProof);
       const settings = yield* ServerSettingsService;
       const { delegation } = yield* settings.getSettings;
       const delivery = sql`SELECT subagent_id, completion_delivery_state, payload_json FROM orchestration_v2_projection_subagents ORDER BY subagent_id`;
