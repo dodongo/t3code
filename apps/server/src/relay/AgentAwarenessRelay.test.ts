@@ -36,6 +36,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { makeRelaySnooze } from "../fork/relaySnooze.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import {
@@ -231,7 +233,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
             return { threads: options.catchUpThreads ?? [] };
           })
         : Effect.sync(() => shellReads.push(threadId)).pipe(
-            Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
+            Effect.andThen(
+              (): Effect.Effect<ProjectionStore.AgentAwarenessThread | null> =>
+                options.readShell?.(threadId) ?? Ref.get(currentShell),
+            ),
             Effect.map((thread) => ({ threads: thread === null ? [] : [thread] })),
           ),
     streamReactorEvents: () => options.domainEvents ?? Stream.empty,
@@ -393,7 +398,159 @@ const makeProjectedRelay = Effect.fnUntraced(function* (providerInstanceId: Prov
   return { ...test, deliver, now, run };
 });
 
+const withRelaySnooze = Layer.effect(
+  ForkHooks,
+  Effect.map(ForkHooks, (hooks) => ({ ...hooks, relaySnooze: makeRelaySnooze })),
+).pipe(Layer.provide(ForkHooks.noop));
+
 describe("AgentAwarenessRelay", () => {
+  it.effect("clears a completed activity on snooze without replaying it on wake", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { deliver, publications, relay, run } = yield* makeProjectedRelay(
+        ProviderInstanceId.make("codex"),
+      );
+      yield* TestClock.adjust("1 second");
+      const completedAt = yield* DateTime.now;
+      yield* deliver({
+        id: EventId.make("event:completed"),
+        type: "run.updated",
+        threadId: THREAD_ID,
+        runId: run.id,
+        occurredAt: completedAt,
+        payload: { ...run, status: "completed", completedAt },
+      });
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications[1]?.state?.phase, "completed");
+      const at = yield* DateTime.now;
+      const thread = yield* store.getThread(THREAD_ID);
+      const asleep = {
+        ...thread,
+        snoozedAt: at,
+        snoozedUntil: DateTime.add(at, { minutes: 1 }),
+        updatedAt: at,
+      };
+      yield* deliver({
+        id: EventId.make("event:snoozed"),
+        type: "thread.snoozed",
+        threadId: THREAD_ID,
+        occurredAt: at,
+        payload: asleep,
+      });
+      assert.strictEqual(publications[2]?.state, null);
+      const cutoff = DateTime.formatIso(at);
+      const catchUp = yield* store.getAgentAwarenessSnapshot(undefined, {
+        completedAfter: cutoff,
+        snoozedAfter: cutoff,
+      });
+      assert.deepEqual(
+        catchUp.threads.map((t) => t.id),
+        [THREAD_ID],
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* deliver({
+        id: EventId.make("event:unsnoozed"),
+        type: "thread.unsnoozed",
+        threadId: THREAD_ID,
+        occurredAt: at,
+        payload: { ...thread, lastSnoozeWakeAt: at, updatedAt: at },
+      });
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.merge(
+          withRelaySnooze,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(SqlitePersistence.layerMemory),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("retries a snoozed result removal on startup and stays quiet after expiry", () =>
+    Effect.gen(function* () {
+      const at = yield* DateTime.now;
+      const asleep = shell({
+        status: "completed",
+        latestRunCompletedAt: DateTime.subtract(at, { minutes: 1 }),
+        snoozedAt: at,
+        snoozedUntil: DateTime.add(at, { minutes: 1 }),
+      });
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        catchUpThreads: [asleep],
+        respond: (attempt) =>
+          attempt === 1
+            ? new Response("unavailable", { status: 503 })
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* Ref.set(currentShell, asleep);
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((p) => p.state),
+        [null, null],
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }).pipe(Effect.provide(withRelaySnooze)),
+  );
+
+  it.effect("resumes snoozed work at expiry and allows an earlier input request to wake it", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const at = yield* DateTime.now;
+      const asleep = shell({ snoozedAt: at, snoozedUntil: DateTime.add(at, { seconds: 10 }) });
+      yield* Ref.set(currentShell, asleep);
+      yield* relay.publishThread(THREAD_ID);
+      assert.strictEqual(publications[0]?.state, null);
+      yield* TestClock.adjust("10 seconds");
+      yield* relay.drain;
+      assert.equal(publications[1]?.state?.phase, "running");
+      const later = yield* DateTime.now;
+      yield* Ref.set(
+        currentShell,
+        shell({
+          snoozedAt: later,
+          snoozedUntil: DateTime.add(later, { minutes: 1 }),
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("question"),
+            kind: "user_input",
+            createdAt: later,
+          },
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.strictEqual(publications[2]?.state, null);
+      yield* TestClock.adjust("1 second");
+      yield* Ref.set(
+        currentShell,
+        shell({
+          snoozedAt: later,
+          snoozedUntil: DateTime.add(later, { minutes: 1 }),
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("new-question"),
+            kind: "user_input",
+            createdAt: yield* DateTime.now,
+          },
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[3]?.state?.phase, "waiting_for_input");
+    }).pipe(Effect.provide(withRelaySnooze)),
+  );
+
   it.effect.each(["command", "user_input"] as const)(
     "publishes a second top-level %s wait that replaces the first",
     (kind) =>

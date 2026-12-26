@@ -1,3 +1,4 @@
+import { makeRelaySnooze } from "./relaySnooze.ts";
 import { makeAutomationSnooze } from "./automationSnooze.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { makePromptWorkflows } from "./promptWorkflows.ts";
@@ -60,6 +61,7 @@ const makeLayer = (
       const codemodeTasks = yield* makeCodemodeTasks;
       return {
         codemodeTasks,
+        relaySnooze: makeRelaySnooze,
         ...(automationSnooze && { automationSnooze }),
         promptWorkflows: yield* Effect.cached(makePromptWorkflows),
         openExternalMcpTools,

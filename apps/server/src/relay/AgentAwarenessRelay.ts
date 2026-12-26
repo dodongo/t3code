@@ -58,6 +58,7 @@ import {
 
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -468,6 +469,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   threads,
   projects,
 }: AgentAwarenessSource) {
+  const relaySnooze = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.relaySnooze;
+  const snooze = relaySnooze ? yield* relaySnooze : undefined;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
@@ -614,6 +617,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
+    if (snooze) yield* snooze.clear;
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
@@ -751,12 +755,22 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
-    const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+    const projected = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
+    const hidden =
+      snooze &&
+      (yield* snooze.hide(
+        threadId,
+        Option.getOrNull(thread),
+        projected.state,
+        projected.subagentWait !== null,
+        enqueueTopLevelPublish,
+      ));
+    const snapshot = hidden ? { ...projected, state: null } : projected;
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
       snapshot.waitRequestId,
@@ -807,7 +821,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       thread.value.lineage.sideChat === true &&
       thread.value.activeRunId !== null;
     const requiresConfirmation =
-      snapshot.state === null ? !sideChatResumed : snapshot.state.phase === "completed";
+      snapshot.state === null ? !sideChatResumed && !hidden : snapshot.state.phase === "completed";
     if (isTerminalOrRemoved && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed" && !holdsLatestCompletion) {
@@ -1112,7 +1126,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
     const projectSnapshot = yield* projects.snapshot;
+    const now = yield* DateTime.now;
     const activitySnapshot = yield* threads.getAgentAwarenessSnapshot(undefined, {
+      ...(snooze && { snoozedAfter: DateTime.formatIso(now) }),
       completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
     });
     const activeThreadIds = new Set([
@@ -1122,6 +1138,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         projects: projectSnapshot.projects,
         threads: activitySnapshot.threads,
       }),
+      ...(snooze
+        ? activitySnapshot.threads
+            .filter((thread) => isSnoozed(thread, now.epochMilliseconds))
+            .map((thread) => thread.id)
+        : []),
       ...pendingRemovals,
     ]);
     if (activeThreadIds.size === 0) {
@@ -1254,7 +1275,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
-          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
+          const snoozeChanged =
+            snooze && (event.type === "thread.snoozed" || event.type === "thread.unsnoozed");
+          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) && !snoozeChanged) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {

@@ -1023,6 +1023,7 @@ export interface ProjectionStoreV2Shape {
     options?: {
       /** Limits catch-up scans to active listed threads that may be live or completed after this UTC ISO cutoff, plus live subagent children. */
       readonly completedAfter?: string;
+      readonly snoozedAfter?: string;
     },
   ) => Effect.Effect<
     { readonly threads: ReadonlyArray<AgentAwarenessThread> },
@@ -1902,6 +1903,7 @@ type ShellPendingTurnItem = OrchestrationV2TurnItem & {
 };
 
 export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
+  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> &
   Pick<
     OrchestrationV2ThreadShell,
     | "projectId"
@@ -14604,6 +14606,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId?: ThreadId,
         options?: {
           readonly completedAfter?: string;
+          readonly snoozedAfter?: string;
         },
       ) {
         const { threadRows, providerThreadRows, pendingTurnItemRows } = yield* sql.withTransaction(
@@ -14630,6 +14633,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                       AND (${mayBeLiveSql})
                     )
+                    ${options.snoozedAfter === undefined ? sql`` : sql`OR ${indexedField("$.snoozedUntil")} > ${options.snoozedAfter}`}
                     OR (
                       ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                       AND EXISTS (
@@ -14724,6 +14728,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
+              lastSnoozeWakeAt: state.thread.lastSnoozeWakeAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
