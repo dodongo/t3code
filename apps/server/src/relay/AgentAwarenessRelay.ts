@@ -1276,7 +1276,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
           const snoozeChanged =
-            snooze && (event.type === "thread.snoozed" || event.type === "thread.unsnoozed");
+            snooze &&
+            (event.type === "thread.snoozed" ||
+              event.type === "thread.unsnoozed" ||
+              (event.type === "thread.tags-updated" &&
+                event.payload.snoozedAt?.epochMilliseconds ===
+                  event.occurredAt.epochMilliseconds) ||
+              (event.type === "thread.pinned" &&
+                event.payload.lastSnoozeWakeAt?.epochMilliseconds ===
+                  event.occurredAt.epochMilliseconds));
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) && !snoozeChanged) {
             return Effect.void;
           }

@@ -403,6 +403,14 @@ const withRelaySnooze = Layer.effect(
   Effect.map(ForkHooks, (hooks) => ({ ...hooks, relaySnooze: makeRelaySnooze })),
 ).pipe(Layer.provide(ForkHooks.noop));
 
+const snoozeProjection = Layer.merge(
+  withRelaySnooze,
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(SqlitePersistence.layerMemory),
+  ),
+);
+
 describe("AgentAwarenessRelay", () => {
   it.effect("clears a completed activity on snooze without replaying it on wake", () =>
     Effect.gen(function* () {
@@ -459,18 +467,33 @@ describe("AgentAwarenessRelay", () => {
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
       assert.equal(publications.length, 3);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.merge(
-          withRelaySnooze,
-          ProjectionStore.layer.pipe(
-            Layer.provide(NodeCrypto.layerDigest),
-            Layer.provide(SqlitePersistence.layerMemory),
-          ),
-        ),
-      ),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(snoozeProjection)),
+  );
+
+  it.effect("clears work when joining a snoozed group and resumes it on pin", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { deliver, publications } = yield* makeProjectedRelay(ProviderInstanceId.make("codex"));
+      const thread = yield* store.getThread(THREAD_ID);
+      const at = yield* DateTime.now;
+      yield* deliver({
+        id: EventId.make("event:group"),
+        type: "thread.tags-updated",
+        threadId: THREAD_ID,
+        occurredAt: at,
+        payload: { ...thread, snoozedAt: at, snoozedUntil: DateTime.add(at, { minutes: 1 }) },
+      });
+      assert.strictEqual(publications[1]?.state, null);
+      const wake = yield* DateTime.now;
+      yield* deliver({
+        id: EventId.make("event:pin"),
+        type: "thread.pinned",
+        threadId: THREAD_ID,
+        occurredAt: wake,
+        payload: { ...thread, pinnedAt: wake, lastSnoozeWakeAt: wake },
+      });
+      assert.equal(publications[2]?.state?.phase, "running");
+    }).pipe(Effect.scoped, Effect.provide(snoozeProjection)),
   );
 
   it.effect("retries a snoozed result removal on startup and stays quiet after expiry", () =>
