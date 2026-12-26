@@ -332,7 +332,8 @@ function makeTestAdapter(input: {
                   providerThreadId: turnInput.providerThread.id,
                   runId: turnInput.runId,
                   cause:
-                    input.refusalCause ?? new ClaudeBackgroundWorkBlocksQueryReplacementError(),
+                    input.refusalCause ??
+                    new ClaudeBackgroundWorkBlocksQueryReplacementError({ change: "model" }),
                 });
               yield* Effect.yieldNow;
               yield* Ref.update(input.capturedTurns, (turns) => [

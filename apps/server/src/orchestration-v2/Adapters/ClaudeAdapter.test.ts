@@ -9152,21 +9152,26 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     { change: "shutdown", rescheduled: true, firedAfter: "60 seconds" },
     { change: "shutdown", rescheduled: false, firedAfter: "30 seconds" },
     { change: "add server", rescheduled: false, firedAfter: "60 seconds" },
+    { change: "remove server", rescheduled: false, firedAfter: "60 seconds" },
   ] as const)(
     "ScheduleWakeup survives an MCP gateway change ($change, rescheduled=$rescheduled, after=$firedAfter)",
     ({ change, rescheduled, firedAfter }) =>
       Effect.gen(function* () {
         let changed = false;
         const h = yield* makeClaudeHarness({
-          query: { mcp: { lostStdioRoute: () => changed && change === "shutdown" } },
+          query: { mcp: { lostStdioRoute: () => changed && change !== "add server" } },
         });
-        if (change === "add server") {
+        let authorizationHeader = "Bearer secret-claude-token";
+        if (change !== "shutdown") {
           const session = makeMcpSession(h.threadId);
           const transport = { type: "stdio", command: "files", args: [], env: [] } as const;
-          const updated = { ...session, tools: agentTools([{ name: "files", transport }], []) };
+          const withFiles = { ...session, tools: agentTools([{ name: "files", transport }], []) };
+          const [before, after] =
+            change === "add server" ? [session, withFiles] : [withFiles, session];
           yield* (yield* McpProviderSessions.McpProviderSessions).set({
-            ...session,
-            refreshGatewayTools: () => Effect.succeed(changed ? updated : session),
+            ...before,
+            refreshGatewayTools: () =>
+              Effect.succeed({ ...(changed ? after : before), authorizationHeader }),
           });
         }
         yield* startScheduleWakeupTurn(h);
@@ -9183,21 +9188,33 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(yield* h.hasPendingBackgroundWork);
 
         changed = true;
-        const refused = yield* h
-          .startTurn("Read my files.", { providerTurnOrdinal: 3 })
-          .pipe(Effect.flip);
-        assert.instanceOf(
-          refused.cause,
-          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
-        );
+        yield* h.startTurn("Please don't get stalled.", { providerTurnOrdinal: 3 });
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.finishTurn("On it.");
+        assert.equal(h.claude.processCount(), 1);
         assert.equal(h.claude.closeCount(), 0);
+        assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
+
+        if (change !== "shutdown") {
+          authorizationHeader = "Bearer replaced-claude-token";
+          const refused = yield* h
+            .startTurn("Read my files.", { providerTurnOrdinal: 4 })
+            .pipe(Effect.flip);
+          assert.instanceOf(
+            refused.cause,
+            ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+          );
+          assert.equal(refused.cause.change, "T3 connection");
+          assert.equal(h.claude.closeCount(), 0);
+          authorizationHeader = "Bearer secret-claude-token";
+        }
 
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.awaitContinuation(1);
         assert.isFalse(yield* h.runtime.releaseOnNetworkChange!);
         const now = yield* DateTime.now;
-        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 4 });
+        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 5 });
         assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
@@ -9210,15 +9227,17 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         }
         yield* h.claude.emitAndWait(F.assistantText("WOKE"));
         yield* h.finishTurn("WOKE");
-        assert.equal(h.harness.terminals()[2]?.status, "completed");
+        assert.equal(h.harness.terminals()[3]?.status, "completed");
         assert.equal(backgroundWorkHoldsCompletion(h.publishedRoster()), rescheduled);
         assert.equal(yield* h.hasPendingBackgroundWork, rescheduled);
         if (!rescheduled) {
-          yield* h.startTurn("Read my files.", { providerTurnOrdinal: 5 });
+          yield* h.startTurn("Read my files.", { providerTurnOrdinal: 6 });
           assert.equal(h.claude.processCount(), 2);
           assert.equal(h.claude.latestOptions()?.resume, NATIVE_SESSION);
           if (change === "add server") {
             assert.include(h.claude.latestOptions()?.mcpServers?.files, { command: "files" });
+          } else {
+            assert.notProperty(h.claude.latestOptions()?.mcpServers ?? {}, "files");
           }
           yield* h.finishTurn();
         }
@@ -9730,7 +9749,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       const blocked = yield* replacement.pipe(Effect.flip);
       assert.equal(
         makeProviderFailure({ cause: blocked, class: "provider_error" }).message,
-        new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+        new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError({ change: "session" })
+          .message,
       );
       assert.equal(h.claude.closeCount(), 0);
       assert.isTrue(yield* hasPending(thread));
@@ -11489,7 +11509,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const refused = yield* switchTurn(2).pipe(Effect.flip);
         assert.equal(
           makeProviderFailure({ cause: refused, class: "provider_error" }).message,
-          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError({ change: "model" })
+            .message,
         );
         assert.equal(h.claude.processCount(), 1);
 
