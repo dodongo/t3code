@@ -774,6 +774,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  notifyOnCompletion: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Wake you once when this send's run and delegated work end, durable across restarts. Delegated children already wake their parent.",
+    }),
+  ),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 

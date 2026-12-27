@@ -61,9 +61,11 @@ const verifyUpgrade = (legacy: boolean) =>
       [],
     );
     const ledger = yield* sql`SELECT * FROM fork_sql_migrations`;
-    assert.deepEqual(yield* sql`SELECT name FROM fork_sql_migrations`, [
+    assert.deepEqual(yield* sql`SELECT name FROM fork_sql_migrations ORDER BY name`, [
+      { name: "CompletionWatches" },
       { name: "DelegatedFollowupOwnership" },
     ]);
+    assert.deepEqual(yield* sql`SELECT * FROM fork_completion_watches`, []);
     assert.deepEqual(
       yield* sql`SELECT * FROM fork_followup_ownership`,
       legacy ? [{ owner_task_id: "owner", source_task_id: "source", handoff_sequence: 41 }] : [],

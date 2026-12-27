@@ -3,6 +3,7 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const followupOwnership = "DelegatedFollowupOwnership";
+const completionWatches = "CompletionWatches";
 const retiredTaskDeadlines = "DelegatedTaskDeadlines";
 const createFollowupTables = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -19,7 +20,37 @@ const createFollowupTables = Effect.gen(function* () {
     CHECK ((message_id IS NULL) <> (turn_item_id IS NULL))
   )`;
 });
-const migrations = [[followupOwnership, createFollowupTables]] as const;
+const createCompletionWatchTable = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE fork_completion_watches (
+    kind TEXT NOT NULL CHECK (kind IN ('launch', 'send')),
+    caller_id TEXT NOT NULL,
+    target_environment_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    target_project_id TEXT,
+    link TEXT,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'delivered', 'dropped')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    next_attempt_at INTEGER NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    finished_at INTEGER,
+    reason TEXT,
+    PRIMARY KEY (kind, caller_id, target_environment_id, target_id, operation_id)
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE INDEX fork_completion_watches_pending_idx
+    ON fork_completion_watches (next_attempt_at)
+    WHERE state = 'pending'`;
+  yield* sql`CREATE INDEX fork_completion_watches_finished_idx
+    ON fork_completion_watches (finished_at)
+    WHERE state <> 'pending'`;
+});
+const migrations = [
+  [followupOwnership, createFollowupTables],
+  [completionWatches, createCompletionWatchTable],
+] as const;
 
 const createLedger = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
