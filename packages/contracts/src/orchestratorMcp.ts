@@ -818,6 +818,7 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   runId: Schema.optional(RunId),
+  messageId: Schema.optional(MessageId),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
     description: "Default 30000, max 45000.",
   }),

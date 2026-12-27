@@ -1014,6 +1014,12 @@ it.effect(
           failureMode: "return" as const,
           dependencies: [McpInvocationContext.McpInvocationContext],
         };
+        const olderWaitParams = Schema.Struct({
+          threadId: ThreadId,
+          runId: Schema.optional(RunId),
+          timeoutMs: Schema.optional(Schema.Finite),
+          untilDelegatedWorkSettled: Schema.optional(Schema.Boolean),
+        });
         const olderPeer = Toolkit.make(
           Tool.make("t3_thread_launch", {
             ...peerToolOptions,
@@ -1022,6 +1028,14 @@ it.effect(
           Tool.make("t3_thread_send", {
             ...peerToolOptions,
             parameters: OrchestratorToolkit.tools.t3_thread_send.parametersSchema,
+          }),
+          Tool.make("t3_thread_wait", {
+            description: "Older peer wait without messageId",
+            parameters: olderWaitParams,
+            success: OrchestratorToolkit.tools.t3_thread_wait.successSchema,
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+            dependencies: [McpInvocationContext.McpInvocationContext],
           }),
         );
         const record = (name: string) =>
@@ -1035,6 +1049,16 @@ it.effect(
         const handlers = McpToolAccess.toLayer(olderPeer, {
           t3_thread_launch: record("t3_thread_launch"),
           t3_thread_send: record("t3_thread_send"),
+          t3_thread_wait: McpToolAccess.reads((args: unknown) =>
+            Ref.update(received, (calls) => [...calls, { name: "t3_thread_wait", args }]).pipe(
+              Effect.as({
+                threadId: boxThread,
+                runId: RunId.make("run:box"),
+                status: "completed" as const,
+                timedOut: false,
+              }),
+            ),
+          ),
         });
         const peer = yield* servePeer(box, McpHttpServer.toolkitRegistration(olderPeer, handlers));
         const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
@@ -1075,11 +1099,37 @@ it.effect(
             },
           )
           .pipe(Effect.flip);
+        const waited = yield* forwarding.waitForThread(
+          clientScope("full-access"),
+          box.environmentId,
+          {
+            threadId: boxThread,
+            runId: RunId.make("run:box"),
+            messageId: MessageId.make("message:steered"),
+            untilDelegatedWorkSettled: true,
+            timeoutMs: 1_000,
+          },
+        );
         expect(launchErr.message).toBe("Recorded");
         expect(sendErr.message).toBe("Recorded");
+        expect(waited).toMatchObject({
+          threadId: boxThread,
+          runId: "run:box",
+          status: "completed",
+          timedOut: false,
+        });
         expect(yield* Ref.get(received)).toEqual([
           { name: "t3_thread_launch", args: { title: "Review", projectId: boxProject } },
           { name: "t3_thread_send", args: { threadId: boxThread, message: "Check remote" } },
+          {
+            name: "t3_thread_wait",
+            args: {
+              threadId: boxThread,
+              runId: "run:box",
+              untilDelegatedWorkSettled: true,
+              timeoutMs: 1_000,
+            },
+          },
         ]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),

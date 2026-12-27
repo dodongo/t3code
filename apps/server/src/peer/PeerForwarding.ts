@@ -107,6 +107,13 @@ export const refusesBeforePosition = (failure: {
   readonly message: string;
 }) => failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
 
+const WAIT_MESSAGE_ID_REFUSAL =
+  /^Invalid parameters for tool 't3_thread_wait': (?:Unknown arguments? (?:"[^"]+", )*"messageId"(?:, "[^"]+")*\. Accepted arguments: |Expected no excess property\s+at \["messageId"\])/;
+export const refusesWaitMessageId = (failure: {
+  readonly code: string;
+  readonly message: string;
+}) => failure.code === "invalid_request" && WAIT_MESSAGE_ID_REFUSAL.test(failure.message);
+
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
 const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
   read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
@@ -257,22 +264,30 @@ const make = Effect.gen(function* () {
     environmentId,
     input,
     questionCursor,
-  ) =>
-    forward<OrchestratorMcpThreadWaitResult>(
-      scope,
-      "t3_thread_wait",
-      OrchestratorMcpThreadWaitInput,
-      OrchestratorMcpThreadWaitResult,
-      environmentId,
-      {
-        ...input,
-        timeoutMs: Math.min(
-          MAX_WAIT_TIMEOUT_MS,
-          Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
-        ),
-      },
-      questionCursor,
+  ) => {
+    const clamped = {
+      ...input,
+      timeoutMs: Math.min(
+        MAX_WAIT_TIMEOUT_MS,
+        Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+      ),
+    };
+    const sendWait = (args: OrchestratorMcpThreadWaitInput) =>
+      forward<OrchestratorMcpThreadWaitResult>(
+        scope,
+        "t3_thread_wait",
+        OrchestratorMcpThreadWaitInput,
+        OrchestratorMcpThreadWaitResult,
+        environmentId,
+        args,
+        questionCursor,
+      );
+    if (clamped.messageId === undefined) return sendWait(clamped);
+    const { messageId: _omitted, ...withoutMessageId } = clamped;
+    return sendWait(clamped).pipe(
+      Effect.catchIf(refusesWaitMessageId, () => sendWait(withoutMessageId)),
     );
+  };
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
   // keep following through readThread, waitForThread and interruptThread, so they still finish.

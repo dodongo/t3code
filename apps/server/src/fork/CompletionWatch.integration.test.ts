@@ -15,9 +15,15 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadSendResult,
+  type OrchestratorMcpThreadWaitResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -28,6 +34,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
@@ -48,6 +55,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { AntigravityProviderCapabilities } from "../provider/acp/AntigravityConfig.ts";
+import * as CompletionWatchService from "./CompletionWatch.ts";
 import { CompletionWatch, CompletionWatchTiming } from "./CompletionWatch.ts";
 
 const environmentId = EnvironmentId.make("env-completion-watch-int");
@@ -346,8 +354,56 @@ const seedThreads = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
     });
   });
 
+const sendWatchedToTarget = (options: {
+  readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
+  readonly server: McpServer.McpServer["Service"];
+  readonly worker: EffectWorker.OrchestrationEffectWorkerV2["Service"];
+  readonly turns: ReadonlyArray<RecordedTurn>;
+  readonly callerId: ThreadId;
+  readonly targetId: ThreadId;
+  readonly profile: HarnessProfile;
+  readonly callerSessionId: string | null;
+  readonly message: string;
+}) =>
+  Effect.gen(function* () {
+    const targetRunning = yield* watchEvent(
+      options.orchestrator,
+      (event) =>
+        event.threadId === options.targetId &&
+        event.type === "provider-turn.updated" &&
+        event.payload.status === "running",
+    );
+    const sent = yield* options.server
+      .callTool({
+        name: "t3_thread_send",
+        arguments: {
+          threadId: options.targetId,
+          message: options.message,
+          notifyOnCompletion: true,
+        },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          callerScopeFor(options.callerId, options.profile, options.callerSessionId),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+      );
+    assert.isFalse(sent.isError, JSON.stringify(sent.content));
+    yield* options.worker.drain();
+    yield* Fiber.join(targetRunning);
+    const targetTurn = options.turns.find((item) => item.turn.threadId === options.targetId);
+    assert.isDefined(targetTurn);
+    return targetTurn!;
+  });
+
 const makeLayer = (options: {
   readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
+  readonly environmentId?: EnvironmentId;
+  readonly label?: string;
+  readonly wrapPeerForwarding?: (
+    base: PeerForwarding.PeerForwarding["Service"],
+  ) => PeerForwarding.PeerForwarding["Service"];
   readonly databaseLayer?: Parameters<
     typeof McpToolkitSupport.makeMcpTestBaseLayer
   >[0] extends infer O
@@ -356,12 +412,18 @@ const makeLayer = (options: {
       : never
     : never;
 }) => {
+  const timingLayer = Layer.succeed(CompletionWatchTiming, {
+    sweepMs: 30_000,
+    localSliceMs: 1_000,
+    remoteSliceMs: 1_000,
+    retryMs: () => Effect.succeed(100),
+  });
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-cw-int-",
-    name: "cw-int",
+    name: options.label ?? "cw-int",
     environmentDescriptor: {
-      environmentId,
-      label: "Local",
+      environmentId: options.environmentId ?? environmentId,
+      label: options.label ?? "Local",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
       capabilities: { repositoryIdentity: false },
@@ -381,19 +443,22 @@ const makeLayer = (options: {
     },
     vcsProcessLayer: layerNoRepositoryGit,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(options.adapters),
-  }).pipe(
-    Layer.provide(
-      Layer.succeed(CompletionWatchTiming, {
-        sweepMs: 30_000,
-        localSliceMs: 1_000,
-        remoteSliceMs: 1_000,
-        retryMs: () => Effect.succeed(100),
-      }),
-    ),
-  );
+  }).pipe(Layer.provide(timingLayer));
+  const withForwarding =
+    options.wrapPeerForwarding === undefined
+      ? base
+      : Layer.fresh(CompletionWatchService.layer).pipe(
+          Layer.provide(timingLayer),
+          Layer.provideMerge(
+            Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.map(PeerForwarding.PeerForwarding, options.wrapPeerForwarding),
+            ).pipe(Layer.provideMerge(base)),
+          ),
+        );
   return McpHttpServer.layerOrchestratorToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provideMerge(base),
+    Layer.provideMerge(withForwarding),
   );
 };
 
@@ -446,34 +511,17 @@ it.layer(sharedLayer)("cross-harness completion watches", (it) => {
           `idle-caller-${profileName}`,
         );
 
-        const targetRunning = yield* watchEvent(
+        const targetTurn = yield* sendWatchedToTarget({
           orchestrator,
-          (event) =>
-            event.threadId === targetId &&
-            event.type === "provider-turn.updated" &&
-            event.payload.status === "running",
-        );
-        const sent = yield* server
-          .callTool({
-            name: "t3_thread_send",
-            arguments: {
-              threadId: targetId,
-              message: "Run verification",
-              notifyOnCompletion: true,
-            },
-          })
-          .pipe(
-            Effect.provideService(
-              McpInvocationContext.McpInvocationContext,
-              callerScopeFor(callerId, profile, callerTurn.turn.providerThread.providerSessionId),
-            ),
-            Effect.provideService(McpSchema.McpServerClient, mcpClient),
-          );
-        assert.isFalse(sent.isError, JSON.stringify(sent.content));
-        yield* worker.drain();
-        yield* Fiber.join(targetRunning);
-        const targetTurn = harness.turns.find((item) => item.turn.threadId === targetId);
-        assert.isDefined(targetTurn);
+          server,
+          worker,
+          turns: harness.turns,
+          callerId,
+          targetId,
+          profile,
+          callerSessionId: callerTurn.turn.providerThread.providerSessionId,
+          message: "Run verification",
+        });
 
         // Caller finishes its own turn and goes idle before target completes.
         yield* completeTurnAndAwait(orchestrator, worker, callerTurn);
@@ -485,7 +533,7 @@ it.layer(sharedLayer)("cross-harness completion watches", (it) => {
             event.type === "message.updated" &&
             event.payload.notification !== undefined,
         );
-        yield* completeTurnAndAwait(orchestrator, worker, targetTurn!);
+        yield* completeTurnAndAwait(orchestrator, worker, targetTurn);
         yield* Fiber.join(wakeDispatched);
         yield* worker.drain();
 
@@ -523,38 +571,17 @@ it.layer(sharedLayer)("cross-harness completion watches", (it) => {
           `busy-caller-${profileName}`,
         );
 
-        const targetRunning = yield* watchEvent(
+        const targetTurn = yield* sendWatchedToTarget({
           orchestrator,
-          (event) =>
-            event.threadId === targetId &&
-            event.type === "provider-turn.updated" &&
-            event.payload.status === "running",
-        );
-        const sent = yield* server
-          .callTool({
-            name: "t3_thread_send",
-            arguments: {
-              threadId: targetId,
-              message: "Run parallel check",
-              notifyOnCompletion: true,
-            },
-          })
-          .pipe(
-            Effect.provideService(
-              McpInvocationContext.McpInvocationContext,
-              callerScopeFor(
-                callerId,
-                profile,
-                callerActiveTurn.turn.providerThread.providerSessionId,
-              ),
-            ),
-            Effect.provideService(McpSchema.McpServerClient, mcpClient),
-          );
-        assert.isFalse(sent.isError, JSON.stringify(sent.content));
-        yield* worker.drain();
-        yield* Fiber.join(targetRunning);
-        const targetTurn = harness.turns.find((item) => item.turn.threadId === targetId);
-        assert.isDefined(targetTurn);
+          server,
+          worker,
+          turns: harness.turns,
+          callerId,
+          targetId,
+          profile,
+          callerSessionId: callerActiveTurn.turn.providerThread.providerSessionId,
+          message: "Run parallel check",
+        });
 
         // Target completes while caller's active turn is STILL running.
         const wakeDispatched = yield* watchEvent(
@@ -756,36 +783,19 @@ it.effect(
             callerId,
             "restart-caller",
           );
-          const targetRunning = yield* watchEvent(
+          const targetTurn = yield* sendWatchedToTarget({
             orchestrator,
-            (event) =>
-              event.threadId === targetId &&
-              event.type === "provider-turn.updated" &&
-              event.payload.status === "running",
-          );
-          const sent = yield* server
-            .callTool({
-              name: "t3_thread_send",
-              arguments: {
-                threadId: targetId,
-                message: "Work across restart",
-                notifyOnCompletion: true,
-              },
-            })
-            .pipe(
-              Effect.provideService(
-                McpInvocationContext.McpInvocationContext,
-                callerScopeFor(callerId, profile, callerTurn.turn.providerThread.providerSessionId),
-              ),
-              Effect.provideService(McpSchema.McpServerClient, mcpClient),
-            );
-          assert.isFalse(sent.isError, JSON.stringify(sent.content));
-          yield* worker.drain();
-          yield* Fiber.join(targetRunning);
-          const targetTurn = boot1Harness.turns.find((item) => item.turn.threadId === targetId);
-          assert.isDefined(targetTurn);
+            server,
+            worker,
+            turns: boot1Harness.turns,
+            callerId,
+            targetId,
+            profile,
+            callerSessionId: callerTurn.turn.providerThread.providerSessionId,
+            message: "Work across restart",
+          });
           yield* completeTurnAndAwait(orchestrator, worker, callerTurn);
-          yield* completeTurnAndAwait(orchestrator, worker, targetTurn!);
+          yield* completeTurnAndAwait(orchestrator, worker, targetTurn);
         }).pipe(
           Effect.provide(makeLayer({ adapters: [boot1Harness.adapter], databaseLayer: dbLayer })),
         ),
@@ -817,4 +827,214 @@ it.effect(
         ),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "waits for an unread steer follow-up run across a linked environment before waking the caller on t3_thread_send",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const profile = HARNESS_PROFILES.codex;
+        const remoteEnvironmentId = EnvironmentId.make("env-completion-watch-remote");
+        const callerId = ThreadId.make("caller-remote-unread-steer");
+        const targetId = ThreadId.make("target-remote-unread-steer");
+
+        const remoteHarness = makeHarnessAdapter(profile);
+        const remoteCtx = yield* Layer.build(
+          makeLayer({
+            adapters: [remoteHarness.adapter],
+            environmentId: remoteEnvironmentId,
+            label: "Remote",
+          }),
+        );
+        const remoteOrchestrator = Context.get(remoteCtx, Orchestrator.OrchestratorV2);
+        const remoteServer = Context.get(remoteCtx, McpServer.McpServer);
+        const remoteThreads = Context.get(remoteCtx, ThreadManagement.ThreadManagementService);
+        const remoteWorker = Context.get(remoteCtx, EffectWorker.OrchestrationEffectWorkerV2);
+        const linkSessionId = "link-session:remote";
+        yield* seedThreads([
+          {
+            ...threadShellFor(targetId, profile),
+            linkOrigin: { sessionId: linkSessionId, label: "Local", access: "full-access" },
+          },
+        ]).pipe(Effect.provide(remoteCtx));
+
+        const linkedScopeForRemote: McpInvocationContext.McpInvocationScope = {
+          environmentId: remoteEnvironmentId,
+          requestNamespace: `linked:${environmentId}`,
+          thread: undefined,
+          client: {
+            sessionId: linkSessionId,
+            label: "Local",
+            access: "full-access",
+            linked: true,
+          },
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        };
+
+        const baseTestContext = yield* Effect.context<never>();
+        const remoteRequestContext = baseTestContext.pipe(
+          Context.add(McpInvocationContext.McpInvocationContext, linkedScopeForRemote),
+          Context.add(McpSchema.McpServerClient, mcpClient),
+        );
+        const callRemoteTool = <A>(
+          name: string,
+          args: Record<string, unknown>,
+        ): Effect.Effect<A, OrchestratorMcpFailure> =>
+          remoteServer.callTool({ name, arguments: args }).pipe(
+            Effect.updateContext(() => remoteRequestContext),
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: String(cause),
+                }),
+            ),
+            Effect.flatMap((result) =>
+              result.isError
+                ? Effect.fail(
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: JSON.stringify(result.content),
+                    }),
+                  )
+                : Effect.succeed(result.structuredContent as A),
+            ),
+          );
+
+        const localHarness = makeHarnessAdapter(profile);
+        const localCtx = yield* Layer.build(
+          makeLayer({
+            adapters: [localHarness.adapter],
+            wrapPeerForwarding: (baseForwarding) => ({
+              ...baseForwarding,
+              call: (_scope, tool, envId, params) => {
+                assert.equal(envId, remoteEnvironmentId);
+                const {
+                  environmentId: _e,
+                  notifyOnCompletion: _n,
+                  ...rest
+                } = params as Record<string, unknown>;
+                return callRemoteTool<OrchestratorMcpThreadSendResult>(tool.name, rest) as never;
+              },
+              waitForThread: (_scope, envId, input) => {
+                assert.equal(envId, remoteEnvironmentId);
+                const { environmentId: _e, ...rest } = input;
+                return callRemoteTool<OrchestratorMcpThreadWaitResult>("t3_thread_wait", rest);
+              },
+            }),
+          }),
+        );
+        const localOrchestrator = Context.get(localCtx, Orchestrator.OrchestratorV2);
+        const localServer = Context.get(localCtx, McpServer.McpServer);
+        const localThreads = Context.get(localCtx, ThreadManagement.ThreadManagementService);
+        const localWorker = Context.get(localCtx, EffectWorker.OrchestrationEffectWorkerV2);
+        const localWatches = Context.get(localCtx, CompletionWatch);
+        yield* seedThreads([threadShellFor(callerId, profile)]).pipe(Effect.provide(localCtx));
+        yield* localWatches.start().pipe(Effect.provide(localCtx));
+
+        const callerTurn = yield* startTurnOn(
+          localOrchestrator,
+          localThreads,
+          localWorker,
+          localHarness.turns,
+          callerId,
+          "remote-steer-caller",
+        );
+        const targetRun1 = yield* startTurnOn(
+          remoteOrchestrator,
+          remoteThreads,
+          remoteWorker,
+          remoteHarness.turns,
+          targetId,
+          "remote-steer-target-run1",
+        );
+
+        const sent = yield* localServer
+          .callTool({
+            name: "t3_thread_send",
+            arguments: {
+              environmentId: remoteEnvironmentId,
+              threadId: targetId,
+              message: "Follow up on linked peer after current turn",
+              notifyOnCompletion: true,
+            },
+          })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              callerScopeFor(callerId, profile, callerTurn.turn.providerThread.providerSessionId),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          );
+        assert.isFalse(sent.isError, JSON.stringify(sent.content));
+        yield* remoteWorker.drain();
+        yield* localWorker.drain();
+
+        // Caller finishes its own turn and goes idle before remote target finishes.
+        yield* completeTurnAndAwait(localOrchestrator, localWorker, callerTurn);
+
+        // Remote target run-1 finishes WITHOUT reading the steer -> unread-steer recovery creates run-2.
+        const run2Created = yield* watchEvent(
+          remoteOrchestrator,
+          (event) =>
+            event.threadId === targetId &&
+            event.type === "run.updated" &&
+            event.payload.id !== targetRun1.turn.runId &&
+            (event.payload.status === "starting" || event.payload.status === "running"),
+        );
+        const run2Running = yield* watchEvent(
+          remoteOrchestrator,
+          (event) =>
+            event.threadId === targetId &&
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.payload.id !== targetRun1.providerTurnId,
+        );
+        yield* completeTurnAndAwait(remoteOrchestrator, remoteWorker, targetRun1);
+        yield* Fiber.join(run2Created);
+        yield* remoteWorker.drain();
+        yield* Fiber.join(run2Running);
+        yield* remoteWorker.drain();
+
+        // Caller on local env must NOT be woken while remote run-2 is still active.
+        yield* TestClock.adjust(1_250);
+        yield* remoteWorker.drain();
+        yield* localWorker.drain();
+        assert.isFalse(
+          localHarness.turns.some(
+            (item) =>
+              item.turn.threadId === callerId &&
+              item.turn.message.text.includes("The thread you messaged"),
+          ),
+        );
+
+        // Completing remote run-2 wakes the local caller exactly once with the remote environmentId.
+        const wakeDispatched = yield* watchEvent(
+          localOrchestrator,
+          (event) =>
+            event.threadId === callerId &&
+            event.type === "message.updated" &&
+            event.payload.notification !== undefined,
+        );
+        const targetRun2 = remoteHarness.turns.filter(
+          (item) => item.turn.threadId === targetId,
+        )[1]!;
+        yield* completeTurnAndAwait(remoteOrchestrator, remoteWorker, targetRun2);
+        yield* Fiber.join(wakeDispatched);
+        yield* localWorker.drain();
+        const wakeTurns = localHarness.turns.filter(
+          (item) =>
+            item.turn.threadId === callerId &&
+            item.turn.message.text.includes("The thread you messaged"),
+        );
+        assert.equal(wakeTurns.length, 1);
+        assert.include(wakeTurns[0]!.turn.message.text, "ended: completed");
+        assert.include(
+          wakeTurns[0]!.turn.message.text,
+          `t3_thread_read threadId ${targetId} environmentId ${remoteEnvironmentId}`,
+        );
+      }),
+    ),
 );

@@ -256,6 +256,7 @@ export interface ThreadManagementWaitInput {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
+  readonly messageId?: MessageId;
   readonly timeoutMs: number;
   /**
    * Also wait until the thread's own delegated work settles: an ended run
@@ -1472,6 +1473,7 @@ const make = Effect.gen(function* () {
     let targetRunId = selectedRun.id;
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
+    const trackedMessageId = input.messageId ?? selectedRun.userMessageId;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const requestedId = input.runId ?? targetRunId;
@@ -1484,7 +1486,14 @@ const make = Effect.gen(function* () {
       }
       let current = found;
       let chain = runs;
-      if (input.runId === undefined && found.status === "cancelled") {
+      if (input.messageId !== undefined) {
+        const movedTo = yield* messageRunId(input.messageId);
+        if (movedTo != null && movedTo !== found.id) {
+          chain = yield* readRunsWith([movedTo]);
+          current = chain.find((run) => run.id === movedTo) ?? found;
+        }
+        anchorRun = current;
+      } else if (input.runId === undefined && found.status === "cancelled") {
         current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
       } else if (found.status === "cancelled") {
         // Send now cancels the queued run. Its message can move again if the turn
@@ -1523,21 +1532,21 @@ const make = Effect.gen(function* () {
       if (
         terminal &&
         (input.untilStarted !== true || untilDelegatedWorkSettled) &&
-        input.runId !== undefined &&
-        anchorRun.userMessageId !== selectedRun.userMessageId
+        (input.runId !== undefined || input.messageId !== undefined) &&
+        anchorRun.userMessageId !== trackedMessageId
       ) {
-        const messageId = selectedRun.userMessageId;
         const afterSequence = yield* orchestrator
           .getThreadEventSequence(input.threadId)
           .pipe(Effect.mapError(loadError));
         const unread = yield* orchestrator
-          .hasUnreadSteer(input.threadId, messageId)
+          .hasUnreadSteer(input.threadId, trackedMessageId)
           .pipe(Effect.mapError(loadError));
         if (unread && watchedSteerRunId !== anchorRun.id) {
           watchedSteerRunId = anchorRun.id;
           Queue.offerUnsafe(steerDeliveries, { runId: anchorRun.id, afterSequence });
         }
-        if (unread || (yield* messageRunId(messageId)) !== anchorRun.id) {
+        const ownerRunId = yield* messageRunId(trackedMessageId);
+        if (unread || (ownerRunId != null && ownerRunId !== anchorRun.id)) {
           return { run, held: true, settled: false };
         }
       }
@@ -1823,7 +1832,7 @@ const make = Effect.gen(function* () {
 
     const steerDeliverySettled = Stream.fromQueue(steerDeliveries).pipe(
       Stream.switchMap(({ runId, afterSequence }) => {
-        const messageId = selectedRun.userMessageId;
+        const messageId = trackedMessageId;
         return Stream.merge(
           Stream.fromEffect(
             orchestrator.awaitActiveSteerDelivery(input.threadId, { messageId, runId }),

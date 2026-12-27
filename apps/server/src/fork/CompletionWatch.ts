@@ -259,48 +259,17 @@ const make = Effect.gen(function* () {
     AND target_environment_id = ${w.targetEnvironmentId} AND target_id = ${w.targetId}
     AND operation_id = ${w.operationId} AND state = 'pending'`;
 
-  const followMovedSendRun = Effect.fn("CompletionWatch.followMovedSendRun")(function* (
-    watch: Watch,
-    afterTerminal: boolean,
-  ) {
-    if (watch.kind !== "send") return false;
-    const messageId = watch.operationId as MessageId;
-    const { messages, turnItems } = yield* threads.getThreadRecords(
-      watch.targetId,
-      afterTerminal ? ["messages", "turnItems"] : ["messages"],
-      {
-        messageIds: [messageId],
-        ...(afterTerminal ? { firstUserMessageItemForMessageId: messageId } : {}),
-      },
-    );
-    const movedRunId = messages[0]?.runId;
-    if (movedRunId != null && movedRunId !== watch.runId) {
-      yield* sql`UPDATE fork_completion_watches SET run_id = ${movedRunId}, failures = 0, next_attempt_at = ${yield* Clock.currentTimeMillis} WHERE ${pending(watch)}`;
-      return true;
-    }
-    if (
-      afterTerminal &&
-      turnItems.some(
-        (item) =>
-          item.type === "user_message" &&
-          item.messageId === messageId &&
-          item.runId === watch.runId &&
-          item.status === "pending" &&
-          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-      )
-    ) {
-      return yield* new Retry({ reason: "Waiting for unread steer follow-up" });
-    }
-    return false;
-  });
-
   const wait = Effect.fn("CompletionWatch.wait")(function* (
     watch: Watch,
     environmentId: EnvironmentId | undefined,
   ) {
-    const input = { threadId: watch.targetId, runId: watch.runId, untilDelegatedWorkSettled: true };
+    const input = {
+      threadId: watch.targetId,
+      runId: watch.runId,
+      ...(watch.kind === "send" ? { messageId: watch.operationId as MessageId } : {}),
+      untilDelegatedWorkSettled: true,
+    };
     if (environmentId === undefined) {
-      if (yield* followMovedSendRun(watch, false)) return;
       const projectId =
         watch.targetProjectId ?? (yield* threads.getThreadShell(watch.targetId))?.projectId;
       if (projectId === undefined) return yield* new Drop({ reason: "thread_not_found" });
@@ -309,11 +278,16 @@ const make = Effect.gen(function* () {
         projectId,
         timeoutMs: timing.localSliceMs,
       });
-      if (result.timedOut) return;
-      if (yield* followMovedSendRun(watch, true)) return;
+      if (result.timedOut) {
+        return {
+          status: undefined,
+          movedRunId:
+            result.run !== null && result.run.id !== watch.runId ? result.run.id : undefined,
+        };
+      }
       const run = result.resultRun ?? result.run;
       if (run === null) return yield* new Retry({ reason: "Wait returned no run" });
-      return runOutcome(run);
+      return { status: runOutcome(run) };
     }
     const caller = yield* callerShell(watch);
     if (Option.isNone(forwarding))
@@ -334,7 +308,14 @@ const make = Effect.gen(function* () {
       environmentId,
       { ...input, timeoutMs: timing.remoteSliceMs },
     );
-    return result.timedOut ? undefined : (result.resultRun?.status ?? result.status);
+    if (result.timedOut) {
+      return {
+        status: undefined,
+        movedRunId:
+          result.runId !== null && result.runId !== watch.runId ? result.runId : undefined,
+      };
+    }
+    return { status: result.resultRun?.status ?? result.status };
   });
 
   const attempt = Effect.fn("CompletionWatch.attempt")(function* (watch: Watch) {
@@ -342,11 +323,11 @@ const make = Effect.gen(function* () {
       return yield* new Drop({ reason: "expired" });
     const environmentId =
       watch.targetEnvironmentId === hereId ? undefined : watch.targetEnvironmentId;
-    const status = yield* wait(watch, environmentId);
+    const { status, movedRunId } = yield* wait(watch, environmentId);
     const now = yield* Clock.currentTimeMillis;
     if (now >= watch.expiresAt) return yield* new Drop({ reason: "expired" });
     if (status === undefined) {
-      yield* sql`UPDATE fork_completion_watches SET next_attempt_at = ${now} WHERE ${pending(watch)}`;
+      yield* sql`UPDATE fork_completion_watches SET run_id = ${movedRunId ?? watch.runId}, failures = 0, next_attempt_at = ${now} WHERE ${pending(watch)}`;
       return;
     }
     yield* callerShell(watch);

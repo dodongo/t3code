@@ -9,10 +9,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
-  OrchestrationV2ConversationMessage,
   OrchestrationV2ServerCommand,
   OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
@@ -777,91 +775,137 @@ it.layer(makeMcpTestBaseLayer({ environmentDescriptor: local }))("CompletionWatc
   );
 
   it.effect(
-    "follows a steered send message moved to a follow-up run instead of waking on the initial run",
+    "passes messageId for local and remote send waits and persists a moved follow-up run on timeout",
     () =>
       Effect.gen(function* () {
         const followUpRunId = RunId.make("follow-up-run");
-        const steeredMessageId = MessageId.make("steered-msg");
-        const target = idleThreadProjection(liveThreadShell(threadId));
-        let currentRunId: RunId = runId;
-        let pendingSteer = true;
-        const { build, waits, commands, rows } = yield* scenario({
-          records: (id) => {
-            if (id !== threadId) return Effect.succeed(idleThreadProjection(liveThreadShell(id)));
-            const message: OrchestrationV2ConversationMessage = {
-              id: steeredMessageId,
-              threadId,
-              role: "user",
-              text: "Steer",
-              attachments: [],
-              runId: currentRunId,
-              nodeId: null,
-              streaming: false,
-              createdBy: "agent",
-              creationSource: "mcp",
-              createdAt: epoch,
-              updatedAt: epoch,
-            };
-            const turnItem: OrchestrationV2TurnItem = {
-              id: "turn-item:steered-msg" as OrchestrationV2TurnItem["id"],
-              threadId,
-              runId: currentRunId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              type: "user_message",
-              messageId: steeredMessageId,
-              inputIntent: pendingSteer ? "steer" : "queued_turn",
-              text: "Steer",
-              attachments: [],
-              status: pendingSteer ? "pending" : "completed",
-              title: null,
-              startedAt: epoch,
-              completedAt: pendingSteer ? null : epoch,
-              updatedAt: epoch,
-              createdBy: "agent",
-              creationSource: "mcp",
-            };
-            return Effect.succeed({ ...target, messages: [message], turnItems: [turnItem] });
+        const localMessageId = MessageId.make("local-steered-msg");
+        const remoteMessageId = MessageId.make("remote-steered-msg");
+        let localCalls = 0;
+        let remoteCalls = 0;
+        const { build, waits, forwarded, commands, rows } = yield* scenario({
+          wait: () => {
+            localCalls += 1;
+            if (localCalls === 1) {
+              return Effect.sleep(50).pipe(
+                Effect.as({
+                  threadId,
+                  run: makeRun(threadId, followUpRunId, epoch),
+                  timedOut: true,
+                }),
+              );
+            }
+            return Effect.sleep(50).pipe(
+              Effect.as({
+                threadId,
+                run: makeRun(threadId, followUpRunId, epoch),
+                timedOut: false,
+              }),
+            );
           },
-          wait: (input) =>
-            input.runId === followUpRunId
-              ? Effect.sleep(50).pipe(
-                  Effect.as({
-                    threadId,
-                    run: makeRun(threadId, followUpRunId, epoch),
-                    timedOut: false,
-                  }),
-                )
-              : Effect.succeed({ threadId, run, timedOut: false }),
+          remoteWait: (_scope, _env, input) => {
+            remoteCalls += 1;
+            if (remoteCalls === 1) {
+              return Effect.sleep(50).pipe(
+                Effect.as({
+                  threadId: input.threadId,
+                  runId: followUpRunId,
+                  status: "running" as const,
+                  timedOut: true,
+                }),
+              );
+            }
+            return Effect.sleep(50).pipe(
+              Effect.as({
+                threadId: input.threadId,
+                runId: followUpRunId,
+                status: "completed" as const,
+                timedOut: false,
+              }),
+            );
+          },
         });
         const watches = yield* build;
         yield* watches.registerSend({
           ...send,
-          sent: { ...sent, delivery: "steered", messageId: steeredMessageId, runId },
+          sent: { ...sent, delivery: "steered", messageId: localMessageId, runId },
+        });
+        yield* watches.registerSend({
+          ...send,
+          environmentId: remote,
+          sent: { ...sent, delivery: "steered", messageId: remoteMessageId, runId },
         });
         yield* watches.start();
-        yield* TestClock.adjust(1);
+        yield* TestClock.adjust(55);
         assert.isEmpty(commands);
-        assert.equal((yield* rows)[0]?.failures, 1);
-        assert.equal((yield* rows)[0]?.run_id, runId);
-        pendingSteer = false;
-        currentRunId = followUpRunId;
-        yield* TestClock.adjust(1_010);
-        assert.equal((yield* rows)[0]?.run_id, followUpRunId);
-        assert.equal((yield* rows)[0]?.failures, 0);
-        assert.isEmpty(commands);
-        yield* TestClock.adjust(60);
-        assert.equal((yield* rows)[0]?.state, "delivered");
         assert.deepEqual(
-          waits.map((input) => input.runId),
-          [runId, followUpRunId],
+          (yield* rows).map((row) => ({
+            op: row.operation_id,
+            runId: row.run_id,
+            failures: row.failures,
+          })),
+          [
+            { op: localMessageId, runId: followUpRunId, failures: 0 },
+            { op: remoteMessageId, runId: followUpRunId, failures: 0 },
+          ],
         );
-        assert.lengthOf(commands, 1);
+        yield* TestClock.adjust(55);
+        assert.deepEqual(
+          waits.map((input) => ({ runId: input.runId, messageId: input.messageId })),
+          [
+            { runId, messageId: localMessageId },
+            { runId: followUpRunId, messageId: localMessageId },
+          ],
+        );
+        assert.deepEqual(
+          forwarded.map(([, , input]) => ({ runId: input.runId, messageId: input.messageId })),
+          [
+            { runId, messageId: remoteMessageId },
+            { runId: followUpRunId, messageId: remoteMessageId },
+          ],
+        );
+        assert.deepEqual(
+          (yield* rows).map((row) => row.state),
+          ["delivered", "delivered"],
+        );
+        assert.lengthOf(commands, 2);
       }),
+  );
+
+  it.effect("resets retry backoff after a healthy timed-out slice", () =>
+    Effect.gen(function* () {
+      let attemptCount = 0;
+      const { build, rows } = yield* scenario({
+        wait: (input) => {
+          attemptCount += 1;
+          if (attemptCount === 1 || attemptCount === 3) {
+            return Effect.fail(
+              new ThreadManagement.ThreadManagementProjectionLoadError({
+                projectId: input.projectId,
+                threadId: input.threadId,
+                cause: "transient wait error",
+              }),
+            );
+          }
+          if (attemptCount === 2) {
+            return Effect.sleep(50).pipe(Effect.as({ threadId, run, timedOut: true }));
+          }
+          return Effect.succeed({ threadId, run, timedOut: false });
+        },
+      });
+      const watches = yield* build;
+      yield* watches.registerLaunch(launch);
+      yield* watches.start();
+      yield* TestClock.adjust(1);
+      assert.equal((yield* rows)[0]?.failures, 1);
+      // After 1000ms retry, attempt #2 times out cleanly (50ms) and resets failures -> 0,
+      // then attempt #3 fails and schedules a 1000ms retry (not 2000ms).
+      yield* TestClock.adjust(1_055);
+      assert.equal(attemptCount, 3);
+      assert.equal((yield* rows)[0]?.failures, 1);
+      yield* TestClock.adjust(1_005);
+      assert.equal((yield* rows)[0]?.state, "delivered");
+    }),
   );
 
   it.effect(
