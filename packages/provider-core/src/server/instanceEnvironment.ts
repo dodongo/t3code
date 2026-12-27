@@ -39,21 +39,44 @@ export const withVendorCliInstallPath = Effect.fnUntraced(function* (
   return { ...env, [key]: [current, ...missing].join(delimiter) };
 });
 
+const CLAUDE_SDK_VERSION_ENV = "CLAUDE_AGENT_SDK_VERSION";
+
+function maskEnvKey(env: NodeJS.ProcessEnv, key: string): NodeJS.ProcessEnv {
+  return new Proxy(env, {
+    get(target, prop) {
+      return prop === key ? undefined : Reflect.get(target, prop);
+    },
+    has(target, prop) {
+      return prop === key ? true : Reflect.has(target, prop);
+    },
+    ownKeys(target) {
+      const keys = Reflect.ownKeys(target);
+      return keys.includes(key) ? keys : [...keys, key];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === key) {
+        return { value: undefined, writable: true, enumerable: true, configurable: true };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+}
+
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ) {
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
-  const next: NodeJS.ProcessEnv = {
-    ...stripAppImageRuntimeEnv(baseEnv),
-    CLAUDE_AGENT_SDK_VERSION: undefined,
-  };
+  const hostEnv = stripAppImageRuntimeEnv(baseEnv);
   if (!environment || environment.length === 0) {
-    return next;
+    return hostEnv === baseEnv
+      ? maskEnvKey(hostEnv, CLAUDE_SDK_VERSION_ENV)
+      : { ...hostEnv, [CLAUDE_SDK_VERSION_ENV]: undefined };
   }
 
   const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
+  const next: NodeJS.ProcessEnv = { ...hostEnv, [CLAUDE_SDK_VERSION_ENV]: undefined };
   for (const variable of environment) {
     // Windows reads names without regard to case, and a child gets the first spelling in sort
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the
@@ -66,10 +89,10 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     }
     // An unresolved secret reference carries no value (the registry resolves it for the
     // provider), and an inherited value of the same name must not stand in for it.
-    if (typeof variable.value === "string")
-      next[name] = expandHomeVariable(name, variable.value, home);
-    else if (name === "CLAUDE_AGENT_SDK_VERSION") next[name] = undefined;
-    else delete next[name];
+    next[name] =
+      typeof variable.value === "string"
+        ? expandHomeVariable(name, variable.value, home)
+        : undefined;
   }
   return next;
 });

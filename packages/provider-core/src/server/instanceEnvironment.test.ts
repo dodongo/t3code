@@ -128,6 +128,37 @@ describe("mergeProviderInstanceEnvironment", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live(
+    "observes live host PATH updates on the no-override view while masking the Claude SDK version",
+    () =>
+      Effect.gen(function* () {
+        const base: NodeJS.ProcessEnv = {
+          PATH: "/initial/bin",
+          CLAUDE_AGENT_SDK_VERSION: "ambient",
+        };
+        const merged = yield* mergeProviderInstanceEnvironment(undefined, base);
+        base.PATH = "/refreshed/bin:/initial/bin";
+        expect(merged.PATH).toBe("/refreshed/bin:/initial/bin");
+        expect(merged.CLAUDE_AGENT_SDK_VERSION).toBeUndefined();
+        expect(Object.prototype.hasOwnProperty.call(merged, "CLAUDE_AGENT_SDK_VERSION")).toBe(true);
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const seen = yield* spawner.string(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "-e",
+              "process.stdout.write(JSON.stringify([process.env.PATH, process.env.CLAUDE_AGENT_SDK_VERSION ?? 'absent']))",
+            ],
+            {
+              env: { ...merged },
+              extendEnv: false,
+            },
+          ),
+        );
+        expect(JSON.parse(seen)).toEqual(["/refreshed/bin:/initial/bin", "absent"]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   const appDir = "/tmp/.mount_T3-CodXXXX";
   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
   it.effect.each([
@@ -221,6 +252,27 @@ describe("mergeProviderInstanceEnvironment", () => {
         Https_Proxy: "http://gateway",
         PATH: "/bin",
       });
+      const unresolvedWindows = yield* mergeProviderInstanceEnvironment(
+        [
+          {
+            name: "Claude_Agent_Sdk_Version",
+            value: {
+              provider: SecretProviderId.make("personal"),
+              reference: "op://Private/Claude/sdk",
+            },
+            sensitive: true,
+          },
+        ],
+        { claude_agent_sdk_version: "ambient", PATH: "/bin" },
+      ).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      expect(unresolvedWindows).toEqual({ PATH: "/bin" });
+      expect(
+        Object.prototype.hasOwnProperty.call(unresolvedWindows, "CLAUDE_AGENT_SDK_VERSION"),
+      ).toBe(true);
+      expect(unresolvedWindows.CLAUDE_AGENT_SDK_VERSION).toBeUndefined();
+      expect(
+        Object.prototype.hasOwnProperty.call(unresolvedWindows, "claude_agent_sdk_version"),
+      ).toBe(false);
     }),
   );
 });
