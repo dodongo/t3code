@@ -70,6 +70,7 @@ export function sharedForkTests(diff: string, read: (file: string) => string) {
     const lineAt = (offset: number) => source.slice(0, offset).split("\n").length;
     new Visitor({
       CallExpression({ callee, arguments: args }) {
+        if (args.length < 2) return;
         const factory = callee.type === "CallExpression" ? callee.callee : callee;
         const name = source.slice(factory.start, factory.end);
         if (!/^(?:it|test)(?:\.(?:effect|live|scoped))?(?:\.(?:each|skipIf|runIf))?$/.test(name))
@@ -366,6 +367,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
         "run",
         "--reporter=verbose",
         "--fileParallelism",
+        "--pool=threads",
         `--maxWorkers=${workers}`,
         ...filters,
       ],
@@ -374,7 +376,10 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
       budget,
     );
   const [main, browser] = await Promise.all([
-    run(Math.min(8, Math.ceil(NodeOS.availableParallelism() / 2)), [...files, ...shared.locations]),
+    run(Math.min(9, Math.ceil(NodeOS.availableParallelism() * 0.65)), [
+      ...files,
+      ...shared.locations,
+    ]),
     shared.browserFiles.length === 0
       ? 0
       : run(2, [...shared.browserFiles, "-t", shared.browserPatterns.join("|")]),

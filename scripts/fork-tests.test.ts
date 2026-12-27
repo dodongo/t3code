@@ -34,11 +34,12 @@ it("selects fork registrations inside shared files, not neighboring upstream tes
     "  [1], [2],",
     '])("replays %s", run);',
     'const fixture = `it("fixture", run);`;',
+    "const helper = (test) => test(state).pipe(provide);",
     'it("upstream too", run);',
   ].join("\n");
   const diff = [
     "+++ b/McpHttpServer.test.ts",
-    "@@ -1,0 +2,5 @@",
+    "@@ -1,0 +2,6 @@",
     "+++ b/Chat.browser.test.tsx",
     "@@ -0,0 +3 @@",
     "+++ b/tool.contract.test.ts",
