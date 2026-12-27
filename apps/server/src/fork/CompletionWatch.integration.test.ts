@@ -883,7 +883,7 @@ it.effect(
           args: Record<string, unknown>,
         ): Effect.Effect<A, OrchestratorMcpFailure> =>
           remoteServer.callTool({ name, arguments: args }).pipe(
-            Effect.updateContext(() => remoteRequestContext),
+            Effect.updateContext((_: Context.Context<never>) => remoteRequestContext),
             Effect.mapError(
               (cause) =>
                 new OrchestratorMcpFailure({

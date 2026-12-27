@@ -109,10 +109,8 @@ export const refusesBeforePosition = (failure: {
 
 const WAIT_MESSAGE_ID_REFUSAL =
   /^Invalid parameters for tool 't3_thread_wait': (?:Unknown arguments? (?:"[^"]+", )*"messageId"(?:, "[^"]+")*\. Accepted arguments: |Expected no excess property\s+at \["messageId"\])/;
-export const refusesWaitMessageId = (failure: {
-  readonly code: string;
-  readonly message: string;
-}) => failure.code === "invalid_request" && WAIT_MESSAGE_ID_REFUSAL.test(failure.message);
+const refusesWaitMessageId = (failure: { readonly code: string; readonly message: string }) =>
+  failure.code === "invalid_request" && WAIT_MESSAGE_ID_REFUSAL.test(failure.message);
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
 const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
