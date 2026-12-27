@@ -8,6 +8,8 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProcessRunner from "@t3tools/shared/processRunner";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -169,6 +171,16 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
   };
 });
 
+const isolatedMachineLocks = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubEnv("TMPDIR", directory)),
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
+  }),
+);
+
 const layer = Layer.mergeAll(
   Settings.ServerSettingsService.layerTest(),
   ModelManifest.layerTest,
@@ -179,7 +191,7 @@ const layer = Layer.mergeAll(
     HttpClient.make(() => Effect.die("unexpected request")),
   ),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-pins-" }),
-).pipe(Layer.provideMerge(NodeServices.layer));
+).pipe(Layer.provide(isolatedMachineLocks), Layer.provideMerge(NodeServices.layer));
 
 it.effect("owns updates only while a command is set, and runs only while they are on", () =>
   Effect.gen(function* () {
@@ -584,10 +596,11 @@ it.effect("keeps a due release while the machine lock is unavailable", () =>
   Effect.gen(function* () {
     const { calls, sweep, nextDay } = yield* makeHarness(["antigravity"]);
     yield* sweep;
+    const directory = yield* Config.String("TMPDIR").parse(ConfigProvider.fromEnv());
     yield* Effect.acquireUseRelease(
       Effect.sync(() => vi.stubEnv("TMPDIR", process.execPath)),
       () => nextDay,
-      () => Effect.sync(() => vi.unstubAllEnvs()),
+      () => Effect.sync(() => vi.stubEnv("TMPDIR", directory)),
     );
     assert.deepStrictEqual(calls, []);
     yield* sweep;

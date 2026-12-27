@@ -216,33 +216,38 @@ function launcherFixture() {
     NodeChildProcess.execFileSync("git", args, { cwd: root, stdio: "pipe", env });
   git("init");
   git("add", ".");
-  git(
-    "-c",
-    "user.name=Fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "core.hooksPath=",
-    "commit",
-    "-m",
-    "fixture",
-  );
+  const commit = () =>
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=",
+      "commit",
+      "-m",
+      "fixture",
+    );
+  commit();
   const records = NodePath.join(root, "records");
   NodeFS.mkdirSync(records);
   return {
     root,
     source,
     write,
+    git,
+    commit,
     run(
       failStep = "",
       extraArgs: ReadonlyArray<string> = [],
       extraEnv: Record<string, string> = {},
+      ref = "HEAD",
     ) {
       return NodeChildProcess.spawnSync(
         process.execPath,
-        ["scripts/check-changed.ts", ...extraArgs, "HEAD"],
+        ["scripts/check-changed.ts", ...extraArgs, ref],
         {
           cwd: root,
           encoding: "utf8",
@@ -303,6 +308,19 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: exec");
   expect(result.stdout).toContain("fixture stderr: exec");
+});
+
+it("runs fork tests instead of upstream tests when integrating a nightly", () => {
+  using project = launcherFixture();
+  project.write("packages/example/feature.test.ts", "export {};\n");
+  project.git("add", ".");
+  project.commit();
+  project.git("tag", "v0.1.19-nightly.20261227.6859");
+  const result = project.run("", [], {}, "HEAD^");
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const calls = project.calls().map(({ args }) => args);
+  expect(calls).toContainEqual(["exec", "node", "scripts/fork-tests.ts"]);
+  expect(calls.some(([command]) => command === "test")).toBe(false);
 });
 
 it("uses the requested worker budget for changed tests and propagates failures", () => {

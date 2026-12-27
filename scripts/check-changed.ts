@@ -374,6 +374,16 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
+  const syncingNightly =
+    (yield* gitLines(root, [
+      "tag",
+      "--merged",
+      "HEAD",
+      "--no-merged",
+      base,
+      "--list",
+      "v*-nightly.*",
+    ])).length > 0;
   // --no-renames lists a rename as its old and new path, as CI does.
   const changedFiles = gitPaths(root, "diff", ["--name-only", "--no-renames", base, "--"]);
   const untrackedFiles = gitPaths(root, "ls-files", ["--others", "--exclude-standard"]);
@@ -445,7 +455,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     };
     const keyHash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
-    keyHash.update(`${process.version}\0${base}\0${ci}\0`);
+    keyHash.update(`${syncingNightly}\0${process.version}\0${base}\0${ci}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -702,8 +712,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
+    ...(syncingNightly
+      ? [{ ...command("fork tests", ["exec", "node", "scripts/fork-tests.ts"]), serial: true }]
+      : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0
+    ...(!syncingNightly && vitestTests.length > 0
       ? [
           {
             ...command(`test (${vitestTests.length} files)`, [
@@ -720,7 +733,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(nodeTests.length > 0
+    ...(!syncingNightly && nodeTests.length > 0
       ? [
           command(`node --test (${nodeTests.length} files)`, [
             "exec",
@@ -730,7 +743,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ]),
         ]
       : []),
-    ...(compilerApps.length > 0
+    ...(!syncingNightly && compilerApps.length > 0
       ? [
           {
             ...command(`react compiler (${compilerFiles} files)`, [
