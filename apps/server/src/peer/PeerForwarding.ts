@@ -184,6 +184,11 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
+    // Completion watches belong to the caller's environment; strip before forwarding so older peers
+    // do not reject the field and newer peers do not double-register.
+    if (toolName === "t3_thread_send" || toolName === "t3_thread_launch") {
+      delete args.notifyOnCompletion;
+    }
     yield* guard(toolName, args, caller?.id, environmentId, (threadId) =>
       readThread(scope, environmentId, {
         threadId,

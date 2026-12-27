@@ -63,6 +63,7 @@ import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as CompletionWatch from "../../../fork/CompletionWatch.ts";
 import { ShowSecretTool } from "../../../fork/mcp/showSecretTool.ts";
 import { TOOL_GUIDANCE } from "../../../fork/mcp/toolGuidance.ts";
 
@@ -80,7 +81,11 @@ const linkingDependencies = [
   PeerLinks.PeerLinks,
 ];
 /** A send there may record a follow-up to a remote task. */
-const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+const sendDependencies = [
+  ...dependencies,
+  RemoteDelegation.RemoteDelegation,
+  CompletionWatch.CompletionWatch,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,

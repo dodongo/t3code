@@ -61,6 +61,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as CompletionWatch from "../../../fork/CompletionWatch.ts";
 import { TOOL_GUIDANCE } from "../../../fork/mcp/toolGuidance.ts";
 
 const shared = {
@@ -240,7 +241,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "Wake you once when its first run ends, only to act on its result. Best effort.",
+          "Wake you once when its first run and delegated work end, durable across restarts.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
@@ -267,6 +268,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ProviderRegistry.ProviderRegistry,
     DocumentText.DocumentText,
     Digest.Digest,
+    CompletionWatch.CompletionWatch,
   ],
 })
   .annotate(Tool.Destructive, true)

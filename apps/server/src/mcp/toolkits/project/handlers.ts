@@ -1,12 +1,4 @@
-import {
-  CommandId,
-  GitRefName,
-  MessageId,
-  ThreadId,
-  ProjectId,
-  type EnvironmentId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
+import { GitRefName, MessageId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -23,11 +15,10 @@ import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
-import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
+import * as CompletionWatch from "../../../fork/CompletionWatch.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
@@ -265,99 +256,6 @@ const agentProjectRow = ({
   ...(pinnedAt == null ? {} : { pinnedAt }),
   ...(archivedAt == null ? {} : { archivedAt }),
 });
-
-const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
-
-/**
- * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
- * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
- * any error drops it. Stable ids make a launch retry's second notice a replay.
- */
-const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
-  function* (
-    launched: {
-      readonly callerId: ThreadId;
-      readonly threadId: ThreadId;
-      readonly projectId: ProjectId;
-      readonly runId: RunId;
-      readonly link: string | undefined;
-    },
-    environmentId?: EnvironmentId,
-  ) {
-    const { scope, threads } = yield* loadCaller();
-    const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-    const wait = { threadId: launched.threadId, runId: launched.runId };
-    const status =
-      environmentId === undefined
-        ? yield* threads
-            .waitForThread({
-              ...wait,
-              projectId: launched.projectId,
-              timeoutMs: NOTICE_WAIT_MS,
-              untilDelegatedWorkSettled: true,
-            })
-            .pipe(
-              Effect.map((result) => {
-                const run = result.timedOut ? undefined : (result.resultRun ?? result.run);
-                return run == null ? undefined : runOutcome(run);
-              }),
-            )
-        : Option.isNone(forwarding)
-          ? undefined
-          : yield* forwarding.value
-              .waitForThread(scope, environmentId, {
-                ...wait,
-                timeoutMs: 45_000,
-                untilDelegatedWorkSettled: true,
-              })
-              .pipe(
-                Effect.repeat({
-                  while: (result) => result.timedOut,
-                  schedule: Schedule.spaced("1 second"),
-                }),
-                Effect.timeoutOption(NOTICE_WAIT_MS),
-                Effect.map(
-                  Option.match({
-                    onNone: () => undefined,
-                    onSome: (result) => result.resultRun?.status ?? result.status,
-                  }),
-                ),
-              );
-    // An archived or deleted caller is not woken; loadCaller refuses a deleted one.
-    const { caller } = yield* loadCaller();
-    if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
-    const key = `${environmentId ?? "here"}:${launched.threadId}:${launched.runId}`;
-    const where = environmentId === undefined ? "" : ` environmentId ${environmentId}`;
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`server:launch-notice:${key}`),
-      threadId: launched.callerId,
-      messageId: MessageId.make(`message:launch-notice:${key}`),
-      text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
-      notification: {
-        source: { kind: "system", launchedThreadId: launched.threadId },
-        threads: [
-          {
-            threadId: launched.threadId,
-            ...(environmentId === undefined ? {} : { environmentId }),
-          },
-        ],
-        outcome:
-          status === "completed" || status === "failed"
-            ? status
-            : status === "cancelled" || status === "interrupted"
-              ? "cancelled"
-              : "unknown",
-        summary: `Launched thread ${status}`,
-      },
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
-  },
-  (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-);
 
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
@@ -781,14 +679,19 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
-        yield* notifyWhenLaunchEnds({
+      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined) {
+        const completionWatch = yield* CompletionWatch.CompletionWatch;
+        yield* completionWatch.registerLaunch({
           callerId: caller.id,
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
           link,
+          ...(input.clientRequestId === undefined
+            ? {}
+            : { clientRequestId: input.clientRequestId }),
         });
+      }
       return {
         threadId: thread.id,
         link,
@@ -807,42 +710,50 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     launchesThread,
     (input, environmentId, launched) =>
       Effect.gen(function* () {
-        const { scope, threads, caller } = yield* loadCaller();
-        const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-        if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
-          yield* notifyWhenLaunchEnds(
-            {
+        if (input.notifyOnCompletion === true && launched.runId !== null) {
+          const { caller } = yield* loadCaller();
+          if (caller !== undefined) {
+            const completionWatch = yield* CompletionWatch.CompletionWatch;
+            yield* completionWatch.registerLaunch({
               callerId: caller.id,
               threadId: launched.threadId,
               projectId: launched.projectId,
               runId: launched.runId,
               link: launched.link,
-            },
-            environmentId,
+              environmentId,
+              ...(input.clientRequestId === undefined
+                ? {}
+                : { clientRequestId: input.clientRequestId }),
+            });
+          }
+        }
+        yield* Effect.gen(function* () {
+          const { scope, threads, caller } = yield* loadCaller();
+          const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+          // A task or a workflow step there belongs to its run here, not to a group.
+          if (
+            caller === undefined ||
+            Option.isNone(forwarding) ||
+            input.delegatedFrom !== undefined ||
+            input.workflowRun !== undefined
+          )
+            return;
+          // The machine there refuses while its Thread groups is off, and an older one has no such tool.
+          yield* SpawnGroup.groupSpawnedThread(
+            scope,
+            threads,
+            caller.id,
+            (group) =>
+              forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
+                threadId: launched.threadId,
+                action: "group",
+                group,
+              }),
+            `${environmentId}:${launched.threadId}`,
           );
-        // A task or a workflow step there belongs to its run here, not to a group.
-        if (
-          caller === undefined ||
-          Option.isNone(forwarding) ||
-          input.delegatedFrom !== undefined ||
-          input.workflowRun !== undefined
-        )
-          return launched;
-        // The machine there refuses while its Thread groups is off, and an older one has no such tool.
-        yield* SpawnGroup.groupSpawnedThread(
-          scope,
-          threads,
-          caller.id,
-          (group) =>
-            forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
-              threadId: launched.threadId,
-              action: "group",
-              group,
-            }),
-          `${environmentId}:${launched.threadId}`,
-        );
+        }).pipe(Effect.ignore);
         return launched;
-      }).pipe(Effect.orElseSucceed(() => launched)),
+      }),
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,

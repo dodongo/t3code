@@ -109,6 +109,9 @@ function dropReason(error: unknown, watch: Watch, depth = 0): string | undefined
   }
   if (Predicate.isTagged(error, "ThreadManagementRunNotFoundError")) return "run_not_found";
   if (Predicate.isTagged(error, "ThreadManagementThreadNotFoundError")) return "thread_not_found";
+  if (Predicate.isTagged(error, "OrchestratorCommandPreviouslyRejectedError"))
+    return "command_previously_rejected";
+  if (Predicate.isTagged(error, "OrchestratorCommandIdConflictError")) return "command_id_conflict";
   if (
     Predicate.isTagged(error, "ProjectionStoreThreadNotFoundError") ||
     Predicate.isTagged(error, "OrchestratorThreadNotFoundError")
@@ -204,7 +207,9 @@ const make = Effect.gen(function* () {
                 (task) =>
                   task.id === taskId &&
                   task.origin === "app_owned" &&
-                  task.childThreadId === sent.threadId,
+                  task.childThreadId === sent.threadId &&
+                  task.completionDelivery?.state !== "disposed" &&
+                  (run?.delegatedTaskId !== undefined || task.result === null),
               )
             )
               return;
@@ -217,6 +222,7 @@ const make = Effect.gen(function* () {
           subagents.some(
             (task) =>
               task.origin === "app_owned" &&
+              task.completionDelivery?.state !== "disposed" &&
               task.remoteChild?.environmentId === environmentId &&
               task.remoteChild.threadId === sent.threadId &&
               (task.remoteChild.runId === sent.runId ||
@@ -249,12 +255,52 @@ const make = Effect.gen(function* () {
     return caller;
   });
 
+  const pending = (w: Watch) => sql`kind = ${w.kind} AND caller_id = ${w.callerId}
+    AND target_environment_id = ${w.targetEnvironmentId} AND target_id = ${w.targetId}
+    AND operation_id = ${w.operationId} AND state = 'pending'`;
+
+  const followMovedSendRun = Effect.fn("CompletionWatch.followMovedSendRun")(function* (
+    watch: Watch,
+    afterTerminal: boolean,
+  ) {
+    if (watch.kind !== "send") return false;
+    const messageId = watch.operationId as MessageId;
+    const { messages, turnItems } = yield* threads.getThreadRecords(
+      watch.targetId,
+      afterTerminal ? ["messages", "turnItems"] : ["messages"],
+      {
+        messageIds: [messageId],
+        ...(afterTerminal ? { firstUserMessageItemForMessageId: messageId } : {}),
+      },
+    );
+    const movedRunId = messages[0]?.runId;
+    if (movedRunId != null && movedRunId !== watch.runId) {
+      yield* sql`UPDATE fork_completion_watches SET run_id = ${movedRunId}, failures = 0, next_attempt_at = ${yield* Clock.currentTimeMillis} WHERE ${pending(watch)}`;
+      return true;
+    }
+    if (
+      afterTerminal &&
+      turnItems.some(
+        (item) =>
+          item.type === "user_message" &&
+          item.messageId === messageId &&
+          item.runId === watch.runId &&
+          item.status === "pending" &&
+          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+      )
+    ) {
+      return yield* new Retry({ reason: "Waiting for unread steer follow-up" });
+    }
+    return false;
+  });
+
   const wait = Effect.fn("CompletionWatch.wait")(function* (
     watch: Watch,
     environmentId: EnvironmentId | undefined,
   ) {
     const input = { threadId: watch.targetId, runId: watch.runId, untilDelegatedWorkSettled: true };
     if (environmentId === undefined) {
+      if (yield* followMovedSendRun(watch, false)) return;
       const projectId =
         watch.targetProjectId ?? (yield* threads.getThreadShell(watch.targetId))?.projectId;
       if (projectId === undefined) return yield* new Drop({ reason: "thread_not_found" });
@@ -264,6 +310,7 @@ const make = Effect.gen(function* () {
         timeoutMs: timing.localSliceMs,
       });
       if (result.timedOut) return;
+      if (yield* followMovedSendRun(watch, true)) return;
       const run = result.resultRun ?? result.run;
       if (run === null) return yield* new Retry({ reason: "Wait returned no run" });
       return runOutcome(run);
@@ -289,10 +336,6 @@ const make = Effect.gen(function* () {
     );
     return result.timedOut ? undefined : (result.resultRun?.status ?? result.status);
   });
-
-  const pending = (w: Watch) => sql`kind = ${w.kind} AND caller_id = ${w.callerId}
-    AND target_environment_id = ${w.targetEnvironmentId} AND target_id = ${w.targetId}
-    AND operation_id = ${w.operationId} AND state = 'pending'`;
 
   const attempt = Effect.fn("CompletionWatch.attempt")(function* (watch: Watch) {
     if ((yield* Clock.currentTimeMillis) >= watch.expiresAt)

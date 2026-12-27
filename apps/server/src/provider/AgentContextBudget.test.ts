@@ -58,6 +58,7 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as CompletionWatch from "../fork/CompletionWatch.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
@@ -311,6 +312,7 @@ const layerPeerForwarding = PeerForwarding.layer.pipe(Layer.provideMerge(layerPe
 
 const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
+  CompletionWatch.layer,
   RemoteDelegation.layer,
   ThreadHandoff.layer,
   HandoffImport.layer,

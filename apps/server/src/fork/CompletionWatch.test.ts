@@ -9,8 +9,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ServerCommand,
   OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
@@ -36,6 +38,8 @@ import {
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
+  OrchestratorCommandIdConflictError,
+  OrchestratorCommandPreviouslyRejectedError,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
 } from "../orchestration-v2/Orchestrator.ts";
@@ -648,6 +652,41 @@ it.layer(makeMcpTestBaseLayer({ environmentDescriptor: local }))("CompletionWatc
       }),
   );
 
+  it.effect.each(["previously rejected", "id conflict"] as const)(
+    "drops immediately when the deterministic command is permanently rejected: %s",
+    (kind) =>
+      Effect.gen(function* () {
+        const { build, rows, commands } = yield* scenario({
+          dispatch: (command) =>
+            Effect.fail(
+              kind === "previously rejected"
+                ? new OrchestratorCommandPreviouslyRejectedError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    detail: "Rejected",
+                  })
+                : new OrchestratorCommandIdConflictError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    receiptThreadId: threadId,
+                    commandThreadId: callerId,
+                  }),
+            ),
+        });
+        const watches = yield* build;
+        yield* watches.registerLaunch(launch);
+        yield* watches.start();
+        yield* TestClock.adjust(1);
+        const [row] = yield* rows;
+        assert.equal(row?.state, "dropped");
+        assert.equal(
+          row?.reason,
+          kind === "previously rejected" ? "command_previously_rejected" : "command_id_conflict",
+        );
+        assert.lengthOf(commands, 1);
+      }),
+  );
+
   it.effect("expires after seven days and sweeps only old terminal rows", () =>
     Effect.gen(function* () {
       const { build, rows, commands, waits, sql } = yield* scenario();
@@ -734,6 +773,175 @@ it.layer(makeMcpTestBaseLayer({ environmentDescriptor: local }))("CompletionWatc
         yield* TestClock.adjust(20);
         assert.equal(waits[0]?.projectId, liveThreadShell(threadId).projectId);
         assert.equal((yield* rows)[0]?.state, "delivered");
+      }),
+  );
+
+  it.effect(
+    "follows a steered send message moved to a follow-up run instead of waking on the initial run",
+    () =>
+      Effect.gen(function* () {
+        const followUpRunId = RunId.make("follow-up-run");
+        const steeredMessageId = MessageId.make("steered-msg");
+        const target = idleThreadProjection(liveThreadShell(threadId));
+        let currentRunId: RunId = runId;
+        let pendingSteer = true;
+        const { build, waits, commands, rows } = yield* scenario({
+          records: (id) => {
+            if (id !== threadId) return Effect.succeed(idleThreadProjection(liveThreadShell(id)));
+            const message: OrchestrationV2ConversationMessage = {
+              id: steeredMessageId,
+              threadId,
+              role: "user",
+              text: "Steer",
+              attachments: [],
+              runId: currentRunId,
+              nodeId: null,
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "mcp",
+              createdAt: epoch,
+              updatedAt: epoch,
+            };
+            const turnItem: OrchestrationV2TurnItem = {
+              id: "turn-item:steered-msg" as OrchestrationV2TurnItem["id"],
+              threadId,
+              runId: currentRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              type: "user_message",
+              messageId: steeredMessageId,
+              inputIntent: pendingSteer ? "steer" : "queued_turn",
+              text: "Steer",
+              attachments: [],
+              status: pendingSteer ? "pending" : "completed",
+              title: null,
+              startedAt: epoch,
+              completedAt: pendingSteer ? null : epoch,
+              updatedAt: epoch,
+              createdBy: "agent",
+              creationSource: "mcp",
+            };
+            return Effect.succeed({ ...target, messages: [message], turnItems: [turnItem] });
+          },
+          wait: (input) =>
+            input.runId === followUpRunId
+              ? Effect.sleep(50).pipe(
+                  Effect.as({
+                    threadId,
+                    run: makeRun(threadId, followUpRunId, epoch),
+                    timedOut: false,
+                  }),
+                )
+              : Effect.succeed({ threadId, run, timedOut: false }),
+        });
+        const watches = yield* build;
+        yield* watches.registerSend({
+          ...send,
+          sent: { ...sent, delivery: "steered", messageId: steeredMessageId, runId },
+        });
+        yield* watches.start();
+        yield* TestClock.adjust(1);
+        assert.isEmpty(commands);
+        assert.equal((yield* rows)[0]?.failures, 1);
+        assert.equal((yield* rows)[0]?.run_id, runId);
+        pendingSteer = false;
+        currentRunId = followUpRunId;
+        yield* TestClock.adjust(1_010);
+        assert.equal((yield* rows)[0]?.run_id, followUpRunId);
+        assert.equal((yield* rows)[0]?.failures, 0);
+        assert.isEmpty(commands);
+        yield* TestClock.adjust(60);
+        assert.equal((yield* rows)[0]?.state, "delivered");
+        assert.deepEqual(
+          waits.map((input) => input.runId),
+          [runId, followUpRunId],
+        );
+        assert.lengthOf(commands, 1);
+      }),
+  );
+
+  it.effect(
+    "does not suppress a send watch when the parent task is disposed or already finished without a run task",
+    () =>
+      Effect.gen(function* () {
+        const initialRun = RunId.make("initial");
+        const disposedTask: OrchestrationV2Subagent = {
+          id: taskId,
+          threadId: callerId,
+          runId: null,
+          parentNodeId: NodeId.make("root"),
+          childThreadId: threadId,
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: TEST_PROVIDER_DRIVER,
+          providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+          providerThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Work",
+          title: null,
+          model: null,
+          status: "completed",
+          result: "Done",
+          completionDelivery: { state: "disposed", observedByRunId: null },
+          startedAt: epoch,
+          completedAt: epoch,
+          updatedAt: epoch,
+        };
+        const finishedTask: OrchestrationV2Subagent = {
+          ...disposedTask,
+          completionDelivery: undefined,
+        };
+        const remoteDisposedTask: OrchestrationV2Subagent = {
+          ...disposedTask,
+          id: NodeId.make("remote-disposed"),
+          childThreadId: null,
+          remoteChild: { environmentId: remote, threadId, runId, label: "Peer" },
+        };
+        const parent = idleThreadProjection(liveThreadShell(callerId));
+        const child = idleThreadProjection(liveThreadShell(threadId));
+        let localTask = disposedTask;
+        const { build, rows } = yield* scenario({
+          records: (id) => {
+            if (id === threadId)
+              return Effect.succeed({
+                ...child,
+                thread: {
+                  ...child.thread,
+                  lineage: {
+                    parentThreadId: callerId,
+                    rootThreadId: callerId,
+                    relationshipToParent: "subagent" as const,
+                  },
+                  forkedFrom: { type: "node" as const, nodeId: taskId },
+                },
+                runs: [makeRun(threadId, initialRun, epoch)],
+              });
+            return Effect.succeed({ ...parent, subagents: [localTask, remoteDisposedTask] });
+          },
+        });
+        const watches = yield* build;
+        yield* watches.registerSend({
+          ...send,
+          sent: { ...sent, messageId: MessageId.make("local-disposed"), runId: initialRun },
+        });
+        localTask = finishedTask;
+        yield* watches.registerSend({
+          ...send,
+          sent: { ...sent, messageId: MessageId.make("local-finished"), runId: initialRun },
+        });
+        yield* watches.registerSend({
+          ...send,
+          environmentId: remote,
+          sent: { ...sent, messageId: MessageId.make("remote-disposed"), runId },
+        });
+        assert.deepEqual(
+          (yield* rows).map((row) => row.operation_id),
+          ["local-disposed", "local-finished", "remote-disposed"],
+        );
       }),
   );
 

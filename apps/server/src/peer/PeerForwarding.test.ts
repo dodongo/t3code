@@ -73,6 +73,7 @@ import {
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import { clientScope } from "../mcp/toolkits/core.test-support.ts";
 import { rootOnly } from "../fork/mcp/workspace.test-support.ts";
@@ -1000,6 +1001,88 @@ it.effect("pins forwarded launches to root before an older peer can choose a wor
       expect(yield* Ref.get(received)).toHaveLength(4);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "strips notifyOnCompletion before forwarding t3_thread_launch and t3_thread_send to a peer",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const received = yield* Ref.make<ReadonlyArray<{ name: string; args: unknown }>>([]);
+        const peerToolOptions = {
+          failure: OrchestratorMcpFailure,
+          failureMode: "return" as const,
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        };
+        const olderPeer = Toolkit.make(
+          Tool.make("t3_thread_launch", {
+            ...peerToolOptions,
+            parameters: ProjectToolkit.tools.t3_thread_launch.parametersSchema,
+          }),
+          Tool.make("t3_thread_send", {
+            ...peerToolOptions,
+            parameters: OrchestratorToolkit.tools.t3_thread_send.parametersSchema,
+          }),
+        );
+        const record = (name: string) =>
+          McpToolAccess.reads((args: unknown) =>
+            Ref.update(received, (calls) => [...calls, { name, args }]).pipe(
+              Effect.andThen(
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: "Recorded" }),
+              ),
+            ),
+          );
+        const handlers = McpToolAccess.toLayer(olderPeer, {
+          t3_thread_launch: record("t3_thread_launch"),
+          t3_thread_send: record("t3_thread_send"),
+        });
+        const peer = yield* servePeer(box, McpHttpServer.toolkitRegistration(olderPeer, handlers));
+        const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
+        yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, "full-access");
+        const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
+          Effect.provide(
+            PeerForwarding.layer.pipe(
+              Layer.provide(
+                layerOrchestrationCore("peer-forwarding-notify").pipe(
+                  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                ),
+              ),
+              Layer.provide(Layer.succeedContext(linking)),
+            ),
+          ),
+        );
+        const launchErr = yield* forwarding
+          .call(
+            clientScope("full-access"),
+            ProjectToolkit.tools.t3_thread_launch,
+            box.environmentId,
+            {
+              title: "Review",
+              projectId: boxProject,
+              notifyOnCompletion: true,
+            },
+          )
+          .pipe(Effect.flip);
+        const sendErr = yield* forwarding
+          .call(
+            clientScope("full-access"),
+            OrchestratorToolkit.tools.t3_thread_send,
+            box.environmentId,
+            {
+              threadId: boxThread,
+              message: "Check remote",
+              notifyOnCompletion: true,
+            },
+          )
+          .pipe(Effect.flip);
+        expect(launchErr.message).toBe("Recorded");
+        expect(sendErr.message).toBe("Recorded");
+        expect(yield* Ref.get(received)).toEqual([
+          { name: "t3_thread_launch", args: { title: "Review", projectId: boxProject } },
+          { name: "t3_thread_send", args: { threadId: boxThread, message: "Check remote" } },
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("launches in a linked environment with the caller's modes, retry-safe", () =>

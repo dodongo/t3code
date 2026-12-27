@@ -63,6 +63,7 @@ import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistry
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
+import * as CompletionWatch from "../CompletionWatch.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -269,6 +270,7 @@ describe("orchestrator MCP toolkit", () => {
           }),
         ),
         Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+        Layer.provide(CompletionWatch.noop),
         Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
         Layer.provide(Layer.mock(ThreadHandoff.ThreadHandoff)({})),
         Layer.provide(layerServerConfig),
