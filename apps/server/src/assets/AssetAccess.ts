@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
@@ -224,6 +225,7 @@ export type ResolvedAsset =
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
       readonly mcpAppDocumentProof?: string;
+      readonly mcpAppHtml?: string;
     }
   | {
       readonly kind: "bytes";
@@ -739,6 +741,24 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "attachment": {
+      const display = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.mobileDisplay;
+      if (display && input.resource.attachmentId === display.attachmentId) {
+        const { disposition, renderIntent, mcpAppDocumentId } = input.resource;
+        if (disposition !== "inline" || renderIntent !== "mcp-app" || !mcpAppDocumentId) {
+          return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+        }
+        claims = {
+          version: 1,
+          kind: "attachment",
+          attachmentId: display.attachmentId,
+          renderIntent,
+          mcpAppDocumentId,
+          mimeType: "text/html",
+          expiresAt,
+        };
+        fileName = "display.html";
+        break;
+      }
       const config = yield* ServerConfig.ServerConfig;
       const attachmentPath = resolveAttachmentPathById({
         attachmentsDir: config.attachmentsDir,
@@ -1026,6 +1046,19 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
 
   if (claims.kind === "attachment") {
+    const display = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.mobileDisplay;
+    if (display && claims.attachmentId === display.attachmentId) {
+      if (claims.renderIntent !== "mcp-app" || !claims.mcpAppDocumentId) return null;
+      const proof = yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option);
+      if (Option.isNone(proof)) return null;
+      return {
+        kind: "file",
+        path: "display.html",
+        renderIntent: "mcp-app",
+        mcpAppDocumentProof: proof.value,
+        mcpAppHtml: display.html,
+      } satisfies ResolvedAsset;
+    }
     const config = yield* ServerConfig.ServerConfig;
     const attachmentPath = resolveAttachmentPathById({
       attachmentsDir: config.attachmentsDir,

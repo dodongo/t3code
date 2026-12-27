@@ -87,6 +87,7 @@ interface ForkHooksShape {
   readonly readUsageBudget?: Effect.Success<typeof makeReadUsageBudget>;
   /** Removes a deleted thread's temp folders before its content is purged, logging failures. */
   readonly deletedThreadFiles?: Effect.Success<typeof makeDeletedThreadFiles>;
+  readonly mobileDisplay?: typeof import("./secrets/mobileDisplay.ts").mobileDisplay;
   readonly mcpAppServerAllowed?: (server: string) => Effect.Effect<boolean>;
   readonly startReactors?: (
     engine: Parameters<typeof DeviceThreadActivity.run>[0],

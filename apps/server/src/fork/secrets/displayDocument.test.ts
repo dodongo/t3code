@@ -1,12 +1,17 @@
-import { runInNewContext } from "node:vm";
-import { expect, it, vi } from "vitest";
-import { displayDocument } from "./displayDocument";
+import * as NodeVM from "node:vm";
+import { expect, it, vi } from "vite-plus/test";
+import { displayDocument } from "./displayDocument.ts";
+
+const dummy = { value: "004207", remainingMs: 100, label: "<b>Test</b>", reason: "Dummy only" };
 
 it("renders literal dummy text and clears at expiry measured from request start", () => {
   const app = openDocument();
   app.reply(1, {});
   expect(app.messages.map(({ method }) => method)).toContain("ui/notifications/initialized");
-  expect(app.messages.at(-1)).toMatchObject({ method: "tools/call", params: { name: "read_display", arguments: {} } });
+  expect(app.messages.at(-1)).toMatchObject({
+    method: "tools/call",
+    params: { name: "read_display", arguments: {} },
+  });
   app.clock.now = 30;
   app.reply(2, { _meta: dummy });
   expect(app.value).toEqual({ textContent: "004207", hidden: false });
@@ -50,13 +55,15 @@ it.each([
   expect(app.timer).not.toHaveBeenCalled();
 });
 
-const dummy = { value: "004207", remainingMs: 100, label: "<b>Test</b>", reason: "Dummy only" };
-
 function openDocument() {
   const value = { textContent: "", hidden: true };
   const label = { textContent: "" };
   const reason = { textContent: "" };
-  const elements = new Map([["value", value], ["label", label], ["reason", reason]]);
+  const elements = new Map([
+    ["value", value],
+    ["label", label],
+    ["reason", reason],
+  ]);
   const messages: { method: string; id?: number }[] = [];
   const events = new Map<string, () => void>();
   const parent = { postMessage: (message: (typeof messages)[number]) => messages.push(message) };
@@ -69,7 +76,7 @@ function openDocument() {
   let receive: ((event: unknown) => void) | undefined;
   const clock = { now: 0 };
   const timer = vi.fn((_callback: () => void, _delay: number) => 1);
-  runInNewContext(displayDocument.split("<script>")[1]?.split("</script>")[0] ?? "", {
+  NodeVM.runInNewContext(displayDocument.split("<script>")[1]?.split("</script>")[0] ?? "", {
     window: {
       parent,
       addEventListener: (name: string, callback: () => void) => {
@@ -83,7 +90,15 @@ function openDocument() {
     clearTimeout: vi.fn(),
   });
   return {
-    messages, events, document, clock, timer, value, label, reason,
-    reply: (id: number, result: unknown) => receive?.({ source: parent, data: { jsonrpc: "2.0", id, result } }),
+    messages,
+    events,
+    document,
+    clock,
+    timer,
+    value,
+    label,
+    reason,
+    reply: (id: number, result: unknown) =>
+      receive?.({ source: parent, data: { jsonrpc: "2.0", id, result } }),
   };
 }

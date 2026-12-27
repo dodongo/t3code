@@ -3125,6 +3125,10 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
     }),
   );
 
+const MobileClient = Context.Reference<boolean>("t3/fork/MobileClient", {
+  defaultValue: () => false,
+});
+
 export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -3133,7 +3137,9 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
-    const tasks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.codemodeTasks;
+    const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+    const tasks = hooks?.codemodeTasks;
+    const display = (yield* MobileClient) ? hooks?.mobileDisplay : undefined;
     // Rows the shell can omit, read with the same snapshot sequence the shell uses.
     const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
       function* (
@@ -3262,6 +3268,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
                   )
             ).pipe(
               Effect.map((projection) => tasks?.withResultHints(projection) ?? projection),
+              Effect.map((projection) => display?.projectThread(projection) ?? projection),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2GetThreadProjectionError({
@@ -3284,6 +3291,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
             Effect.map((stream) =>
               tasks ? Stream.map(stream, tasks.withStreamResultHints) : stream,
             ),
+            Effect.map((stream) => (display ? Stream.map(stream, display.projectStream) : stream)),
           ),
         ),
       [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -3493,7 +3501,9 @@ const layerWsRpc = (
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
-    layerOrchestrationReadWsRpc,
+    layerOrchestrationReadWsRpc.pipe(
+      Layer.provide(Layer.succeed(MobileClient, clientAnalyticsProps.surface === "mobile")),
+    ),
     layerOrchestrationDispatchWsRpc({
       currentSession,
       clientAnalyticsProps,
@@ -3564,6 +3574,7 @@ const layerWsRpc = (
               );
         const usage = yield* UsageService.UsageService;
         const hooks = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks));
+        const display = originProps.surface === "mobile" ? hooks?.mobileDisplay : undefined;
         const readUsageBudget = hooks?.readUsageBudget;
         const wrapped = yield* WrappedService.WrappedService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -3812,6 +3823,11 @@ const layerWsRpc = (
                 (result) =>
                   hooks?.codemodeTasks?.withResultDetail(input, result, threadManagement) ??
                   Effect.succeed(result),
+              ),
+              Effect.map((result) =>
+                display && result.item
+                  ? { ...result, item: display.projectItem(result.item) }
+                  : result,
               ),
               Effect.mapError(
                 (cause) =>
@@ -4329,8 +4345,11 @@ const layerWsRpc = (
               }),
             };
           }),
-          [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
-          [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
+          [WS_METHODS.mcpAppsCallTool]: (input) =>
+            display?.callTool(input, threadManagement, secretRequests) ??
+            mcpAppRequests.callTool(input),
+          [WS_METHODS.mcpAppsToolInfo]: (input) =>
+            display?.toolInfo(input) ?? mcpAppRequests.toolInfo(input),
           [WS_METHODS.mcpAppsUpdateModelContext]: (input) =>
             mcpAppRequests.updateModelContext(input),
           [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),

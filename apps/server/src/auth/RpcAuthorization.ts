@@ -1,3 +1,5 @@
+import { SECRET_DISPLAY_PREFIX } from "@t3tools/contracts/secretRequest";
+import { McpAppCallToolInput } from "@t3tools/contracts/mcpApps";
 import { AssetCreateUrlInput } from "@t3tools/contracts/assets";
 import {
   authScopeRequiredResponse,
@@ -304,6 +306,7 @@ const SettingsUpdate = Schema.Struct({
   providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
 });
 // Middleware receives the payload already decoded, so it is checked against the decoded shape.
+const decodeAppCall = Schema.decodeUnknownSync(Schema.toType(McpAppCallToolInput));
 const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpdate));
 
 const requiredScopesForSettingsUpdate = (payload: unknown) => {
@@ -387,6 +390,8 @@ const requiredScopesForRpcCall = (
   }
   if (
     method === WS_METHODS.secretsReadDisplay ||
+    (method === WS_METHODS.mcpAppsCallTool &&
+      decodeAppCall(payload).itemId.startsWith(SECRET_DISPLAY_PREFIX)) ||
     (method === WS_METHODS.secretsStorePasted && "reference" in decodeSecretStorePasted(payload))
   ) {
     return [AuthOrchestrationOperateScope, AuthProvidersManageScope];

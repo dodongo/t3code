@@ -29,6 +29,7 @@ import { DeviceClient } from "../device/DeviceClient.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ForkReadModel } from "./ReadModel.ts";
 import { allowMcpTool } from "./mcp/agentToolPolicy.ts";
+import { mobileDisplay } from "./secrets/mobileDisplay.ts";
 import { makeMcpAppServerAllowed } from "./mcp/mcpAppServerPolicy.ts";
 import { agentWorkspace } from "./agentWorktrees/policy.ts";
 import { makeRuntimeInstructions } from "./delegationInstructions/runtimeInstructions.ts";
@@ -85,6 +86,7 @@ const makeLayer = (
         readUsageBudget: yield* makeReadUsageBudget,
         ...(deletedThreadFiles ? { deletedThreadFiles } : {}),
         agentWorkspace,
+        mobileDisplay,
         mcpAppServerAllowed: makeMcpAppServerAllowed(getSettings),
         beforeAgentRun: (input) =>
           cooldown.beforeAgentRun(input).pipe(Effect.andThen(review.beforeAgentRun(input))),

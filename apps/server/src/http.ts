@@ -282,6 +282,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
+    readonly mcpAppHtml?: string;
     readonly htmlRenderScript?: string;
   },
   rangeHeader?: string,
@@ -304,7 +305,10 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
-    const bytes = yield* readMcpAppHtml(asset.path);
+    const bytes =
+      asset.mcpAppHtml === undefined
+        ? yield* readMcpAppHtml(asset.path)
+        : new TextEncoder().encode(asset.mcpAppHtml);
     if (bytes === null) {
       return HttpServerResponse.text("MCP app is too large to preview.", { status: 413 });
     }

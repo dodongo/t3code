@@ -45,6 +45,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { ForkHooks } from "../fork/ForkHooks.ts";
+import { mobileDisplay } from "../fork/secrets/mobileDisplay.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
@@ -1362,6 +1364,41 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         }
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves only the built-in mobile display for a signed MCP frame", () =>
+    Effect.gen(function* () {
+      const resource = {
+        _tag: "attachment",
+        attachmentId: mobileDisplay.attachmentId,
+        disposition: "inline",
+        renderIntent: "mcp-app",
+      } as const;
+      expect(yield* Effect.flip(issueAssetUrl({ resource }))).toMatchObject({
+        _tag: "AssetAttachmentNotFoundError",
+      });
+      const signed = yield* issueAssetUrl({
+        resource: { ...resource, mcpAppDocumentId: "00000000-0000-4000-8000-000000000001" },
+      });
+      const suffix = signed.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const sep = suffix.indexOf("/");
+      const asset = yield* resolveAsset(suffix.slice(0, sep), suffix.slice(sep + 1));
+      if (asset?.kind !== "file" || !signed.mcpAppDocumentProof)
+        throw new Error("Missing display or document proof");
+      for (const frame of [false, true]) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse(asset, undefined, undefined, "GET", frame),
+        );
+        const html = yield* Effect.promise(() => response.text());
+        expect(response.headers.get("cache-control")).toContain("no-store");
+        expect(html.includes(signed.mcpAppDocumentProof)).toBe(frame);
+        expect(html).toContain("read_display");
+        expect(html).toContain("connect-src 'none'");
+      }
+    }).pipe(
+      Effect.updateService(ForkHooks, (hooks) => ({ ...hooks, mobileDisplay })),
+      Effect.provide(Layer.merge(ForkHooks.noop, layerTest)),
+    ),
   );
 
   it.effect("signs MCP render intent only for inline HTML attachments", () =>
