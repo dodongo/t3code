@@ -1,7 +1,7 @@
 import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
-  orchestrationV2NativeSubagentStopId,
+  canStopNativeSubagent,
   OrchestrationV2StopBackgroundTaskError,
   type OrchestrationV2StopBackgroundTaskInput,
 } from "@t3tools/contracts/orchestrationV2";
@@ -64,7 +64,7 @@ export const makeStopBackgroundTask = (tasks: Effect.Success<typeof makeCodemode
         })
         .pipe(Effect.mapError(failed));
     }
-    if (orchestrationV2NativeSubagentStopId(agent) === null) {
+    if (!canStopNativeSubagent(agent)) {
       return yield* new OrchestrationV2StopBackgroundTaskError({ reason: "unsupported" });
     }
     yield* threads

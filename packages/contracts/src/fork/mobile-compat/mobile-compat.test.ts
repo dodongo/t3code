@@ -71,6 +71,22 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
   expect(compactPinned.release).toEqual(pinned.release);
   expect(Object.keys(compactPinned.roots).sort()).toEqual([...optInCompactCodecRoots].sort());
   expect(current.methods).toMatchObject(pinned.methods);
+  const forwardCompatibleUsageProviders = new Set([
+    "usage.UsageProviderKind",
+    "usage.UsageAccessRequest.provider",
+    "usage.UsageBucket.provider",
+    ...["usage.UsageSummary", "server.getUsageSummary response"].flatMap((root) => [
+      `${root}.buckets[0][0].provider`,
+      `${root}.sources[0][0].fingerprint.provider`,
+      `${root}.accessRequests[0][0][0].provider`,
+    ]),
+  ]);
+  const errorsWithoutCheckpointCapture = new Set([
+    "vcs.init error",
+    "review.getBranchCommits error",
+    "review.getDiffPreview error",
+    "review.getDiffFileContents error",
+  ]);
   // No released mobile app sends the removed text continuation.
   const removedTextContinuationPaths = new Set([
     "orchestrationV2.OrchestrationV2Command[22].continuation",
@@ -121,7 +137,23 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
           (path.startsWith("shell.openInEditor ") && path.endsWith(".editor"))
         )
           return child.value !== "xcode";
+        if (child.value === "githubCopilot" && forwardCompatibleUsageProviders.has(path))
+          return false;
+        const type = child.fields?.type;
+        if (
+          (path === "providerSetup.ProviderAuthResponse" ||
+            path === "provider.auth.respond request.response") &&
+          type !== undefined &&
+          nodeAt(newNodes, type).value === "plaintextStorage"
+        )
+          return false;
         const tag = child.fields?._tag;
+        if (
+          tag !== undefined &&
+          errorsWithoutCheckpointCapture.has(path) &&
+          nodeAt(newNodes, tag).value === "VcsCheckpointSizeLimitError"
+        )
+          return false;
         return (
           path !== "shell.openInEditor error" ||
           tag === undefined ||

@@ -1,6 +1,5 @@
 import * as DateTime from "effect/DateTime";
 import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
-
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
@@ -8,10 +7,9 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
-  orchestrationV2NativeSubagentStopId,
 } from "@t3tools/contracts/orchestrationV2";
-
 import { copySorted } from "@t3tools/shared/Array";
+
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
 import {
@@ -21,10 +19,10 @@ import {
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
-
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
-import { mSource, msg, plural, part, type M } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 type Projection = OrchestrationV2ThreadProjection;
 type Subagent = OrchestrationV2Subagent;
@@ -263,10 +261,7 @@ export function resolveSubagentStopTarget(
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
-  if (
-    canStopNativeSubagent(subagent) ||
-    (subagent.runId !== null && orchestrationV2NativeSubagentStopId(subagent) !== null)
-  ) {
+  if (canStopNativeSubagent(subagent)) {
     return {
       kind: "subagent" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },

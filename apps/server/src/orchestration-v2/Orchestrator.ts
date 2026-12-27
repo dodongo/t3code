@@ -79,7 +79,6 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
-  orchestrationV2NativeSubagentStopId,
 } from "@t3tools/contracts/orchestrationV2";
 
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
@@ -17276,12 +17275,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    const nativeTaskId = subagent && orchestrationV2NativeSubagentStopId(subagent);
     if (
       subagent === undefined ||
       subagent.runId !== command.runId ||
       !canStopNativeSubagent(subagent) ||
-      nativeTaskId == null
+      subagent.nativeTaskRef?.nativeId == null
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -17312,6 +17310,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const providerSessionId = providerThread.providerSessionId;
+    const nativeTaskId = subagent.nativeTaskRef.nativeId;
     const now = yield* DateTime.now;
     yield* emit(
       events,

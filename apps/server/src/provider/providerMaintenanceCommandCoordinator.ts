@@ -81,13 +81,6 @@ const withMachineLock = <A, E, R>(
   return Effect.scoped(acquire.pipe(Effect.andThen(run)));
 };
 
-/** Waits for a lock shared by the T3 servers on this machine and holds it until the scope closes. */
-export const waitForMachineLock = (lockKey: string) =>
-  acquireMachineLock(lockKey).pipe(
-    // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait: retries only while another holder has the update lock; ends when it is released or its lease goes stale
-    Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
-  );
-
 /**
  * Holds off provider updates that take `lockKey` while `run` works, and skips `run` while the lock
  * is held: an update check would otherwise wait for the whole installer. Returns whether it ran.
