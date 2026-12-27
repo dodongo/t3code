@@ -773,6 +773,16 @@ const program = Effect.gen(function* () {
           content: { type: "text", text: "replay" },
         },
       });
+      if (requestedSessionId === "metadata-only") {
+        for (let sent = 0; ; sent++) {
+          yield* Effect.sleep("20 millis");
+          writeJsonRpcNotification("session/update", {
+            _meta: { isReplay: true },
+            sessionId: requestedSessionId,
+            update: { sessionUpdate: "current_mode_update", currentModeId: `mock-replay-${sent}` },
+          });
+        }
+      }
       if (loadNeverReplies) {
         return yield* Effect.never;
       }

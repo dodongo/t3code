@@ -106,6 +106,7 @@ export type AcpSessionRuntimeEvent =
     };
 
 const defaultSessionLoadTimeout = Duration.seconds(90);
+const maxSessionLoadTime = Duration.minutes(5);
 // A live child that never answers the handshake would otherwise hold the start open forever.
 const startupRequestTimeout = Duration.seconds(90);
 const defaultSessionLoadReplayIdleGap = Duration.seconds(2);
@@ -2194,11 +2195,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           // still bounds it and the runtime scope cancels it on shutdown.
           const replayDeadline = Effect.gen(function* () {
             const timeoutNanos = Duration.toNanosUnsafe(sessionLoadTimeout);
+            const deadline =
+              (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(maxSessionLoadTime);
             while (true) {
               const gate = yield* Ref.get(sessionLoadGateRef);
               if (Option.isNone(gate)) return yield* Effect.never;
               const now = yield* Clock.monotonicTimeNanos;
-              const remaining = gate.value.lastDeadlineActivityAtNanos + timeoutNanos - now;
+              const idleDeadline = gate.value.lastDeadlineActivityAtNanos + timeoutNanos;
+              const remaining = (idleDeadline < deadline ? idleDeadline : deadline) - now;
               if (remaining <= 0n) return Option.none<EffectAcpSchema.LoadSessionResponse>();
               yield* Effect.sleep(Duration.nanos(remaining));
             }

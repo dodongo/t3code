@@ -1195,10 +1195,10 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  // A long history replays for longer than the load deadline; the deadline counts from the last update.
   it.effect.each([
     { name: "keeps waiting for session/load while replay updates arrive", replay: true },
     { name: "fails session/load once replay goes quiet", replay: false },
+    { name: "bounds metadata-only session/load and releases the next load", replay: "metadata" },
   ])("$name", ({ replay }) =>
     Effect.gen(function* () {
       const loadSent = yield* Deferred.make<void>();
@@ -1208,11 +1208,11 @@ describe("AcpSessionRuntime", () => {
         spawn: {
           ...mockRuntimeOptions.spawn,
           env: {
-            T3_ACP_LOAD_REPLY_DELAY_MS: "2000",
-            T3_ACP_LOAD_REPLAY_INTERVAL_MS: replay ? "20" : "0",
+            T3_ACP_LOAD_REPLY_DELAY_MS: replay === "metadata" ? "0" : "700",
+            T3_ACP_LOAD_REPLAY_INTERVAL_MS: replay === true ? "20" : "0",
           },
         },
-        resumeSessionId: "mock-session-1",
+        ...(replay === "metadata" ? {} : { resumeSessionId: "mock-session-1" }),
         requestLogger: (event) =>
           event.method === "session/load" && event.status === "started"
             ? Deferred.succeed(loadSent, undefined)
@@ -1231,9 +1231,20 @@ describe("AcpSessionRuntime", () => {
               : Effect.void,
         },
       });
-      const startup = yield* runtime.start().pipe(Effect.forkChild);
+      const startup = yield* (
+        replay === "metadata" ? runtime.loadSession("metadata-only") : runtime.start()
+      ).pipe(Effect.forkChild);
       yield* Deferred.await(loadSent);
-      if (replay) {
+      if (replay === "metadata") {
+        for (let step = 0; step < 15; step++) {
+          yield* Queue.take(replayed);
+          yield* TestClock.adjust("20 seconds");
+          if (step < 14) expect(startup.pollUnsafe(), String(step)).toBeUndefined();
+        }
+        expect(startup.pollUnsafe()).toBeDefined();
+        expect((yield* Fiber.join(startup).pipe(Effect.flip))._tag).toBe("AcpTransportError");
+        expect((yield* runtime.loadSession("next")).sessionId).toBe("next");
+      } else if (replay) {
         // 180 s pass in steps far shorter than the deadline, each after a fresh replay update.
         for (let step = 0; step < 9; step++) {
           yield* Queue.take(replayed);

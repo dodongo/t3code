@@ -533,13 +533,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const tests = new Set(code.filter((file) => TEST.test(file)));
+  const testChanges = syncingNightly ? [] : files;
+  const testSources = syncingNightly ? [] : code;
+  const tests = new Set(testSources.filter((file) => TEST.test(file)));
   const listings = new Map<string, ReadonlyArray<string>>();
-  const presentCode = new Set(code);
-  const deletedSources = files.filter(
+  const presentCode = new Set(testSources);
+  const deletedSources = testChanges.filter(
     (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
   );
-  for (const file of [...code, ...deletedSources]) {
+  for (const file of [...testSources, ...deletedSources]) {
     const dir = path.dirname(file);
     if (!presentCode.has(file) && !listings.has(dir)) {
       // A removed source can have a surviving sibling test, but the parent
@@ -557,9 +559,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  for (const test of docReaderTests(files)) tests.add(test);
+  for (const test of docReaderTests(testChanges)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (!syncingNightly && affected.includes("t3"))
+    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
@@ -586,7 +589,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       always: ["^(?!.*compiles )"],
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
-    const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
+    const changed = testChanges.filter((file) => file.startsWith(appRoot) && compiled(file));
     if (changed.length === 0 || tests.has(test)) return [];
     const names = changed
       .filter((file) => present.includes(file))
@@ -716,7 +719,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [{ ...command("fork tests", ["exec", "node", "scripts/fork-tests.ts"]), serial: true }]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(!syncingNightly && vitestTests.length > 0
+    ...(vitestTests.length > 0
       ? [
           {
             ...command(`test (${vitestTests.length} files)`, [
@@ -733,7 +736,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(!syncingNightly && nodeTests.length > 0
+    ...(nodeTests.length > 0
       ? [
           command(`node --test (${nodeTests.length} files)`, [
             "exec",
@@ -743,7 +746,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ]),
         ]
       : []),
-    ...(!syncingNightly && compilerApps.length > 0
+    ...(compilerApps.length > 0
       ? [
           {
             ...command(`react compiler (${compilerFiles} files)`, [

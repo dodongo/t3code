@@ -11,6 +11,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { parseSync, Visitor } from "vite-plus";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 
@@ -46,6 +47,53 @@ export function forkTestFiles(nameStatus: string): ReadonlyArray<string> {
     index += paths + 1;
   }
   return files.sort();
+}
+
+/** Vitest locates parameterized tests at the second call. Chromium requires a title filter. */
+export function sharedForkTests(diff: string, read: (file: string) => string) {
+  const locations: string[] = [];
+  const browserFiles = new Set<string>();
+  const browserPatterns: string[] = [];
+  for (const patch of diff.split(/^\+\+\+ b\//m).slice(1)) {
+    const file = patch.slice(0, patch.indexOf("\n"));
+    if (!testFile.test(file) || contractTestFile.test(file)) continue;
+    const added = new Set<number>();
+    for (const hunk of patch.matchAll(/^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@/gm)) {
+      const start = Number(hunk[1]);
+      const count = Number(hunk[2] ?? 1);
+      for (let line = start; line < start + count; line++) added.add(line);
+    }
+    const source = read(file);
+    const parsed = parseSync(file, source);
+    if (parsed.errors.length > 0)
+      throw new Error(`Cannot parse ${file}: ${parsed.errors[0]?.message}`);
+    const lineAt = (offset: number) => source.slice(0, offset).split("\n").length;
+    new Visitor({
+      CallExpression({ callee, arguments: args }) {
+        const factory = callee.type === "CallExpression" ? callee.callee : callee;
+        const name = source.slice(factory.start, factory.end);
+        if (!/^(?:it|test)(?:\.(?:effect|live|scoped))?(?:\.(?:each|skipIf|runIf))?$/.test(name))
+          return;
+        if (name.endsWith(".each") || name.endsWith(".skipIf") || name.endsWith(".runIf")) {
+          if (callee === factory) return;
+        }
+        const first = lineAt(factory.start);
+        const last = lineAt(callee.end);
+        if (!added.has(first) && !Array.from(added).some((n) => n > first && n <= last)) return;
+        if (!file.includes(".browser.")) {
+          locations.push(`${file}:${last}`);
+          return;
+        }
+        const title = args[0];
+        if (title?.type !== "Literal" || typeof title.value !== "string") {
+          throw new Error(`Expected a static browser title at ${file}:${last}`);
+        }
+        browserFiles.add(file);
+        browserPatterns.push(title.value.split(/%\w/).map(escapeRegExp).join(".*"));
+      },
+    }).visit(parsed.program);
+  }
+  return { locations, browserFiles: [...browserFiles], browserPatterns };
 }
 
 /**
@@ -305,23 +353,33 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   );
   if (files.length === 0) throw new Error(`No fork test files found since ${base}.`);
   if (sync) return runSync(base, files);
-  const budget = AbortSignal.timeout(gateBudgetMs);
-  const code = await runTests(
-    [
-      "test",
-      "run",
-      "--reporter=verbose",
-      "--fileParallelism",
-      `--maxWorkers=${Math.min(8, Math.ceil(NodeOS.availableParallelism() / 2))}`,
-      ...files,
-    ],
-    {
-      ...testEnvironment(process.env),
-      FORK_TEST_LIMIT_MS: String(gateTestLimitMs),
-    },
-    gateIdleLimitMs,
-    budget,
+  const shared = sharedForkTests(
+    gitOutput(["diff", "--diff-filter=M", "-U0", base, "HEAD", "--", "*.test.*"]),
+    (file) => NodeFS.readFileSync(NodePath.join(root, file), "utf8"),
   );
+  const budget = AbortSignal.timeout(gateBudgetMs);
+  const env = { ...testEnvironment(process.env), FORK_TEST_LIMIT_MS: String(gateTestLimitMs) };
+  const run = (workers: number, filters: ReadonlyArray<string>) =>
+    runTests(
+      [
+        "test",
+        "run",
+        "--reporter=verbose",
+        "--fileParallelism",
+        `--maxWorkers=${workers}`,
+        ...filters,
+      ],
+      env,
+      gateIdleLimitMs,
+      budget,
+    );
+  const [main, browser] = await Promise.all([
+    run(Math.min(8, Math.ceil(NodeOS.availableParallelism() / 2)), [...files, ...shared.locations]),
+    shared.browserFiles.length === 0
+      ? 0
+      : run(2, [...shared.browserFiles, "-t", shared.browserPatterns.join("|")]),
+  ]);
+  const code = main || browser;
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (budget.aborted) {
     console.error(
@@ -330,7 +388,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     return 1;
   }
   console.log(
-    `fork-tests: ${files.length} fork test files since ${base}: exit ${code}, ${seconds}s`,
+    `fork-tests: ${files.length} fork test files, ${shared.locations.length} shared locations and ${shared.browserPatterns.length} shared browser cases since ${base}: exit ${code}, ${seconds}s`,
   );
   return code;
 }

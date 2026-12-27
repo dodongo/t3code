@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   forkTestFiles,
+  sharedForkTests,
   onlyPattern,
   readSlowTests,
   readSyncSkips,
@@ -23,6 +24,34 @@ describe("testEnvironment", () => {
     assert.deepEqual(testEnvironment(inherited), { PATH: "fixture-path" });
     assert.equal(inherited.GITHUB_TOKEN, token);
   });
+});
+
+it("selects fork registrations inside shared files, not neighboring upstream tests or quoted code", () => {
+  const source = [
+    'it("upstream", run);',
+    'it.effect("rejects missing and empty delegate_task userWords", run);',
+    "it.effect.each([",
+    "  [1], [2],",
+    '])("replays %s", run);',
+    'const fixture = `it("fixture", run);`;',
+    'it("upstream too", run);',
+  ].join("\n");
+  const diff = [
+    "+++ b/McpHttpServer.test.ts",
+    "@@ -1,0 +2,5 @@",
+    "+++ b/Chat.browser.test.tsx",
+    "@@ -0,0 +3 @@",
+    "+++ b/tool.contract.test.ts",
+    "@@ -1,0 +2 @@",
+  ].join("\n");
+  assert.deepEqual(
+    sharedForkTests(diff, () => source),
+    {
+      locations: ["McpHttpServer.test.ts:2", "McpHttpServer.test.ts:5"],
+      browserFiles: ["Chat.browser.test.tsx"],
+      browserPatterns: ["replays .*"],
+    },
+  );
 });
 
 describe("forkTestFiles", () => {
