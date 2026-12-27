@@ -45,7 +45,7 @@ import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { runForkMigrations } from "../persistence/runForkMigrations.ts";
 import { ServerActivation } from "../serverActivation.ts";
-import { CompletionWatch, CompletionWatchTiming, layer } from "./CompletionWatch.ts";
+import { CompletionWatch, CompletionWatchTiming, layer, noop } from "./CompletionWatch.ts";
 
 const local = descriptorOf("local", "Local");
 const remote = EnvironmentId.make("remote");
@@ -153,6 +153,15 @@ const scenario = Effect.fn("CompletionWatchTest.scenario")(function* (
   }>`SELECT * FROM fork_completion_watches ORDER BY operation_id, target_environment_id`;
   return { build, sql, commands, waits, forwarded, rows };
 });
+
+it.effect("keeps both registration paths inert without a database or thread services", () =>
+  Effect.gen(function* () {
+    const watches = yield* CompletionWatch;
+    yield* watches.start();
+    yield* watches.registerLaunch(launch);
+    yield* watches.registerSend(send);
+  }).pipe(Effect.provide(noop)),
+);
 
 it.layer(makeMcpTestBaseLayer({ environmentDescriptor: local }))("CompletionWatch", (it) => {
   it.effect.each([undefined, remote])(
