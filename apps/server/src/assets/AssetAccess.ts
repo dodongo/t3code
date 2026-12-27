@@ -1046,16 +1046,18 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
 
   if (claims.kind === "attachment") {
+    const mcpAppDocumentProof =
+      claims.mcpAppDocumentId !== undefined
+        ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
+        : Option.none();
     const display = Option.getOrUndefined(yield* Effect.serviceOption(ForkHooks))?.mobileDisplay;
     if (display && claims.attachmentId === display.attachmentId) {
-      if (claims.renderIntent !== "mcp-app" || !claims.mcpAppDocumentId) return null;
-      const proof = yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option);
-      if (Option.isNone(proof)) return null;
+      if (claims.renderIntent !== "mcp-app" || Option.isNone(mcpAppDocumentProof)) return null;
       return {
         kind: "file",
         path: "display.html",
         renderIntent: "mcp-app",
-        mcpAppDocumentProof: proof.value,
+        mcpAppDocumentProof: mcpAppDocumentProof.value,
         mcpAppHtml: display.html,
       } satisfies ResolvedAsset;
     }
@@ -1079,10 +1081,6 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => Option.none()),
     );
     if (Option.isNone(info) || info.value.type !== "File") return null;
-    const mcpAppDocumentProof =
-      claims.mcpAppDocumentId !== undefined
-        ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
-        : Option.none();
     return {
       kind: "file",
       path: attachmentPath,

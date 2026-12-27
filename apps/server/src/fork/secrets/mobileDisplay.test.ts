@@ -17,6 +17,12 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
+import {
+  makeThread,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
+import { applyToProjection, emptyProjection } from "../../orchestration-v2/ProjectionStore.ts";
 import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
 import { makeSecretDisplays } from "./SecretRequestDelivery.ts";
 import { mobileDisplay } from "./mobileDisplay.ts";
@@ -60,6 +66,25 @@ it("projects only active display requests as app references, never their values"
   expect(mobileDisplay.projectItem({ ...item, secretStatus: "cancelled" })).toMatchObject({
     output: {},
   });
+});
+
+it("projects both live updates and reconnect snapshots without changing desktop items", () => {
+  const event = turnItemUpdatedEvent("show", item);
+  const projection = applyToProjection(
+    emptyProjection(threadCreatedEvent("create", makeThread(threadId, item.updatedAt))),
+    event,
+  );
+  const expected = mobileDisplay.projectItem(item);
+  expect(mobileDisplay.projectStream({ kind: "event", sequence: 1, event })).toMatchObject({
+    event: { payload: expected },
+  });
+  expect(
+    mobileDisplay.projectStream({ kind: "snapshot", snapshotSequence: 1, projection }),
+  ).toMatchObject({
+    projection: { turnItems: [expected], visibleTurnItems: [{ item: expected }] },
+  });
+  expect(projection.turnItems[0]?.type).toBe("secret_request");
+  expect(projection.visibleTurnItems[0]?.item.type).toBe("secret_request");
 });
 
 it.effect("limits the mobile read to the pending item, both scopes and display lifetime", () =>
