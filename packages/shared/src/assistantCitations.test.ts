@@ -39,10 +39,9 @@ const legacyCitation: AssistantCitation = {
 
 function readProviderContext(expanded: string): unknown {
   const data = expanded.split("\n<assistant_citations>\n")[1]!;
-  return data
-    .slice(data.indexOf("\n") + 1, data.lastIndexOf("\n</assistant_citations>"))
-    .split("\n")
-    .map((entry) => JSON.parse(entry));
+  return JSON.parse(
+    data.slice(data.indexOf("\n") + 1, data.lastIndexOf("\n</assistant_citations>")),
+  );
 }
 
 describe("assistant citation references", () => {

@@ -36,6 +36,7 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       CursorOrigin.definition.kind,
       AzureDevOps.definition.kind,
       GitLab.definition.kind,
+      BitbucketDataCenter.definition.kind,
     ],
     recognizeRemotesIn: [
       GitCafe.definition.kind,

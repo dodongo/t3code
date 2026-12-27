@@ -10302,20 +10302,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.finishTurn("Noon.");
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
+        changed = true;
+        yield* h.startTurn("Please don't get stalled.", { providerTurnOrdinal: 3 });
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        const confirmation = "00000000-0000-4000-8000-00000000a003";
+        yield* h.claude.emitAndWait(F.assistantText("On it.", { uuid: confirmation }));
+        yield* h.finishTurn("On it.");
         const keptTurn = h.lastProviderTurn();
         yield* fileSystem.writeFileString(
           path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
           `${encodeJsonString({
             type: "assistant",
-            uuid: noon,
-            message: { role: "assistant", content: [{ type: "text", text: "Noon." }] },
+            uuid: confirmation,
+            message: { role: "assistant", content: [{ type: "text", text: "On it." }] },
           })}\n`,
         );
 
-        changed = true;
-        yield* h.startTurn("Please don't get stalled.", { providerTurnOrdinal: 3 });
-        yield* h.claude.emitAndWait(wakeTurnInit);
-        yield* h.finishTurn("On it.");
         assert.equal(h.claude.processCount(), 1);
         assert.equal(h.claude.closeCount(), 0);
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
@@ -10340,7 +10342,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           target: {
             type: "provider_turn",
             checkpointId: CheckpointId.make("cp-revert-refused"),
-            appRunOrdinal: 2,
+            appRunOrdinal: 3,
             providerTurn: keptTurn,
           },
           providerThreadTurns: [keptTurn],

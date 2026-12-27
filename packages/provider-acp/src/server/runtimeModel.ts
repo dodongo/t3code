@@ -1740,6 +1740,7 @@ export interface SessionLoadGate {
   readonly active: boolean;
   readonly sessionId: string;
   readonly lastActivityAtMillis: number | undefined;
+  readonly lastDeadlineActivityAtNanos: bigint;
   readonly idleGap: Duration.Duration;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;

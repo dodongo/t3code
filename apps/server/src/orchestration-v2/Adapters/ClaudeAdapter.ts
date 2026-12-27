@@ -17108,10 +17108,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing !== null &&
             (existing.query.lostStdioRoute?.() === true ||
               existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint);
-          const holdsScheduledWork = (live: ClaudeLiveQueryContext) =>
-            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
-            sessionCronsByNativeThread.has(live.nativeThreadId) ||
-            heldTurnNotificationsByNativeThread.has(live.nativeThreadId);
           // A changed folder list, a renewed token or changed MCP servers alone must not end
           // background work, including a finished task whose notification has not arrived yet; a
           // later process picks them up.
@@ -17122,8 +17118,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
               openAppToolCalls.size > 0 ||
-              holdsScheduledWork(existing) ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0);
+              (yield* holdsScheduledWork(existing.nativeThreadId)));
           const queryPolicyKey = keepsProcessForWork
             ? existing.queryPolicyKey
             : openedQueryPolicyKey;
@@ -17275,8 +17270,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
               ((mcpServersChanged || existing.query.lostStdioRoute?.()) &&
-                (holdsScheduledWork(existing) ||
-                  (yield* owedWakeTasksForNativeThread(existing.nativeThreadId)).length > 0)))
+                (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError({
               change:

@@ -1803,6 +1803,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             Option.some({
               ...gate.value,
               lastActivityAtMillis,
+              lastDeadlineActivityAtNanos: yield* Clock.monotonicTimeNanos,
             }),
           );
         }
@@ -2175,6 +2176,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             active: true,
             sessionId: loadPayload.sessionId,
             lastActivityAtMillis: undefined,
+            lastDeadlineActivityAtNanos: yield* Clock.monotonicTimeNanos,
             idleGap: sessionLoadReplayIdleGap,
             initializeResult,
           }),
@@ -2190,9 +2192,23 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
           // Forked so a replay-idle win leaves the request running; the timeout
           // still bounds it and the runtime scope cancels it on shutdown.
-          const responseFiber = yield* acp.agent
-            .loadSession(loadPayload)
-            .pipe(Effect.timeoutOption(sessionLoadTimeout), Effect.forkIn(runtimeScope));
+          const replayDeadline = Effect.gen(function* () {
+            const timeoutNanos = Duration.toNanosUnsafe(sessionLoadTimeout);
+            while (true) {
+              const gate = yield* Ref.get(sessionLoadGateRef);
+              if (Option.isNone(gate)) return yield* Effect.never;
+              const now = yield* Clock.monotonicTimeNanos;
+              const remaining = gate.value.lastDeadlineActivityAtNanos + timeoutNanos - now;
+              if (remaining <= 0n) return Option.none<EffectAcpSchema.LoadSessionResponse>();
+              yield* Effect.sleep(Duration.nanos(remaining));
+            }
+          });
+          const responseRequest = acp.agent.loadSession(loadPayload);
+          const responseFiber = yield* (
+            options.sessionLoadReplayIdleReadiness === true
+              ? responseRequest.pipe(Effect.timeoutOption(sessionLoadTimeout))
+              : Effect.raceFirst(responseRequest.pipe(Effect.asSome), replayDeadline)
+          ).pipe(Effect.forkIn(runtimeScope));
           const awaitResponse = Fiber.join(responseFiber).pipe(
             Effect.map(Option.map((response) => ({ response, provisional: false }))),
           );
@@ -2211,10 +2227,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 })
               : awaitResponse;
           const loaded = yield* loadOrReplayIdle.pipe(
-            Effect.timeoutOption(sessionLoadTimeout),
             Effect.flatMap((result) =>
               Effect.fromOption(
-                Option.flatten(result),
+                result,
                 () =>
                   new EffectAcpErrors.AcpTransportError({
                     operation: "call-rpc",

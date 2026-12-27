@@ -3461,7 +3461,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         target: { providerInstanceId: codexInstanceId, model: "gpt-5.5" },
         mode: "async" as const,
         clientRequestId: "delegate-retry",
-        userWords: ["Summarize the diff."],
+        userWords: ["Delegate a task."],
       };
       const first = yield* service.delegateTask(scope, request);
       providers[0] = snapshot("gpt-5.6");

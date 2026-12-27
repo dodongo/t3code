@@ -1,5 +1,4 @@
 import { ForkHooks } from "../src/fork/ForkHooks.ts";
-import { makePromptWorkflows } from "../src/fork/promptWorkflows.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -461,10 +460,7 @@ export const runFirstSchedulerTick = Effect.gen(function* () {
 
 export function makeScheduledTaskServiceLayer(
   options: ScheduledTaskDepsOptions = {},
-  hooks: Layer.Layer<ForkHooks> = Layer.effect(
-    ForkHooks,
-    Effect.map(ForkHooks, (hooks) => ({ ...hooks, promptWorkflows: makePromptWorkflows })),
-  ).pipe(Layer.provide(ForkHooks.noop)),
+  hooks: Layer.Layer<ForkHooks> = ForkHooks.noop,
 ) {
   return ScheduledTaskService.layer.pipe(
     Layer.provideMerge(makeScheduledTaskDepsLayer(options)),

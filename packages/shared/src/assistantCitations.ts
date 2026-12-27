@@ -158,13 +158,11 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     cursor = match.end;
   }
   text += prompt.slice(cursor);
-  const data = citations
-    .map(({ id, citation }) => {
-      const comment =
-        citation.comment === undefined ? "" : `, "comment": ${JSON.stringify(citation.comment)}`;
-      return `{"id": "${id}", "text": ${JSON.stringify(citation.text)}${comment}}`;
-    })
-    .join("\n")
+  const data = JSON.stringify(
+    citations.map(({ id, citation: { text, comment } }) => ({ id, text, comment })),
+    null,
+    1,
+  )
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026");
@@ -175,9 +173,7 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
 const EXPANDED_CITATIONS = /\n\n<assistant_citations>\n[^<[]*(\[[^<]*)<\/assistant_citations>/g;
 const decodeCitationComments = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Array(
-      Schema.Struct({ citation: Schema.Struct({ comment: Schema.optional(Schema.String) }) }),
-    ),
+    Schema.Array(Schema.Struct({ text: Schema.String, comment: Schema.optional(Schema.String) })),
   ),
 );
 
@@ -186,8 +182,7 @@ export function userTextOfExpandedCitations(prompt: string): string {
   return prompt.replace(EXPANDED_CITATIONS, (source: string, data: string) =>
     Option.match(decodeCitationComments(data), {
       onNone: () => source,
-      onSome: (citations) =>
-        citations.map(({ citation }) => `\n\n${citation.comment ?? ""}`).join(""),
+      onSome: (citations) => citations.map(({ comment }) => `\n\n${comment ?? ""}`).join(""),
     }),
   );
 }
