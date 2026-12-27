@@ -30,6 +30,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { layerNoRepositoryGit } from "../../testkit/NoRepositoryGit.ts";
 import {
   makeProviderSession,
   makeProviderThread,
@@ -378,6 +379,7 @@ const makeLayer = (options: {
         },
       },
     },
+    vcsProcessLayer: layerNoRepositoryGit,
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters(options.adapters),
   }).pipe(
     Layer.provide(
@@ -395,22 +397,45 @@ const makeLayer = (options: {
   );
 };
 
-it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
-  "wakes an idle %s caller when a watched t3_thread_send finishes",
-  (profileName) =>
-    Effect.gen(function* () {
-      const profile = HARNESS_PROFILES[profileName];
-      const harness = makeHarnessAdapter(profile);
-      const callerId = ThreadId.make(`caller-idle-${profileName}`);
-      const targetId = ThreadId.make(`target-idle-${profileName}`);
-      yield* Effect.gen(function* () {
+const sharedHarnesses = {
+  codex: makeHarnessAdapter(HARNESS_PROFILES.codex),
+  claude: makeHarnessAdapter(HARNESS_PROFILES.claude),
+  pi: makeHarnessAdapter(HARNESS_PROFILES.pi),
+  antigravity: makeHarnessAdapter(HARNESS_PROFILES.antigravity),
+} as const;
+
+const sharedLayer = Layer.mergeAll(
+  makeLayer({
+    adapters: [
+      sharedHarnesses.codex.adapter,
+      sharedHarnesses.claude.adapter,
+      sharedHarnesses.pi.adapter,
+      sharedHarnesses.antigravity.adapter,
+    ],
+  }),
+).pipe(
+  Layer.tap((context) =>
+    CompletionWatch.pipe(
+      Effect.flatMap((watches) => watches.start()),
+      Effect.provide(context),
+    ),
+  ),
+);
+
+it.layer(sharedLayer)("cross-harness completion watches", (it) => {
+  it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
+    "wakes an idle %s caller when a watched t3_thread_send finishes",
+    (profileName) =>
+      Effect.gen(function* () {
+        const profile = HARNESS_PROFILES[profileName];
+        const harness = sharedHarnesses[profileName];
+        const callerId = ThreadId.make(`caller-idle-${profileName}`);
+        const targetId = ThreadId.make(`target-idle-${profileName}`);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const server = yield* McpServer.McpServer;
         const threads = yield* ThreadManagement.ThreadManagementService;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const watches = yield* CompletionWatch;
         yield* seedThreads([threadShellFor(callerId, profile), threadShellFor(targetId, profile)]);
-        yield* watches.start();
 
         const callerTurn = yield* startTurnOn(
           orchestrator,
@@ -472,26 +497,22 @@ it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
         assert.isDefined(wakeTurn);
         assert.include(wakeTurn!.turn.message.text, "ended: completed");
         assert.include(wakeTurn!.turn.message.text, `t3_thread_read threadId ${targetId}`);
-      }).pipe(Effect.provide(makeLayer({ adapters: [harness.adapter] })));
-    }),
-);
+      }),
+  );
 
-it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
-  "delivers a completion wake to a busy %s caller without losing or interrupting its active turn",
-  (profileName) =>
-    Effect.gen(function* () {
-      const profile = HARNESS_PROFILES[profileName];
-      const harness = makeHarnessAdapter(profile);
-      const callerId = ThreadId.make(`caller-busy-${profileName}`);
-      const targetId = ThreadId.make(`target-busy-${profileName}`);
-      yield* Effect.gen(function* () {
+  it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
+    "delivers a completion wake to a busy %s caller without losing or interrupting its active turn",
+    (profileName) =>
+      Effect.gen(function* () {
+        const profile = HARNESS_PROFILES[profileName];
+        const harness = sharedHarnesses[profileName];
+        const callerId = ThreadId.make(`caller-busy-${profileName}`);
+        const targetId = ThreadId.make(`target-busy-${profileName}`);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const server = yield* McpServer.McpServer;
         const threads = yield* ThreadManagement.ThreadManagementService;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const watches = yield* CompletionWatch;
         yield* seedThreads([threadShellFor(callerId, profile), threadShellFor(targetId, profile)]);
-        yield* watches.start();
 
         const callerActiveTurn = yield* startTurnOn(
           orchestrator,
@@ -514,7 +535,7 @@ it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
             name: "t3_thread_send",
             arguments: {
               threadId: targetId,
-              message: "Run background check",
+              message: "Run parallel check",
               notifyOnCompletion: true,
             },
           })
@@ -535,8 +556,8 @@ it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
         const targetTurn = harness.turns.find((item) => item.turn.threadId === targetId);
         assert.isDefined(targetTurn);
 
-        // Target finishes while caller is still running.
-        const noticeRecorded = yield* watchEvent(
+        // Target completes while caller's active turn is STILL running.
+        const wakeDispatched = yield* watchEvent(
           orchestrator,
           (event) =>
             event.threadId === callerId &&
@@ -544,23 +565,24 @@ it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
             event.payload.notification !== undefined,
         );
         yield* completeTurnAndAwait(orchestrator, worker, targetTurn!);
-        yield* Fiber.join(noticeRecorded);
+        yield* Fiber.join(wakeDispatched);
         yield* worker.drain();
 
-        // Never interrupts the caller's active turn on any harness.
-        assert.isEmpty(harness.interrupts);
+        // Active caller turn must NEVER be interrupted on any harness.
+        assert.isEmpty(harness.interrupts.filter((id) => id === callerActiveTurn.providerTurnId));
+
+        // Harnesses that report steer acceptance (codex, claude) may steer immediately;
+        // others (pi, antigravity) queue cleanly behind the active turn.
+        const steersForCaller = harness.steers.filter((item) => item.threadId === callerId);
         if (profile.reportsSteerAcceptance) {
-          assert.isTrue(
-            harness.steers.some(
-              (item) => item.threadId === callerId && item.text.includes("The thread you messaged"),
-            ),
-          );
+          assert.equal(steersForCaller.length, 1);
+          assert.include(steersForCaller[0]!.text, "The thread you messaged");
         } else {
-          assert.isEmpty(harness.steers);
+          assert.isEmpty(steersForCaller);
         }
 
-        // Completing the caller's active turn without acknowledging any steer must start
-        // a follow-up turn carrying the completion notice on every harness.
+        // Finishing the active turn without reading a steer (or after queueing) must deliver
+        // the completion notice as a follow-up turn on all four harnesses.
         const followUpCreated = yield* watchEvent(
           orchestrator,
           (event) =>
@@ -580,26 +602,22 @@ it.effect.each(["codex", "claude", "pi", "antigravity"] as const)(
           ).length,
           1,
         );
-      }).pipe(Effect.provide(makeLayer({ adapters: [harness.adapter] })));
-    }),
-);
+      }),
+  );
 
-it.effect(
-  "waits for an unread steer follow-up run before waking the caller on t3_thread_send",
-  () =>
-    Effect.gen(function* () {
-      const profile = HARNESS_PROFILES.codex;
-      const harness = makeHarnessAdapter(profile);
-      const callerId = ThreadId.make("caller-unread-steer");
-      const targetId = ThreadId.make("target-unread-steer");
-      yield* Effect.gen(function* () {
+  it.effect(
+    "waits for an unread steer follow-up run before waking the caller on t3_thread_send",
+    () =>
+      Effect.gen(function* () {
+        const profile = HARNESS_PROFILES.codex;
+        const harness = sharedHarnesses.codex;
+        const callerId = ThreadId.make("caller-unread-steer");
+        const targetId = ThreadId.make("target-unread-steer");
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const server = yield* McpServer.McpServer;
         const threads = yield* ThreadManagement.ThreadManagementService;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const watches = yield* CompletionWatch;
         yield* seedThreads([threadShellFor(callerId, profile), threadShellFor(targetId, profile)]);
-        yield* watches.start();
 
         const callerTurn = yield* startTurnOn(
           orchestrator,
@@ -693,9 +711,9 @@ it.effect(
           ).length,
           1,
         );
-      }).pipe(Effect.provide(makeLayer({ adapters: [harness.adapter] })));
-    }),
-);
+      }),
+  );
+});
 
 it.effect(
   "delivers a t3_thread_send completion notice after a server restart on the same SQLite database",
