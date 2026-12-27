@@ -1,6 +1,6 @@
 {
   "name": "t3",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -38,7 +38,7 @@
     "@betteroffice/xlsx": "0.7.1",
     "@breezystack/lamejs": "1.2.7",
     "@cursor/sdk": "1.7.0",
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#54cac1e4796ac2c03a2dbfc84ae70cd248b466ee",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
@@ -49,6 +49,7 @@
     "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",
+    "@t3tools/provider-copilot": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/provider-fx": "workspace:*",

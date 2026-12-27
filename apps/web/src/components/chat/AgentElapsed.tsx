@@ -1,9 +1,9 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   workflowMemberCachedLabel,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { ReactNode } from "react";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
@@ -69,13 +69,13 @@ export function BackgroundWorkStatus({
 }
 
 export function AgentElapsed({
+  environmentId,
   agent,
   compact = false,
-  environmentId,
 }: {
+  environmentId: EnvironmentId;
   agent: Timing;
   compact?: boolean;
-  environmentId?: EnvironmentId;
 }) {
   const m = useMessages();
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
@@ -89,7 +89,7 @@ export function AgentElapsed({
       ref={tickTextContent((nowMs) => {
         const elapsedMs = deriveSubagentElapsedMs(
           { status, startedAt, completedAt },
-          environmentId === undefined ? nowMs : toServerClock(environmentId, nowMs),
+          toServerClock(environmentId, nowMs),
         );
         return elapsedMs === null ? "" : format(elapsedMs / 1000, m);
       }, live)}
@@ -100,9 +100,11 @@ export function AgentElapsed({
 
 /** A workflow member's duration, or that a resumed run reused its answer instead of running it. */
 export function WorkflowMemberElapsed({
+  environmentId,
   member,
   compact = false,
 }: {
+  environmentId: EnvironmentId;
   member: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt" | "cached">;
   compact?: boolean;
 }) {
@@ -110,6 +112,6 @@ export function WorkflowMemberElapsed({
   return member.cached ? (
     <span>{workflowMemberCachedLabel(m)}</span>
   ) : (
-    <AgentElapsed agent={member} compact={compact} />
+    <AgentElapsed environmentId={environmentId} agent={member} compact={compact} />
   );
 }

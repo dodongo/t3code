@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "private": true,
   "files": [
     "dist"
@@ -92,13 +92,14 @@
     "./workspaceFolders": "./src/workspaceFolders.ts",
     "./worktreeMcp": "./src/worktreeMcp.ts",
     "./worktreeSetup": "./src/worktreeSetup.ts",
+    "./wrapped": "./src/wrapped.ts",
     "./usageBudget": "./src/usageBudget.ts"
   },
   "scripts": {
     "refresh:mobile-compat": "bun src/fork/mobile-compat/refresh.mjs"
   },
   "dependencies": {
-    "@dotfiles/device": "github:dodongo/agent-device-mcp#4594e81b465cb1244b282a5a517345dbc6373274",
+    "@dotfiles/device": "github:dodongo/agent-device-mcp#54cac1e4796ac2c03a2dbfc84ae70cd248b466ee",
     "effect": "catalog:"
   },
   "devDependencies": {

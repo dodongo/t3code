@@ -7,10 +7,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
@@ -72,6 +72,7 @@ import {
 
 import {
   enrichProviderSnapshotWithVersionAdvisory,
+  lookUpLatestVersion,
   makeCachedProviderMaintenanceResolution,
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -176,9 +177,7 @@ function withCodexNativeLatestVersion(
       Effect.flatMap((response) => response.json),
       Effect.flatMap(Schema.decodeUnknownEffect(CodexNativeRelease)),
       Effect.map((release) => /^rust-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1] ?? null),
-      Effect.timeoutOption("4 seconds"),
-      Effect.map(Option.getOrNull),
-      Effect.orElseSucceed(() => null),
+      lookUpLatestVersion,
     ),
   };
 }

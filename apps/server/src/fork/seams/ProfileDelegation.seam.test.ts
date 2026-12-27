@@ -1141,6 +1141,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
       },
     });
     const serviceLayer = OrchestratorMcpService.layer.pipe(
+      Layer.provide(freshDatabase),
       Layer.provide(layerServerConfig),
       Layer.provideMerge(gitLayer),
       Layer.provideMerge(

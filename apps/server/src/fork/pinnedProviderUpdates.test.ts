@@ -83,7 +83,13 @@ const makeHarness = Effect.fn("makeHarness")(function* (instances: ReadonlyArray
             ...(state.managed === undefined ? {} : { latestVersion: state.managed }),
             ...(state.refreshSource === undefined
               ? {}
-              : { refreshLatestVersionSource: { key: "source", run: state.refreshSource } }),
+              : {
+                  refreshLatestVersionSource: {
+                    key: "source",
+                    lockKey: "source",
+                    run: state.refreshSource,
+                  },
+                }),
             ...(state.installerReleases.has(instanceId)
               ? {
                   managedUpdate: {

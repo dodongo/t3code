@@ -52,7 +52,7 @@ interface SingleThreadWorkspaceDialogRequest {
   readonly id: number;
   readonly thread: ScopedThreadRef;
   readonly mode: "project" | "scratch";
-  /** Preselected destination, set when the thread was dropped on a project folder. */
+  /** Listed first, set when the thread was dropped on a project folder. */
   readonly projectId?: ProjectId;
 }
 

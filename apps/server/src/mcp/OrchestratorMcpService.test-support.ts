@@ -1,3 +1,4 @@
+import { freshDatabase } from "../../testkit/FreshDatabase.ts";
 import {
   EnvironmentId,
   MessageId,
@@ -32,6 +33,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 export const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  Layer.provide(freshDatabase),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );

@@ -39,7 +39,6 @@ const machineLockFile = (lockKey: string) => NodePath.join(lockDirectory(), hash
 export const providerUpdateLockKey = (provider: ProviderDriverKind) =>
   `provider-update:${provider}`;
 
-/** Holds a lock shared by the T3 servers on this machine until the scope closes. */
 export const acquireMachineLock = (lockKey: string) =>
   Effect.acquireRelease(
     Effect.tryPromise({
@@ -60,27 +59,52 @@ export const acquireMachineLock = (lockKey: string) =>
     }),
     // A compromised lease rejects on release; the update has already finished by then.
     (release) => Effect.promise(() => release().catch(() => undefined)),
-  ).pipe(
-    // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait: retries only while another server holds the update lock; ends when it is released or its lease goes stale
-    Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
   );
+
+const warnMachineLockUnusable = (lockKey: string, error: MachineLockError) =>
+  Effect.logWarning("Could not lock provider update across servers", {
+    lockKey,
+    cause: String(error.cause),
+  });
 
 // Other T3 servers on this machine can run the same installation's updater; one replacing its own
 // files makes the other's spawn or capability check fail. Without a usable lock directory, run anyway.
 const withMachineLock = <A, E, R>(
   lockKey: string,
   run: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.scoped(
-    acquireMachineLock(lockKey).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not lock provider update across servers", {
-          lockKey,
-          cause: String(error.cause),
-        }),
-      ),
-      Effect.andThen(run),
+): Effect.Effect<A, E, R> => {
+  const acquire = acquireMachineLock(lockKey).pipe(
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait: retries only while another server or an update check holds the update lock; ends when it is released or its lease goes stale
+    Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
+    Effect.catch((error) => warnMachineLockUnusable(lockKey, error)),
+  );
+  return Effect.scoped(acquire.pipe(Effect.andThen(run)));
+};
+
+/** Waits for a lock shared by the T3 servers on this machine and holds it until the scope closes. */
+export const waitForMachineLock = (lockKey: string) =>
+  acquireMachineLock(lockKey).pipe(
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait: retries only while another holder has the update lock; ends when it is released or its lease goes stale
+    Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
+  );
+
+/**
+ * Holds off provider updates that take `lockKey` while `run` works, and skips `run` while the lock
+ * is held: an update check would otherwise wait for the whole installer. Returns whether it ran.
+ */
+export const runUnlessUpdating = <E, R>(
+  lockKey: string,
+  run: Effect.Effect<void, E, R>,
+): Effect.Effect<boolean, E, R> =>
+  acquireMachineLock(lockKey).pipe(
+    Effect.as(true),
+    Effect.catch((error) =>
+      error.held
+        ? Effect.succeed(false)
+        : warnMachineLockUnusable(lockKey, error).pipe(Effect.as(true)),
     ),
+    Effect.tap((available) => (available ? run : Effect.void)),
+    Effect.scoped,
   );
 
 const WORK_LEASE_PREFIX = "work-";

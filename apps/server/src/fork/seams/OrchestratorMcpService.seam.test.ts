@@ -1,3 +1,4 @@
+import { freshDatabase } from "../../../testkit/FreshDatabase.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -59,6 +60,7 @@ const scope: McpInvocationScope = {
 };
 
 const serviceDependencies = Layer.mergeAll(
+  freshDatabase,
   layerServerConfig,
   Digest.layerWebCrypto,
   SecureRandom.layerWebCrypto,

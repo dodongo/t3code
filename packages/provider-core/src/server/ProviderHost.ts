@@ -1,4 +1,5 @@
 import type { BackgroundScope } from "@t3tools/contracts/background";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ServerSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 
@@ -9,7 +10,6 @@ import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import type * as PlatformError from "effect/PlatformError";
 
@@ -58,6 +58,11 @@ export class ProviderHost extends Context.Service<
       readonly resourceUri: string;
       readonly contents: ReadonlyArray<unknown>;
     }) => Effect.Effect<McpAppReference | undefined, PlatformError.PlatformError>;
+    /** Whether the absolute path is a file attached to this thread, or the text taken from one. */
+    readonly canReadThreadAttachment?: (
+      threadId: ThreadId,
+      attachmentPath: string,
+    ) => Effect.Effect<boolean>;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     /**
      * Counts a running agent for local server discovery, so listeners carrying its

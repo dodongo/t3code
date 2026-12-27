@@ -103,9 +103,13 @@ describe("searchSettings", () => {
     expect(searchSettings("confirmations").map((item) => item.id)).toEqual(
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
+    expect(searchSettings("display").map((item) => item.id)).toEqual(
+      expect.arrayContaining(["usage-limits-show-used", "language", "time-format"]),
+    );
     expect(searchSettings("opening threads").map((item) => item.id)).toEqual([
       "open-threads-at-last-user-message",
     ]);
+    expect(searchSettings("checkouts").map((item) => item.id)).toContain("project-overview");
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {

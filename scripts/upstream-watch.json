@@ -1,7 +1,7 @@
 {
   "cu": {
     "paths": ["apps/server/src/mcp/toolkits/cu"],
-    "reviewed": "62611089b92bf7d378cbec5692f8f6c2e58570e8"
+    "reviewed": "e642c1fa8fc2a4ee34376427185afc6b5859538d"
   },
   "device": {
     "paths": [
@@ -10,7 +10,7 @@
       "packages/contracts/src/device.ts",
       "packages/contracts/src/orchestratorMcp.ts"
     ],
-    "reviewed": "62611089b92bf7d378cbec5692f8f6c2e58570e8"
+    "reviewed": "e642c1fa8fc2a4ee34376427185afc6b5859538d"
   },
   "prompts": {
     "paths": [

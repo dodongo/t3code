@@ -253,6 +253,7 @@ describe("orchestrator MCP toolkit", () => {
           Layer.provide(freshDatabase),
         ),
       ).pipe(
+        Layer.provide(freshDatabase),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(threads),
         Layer.provide(registry),
