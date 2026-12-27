@@ -22021,7 +22021,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const recoverUnreadSteers = Effect.fn("Orchestrator.recoverUnreadSteers")(function* (
     threadId: ThreadId,
   ) {
-    yield* requeueUnreadSteers(threadId);
+    if (yield* requeueUnreadSteers(threadId)) {
+      yield* startNextQueuedRun(threadId, { latestRunEnded: true });
+    }
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["notification"],
       turnItemStatuses: ["pending"],
