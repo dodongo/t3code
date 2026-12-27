@@ -33,7 +33,7 @@ type Res = { code: number; stdout: string; stderr?: string };
 const SHA1_BYTES = 20;
 const ZERO = "0".repeat(SHA1_BYTES * 2);
 const CFGS = new Set(
-  "core.fsmonitor=false core.fsync=objects,reference core.fsyncMethod=batch core.fsyncMethod=fsync core.ignorestat=false core.safecrlf=false core.splitIndex=false diff.relative=false diff.suppressBlankEmpty=false log.showSignature=false sparse.expectFilesOutsideOfPatterns=false splitIndex.sharedIndexExpire=never".split(
+  "core.fsmonitor=false core.fsync=objects,reference core.fsyncMethod=batch core.fsyncMethod=fsync core.hooksPath=/dev/null core.ignorestat=false core.safecrlf=false core.splitIndex=false diff.relative=false diff.suppressBlankEmpty=false log.showSignature=false sparse.expectFilesOutsideOfPatterns=false splitIndex.sharedIndexExpire=never".split(
     " ",
   ),
 );

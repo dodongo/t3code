@@ -93,7 +93,7 @@ it.effect("checks worktree policy before launching a local or linked workflow ag
               }),
               Layer.mock(ThreadManagement.ThreadManagementService)({}),
               Layer.mock(ThreadIssue.ThreadIssueService)({}),
-              Layer.mock(Provider.ProviderRegistry)({}),
+              Layer.mock(Provider.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
               Layer.mock(PeerLinks.PeerLinks)({ disabled: undefined }),
               Layer.mock(PeerMcpClient.PeerMcpClient)({
                 call: (input) =>

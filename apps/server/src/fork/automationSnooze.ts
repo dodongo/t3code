@@ -118,7 +118,7 @@ export const makeAutomationSnooze = Effect.gen(function* () {
           const rows = yield* sql<{ thread_id: ThreadId }>`
             SELECT DISTINCT stream_id AS thread_id FROM orchestration_events INDEXED BY idx_orch_events_command_id
             JOIN orchestration_v2_projection_threads t ON t.thread_id = stream_id
-            WHERE command_id GLOB ${prefix + "*"} AND application_event_version = 2
+            WHERE command_id IS NOT NULL AND command_id GLOB ${prefix + "*"} AND application_event_version = 2
               AND aggregate_kind = 'thread' AND event_type = 'thread.snoozed'
               AND t.deleted_at IS NULL AND t.archived_at IS NULL
               AND json_extract(t.payload_json, '$.snoozedUntil') > ${DateTime.formatIso(now)}`.pipe(
