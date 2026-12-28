@@ -33,7 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
-import * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "@t3tools/shared/processRunner";
 import * as TerminalManager from "../terminal/Manager.ts";
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");

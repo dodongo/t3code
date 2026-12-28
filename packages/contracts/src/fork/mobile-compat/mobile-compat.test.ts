@@ -81,7 +81,7 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
       `${root}.accessRequests[0][0][0].provider`,
     ]),
   ]);
-  const errorsWithoutCheckpointCapture = new Set([
+  const errorsWithoutCheckpointOperations = new Set([
     "vcs.init error",
     "review.getBranchCommits error",
     "review.getDiffPreview error",
@@ -150,8 +150,9 @@ it("keeps the stable mobile WebSocket methods and wire shapes", () => {
         const tag = child.fields?._tag;
         if (
           tag !== undefined &&
-          errorsWithoutCheckpointCapture.has(path) &&
-          nodeAt(newNodes, tag).value === "VcsCheckpointSizeLimitError"
+          errorsWithoutCheckpointOperations.has(path) &&
+          (nodeAt(newNodes, tag).value === "VcsCheckpointSizeLimitError" ||
+            nodeAt(newNodes, tag).value === "VcsCheckpointLinkRemovalError")
         )
           return false;
         return (
