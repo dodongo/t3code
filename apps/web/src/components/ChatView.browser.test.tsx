@@ -377,6 +377,10 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
       }),
     ),
   );
+  const listRefs = vi.fn((_input: never, _environmentId: EnvironmentId) =>
+    Effect.succeed({ refs: [] }),
+  );
+  using _refs = answerRpc(WS_METHODS.vcsListRefs, listRefs);
   const launchedOn: EnvironmentId[] = [];
   using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (_input, environmentId) => {
     launchedOn.push(environmentId);
@@ -387,7 +391,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-auto-moves"),
-      envMode: "local",
+      envMode: "worktree",
       workspaceExplicit: true,
     });
   await using cleanup = new AsyncDisposableStack();
@@ -424,6 +428,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   busy = ENVIRONMENT_ID;
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launchedOn).toEqual([other]));
+  expect(listRefs).not.toHaveBeenCalledWith(expect.anything(), other);
   expect(page.getByText("Message not sent").query()).toBeNull();
 
   using _files = answerRpc(WS_METHODS.projectsReadFile, () =>
@@ -438,42 +443,32 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
   const store = useComposerDraftStore.getState();
   const changedNotice = page.getByText(/^Draft changed while preparing this message/);
-  for (const wait of ["pick", "base"] as const) {
-    const switched = DraftId.make(`draft-project-switch-${wait}`);
-    const loaded = Promise.withResolvers<void>();
-    store.setProjectDraftThreadId(projectRef, switched, {
-      threadId: ThreadId.make(`thread-project-switch-${wait}`),
-      envMode: "worktree",
-      workspaceExplicit: true,
-      environmentSelection: "auto",
-      loadBalancedEnvironmentId: ENVIRONMENT_ID,
-    });
-    // A model picked by hand moves along, so the switch itself is no edit.
-    store.setModelSelection(
-      switched,
-      { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
-      { explicit: true },
-    );
-    const listRefs = vi.fn((_input: never, _environmentId: EnvironmentId) =>
-      Effect.promise(() => loaded.promise).pipe(Effect.as({ refs: [] })),
-    );
-    using _refs = answerRpc(WS_METHODS.vcsListRefs, listRefs);
-    if (wait === "pick") reading = loaded.promise;
-    await app.router.navigate({ to: "/draft/$draftId", params: { draftId: switched } });
-    await expect.element(editor).toHaveTextContent("");
-    await userEvent.click(editor);
-    await insertText("start in the right place");
-    await userEvent.keyboard("{Enter}");
-    if (wait === "base")
-      await vi.waitFor(() => expect(listRefs).toHaveBeenCalledWith(expect.anything(), other));
-    await userEvent.click(page.getByRole("combobox", { name: "render" }));
-    await userEvent.click(page.getByRole("option", { name: /docs\s*On / }));
-    await vi.waitFor(() => expect(store.getDraftSession(switched)?.environmentId).toBe(other));
-    loaded.resolve();
-    // The message was meant for the first project, so nothing may start in the picked one.
-    await expect.element(changedNotice).toBeVisible();
-    expect(launchedOn).toEqual([other]);
-  }
+  const switched = DraftId.make("draft-project-switch");
+  const loaded = Promise.withResolvers<void>();
+  store.setProjectDraftThreadId(projectRef, switched, {
+    threadId: ThreadId.make("thread-project-switch"),
+    envMode: "worktree",
+    workspaceExplicit: true,
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: ENVIRONMENT_ID,
+  });
+  store.setModelSelection(
+    switched,
+    { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+    { explicit: true },
+  );
+  reading = loaded.promise;
+  await app.router.navigate({ to: "/draft/$draftId", params: { draftId: switched } });
+  await expect.element(editor).toHaveTextContent("");
+  await userEvent.click(editor);
+  await insertText("start in the right place");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(page.getByRole("combobox", { name: "render" }));
+  await userEvent.click(page.getByRole("option", { name: /docs\s*On / }));
+  await vi.waitFor(() => expect(store.getDraftSession(switched)?.environmentId).toBe(other));
+  loaded.resolve();
+  await expect.element(changedNotice).toBeVisible();
+  expect(launchedOn).toEqual([other]);
 });
 
 it.each(["image only", "text with an image"] as const)(

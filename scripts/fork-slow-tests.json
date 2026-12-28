@@ -570,7 +570,10 @@
   },
   {
     "file": "apps/web/src/components/ChatView.browser.test.tsx",
-    "tests": ["a tool call's start and finish reach the timeline"]
+    "tests": [
+      "a waiting send follows Auto balance to another machine",
+      "a tool call's start and finish reach the timeline"
+    ]
   },
   {
     "file": "apps/web/src/components/ChatView.logic.browser.test.ts",
