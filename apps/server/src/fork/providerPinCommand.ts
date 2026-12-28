@@ -21,6 +21,9 @@ const stackTools = new Map([
   ["codex", "codex"],
 ]);
 
+const updatesManagedRuntime = (advisory: ServerProvider["versionAdvisory"]) =>
+  advisory?.canUpdate && advisory.updateCommand === null;
+
 export const stackReleaseKey = (driver: ServerProvider["driver"]) => `stack-release:${driver}`;
 
 export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
@@ -30,7 +33,8 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
   const path = yield* Path.Path;
   const manifest = yield* ModelManifest.ModelManifest;
   const versions = yield* ProviderLatestVersions.ProviderLatestVersions;
-  const stackLookup = (driver: ServerProvider["driver"], command: ReadonlyArray<string>) => {
+  const offers = new Map<ServerProvider["driver"], string | null>();
+  const stackSource = (driver: ServerProvider["driver"], command: ReadonlyArray<string>) => {
     const [program, action, flag] = command;
     const tool = stackTools.get(driver);
     if (
@@ -43,7 +47,12 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
       command.length !== 3
     )
       return undefined;
-    const cwd = path.dirname(program);
+    return { cwd: path.dirname(program), tool };
+  };
+  const stackLookup = (driver: ServerProvider["driver"], command: ReadonlyArray<string>) => {
+    const source = stackSource(driver, command);
+    if (!source) return undefined;
+    const { cwd, tool } = source;
     return runner
       .run({
         command: path.join(cwd, "mise"),
@@ -96,38 +105,50 @@ export const makeProviderPins = Effect.fn("makeProviderPins")(function* (
           }
         : pinned;
     },
-    offer: Effect.fn("offerStackUpdate")(function* (
+    refresh: Effect.fn("refreshStackRelease")(function* (
       provider: ServerProvider,
       command: ReadonlyArray<string>,
     ) {
-      const advisory = provider.versionAdvisory;
       if (
         !provider.enabled ||
         !provider.installed ||
-        (advisory?.canUpdate && advisory.updateCommand === null)
+        updatesManagedRuntime(provider.versionAdvisory)
       )
+        return false;
+      const lookup = stackLookup(provider.driver, command);
+      if (!lookup) return false;
+      const version = yield* versions.cached(stackReleaseKey(provider.driver), lookup, {
+        fallbackToStale: true,
+      });
+      if (offers.get(provider.driver) === version) return false;
+      offers.set(provider.driver, version);
+      return true;
+    }),
+    offer: (provider: ServerProvider, command: ReadonlyArray<string>) => {
+      const advisory = provider.versionAdvisory;
+      if (!provider.enabled || !provider.installed || updatesManagedRuntime(advisory))
         return provider;
       const currentVersion =
         provider.installedVersion !== undefined
           ? provider.installedVersion
           : (advisory?.currentVersion ?? provider.version);
-      const lookup = stackLookup(provider.driver, command);
-      if (!lookup || !currentVersion) return offerPinnedUpdate(provider, command);
-      const latestVersion = yield* versions.cached(stackReleaseKey(provider.driver), lookup);
+      if (!currentVersion || !stackSource(provider.driver, command))
+        return offerPinnedUpdate(provider, command);
+      const latestVersion = offers.get(provider.driver);
       return offerPinnedUpdate(
         {
           ...provider,
           versionAdvisory: createProviderVersionAdvisory({
             driver: provider.driver,
             currentVersion,
-            latestVersion,
+            latestVersion: latestVersion ?? null,
             checkedAt: provider.checkedAt,
             checkFailed: latestVersion === null,
           }),
         },
         command,
       );
-    }),
+    },
   };
 });
 
@@ -180,8 +201,7 @@ export const offerPinnedUpdate = (
 ): ServerProvider => {
   const advisory = provider.versionAdvisory;
   if (pinCommand.length === 0 || advisory?.status !== "behind_latest") return provider;
-  const updatesManagedRuntime = advisory.canUpdate && advisory.updateCommand === null;
-  if (updatesManagedRuntime) return provider;
+  if (updatesManagedRuntime(advisory)) return provider;
   const capabilities = withPinCommand(
     { provider: provider.driver, packageName: null, update: null },
     pinCommand,

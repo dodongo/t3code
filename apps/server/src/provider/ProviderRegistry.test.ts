@@ -3358,6 +3358,50 @@ it.layer(
       }),
     );
 
+    it.effect("publishes the latest snapshot while a stack lookup is blocked", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<string>();
+        const versions = yield* ProviderLatestVersions.make();
+        const behind = codexUpdateSnapshot("behind_latest");
+        const snapshot = yield* Ref.make<ServerProvider>({
+          ...behind,
+          versionAdvisory: { ...behind.versionAdvisory, canUpdate: false },
+        });
+        const runtime = yield* buildRegistryOverSnapshot(snapshot).pipe(
+          Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, {
+            ...versions,
+            cached: () =>
+              Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          }),
+          Effect.provide(
+            ServerSettingsModule.layerTest({
+              providerPinCommand: ["/bin/custom-tools", "ship", "--provider"],
+            }),
+          ),
+        );
+        yield* Deferred.await(started);
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          yield* Ref.update(snapshot, (provider) => ({ ...provider, status: "error" as const }));
+          expect((yield* registry.refresh(behind.driver))[0]?.status).toBe("error");
+          const offered = yield* registry.streamChanges.pipe(
+            Stream.filter(([provider]) => provider?.versionAdvisory?.latestVersion === "1.1.0"),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(release, "1.1.0");
+          yield* Fiber.join(offered);
+          expect((yield* registry.getProviders)[0]).toMatchObject({
+            status: "error",
+            versionAdvisory: { updateCommand: "/bin/custom-tools ship --provider codex 1.1.0" },
+          });
+        }).pipe(Effect.provide(runtime));
+      }),
+    );
+
     it.effect("offers a manual-only update once a pin command is set", () =>
       Effect.gen(function* () {
         const behind = codexUpdateSnapshot("behind_latest");

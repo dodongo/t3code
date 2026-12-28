@@ -215,10 +215,9 @@ it.effect("offers and pins supported harness releases for all four stacks", () =
         tool,
         `99.0.0-beta.1\n${latest}\n${version}\n${driver === "antigravity" ? "2.0.0" : ""}\n`,
       );
-      const offered = yield* pins.offer(
-        { ...provider(driver), enabled: true, installed: true, version },
-        command,
-      );
+      const snapshot = { ...provider(driver), enabled: true, installed: true, version };
+      yield* pins.refresh(snapshot, command);
+      const offered = pins.offer(snapshot, command);
       assert.strictEqual(
         offered.versionAdvisory?.updateCommand,
         `${command.join(" ")} ${driver} ${latest}`,
@@ -231,6 +230,25 @@ it.effect("offers and pins supported harness releases for all four stacks", () =
       calls.filter(([program]) => program === command[0]),
       stacks.map(([driver, , , latest]) => [...command, driver, latest]),
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps the last supported offer when a lookup fails but never installs from it", () =>
+  Effect.gen(function* () {
+    const { runner, state } = yield* makeHarness(["codex"]);
+    const pins = yield* makeProviderPins(runner);
+    const command = ["/bin/custom-tools", "ship", "--provider"];
+    const snapshot = { ...provider("codex"), enabled: true, installed: true, version: "0.159.0" };
+    state.releases.set("codex", "0.160.0");
+    yield* pins.refresh(snapshot, command);
+    const initial = pins.offer(snapshot, command);
+    assert.strictEqual(initial.versionAdvisory?.latestVersion, "0.160.0");
+    yield* (yield* ProviderLatestVersions.ProviderLatestVersions).invalidateAll;
+    state.exitCode = 1;
+    yield* pins.refresh(snapshot, command);
+    const stale = pins.offer(snapshot, command);
+    assert.deepStrictEqual(stale.versionAdvisory, initial.versionAdvisory);
+    assert.isNull(yield* pins.stackLookup(snapshot.driver, command)!);
   }).pipe(Effect.provide(layer)),
 );
 

@@ -773,14 +773,7 @@ export const layer = Layer.effect(
     ) {
       const manifest = yield* manifestService.current;
       const settings = yield* getSettings.pipe(Effect.orElseSucceed(() => undefined));
-      const offered =
-        settings?.providerPinCommand.length && settings.enableProviderUpdateChecks
-          ? yield* Effect.forEach(
-              nextProviders,
-              (provider) => pins.offer(provider, settings.providerPinCommand),
-              { concurrency: 4 },
-            )
-          : nextProviders;
+      const command = settings?.enableProviderUpdateChecks ? settings.providerPinCommand : [];
       const { changed, providers, providersToPersist } = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -794,14 +787,16 @@ export const layer = Layer.effect(
               ];
             }
             committedSnapshotSeqs.set(source.instance, source.seq);
-            offered.forEach(clearResolvedUpdateState);
+            nextProviders.forEach((provider) =>
+              clearResolvedUpdateState(pins.offer(provider, command)),
+            );
           }
           const mergedProviders = new Map(
             previousProviders.map((provider) => [snapshotInstanceKey(provider), provider] as const),
           );
           const updatedKeys = new Set<ProviderInstanceId>();
 
-          for (const rawProvider of offered) {
+          for (const rawProvider of nextProviders) {
             const provider = applyProviderUpdateState(rawProvider);
             const key = snapshotInstanceKey(provider);
             updatedKeys.add(key);
@@ -815,7 +810,7 @@ export const layer = Layer.effect(
 
           const providers = orderProviderSnapshots(
             [...mergedProviders.values()].map((provider) =>
-              classifyCompatibility(provider, manifest),
+              classifyCompatibility(pins.offer(provider, command), manifest),
             ),
           );
           const changed = haveProvidersChanged(previousProviders, providers);
@@ -841,6 +836,16 @@ export const layer = Layer.effect(
         }
       }
 
+      if (command.length) {
+        for (const provider of nextProviders) {
+          yield* pins.refresh(provider, command).pipe(
+            Effect.flatMap((changed): Effect.Effect<void> =>
+              changed ? Effect.asVoid(upsertProviders([], { persist: false })) : Effect.void,
+            ),
+            Effect.forkIn(serviceScope),
+          );
+        }
+      }
       return providers;
     });
 
