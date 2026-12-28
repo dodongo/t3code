@@ -647,28 +647,6 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     }
     return results;
   });
-  const resultQueuePosition = (
-    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-    messageId: MessageId,
-    afterRunOrdinal: number,
-    order: ReadonlyMap<MessageId, number> | undefined,
-  ) => {
-    const noticeIds = new Set(
-      projection.messages.flatMap((message) =>
-        message.notification !== undefined && message.delegatedCompletion === undefined
-          ? [message.id]
-          : [],
-      ),
-    );
-    const index = order?.get(messageId) ?? -1;
-    const next = queuedRunsInDeliveryOrder(projection).find(
-      (run) =>
-        run.ordinal > afterRunOrdinal &&
-        noticeIds.has(run.userMessageId) &&
-        (order?.get(run.userMessageId) ?? Infinity) > index,
-    );
-    return next?.queuePosition ?? next?.ordinal;
-  };
   const batchQueuedResults = (
     projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
     first: OrchestrationV2Run,
@@ -751,7 +729,6 @@ export const makeCodemodeTasks = Effect.gen(function* () {
     withStreamResultHints,
     withRowResultHint,
     unreadResults,
-    resultQueuePosition,
     batchQueuedResults,
   };
 });

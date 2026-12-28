@@ -349,7 +349,7 @@ import { delegatedTaskResult } from "../fork/reviewLoop/report.ts";
 import {
   ForkHooks,
   ProfileLaunch,
-  ResultRecoveryOrder,
+  RecoveringResults,
   SteerQueueFallback,
 } from "../fork/ForkHooks.ts";
 
@@ -4755,20 +4755,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (messageIds.length === 0) return false;
     const recoveringResults = results !== undefined && results.size > 0;
-    const firstSteers = yield* effectOutbox.firstSteers(
-      threadId,
-      recoveringResults
-        ? [
-            ...messageIds,
-            ...projection.runs.flatMap((run) =>
-              run.status === "queued" ? [run.userMessageId] : [],
-            ),
-          ]
-        : messageIds,
-    );
-    const order = recoveringResults
-      ? new Map(Array.from(firstSteers.keys(), (id, i) => [id, i]))
-      : undefined;
+    const firstSteers = yield* effectOutbox.firstSteers(threadId, messageIds);
     const candidates = [];
     for (const item of pending) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
@@ -4889,17 +4876,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         }),
         Effect.retry({ times: 1, while: (cause) => cause._tag === "OrchestratorProjectionError" }),
-        Effect.provideService(ResultRecoveryOrder, order),
+        Effect.provideService(RecoveringResults, recoveringResults),
         Effect.result,
       );
       if (Result.isFailure(dispatched)) {
-        if (order !== undefined) return yield* dispatched.failure;
+        if (recoveringResults) return yield* dispatched.failure;
         yield* Effect.logWarning("Failed to requeue an unread steer", {
           threadId,
           messageId: message.id,
           cause: dispatched.failure,
         });
-      } else if (order !== undefined) {
+      } else if (recoveringResults) {
         needsQueueStart ||= dispatched.success.storedEvents.some(
           ({ event }) =>
             event.type === "run.created" &&
@@ -10702,20 +10689,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.steerFollowUpOfRunId === undefined
           ? undefined
           : projection.runs.findLast((candidate) => candidate.userMessageId === command.messageId);
-      let steerFollowUpQueuePosition: number | undefined;
-      if (
-        command.steerFollowUpAfterRunOrdinal !== undefined &&
-        existingItem?.type === "notification" &&
-        codemode !== undefined &&
-        resultSession !== undefined
-      ) {
-        steerFollowUpQueuePosition = codemode.resultQueuePosition(
-          projection,
-          command.messageId,
-          command.steerFollowUpAfterRunOrdinal,
-          yield* ResultRecoveryOrder,
-        );
-      }
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -10740,7 +10713,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { queueHeld: true }
           : {}),
         queuePosition:
-          steerFollowUpQueuePosition ??
           promotedRun?.queuePosition ??
           (command.steerFollowUpAfterRunOrdinal === undefined
             ? lastQueuePosition(ordinal)
@@ -21411,7 +21383,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (command.type === "message.dispatch" &&
         command.steerFollowUpOfRunId !== undefined &&
-        (yield* ResultRecoveryOrder) === undefined) ||
+        !(yield* RecoveringResults)) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))

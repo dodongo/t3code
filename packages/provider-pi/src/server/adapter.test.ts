@@ -61,7 +61,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { makePiAdapter, PiAdapterDriver, PI_PROVIDER, type PiAdapterOptions } from "./adapter.ts";
-import { makeFakeChildHandle } from "./fakePi.testkit.ts";
+import { makeFakeChildHandle, PI_COMPACTING_PROMPT_ERROR, textResult } from "./fakePi.testkit.ts";
 import { makePiRpcConnection, PiRpcError, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
@@ -255,10 +255,6 @@ const recordedIdleState = (sessionFile: string) => ({
   messageCount: 0,
   pendingMessageCount: 0,
 });
-
-/** Pi 1.4.0 rejects every prompt while compaction runs, including steers. */
-const PI_COMPACTING_PROMPT_ERROR =
-  "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.";
 
 const makeFakePiWithResponses = Effect.fnUntraced(function* (
   override?: (request: PiRpcRecord, response: PiRpcRecord) => Effect.Effect<PiRpcRecord>,
@@ -3148,7 +3144,7 @@ describe("PiAdapter", () => {
           toolCallId: "weather-call",
           toolName: "mcp__weather__get_weather",
           args: { city: "Berlin" },
-          result: { content: [{ type: "text", text: "Sunny" }] },
+          result: textResult("Sunny"),
           isError: false,
         });
         const event = yield* takeEvent(
@@ -3215,7 +3211,7 @@ describe("PiAdapter", () => {
         {
           type: "tool_execution_end",
           isError: true,
-          result: { content: [{ type: "text", text: "ENOENT" }] },
+          result: textResult("ENOENT"),
           status: "failed",
         },
       ] as const;
@@ -3286,7 +3282,7 @@ describe("PiAdapter", () => {
         toolCallId: "call_code",
         toolName: "codemode",
         isError: false,
-        result: { content: [{ type: "text", text: "Script completed" }] },
+        result: textResult("Script completed"),
       });
       yield* takeToolEvents("call_code");
 
@@ -3317,7 +3313,7 @@ describe("PiAdapter", () => {
         toolName: "subagent",
         parentToolCallId: "call_code",
         isError: false,
-        result: { content: [{ type: "text", text: "all good" }] },
+        result: textResult("all good"),
       });
       const finished = yield* takeToolEvents("call_code/1");
       assert.equal(finished.node.status, "completed");
@@ -3547,7 +3543,7 @@ describe("PiAdapter", () => {
           toolCallId: "call_code",
           toolName: "codemode",
           isError: false,
-          result: { content: [{ type: "text", text: "ok" }] },
+          result: textResult("ok"),
         });
         yield* takeToolItem("call_code");
         yield* fake.emit({ type: "agent_settled" });
@@ -3565,7 +3561,7 @@ describe("PiAdapter", () => {
           toolName: "subagent",
           parentToolCallId: "call_code",
           isError: false,
-          result: { content: [{ type: "text", text: "done 1" }] },
+          result: textResult("done 1"),
         });
         const firstFinished = yield* takeToolItem("call_code/1");
         assert.equal(firstFinished.status, "completed");
@@ -3591,7 +3587,7 @@ describe("PiAdapter", () => {
           toolName: "subagent",
           parentToolCallId: "call_code",
           isError: false,
-          result: { content: [{ type: "text", text: "done 2" }] },
+          result: textResult("done 2"),
         });
         const secondFinished = yield* takeToolItem("call_code/2");
         assert.equal(secondFinished.status, "completed");
@@ -3862,7 +3858,7 @@ describe("PiAdapter", () => {
             type: "tool_execution_end",
             toolCallId: "after-screenshot",
             toolName: "marker",
-            result: { content: [{ type: "text", text: "after" }] },
+            result: textResult("after"),
           });
           const event = yield* takeEvent(
             (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
@@ -4121,7 +4117,7 @@ describe("PiAdapter", () => {
             type: "tool_execution_end",
             toolCallId: marker,
             toolName: marker,
-            result: { content: [{ type: "text", text: "after" }] },
+            result: textResult("after"),
           });
           const statuses = new Map<string, string>();
           const pending: Array<boolean> = [];
@@ -4364,7 +4360,7 @@ describe("PiAdapter", () => {
         toolCallId: "call_write",
         toolName: "write",
         isError: false,
-        result: { content: [{ type: "text", text: "Successfully wrote to b.ts" }] },
+        result: textResult("Successfully wrote to b.ts"),
       });
       const write = yield* takeEvent(
         (event) =>
@@ -4390,7 +4386,7 @@ describe("PiAdapter", () => {
         toolCallId: "call_edit_failed",
         toolName: "edit",
         isError: true,
-        result: { content: [{ type: "text", text: "Could not find the text in c.ts." }] },
+        result: textResult("Could not find the text in c.ts."),
       });
       const failedEdit = yield* takeEvent(
         (event) =>

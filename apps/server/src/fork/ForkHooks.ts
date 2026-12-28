@@ -196,10 +196,9 @@ export const ProfileLaunch = Context.Reference<
   | undefined
 >("t3/fork/ProfileLaunch", { defaultValue: () => undefined });
 
-export const ResultRecoveryOrder = Context.Reference<ReadonlyMap<MessageId, number> | undefined>(
-  "t3/fork/ResultRecoveryOrder",
-  { defaultValue: () => undefined },
-);
+export const RecoveringResults = Context.Reference<boolean>("t3/fork/RecoveringResults", {
+  defaultValue: () => false,
+});
 
 export const SteerQueueFallback = Context.Reference<boolean>("t3/fork/SteerQueueFallback", {
   defaultValue: () => false,

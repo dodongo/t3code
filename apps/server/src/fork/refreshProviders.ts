@@ -8,7 +8,6 @@ import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 
 import { baseDirFlag } from "../cli/config.ts";
-import { withRunningServerRpc } from "../cli/runningServerRpc.ts";
 
 export const refreshProvidersCommand = Command.make("refresh-providers", {
   baseDir: baseDirFlag,
@@ -18,6 +17,9 @@ export const refreshProvidersCommand = Command.make("refresh-providers", {
   ),
   Command.withHandler(
     Effect.fn("cli.settings.refreshProviders")(function* (flags) {
+      const { withRunningServerRpc } = yield* Effect.promise(
+        () => import("../cli/runningServerRpc.ts"),
+      );
       const result = yield* withRunningServerRpc(
         flags,
         {

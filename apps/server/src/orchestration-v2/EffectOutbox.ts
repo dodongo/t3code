@@ -317,7 +317,6 @@ export interface EffectOutboxV2Shape {
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** First steer per message in original delivery order, including the preceding queue boundary. */
   readonly firstSteers: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -765,7 +764,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND json_extract(payload_json, '$.messageId') IN ${sql.in(messageIds)}
                 GROUP BY json_extract(payload_json, '$.messageId')
               )
-              ORDER BY rowid
             `
         ).pipe(
           NodeSqliteClient.readOnly,
