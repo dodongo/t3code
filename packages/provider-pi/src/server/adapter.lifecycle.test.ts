@@ -4,6 +4,10 @@ import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestra
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { PI_T3_INLINE_CONTEXT_COMMAND } from "./mcpExtensionSource.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -35,6 +39,7 @@ const piTest = <A, E>(
 
 interface OpenPiOptions {
   readonly fake?: FakePi;
+  readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly forkFake?: FakePi;
   readonly model?: string;
   readonly promptSuggestions?: Effect.Effect<boolean>;
@@ -43,10 +48,10 @@ interface OpenPiOptions {
 
 const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPiOptions = {}) {
   const fake = options.fake ?? (yield* makeFakePi());
-  const adapter = yield* makeFakePiAdapter(
-    fake,
-    options.forkFake === undefined ? undefined : { forkFake: options.forkFake },
-  );
+  const adapter = yield* makeFakePiAdapter(fake, {
+    ...(options.forkFake === undefined ? {} : { forkFake: options.forkFake }),
+    ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
+  });
   const harness = yield* AdapterHarness.open(adapter, {
     threadId: THREAD_ID,
     providerSessionId: SESSION_ID,
@@ -78,6 +83,85 @@ const beginTurn = Effect.fn("PiTest.beginTurn")(function* (
 });
 
 describe("Pi adapter lifecycle", () => {
+  piTest(
+    "tells Pi where handed-off history ends before the prompt",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
+      const text = `${history}$review this`;
+      yield* thread.startTurn(text, { inlineContextLength: history.length });
+      const command = yield* fake.takeRequest("prompt");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+      );
+      assert.equal(prompt["message"], text);
+    }),
+  );
+
+  piTest(
+    "keeps a short sentence above the command it introduces",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("Let me check."),
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "toolcall_start",
+            contentIndex: 1,
+            id: "call_1",
+            toolName: "bash",
+          },
+        },
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      assert.deepEqual(
+        harness.eventsOf("turn_item.updated").map((e) => e.turnItem.type),
+        ["assistant_message", "command_execution"],
+      );
+    }),
+  );
+
+  piTest(
+    "keeps the safe exit hint on a failed turn without exposing extension output",
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi();
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const stderr = new TextEncoder().encode(
+        "Error: This extension ctx is stale after session replacement.\nAPI_KEY=super-secret\n",
+      );
+      const spawner = ChildProcessSpawner.make((cmd) =>
+        fake.spawner.spawn(cmd).pipe(
+          Effect.map((child) =>
+            ChildProcessSpawner.makeHandle({
+              ...child,
+              exitCode: Deferred.await(exited),
+              stderr: Stream.fromEffect(Deferred.await(exited).pipe(Effect.as(stderr))),
+            }),
+          ),
+        ),
+      );
+      const { thread } = yield* openPi({ fake, spawner });
+      const turn = yield* beginTurn(thread, fake);
+      yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+      yield* fake.closeStdout;
+      const failed = yield* turn.awaitTerminal();
+      assert.equal(failed.status, "failed");
+      assert.include(failed.failure?.message ?? "", "Pi extension");
+      assert.notInclude(failed.failure?.message ?? "", "super-secret");
+    }),
+  );
+
   piTest(
     "adopts the run's provider thread identity even when Pi starts slowly",
     Effect.gen(function* () {
