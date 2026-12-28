@@ -274,7 +274,10 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
           encodeJson({
             _tag: "Exit",
             requestId: request.id,
-            exit: { _tag: "Success", value: summary },
+            exit: {
+              _tag: "Success",
+              value: request.tag === "server.refreshProviders" ? { providers: [] } : summary,
+            },
           }),
         );
       }
@@ -343,6 +346,46 @@ const decodeCost = Schema.decodeUnknownEffect(
 );
 
 const testLayer = Layer.mergeAll(NodeServices.layer, TestConsole.layer);
+
+describe("t3 settings refresh-providers", () => {
+  const refresh = (baseDir: string) =>
+    runCli(["settings", "refresh-providers", "--base-dir", baseDir]);
+
+  it.effect("waits for a full refresh using only orchestration read access", () =>
+    Effect.gen(function* () {
+      const { baseDir, requests, sessions } = yield* setupServer();
+      yield* refresh(baseDir);
+      assert.deepEqual(
+        sessions.map((session) => session.scopes),
+        [[AuthOrchestrationReadScope]],
+      );
+      assert.deepEqual(
+        requests.filter((r) => r._tag === "Request").map(({ tag, payload }) => ({ tag, payload })),
+        [{ tag: "server.refreshProviders", payload: { refreshModels: true, omitProviders: true } }],
+      );
+      assert.include((yield* TestConsole.logLines).join("\n"), "Refreshed");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("skips a stopped server without creating state", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped();
+      yield* refresh(baseDir);
+      assert.deepEqual(yield* fs.readDirectory(baseDir), []);
+      assert.include((yield* TestConsole.logLines).join("\n"), "not running");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("reports a rejected refresh", () =>
+    Effect.gen(function* () {
+      const { baseDir } = yield* setupServer("failure");
+      const result = yield* Effect.result(refresh(baseDir));
+      assert.equal(result._tag, "Failure");
+      assert.notInclude((yield* TestConsole.logLines).join("\n"), "Refreshed");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
 
 describe("t3 usage", () => {
   it.effect("preserves domain errors and immediate RPC failure causes", () =>

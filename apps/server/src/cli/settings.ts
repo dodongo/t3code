@@ -6,6 +6,7 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as CliError from "effect/cli/CliError";
 
+import { refreshProvidersCommand } from "../fork/refreshProviders.ts";
 import { stackReleasesCommand } from "../fork/stackReleases.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -46,6 +47,6 @@ const checkCommand = Command.make("check", {
 );
 
 export const settingsCommand = Command.make("settings").pipe(
-  Command.withDescription("Check T3 Code settings files and resolve supported stack releases."),
-  Command.withSubcommands([checkCommand, stackReleasesCommand]),
+  Command.withDescription("Check settings, resolve stack releases and refresh providers."),
+  Command.withSubcommands([checkCommand, stackReleasesCommand, refreshProvidersCommand]),
 );
