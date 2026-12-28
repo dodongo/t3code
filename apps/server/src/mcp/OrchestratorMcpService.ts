@@ -3228,6 +3228,7 @@ const make = Effect.gen(function* () {
               };
             })
           : profiles.resolvePreferences({
+              quotaRetry: yield* Effect.scope,
               profileName: childProfileName,
               profile: childProfile,
               settings,
@@ -3366,7 +3367,7 @@ const make = Effect.gen(function* () {
             notice:
               response.notice == null ? fallbackNotice : `${fallbackNotice} ${response.notice}`,
           };
-    }),
+    }, Effect.scoped),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);

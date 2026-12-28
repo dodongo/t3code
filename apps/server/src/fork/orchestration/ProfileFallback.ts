@@ -126,6 +126,7 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
       settings,
       parent: { thread: caller },
       catalog: workspaceCatalog(yield* registry.getProviders, { cwd }),
+      quotaRetry: yield* Effect.scope,
       adapters: new Set(yield* adapters.list()),
       runtimeMode: initial.runtimeMode,
       requestedRuntimeMode: launch.fixedMode ? initial.runtimeMode : undefined,
@@ -373,5 +374,5 @@ export const makeProfileFallback = Effect.fnUntraced(function* (
         ? sink.withProviderBatch(rebind)
         : Effect.succeed(false),
     );
-  });
+  }, Effect.scoped);
 });

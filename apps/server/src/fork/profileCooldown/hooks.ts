@@ -6,6 +6,7 @@ import { usageReports } from "@t3tools/provider-core/server/usageLimits";
 import { windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import { type ForkHooks, ForkRefusal } from "../ForkHooks.ts";
 import { ForkReadModel } from "../ReadModel.ts";
 
@@ -33,10 +34,12 @@ const CHECKED_KINDS: ReadonlySet<string> = new Set([
  */
 export const makeProfileCooldownHooks = Effect.gen(function* () {
   const store = yield* ForkReadModel;
-  const reservations = new Map<string, number>();
+  const reservations = new Set<string>();
   const profileUnavailable: NonNullable<ForkHooks["Service"]["profileUnavailable"]> = Effect.fn(
     "ProfileCooldown.profileUnavailable",
-  )(function* ({ profile, providerInstanceId, model, provider, reserveRetry }) {
+  )(function* ({ profile, providerInstanceId, model, provider, retryScope }) {
+    const key = `${profile.length}:${profile}${providerInstanceId.length}:${providerInstanceId}${model}`;
+    const reserved = reservations.has(key);
     const now = yield* DateTime.now;
     const { ended, latestActiveAt } = yield* store
       .recentProfileOutcomes({
@@ -75,9 +78,17 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
     const runs = failures === 1 ? "run" : `${failures} runs`;
     const failed = `Its last ${runs} on ${providerInstanceId} failed with provider errors, the newest at ${DateTime.formatIso(latest.at)}: ${latest.failure.message}`;
     const checking = `${failed} A newer run is checking whether it works again.`;
-    if (latestActiveAt !== undefined && DateTime.isGreaterThan(latestActiveAt, latest.at))
-      return checking;
-    if (!DateTime.isLessThan(now, until)) return undefined;
+    const active =
+      latestActiveAt !== undefined && DateTime.isGreaterThan(latestActiveAt, latest.at);
+    if (!DateTime.isLessThan(now, until)) {
+      return active &&
+        DateTime.isGreaterThanOrEqualTo(
+          latestActiveAt,
+          DateTime.subtract(now, { milliseconds: COOLDOWN_MAX_MS }),
+        )
+        ? checking
+        : undefined;
+    }
     const blocked = `${failed} It can try again at ${DateTime.formatIso(until)}.`;
     if (
       latest.failure.class !== "usage_limit" ||
@@ -86,6 +97,7 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
       provider.driver !== "claudeAgent"
     )
       return blocked;
+    if (active || reserved) return checking;
     const probe = usageReports(provider).find((report) => !report.partial)?.usageLimits;
     const nowMs = DateTime.toEpochMillis(now);
     if (
@@ -98,7 +110,8 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
       return blocked;
     if (
       !probe.windows.some(({ id }) => id === "seven_day") ||
-      (model.includes("fable") && !probe.windows.some(({ id }) => id === "seven_day_fable"))
+      (windowLimitsModel({ id: "seven_day_fable" }, model) &&
+        !probe.windows.some(({ id }) => id === "seven_day_fable"))
     )
       return blocked;
     for (const limits of [probe, provider.usageLimits]) {
@@ -115,12 +128,16 @@ export const makeProfileCooldownHooks = Effect.gen(function* () {
       )
         return blocked;
     }
-    for (const [key, expires] of reservations) {
-      if (expires <= nowMs) reservations.delete(key);
-    }
-    const key = `${profile.length}:${profile}${providerInstanceId.length}:${providerInstanceId}${model}`;
     if (reservations.has(key)) return checking;
-    if (reserveRetry) reservations.set(key, nowMs + COOLDOWN_BASE_MS);
+    if (retryScope) {
+      reservations.add(key);
+      yield* Effect.uninterruptible(
+        Scope.addFinalizer(
+          retryScope,
+          Effect.sync(() => reservations.delete(key)),
+        ),
+      );
+    }
     return undefined;
   });
   return {

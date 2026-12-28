@@ -266,6 +266,7 @@ export const makeProfileDelegation = Effect.fnUntraced(function* (dependencies: 
                     ? { canRunChildTask: false, constraints: [context.restriction] }
                     : yield* resolvePreferences({
                         profileName: name,
+                        quotaRetry: "preview",
                         profile,
                         parent,
                         main,

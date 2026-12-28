@@ -2451,9 +2451,9 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: () => Effect.void,
               runtimeInstructions: () => Effect.undefined,
-              profileUnavailable: ({ model, provider, providerInstanceId, reserveRetry }) => {
+              profileUnavailable: ({ model, provider, providerInstanceId, retryScope }) => {
                 assert.equal(provider?.instanceId, providerInstanceId);
-                assert.equal(reserveRetry, launching);
+                assert.equal(retryScope !== undefined, launching);
                 return Ref.get(unavailable).pipe(
                   Effect.map((models) => (models.includes(model) ? "Cooling down." : undefined)),
                 );
@@ -2650,6 +2650,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
     "delegateTask: moves the persistent child to its next available preference and back",
     () =>
       Effect.gen(function* () {
+        let reuse = false;
         const reason = yield* Ref.make<string | undefined>(undefined);
         const { orchestration, service, scope, sink, serverSettings, otherPi } =
           yield* delegationFixture.pipe(
@@ -2657,8 +2658,13 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
               agentWorkspace: ForkHooks.keepAgentWorktree,
               beforeAgentRun: ForkHooks.allowAgentRun,
               beforeQueuedDelivery: () => Effect.void,
-              profileUnavailable: ({ providerInstanceId }) =>
-                providerInstanceId === "pi" ? Ref.get(reason) : Effect.undefined,
+              profileUnavailable: ({ providerInstanceId, provider, retryScope }) => {
+                if (reuse) {
+                  assert.isUndefined(retryScope);
+                  assert.isUndefined(provider);
+                }
+                return providerInstanceId === "pi" ? Ref.get(reason) : Effect.undefined;
+              },
               runtimeInstructions: () => Effect.undefined,
             }),
           );
@@ -2721,6 +2727,7 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
           ({ thread }) => thread.modelSelection.instanceId,
         );
 
+        reuse = true;
         yield* Ref.set(reason, "Neon is down.");
         const fellBack = yield* service.delegateTask(scope, request).pipe(Effect.flip);
         assert.include(fellBack.message, "fallback 1, gpt-6-astra (pi_other)");
@@ -2736,6 +2743,11 @@ describe("OrchestratorMcpService delegation profiles and workspaces", () => {
         const own = yield* service.delegateTask(scope, request).pipe(Effect.flip);
         assert.match(own.message, /^Profile advisor already has a child thread\./);
         assert.equal(yield* instance, ownInstance);
+        const sent = yield* service.sendToThread(scope, {
+          threadId: childThreadId,
+          message: "Continue",
+        });
+        assert.equal(sent.delivery, "started");
       }),
   );
 

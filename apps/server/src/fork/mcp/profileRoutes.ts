@@ -19,6 +19,7 @@ import type { ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 import * as Result from "effect/Result";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveProviderTarget, type ResolvedTarget } from "./providerTarget.ts";
@@ -174,6 +175,7 @@ export function makeProfileRoutes(
     readonly inherited?: Effect.Effect<ResolvedTarget, OrchestratorMcpFailure>;
     readonly after?: NonNullable<OrchestrationV2Run["profileLaunch"]>;
     readonly requestedSeconds?: number | undefined;
+    readonly quotaRetry?: Scope.Scope | "preview";
   }) {
     const { profileName, settings, parent, catalog, adapters } = input;
     const target: OrchestratorMcpDelegateTaskInput["target"] =
@@ -354,8 +356,8 @@ export function makeProfileRoutes(
               profile: profileName,
               providerInstanceId: instanceId,
               model,
-              provider: catalog.provider(instanceId),
-              reserveRetry: catalog.refresh !== undefined,
+              provider: input.quotaRetry ? catalog.provider(instanceId) : undefined,
+              retryScope: input.quotaRetry === "preview" ? undefined : input.quotaRetry,
             }).pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
             if (reason !== undefined) {
               return yield* failure(

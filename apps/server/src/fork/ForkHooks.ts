@@ -131,7 +131,7 @@ interface ForkHooksShape {
     readonly providerInstanceId: ProviderInstanceId;
     readonly model: string;
     readonly provider?: ServerProvider | undefined;
-    readonly reserveRetry?: boolean;
+    readonly retryScope?: Scope.Scope | undefined;
   }) => Effect.Effect<string | undefined, ForkRefusal>;
   /** The variables a delegation profile sets in its sessions, or undefined for none. */
   readonly profileEnvironment?: (

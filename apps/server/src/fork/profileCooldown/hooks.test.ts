@@ -38,10 +38,10 @@ const completed = (minutes: number): ProfileRunOutcome => ({
   failure: undefined,
 });
 /** Runs the live fork hooks at `minutes` after the start against outcomes listed newest first. */
-function withHooks<A, E>(
+function withHooks<A, E, R>(
   outcomes: ReadonlyArray<ProfileRunOutcome>,
   minutes: number,
-  use: (hooks: ForkHooks["Service"]) => Effect.Effect<A, E>,
+  use: (hooks: ForkHooks["Service"]) => Effect.Effect<A, E, R>,
   activeAt?: number,
 ) {
   const layer = Layer.mergeAll(
@@ -102,7 +102,6 @@ const selection = {
   providerInstanceId: claude.instanceId,
   model: "claude-fable-5-2",
   provider: claude,
-  reserveRetry: true,
 };
 const limit = { class: "usage_limit", resetAt: DateTime.formatIso(at(120)) } as const;
 
@@ -114,8 +113,10 @@ describe("makeProfileCooldownHooks", () => {
       (hooks) =>
         Effect.gen(function* () {
           const check = hooks.profileUnavailable!;
-          expect(yield* check({ ...selection, reserveRetry: false })).toBeUndefined();
-          const results = yield* Effect.all([check(selection), check(selection)], {
+          expect(yield* check(selection)).toBeUndefined();
+          const retryScope = yield* Effect.scope;
+          const launch = check({ ...selection, retryScope });
+          const results = yield* Effect.all([launch, launch], {
             concurrency: 2,
           });
           expect(results.filter((reason) => reason === undefined)).toHaveLength(1);
@@ -125,11 +126,27 @@ describe("makeProfileCooldownHooks", () => {
     ),
   );
 
+  it.effect("holds a retry across slow preparation and releases it on abort", () =>
+    withHooks([failed(5, limit)], 42, (hooks) =>
+      Effect.gen(function* () {
+        const check = hooks.profileUnavailable!;
+        yield* Effect.scopedWith((retryScope) =>
+          Effect.gen(function* () {
+            expect(yield* check({ ...selection, retryScope })).toBeUndefined();
+            yield* TestClock.setTime(DateTime.toEpochMillis(at(45)));
+            expect(yield* check(selection)).toContain("A newer run");
+          }),
+        );
+        expect(yield* check(selection)).toBeUndefined();
+      }),
+    ),
+  );
+
   it.effect("keeps the block for missing, stale, unusable or exhausted Claude allowances", () =>
     withHooks([failed(5, limit)], 42, (hooks) =>
       Effect.gen(function* () {
         const check = (provider: ServerProvider) =>
-          hooks.profileUnavailable!({ ...selection, provider, reserveRetry: false });
+          hooks.profileUnavailable!({ ...selection, provider });
         const full = { ...fable, usedPercent: 100 };
         const tick = (previous: typeof usage, usedPercent: number) =>
           applyUsageLimitsUpdate({
@@ -152,6 +169,13 @@ describe("makeProfileCooldownHooks", () => {
           tick(usage, 100),
         ])
           expect(yield* check({ ...claude, usageLimits })).toContain(limit.resetAt);
+        expect(
+          yield* hooks.profileUnavailable!({
+            ...selection,
+            model: "Claude-Fable-5-2",
+            provider: { ...claude, usageLimits: { ...usage, windows: [weekly] } },
+          }),
+        ).toContain(limit.resetAt);
         expect(yield* check({ ...claude, instanceId: instance })).toContain(limit.resetAt);
         expect(yield* check({ ...claude, driver: ProviderDriverKind.make("pi") })).toContain(
           limit.resetAt,
@@ -191,6 +215,7 @@ describe("makeProfileCooldownHooks", () => {
       );
       expect(yield* reason([completed(2), failed(0)], 3, 1)).toBeUndefined();
       expect(yield* reason([failed(0)], 2, -1)).toBeUndefined();
+      expect(yield* reason([failed(0)], 45, 2)).toBeUndefined();
     }),
   );
 
